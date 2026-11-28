@@ -52,6 +52,8 @@ export const ComponentColorBarLabel: Component<ComponentColorBarLabelProps> = (
   props,
 ) => {
   const size = () => props.size ?? "xs";
+  const isCritical = () =>
+    props.v_max > 0 && props.v_now <= 0.25 * props.v_max;
   return (
     <div
       class={[
@@ -65,6 +67,7 @@ export const ComponentColorBarLabel: Component<ComponentColorBarLabelProps> = (
           "grid place-content-center cursor-inherit mx-auto tabular-nums",
           class_size[size()].label_h,
           class_size[size()].label_text,
+          isCritical() ? "text-red-500 font-semibold" : "",
         ].join(" ")}
       >
         <div class=" flex flex-nowrap">
