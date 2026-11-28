@@ -50,12 +50,12 @@ export function MaterialsComponent() {
               }
             >
               <li class="h-auto">
-                <div class="flex flex-wrap items-center gap-y-1.5 pl-2">
+                <div class="flex flex-wrap items-center gap-x-0 gap-y-1.5 pl-2">
                   <For each={materialEntries()}>
                     {(material, index) => {
                       return (
                         <div class="flex flex-nowrap items-center shrink-0">
-                          <div class="shrink-0">
+                          <div class="shrink-0 flex items-center h-6">
                             <ComponentItemModal
                               item_number={
                                 material_icon_number_by_index[index()] ?? 0
@@ -72,7 +72,7 @@ export function MaterialsComponent() {
                               size="xs"
                             />
                           </div>
-                          <div class="w-12 h-6 flex justify-end items-center pr-1 text-xs tabular-nums">
+                          <div class="w-[46px] h-6 flex justify-end items-center text-[13px] leading-none tabular-nums">
                             <Show
                               when={material !== undefined && material !== null}
                               fallback={
@@ -87,7 +87,7 @@ export function MaterialsComponent() {
                             </Show>
                           </div>
                           <Show when={index() < materialEntries().length - 1}>
-                            <div class="divider divider-horizontal mr-0 ml-0 my-0.5 h-5" />
+                            <div class="w-px h-4 mx-1.5 bg-base-content/20 shrink-0" />
                           </Show>
                         </div>
                       );
