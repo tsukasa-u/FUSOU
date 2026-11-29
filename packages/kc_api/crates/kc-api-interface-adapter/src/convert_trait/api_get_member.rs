@@ -127,7 +127,8 @@ register_trait!(
 impl TraitForConvert for ndock::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let ndocks = InterfaceWrapper::<NDocks>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let ndocks = InterfaceWrapper::<NDocks>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Set(Set::NDocks(ndocks))])
     }
 }
@@ -135,8 +136,9 @@ impl TraitForConvert for ndock::Res {
 impl TraitForConvert for deck::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
+        let api_data = self.api_data.as_ref()?;
         let mut deck_ports = DeckPorts::load();
-        for deck_data in &self.api_data {
+        for deck_data in api_data {
             let existing_chart = deck_ports
                 .deck_ports
                 .get(&deck_data.api_id)
@@ -149,13 +151,11 @@ impl TraitForConvert for deck::Res {
             deck_ports.deck_ports.insert(deck_data.api_id, converted);
         }
         if deck_ports.combined_flag.is_some_and(|flag| flag > 0) {
-            let ships_1 = self
-                .api_data
+            let ships_1 = api_data
                 .iter()
                 .find(|d| d.api_id == 1)
                 .map(|d| d.api_ship.clone());
-            let ships_2 = self
-                .api_data
+            let ships_2 = api_data
                 .iter()
                 .find(|d| d.api_id == 2)
                 .map(|d| d.api_ship.clone());
@@ -172,8 +172,9 @@ impl TraitForConvert for deck::Res {
 impl TraitForConvert for mapinfo::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
+        let api_data = self.api_data.as_ref()?;
         let air_bases =
-            InterfaceWrapper::<AirBases>::from(self.api_data.api_air_base.clone()).unwrap();
+            InterfaceWrapper::<AirBases>::from(api_data.api_air_base.clone()).unwrap();
 
         Some(vec![EmitData::Set(Set::AirBases(air_bases))])
     }
@@ -182,7 +183,8 @@ impl TraitForConvert for mapinfo::Res {
 impl TraitForConvert for useitem::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let use_items = InterfaceWrapper::<UseItems>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let use_items = InterfaceWrapper::<UseItems>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Set(Set::UseItems(use_items))])
     }
 }
@@ -190,7 +192,8 @@ impl TraitForConvert for useitem::Res {
 impl TraitForConvert for payitem::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let pay_items = InterfaceWrapper::<PayItems>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let pay_items = InterfaceWrapper::<PayItems>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Set(Set::PayItems(pay_items))])
     }
 }
@@ -198,10 +201,11 @@ impl TraitForConvert for payitem::Res {
 impl TraitForConvert for require_info::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
+        let api_data = self.api_data.as_ref()?;
         let slot_item =
-            InterfaceWrapper::<SlotItems>::from(self.api_data.api_slot_item.clone()).unwrap();
+            InterfaceWrapper::<SlotItems>::from(api_data.api_slot_item.clone()).unwrap();
         let use_item =
-            InterfaceWrapper::<UseItems>::from(self.api_data.api_useitem.clone()).unwrap();
+            InterfaceWrapper::<UseItems>::from(api_data.api_useitem.clone()).unwrap();
 
         Some(vec![
             EmitData::Set(Set::SlotItems(slot_item)),
@@ -214,8 +218,9 @@ impl TraitForConvert for require_info::Res {
 impl TraitForConvert for chart_additional_info::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
+        let api_data = self.api_data.as_ref()?;
         let mut deck_ports = DeckPorts::load();
-        for (idx, deck_param) in self.api_data.api_deck_param.iter().enumerate() {
+        for (idx, deck_param) in api_data.api_deck_param.iter().enumerate() {
             let deck_id = (idx as i64) + 1;
             if let Some(deck_port) = deck_ports.deck_ports.get_mut(&deck_id) {
                 deck_port.chart_seiku_value = Some(deck_param.api_seiku_value);
@@ -230,7 +235,8 @@ impl TraitForConvert for chart_additional_info::Res {
 impl TraitForConvert for slot_item::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let slot_item = InterfaceWrapper::<SlotItems>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let slot_item = InterfaceWrapper::<SlotItems>::from(api_data.clone()).unwrap();
 
         Some(vec![EmitData::Set(Set::SlotItems(slot_item))])
     }
@@ -240,7 +246,8 @@ impl TraitForConvert for questlist::Res {
     type Output = EmitData;
 
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let quests = InterfaceWrapper::<Quests>::from(self.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let quests = InterfaceWrapper::<Quests>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Set(Set::Quests(quests))])
     }
 }
@@ -258,9 +265,9 @@ impl TraitForConvert for ship2::Res {
     type Output = EmitData;
 
     fn convert(&self) -> Option<Vec<EmitData>> {
+        let api_data = self.api_data.as_ref()?;
         let slot_items = SlotItems::load();
-        let entries = self
-            .api_data
+        let entries = api_data
             .iter()
             .filter_map(|s| {
                 let kaihi_observed = s.api_kaihi.first().copied().unwrap_or(0);
@@ -294,8 +301,7 @@ impl TraitForConvert for ship2::Res {
             .collect::<Vec<_>>();
 
         let mst_ships = MstShips::load();
-        let soku_speed_entries = self
-            .api_data
+        let soku_speed_entries = api_data
             .iter()
             .filter_map(|s| {
                 // Skip entries with invalid game speed values (only 5/10/15/20 are valid).
@@ -350,9 +356,9 @@ impl TraitForConvert for ship3::Res {
     type Output = EmitData;
 
     fn convert(&self) -> Option<Vec<EmitData>> {
+        let api_data = self.api_data.as_ref()?;
         let slot_items = SlotItems::load();
-        let entries = self
-            .api_data
+        let entries = api_data
             .api_ship_data
             .iter()
             .filter_map(|s| {
@@ -390,8 +396,7 @@ impl TraitForConvert for ship3::Res {
             .collect::<Vec<_>>();
 
         let mst_ships = MstShips::load();
-        let soku_speed_entries_3 = self
-            .api_data
+        let soku_speed_entries_3 = api_data
             .api_ship_data
             .iter()
             .filter_map(|s| {

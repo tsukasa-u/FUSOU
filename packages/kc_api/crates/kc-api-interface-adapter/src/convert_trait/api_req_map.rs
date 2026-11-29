@@ -21,7 +21,8 @@ impl TraitForConvert for start::Req {
 impl TraitForConvert for next::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let cell = InterfaceWrapper::<Cell>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let cell = InterfaceWrapper::<Cell>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Cell(cell))])
     }
 }
@@ -29,7 +30,8 @@ impl TraitForConvert for next::Res {
 impl TraitForConvert for start::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let cells = InterfaceWrapper::<Cells>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let cells = InterfaceWrapper::<Cells>::from(api_data.clone()).unwrap();
         Some(vec![
             EmitData::Set(Set::Cells(cells)),
             EmitData::Identifier(Identifier::MapStart(())),

@@ -43,10 +43,9 @@ impl From<dto_questlist::ApiCList> for InterfaceWrapper<QuestCompletion> {
     }
 }
 
-impl From<dto_questlist::Res> for InterfaceWrapper<Quests> {
-    fn from(data: dto_questlist::Res) -> Self {
+impl From<dto_questlist::ApiData> for InterfaceWrapper<Quests> {
+    fn from(data: dto_questlist::ApiData) -> Self {
         let quests = data
-            .api_data
             .api_list
             .unwrap_or_default()
             .into_iter()
@@ -57,7 +56,6 @@ impl From<dto_questlist::Res> for InterfaceWrapper<Quests> {
             .collect::<HashMap<_, _>>();
 
         let completed = data
-            .api_data
             .api_c_list
             .unwrap_or_default()
             .into_iter()
@@ -70,10 +68,10 @@ impl From<dto_questlist::Res> for InterfaceWrapper<Quests> {
         Self(Quests {
             timestamp: Some(Local::now().timestamp_millis()),
             page_no: Quests::current_page(),
-            count: data.api_data.api_count,
-            completed_kind: data.api_data.api_completed_kind,
-            exec_count: data.api_data.api_exec_count,
-            exec_type: data.api_data.api_exec_type,
+            count: data.api_count,
+            completed_kind: data.api_completed_kind,
+            exec_count: data.api_exec_count,
+            exec_type: data.api_exec_type,
             quests,
             completed,
         })

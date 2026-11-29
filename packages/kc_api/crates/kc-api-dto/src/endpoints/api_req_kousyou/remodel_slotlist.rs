@@ -32,7 +32,7 @@ pub struct Res {
     #[serde(rename = "api_result_msg")]
     pub api_result_msg: String,
     #[serde(rename = "api_data")]
-    pub api_data: Vec<ApiData>,
+    pub api_data: Option<Vec<ApiData>>,
 }
 
 #[derive(FieldSizeChecker, TraitForTest)]

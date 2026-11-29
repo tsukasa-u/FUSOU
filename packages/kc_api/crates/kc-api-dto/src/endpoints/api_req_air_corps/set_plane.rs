@@ -36,7 +36,7 @@ pub struct Req {
 #[serde(rename_all = "camelCase")]
 pub struct Res {
     #[serde(rename = "api_data")]
-    pub api_data: ApiData,
+    pub api_data: Option<ApiData>,
     #[serde(rename = "api_result")]
     pub api_result: i64,
     #[serde(rename = "api_result_msg")]

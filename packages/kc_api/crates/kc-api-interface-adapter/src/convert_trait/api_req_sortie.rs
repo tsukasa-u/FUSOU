@@ -37,7 +37,8 @@ impl TraitForConvert for battleresult::Req {
 impl TraitForConvert for battleresult::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -45,7 +46,8 @@ impl TraitForConvert for battleresult::Res {
 impl TraitForConvert for airbattle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -54,7 +56,8 @@ impl TraitForConvert for battle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
         // let ships: Ships = self.api_data.clone().into();
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![
             // EmitData::Add(Add::Ships(ships)),
             EmitData::Add(Add::Battle(battle)),
@@ -66,7 +69,8 @@ impl TraitForConvert for ld_airbattle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
         // let ships: Ships = self.api_data.clone().into();
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![
             // EmitData::Add(Add::Ships(ships)),
             EmitData::Add(Add::Battle(battle)),

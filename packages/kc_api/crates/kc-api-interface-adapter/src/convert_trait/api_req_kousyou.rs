@@ -74,9 +74,9 @@ impl TraitForConvert for remodel_slotlist::Res {
                 return Some(vec![]);
             }
         };
+        let api_data = self.api_data.as_ref()?;
         let weekday = weekday_jst();
-        let entries = self
-            .api_data
+        let entries = api_data
             .iter()
             .map(|d| RemodelSlotListEntry {
                 remodel_id: d.api_id,
@@ -134,7 +134,7 @@ impl TraitForConvert for remodel_slotlist_detail::Res {
                 return Some(vec![]);
             }
         };
-        let d = &self.api_data;
+        let d = self.api_data.as_ref()?;
         let detail = RemodelDetail {
             slotitem_master_id: master_id,
             remodel_id: step_id,
