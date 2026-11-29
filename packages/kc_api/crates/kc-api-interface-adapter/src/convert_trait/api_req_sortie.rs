@@ -1,4 +1,5 @@
 use kc_api_interface::battle::Battle;
+use kc_api_interface::cells::KCS_CELLS_INDEX;
 use kc_api_interface::interface::{Add, EmitData};
 
 use kc_api_dto::endpoints::api_req_sortie::*;
@@ -9,7 +10,22 @@ register_trait!(
     Req,
     (airbattle, battle, goback_port, ld_airbattle)
 );
-register_trait!(Res, (goback_port));
+
+impl TraitForConvert for goback_port::Res {
+    type Output = EmitData;
+    fn convert(&self) -> Option<Vec<EmitData>> {
+        if self.api_result != 1 {
+            return Some(vec![]);
+        }
+        let cell_no = KCS_CELLS_INDEX
+            .lock()
+            .ok()
+            .and_then(|cells| cells.last().copied())?;
+        Some(vec![EmitData::Add(Add::Battle(Battle::escape_accepted(
+            cell_no,
+        )))])
+    }
+}
 
 impl TraitForConvert for battleresult::Req {
     type Output = EmitData;

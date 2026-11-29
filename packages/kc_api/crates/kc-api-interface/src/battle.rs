@@ -230,6 +230,64 @@ pub struct Battle {
 }
 
 impl Battle {
+    pub fn escape_accepted(cell_id: i64) -> Self {
+        Self {
+            battle_order: None,
+            timestamp: None,
+            midnight_timestamp: None,
+            cell_id,
+            deck_id: None,
+            formation: None,
+            enemy_ship_id: None,
+            e_lv: None,
+            e_params: None,
+            f_params: None,
+            e_slot: None,
+            e_hp_max: None,
+            e_combined_flag: None,
+            f_total_damages: None,
+            e_total_damages: None,
+            friend_total_damages: None,
+            midnight_f_total_damages: None,
+            midnight_e_total_damages: None,
+            reconnaissance: None,
+            escape_idx: None,
+            smoke_type: None,
+            combat_ration: None,
+            balloon_flag: None,
+            air_base_assault: None,
+            carrier_base_assault: None,
+            air_base_air_attacks: None,
+            opening_air_attack: None,
+            support_attack: None,
+            night_support_attack: None,
+            opening_taisen: None,
+            opening_raigeki: None,
+            hougeki: None,
+            closing_raigeki: None,
+            friendly_force_attack: None,
+            midnight_flare_pos: None,
+            midnight_touchplane: None,
+            midnight_hougeki: None,
+            f_nowhps: None,
+            e_nowhps: None,
+            midnight_f_nowhps: None,
+            midnight_e_nowhps: None,
+            battle_result: Some(BattleResult {
+                win_rank: String::new(),
+                drop_ship_id: None,
+                mvp_ship_indexes: None,
+                landing_hp_now: None,
+                landing_hp_max: None,
+                landing_sub_value: None,
+                escape_flag: None,
+                escape_idx: None,
+                tow_idx: None,
+                escape_accepted: Some(true),
+            }),
+        }
+    }
+
     pub fn add_or(&self) {
         let mut battles = KCS_CELLS.lock().unwrap();
         match battles.battles.get(&self.cell_id) {
@@ -345,7 +403,37 @@ impl Battle {
                         .midnight_e_nowhps
                         .clone()
                         .or(self.midnight_e_nowhps.clone()),
-                    battle_result: battle.battle_result.clone().or(self.battle_result.clone()),
+                    battle_result: match (&battle.battle_result, &self.battle_result) {
+                        (Some(existing), Some(incoming)) => Some(BattleResult {
+                            win_rank: if existing.win_rank.is_empty() {
+                                incoming.win_rank.clone()
+                            } else {
+                                existing.win_rank.clone()
+                            },
+                            drop_ship_id: existing.drop_ship_id.or(incoming.drop_ship_id),
+                            mvp_ship_indexes: existing
+                                .mvp_ship_indexes
+                                .clone()
+                                .or(incoming.mvp_ship_indexes.clone()),
+                            landing_hp_now: existing.landing_hp_now.or(incoming.landing_hp_now),
+                            landing_hp_max: existing.landing_hp_max.or(incoming.landing_hp_max),
+                            landing_sub_value: existing
+                                .landing_sub_value
+                                .or(incoming.landing_sub_value),
+                            escape_flag: existing.escape_flag.or(incoming.escape_flag),
+                            escape_idx: existing
+                                .escape_idx
+                                .clone()
+                                .or(incoming.escape_idx.clone()),
+                            tow_idx: existing.tow_idx.clone().or(incoming.tow_idx.clone()),
+                            escape_accepted: incoming
+                                .escape_accepted
+                                .or(existing.escape_accepted),
+                        }),
+                        (Some(existing), None) => Some(existing.clone()),
+                        (None, Some(incoming)) => Some(incoming.clone()),
+                        (None, None) => None,
+                    },
                 };
                 battles.battles.insert(self.cell_id, battle_or);
             }
@@ -492,6 +580,18 @@ pub struct BattleResult {
     pub landing_hp_now: Option<i64>,
     pub landing_hp_max: Option<i64>,
     pub landing_sub_value: Option<i64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub escape_flag: Option<i64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub escape_idx: Option<Vec<i64>>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub tow_idx: Option<Vec<i64>>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub escape_accepted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

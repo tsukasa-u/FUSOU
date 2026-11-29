@@ -14,7 +14,7 @@ use super::battle::{
 
 use kc_api_interface::cells::{
     AirBaseAttack, Cell, CellData, Cells, DestructionBattle, EDeckInfo, Eventmap, Happening,
-    Itemget, KCS_CELLS_INDEX,
+    Itemget, KCS_CELLS_INDEX, KCS_SORTIE_DECK_ID,
 };
 
 impl From<kcapi_main::api_req_map::next::ApiAirBaseAttack> for InterfaceWrapper<AirBaseAttack> {
@@ -323,11 +323,13 @@ impl From<kcapi_main::api_req_map::start::ApiData> for InterfaceWrapper<Cells> {
             .map(|cell_data| InterfaceWrapper::<CellData>::from(cell_data).unwrap())
             .collect();
 
+        let deck_id = KCS_SORTIE_DECK_ID.lock().ok().and_then(|d| *d);
         Self(Cells {
             maparea_id: cells.api_maparea_id,
             mapinfo_no: cells.api_mapinfo_no,
             bosscell_no: cells.api_bosscell_no,
             bosscomp: cells.api_bosscomp,
+            deck_id,
             cells: vec![(cell.no, cell.clone())].into_iter().collect(),
             cell_index: vec![cell.no],
             cell_labels: Some(HashMap::new()),
