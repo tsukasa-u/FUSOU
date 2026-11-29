@@ -96,13 +96,13 @@ impl TraitForConvert for port::Res {
         let growth_entries = api_data
             .api_ship
             .iter()
-            .filter_map(|s| {
+            .map(|s| {
                 let kaihi_observed = s.api_kaihi.first().copied().unwrap_or(0);
                 let taisen_observed = s.api_taisen.first().copied().unwrap_or(0);
                 let sakuteki_observed = s.api_sakuteki.first().copied().unwrap_or(0);
                 let lucky_observed = s.api_lucky.first().copied().unwrap_or(0);
 
-                Some(ShipGrowthEntry {
+                ShipGrowthEntry {
                     master_id: s.api_ship_id,
                     lv: s.api_lv,
                     exp_current: s.api_exp.first().copied().unwrap_or(0),
@@ -126,7 +126,7 @@ impl TraitForConvert for port::Res {
                     sakuteki_max: s.api_sakuteki.get(1).copied().unwrap_or(0),
                     slots: build_slot_composition_vec(&s.api_slot, &slot_items),
                     exslot: build_slot_composition(s.api_slot_ex, &slot_items),
-                })
+                }
             })
             .collect::<Vec<_>>();
 

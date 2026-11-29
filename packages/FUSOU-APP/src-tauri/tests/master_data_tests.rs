@@ -8,7 +8,7 @@ mod tests {
     /// Test: All 14 master tables are in correct order
     #[test]
     fn test_master_table_names_and_count() {
-        let tables = vec![
+        let tables = [
             "mst_ship",
             "mst_shipgraph",
             "mst_slotitem",
@@ -52,7 +52,7 @@ mod tests {
             end: usize,
         }
 
-        let offsets = vec![
+        let offsets = [
             TableOffset {
                 table_name: "mst_ship".to_string(),
                 start: 0,
@@ -85,7 +85,7 @@ mod tests {
         assert_eq!(parsed[1].start, 100);
         assert_eq!(parsed[1].end, 200);
 
-        println!("✓ Table offsets JSON format verified: {}", json_string);
+        println!("✓ Table offsets JSON format verified: {json_string}");
     }
 
     /// Test: Empty tables (zero-length slices)
@@ -99,7 +99,7 @@ mod tests {
         }
 
         // Create mixed: some with data, some empty
-        let offsets = vec![
+        let offsets = [
             TableOffset {
                 table_name: "mst_ship".to_string(),
                 start: 0,
@@ -135,15 +135,14 @@ mod tests {
     /// Test: Offset contiguity (no gaps, no overlaps)
     #[test]
     fn test_offset_contiguity() {
-        let offsets = vec![(0, 100), (100, 200), (200, 300), (300, 500)];
+        let offsets = [(0, 100), (100, 200), (200, 300), (300, 500)];
 
         // Verify contiguity
         for i in 1..offsets.len() {
             assert_eq!(
                 offsets[i].0,
                 offsets[i - 1].1,
-                "Offset gap detected at position {}: {} != {}",
-                i,
+                "Offset gap detected at position {i}: {} != {}",
                 offsets[i].0,
                 offsets[i - 1].1
             );
@@ -170,7 +169,7 @@ mod tests {
         let result = hasher.finalize();
 
         // Format as hex
-        let hash_hex = format!("{:x}", result);
+        let hash_hex = format!("{result:x}");
 
         // Verify length (must be 64 hex chars for SHA-256)
         assert_eq!(
@@ -183,9 +182,7 @@ mod tests {
         for (i, ch) in hash_hex.chars().enumerate() {
             assert!(
                 ch.is_ascii_hexdigit(),
-                "Character at position {} is not valid hex: {}",
-                i,
-                ch
+                "Character at position {i} is not valid hex: {ch}"
             );
         }
 
@@ -198,7 +195,7 @@ mod tests {
             "Hash should be valid in both upper and lower case"
         );
 
-        println!("✓ SHA-256 hash format verified: {}", hash_hex);
+        println!("✓ SHA-256 hash format verified: {hash_hex}");
     }
 
     /// Test: All 14 tables concatenation with correct offsets
@@ -211,7 +208,7 @@ mod tests {
             end: usize,
         }
 
-        let tables = vec![
+        let tables = [
             ("mst_ship", vec![1u8; 100]),
             ("mst_shipgraph", vec![2u8; 0]), // Empty
             ("mst_slotitem", vec![3u8; 50]),
@@ -238,7 +235,7 @@ mod tests {
             concatenated.extend_from_slice(data);
 
             offsets.push(TableOffset {
-                table_name: table_name.to_string(),
+                table_name: (*table_name).to_string(),
                 start,
                 end,
             });
@@ -266,13 +263,13 @@ mod tests {
 
         println!("✓ All 14 tables concatenated correctly");
         println!("  Total size: {} bytes", concatenated.len());
-        println!("  JSON: {}", json_string);
+        println!("  JSON: {json_string}");
     }
 
     /// Test: Period tag validation rules
     #[test]
     fn test_period_tag_validation() {
-        let valid_cases = vec![
+        let valid_cases = [
             ("period_001", true),
             ("event-2024-01", true),
             ("master_data_v1", true),
@@ -280,7 +277,7 @@ mod tests {
             ("A_1-B", true),
         ];
 
-        let invalid_cases = vec![
+        let invalid_cases = [
             ("", false),                // Empty
             (".hidden", false),         // Starts with .
             ("/path", false),           // Starts with /
@@ -301,8 +298,7 @@ mod tests {
 
             assert_eq!(
                 is_valid, *should_be_valid,
-                "Period tag '{}' validation mismatch",
-                tag
+                "Period tag '{tag}' validation mismatch"
             );
         }
 
@@ -314,7 +310,7 @@ mod tests {
     fn test_file_size_validation() {
         const MAX_UPLOAD_BYTES: i64 = 500 * 1024 * 1024; // 500 MB
 
-        let test_cases = vec![
+        let test_cases = [
             (0, true),                     // ✓ Empty file (after fix)
             (1, true),                     // ✓ Minimal
             (1000, true),                  // ✓ Normal
@@ -324,12 +320,11 @@ mod tests {
         ];
 
         for (size, should_pass) in test_cases {
-            // After fix: size >= 0 && size <= MAX_UPLOAD_BYTES
-            let is_valid = size >= 0 && size <= MAX_UPLOAD_BYTES;
+            // After fix: (0..=MAX_UPLOAD_BYTES).contains(&size)
+            let is_valid = (0..=MAX_UPLOAD_BYTES).contains(&size);
             assert_eq!(
                 is_valid, should_pass,
-                "File size {} validation failed",
-                size
+                "File size {size} validation failed"
             );
         }
 
@@ -339,7 +334,7 @@ mod tests {
     /// Test: Required tables validation
     #[test]
     fn test_required_tables_validation() {
-        let allowed = vec![
+        let allowed = [
             "mst_ship",
             "mst_shipgraph",
             "mst_slotitem",
@@ -356,7 +351,7 @@ mod tests {
             "mst_mission",
         ];
 
-        let provided_complete = vec![
+        let provided_complete = [
             "mst_ship",
             "mst_shipgraph",
             "mst_slotitem",
@@ -373,7 +368,7 @@ mod tests {
             "mst_mission",
         ];
 
-        let provided_incomplete = vec![
+        let provided_incomplete = [
             "mst_ship",
             "mst_shipgraph",
             "mst_slotitem",
@@ -381,12 +376,8 @@ mod tests {
         ];
 
         // Test complete case
-        let missing_complete: Vec<_> = allowed
-            .iter()
-            .filter(|t| !provided_complete.contains(t))
-            .collect();
         assert!(
-            missing_complete.is_empty(),
+            allowed.iter().all(|t| provided_complete.contains(t)),
             "Complete set should have no missing tables"
         );
 
@@ -410,7 +401,7 @@ mod tests {
         let base_endpoint = "https://fusou.dev/api/master-data/upload";
         let token = "signed_token_here";
 
-        let execution_url = format!("{}?token={}", base_endpoint, token);
+        let execution_url = format!("{base_endpoint}?token={token}");
 
         // Verify format
         assert!(
@@ -423,6 +414,6 @@ mod tests {
             "URL should not have .json suffix"
         );
 
-        println!("✓ Execution URL format verified: {}", execution_url);
+        println!("✓ Execution URL format verified: {execution_url}");
     }
 }

@@ -1,11 +1,11 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 use ts_rs::TS;
 
-pub static KCS_QUESTS: Lazy<Mutex<Quests>> = Lazy::new(|| {
+pub static KCS_QUESTS: LazyLock<Mutex<Quests>> = LazyLock::new(|| {
     Mutex::new(Quests {
         timestamp: None,
         page_no: 0,
@@ -18,7 +18,7 @@ pub static KCS_QUESTS: Lazy<Mutex<Quests>> = Lazy::new(|| {
     })
 });
 
-pub static KCS_QUESTLIST_PAGE: Lazy<AtomicI64> = Lazy::new(|| AtomicI64::new(0));
+pub static KCS_QUESTLIST_PAGE: LazyLock<AtomicI64> = LazyLock::new(|| AtomicI64::new(0));
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "quest.ts")]

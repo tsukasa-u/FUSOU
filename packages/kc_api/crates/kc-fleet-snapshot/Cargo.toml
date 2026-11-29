@@ -17,3 +17,6 @@ epoch_20250627 = ["kc-api-interface/epoch_20250627"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

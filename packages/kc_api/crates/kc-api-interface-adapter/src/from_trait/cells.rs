@@ -19,19 +19,17 @@ use kc_api_interface::cells::{
 
 impl From<kcapi_main::api_req_map::next::ApiAirBaseAttack> for InterfaceWrapper<AirBaseAttack> {
     fn from(air_base_attack: kcapi_main::api_req_map::next::ApiAirBaseAttack) -> Self {
-        // let (f_damage, e_damage) = TupledAirStages(Some(air_base_attack.api_plane_from.clone()), air_base_attack.api_stage1.clone(), air_base_attack.api_stage2.clone(), air_base_attack.api_stage3.clone(), None).into();
         let (f_damage, e_damage) = calc_air_damage(
-            Some(air_base_attack.api_plane_from.clone()),
-            air_base_attack.api_stage1.clone(),
-            air_base_attack.api_stage2.clone(),
-            air_base_attack.api_stage3.clone(),
+            Some(&air_base_attack.api_plane_from),
+            air_base_attack.api_stage1.as_ref(),
+            air_base_attack.api_stage2.as_ref(),
+            air_base_attack.api_stage3.as_ref(),
             None,
         );
 
         Self(AirBaseAttack {
             air_superiority: air_base_attack
                 .api_stage1
-                .clone()
                 .and_then(|stage1| stage1.api_disp_seiku),
             plane_from: air_base_attack.api_plane_from,
             f_damage,
@@ -39,11 +37,11 @@ impl From<kcapi_main::api_req_map::next::ApiAirBaseAttack> for InterfaceWrapper<
             stage_flag: air_base_attack.api_stage_flag,
             map_squadron_plane: air_base_attack.api_map_squadron_plane.map(|map_plane| {
                 map_plane
-                    .iter()
+                    .into_iter()
                     .map(|(k, v)| {
                         (
-                            k.clone(),
-                            v.iter().map(|plane| plane.api_mst_id).collect::<Vec<i64>>(),
+                            k,
+                            v.into_iter().map(|plane| plane.api_mst_id).collect::<Vec<i64>>(),
                         )
                     })
                     .collect::<HashMap<String, Vec<i64>>>()
@@ -61,9 +59,9 @@ impl From<kcapi_main::api_req_map::next::ApiAirBaseAttack> for InterfaceWrapper<
 }
 
 fn count_friend_sprite_fly_from_map_squadrons(
-    map_squadron_plane: &Option<HashMap<String, Vec<i64>>>,
+    map_squadron_plane: Option<&HashMap<String, Vec<i64>>>,
 ) -> Option<i64> {
-    let counts = map_squadron_plane.as_ref()?;
+    let counts = map_squadron_plane?;
     let mut sprite_count = 0;
     for count in counts.values().flat_map(|values| values.iter()) {
         if *count > 0 {
@@ -76,21 +74,15 @@ fn count_friend_sprite_fly_from_map_squadrons(
     Some(sprite_count)
 }
 
-fn apply_destruction_sprite_metrics(
-    air_base_attack: &mut AirBaseAttack,
-    e_slots: Vec<Vec<i64>>,
-) {
-    let friend_capacity = count_friend_sprite_fly_from_map_squadrons(
-        &air_base_attack.map_squadron_plane,
-    );
-    let enemy_capacity = build_enemy_ship_sprite_capacity(
-        Some(e_slots),
-        SpritePlaneTypeSet::AirUnit,
-    );
+fn apply_destruction_sprite_metrics(air_base_attack: &mut AirBaseAttack, e_slots: &[Vec<i64>]) {
+    let friend_capacity =
+        count_friend_sprite_fly_from_map_squadrons(air_base_attack.map_squadron_plane.as_ref());
+    let enemy_capacity =
+        build_enemy_ship_sprite_capacity(Some(e_slots), SpritePlaneTypeSet::AirUnit);
 
     air_base_attack.f_sprite_fly_count = friend_capacity;
     air_base_attack.e_sprite_fly_count = count_sprite_fly_from_capacity(
-        enemy_capacity.as_ref(),
+        enemy_capacity.as_deref(),
         air_base_attack.e_damage.plane_from.as_deref(),
     );
 
@@ -180,7 +172,7 @@ impl From<kcapi_main::api_req_map::next::ApiDestructionBattle>
             destruction_battle.api_air_base_attack,
         )
         .unwrap();
-        apply_destruction_sprite_metrics(&mut air_base_attack, destruction_battle.api_e_slot.clone());
+        apply_destruction_sprite_metrics(&mut air_base_attack, &destruction_battle.api_e_slot);
 
         Self(DestructionBattle {
             formation: destruction_battle.api_formation,
@@ -357,29 +349,17 @@ pub fn calc_dmg(destruction_battle: &mut DestructionBattle) {
         destruction_battle.air_base_attack.e_damage.now_hps[idx] = e_nowhp - e_total_damages[idx];
     });
 
-    destruction_battle
-        .air_base_attack
-        .f_damage
-        .damages
-        .clone()
-        .unwrap_or(vec![0_f32; 0])
-        .iter()
-        .enumerate()
-        .for_each(|(idx, &x)| {
+    if let Some(damages) = &destruction_battle.air_base_attack.f_damage.damages {
+        for (idx, &x) in damages.iter().enumerate() {
             f_total_damages[idx] += x as i64;
-        });
+        }
+    }
 
-    destruction_battle
-        .air_base_attack
-        .e_damage
-        .damages
-        .clone()
-        .unwrap_or(vec![0_f32; 0])
-        .iter()
-        .enumerate()
-        .for_each(|(idx, &x)| {
+    if let Some(damages) = &destruction_battle.air_base_attack.e_damage.damages {
+        for (idx, &x) in damages.iter().enumerate() {
             e_total_damages[idx] += x as i64;
-        });
+        }
+    }
 
     destruction_battle.f_total_damages = Some(f_total_damages);
     destruction_battle.e_total_damages = Some(e_total_damages);

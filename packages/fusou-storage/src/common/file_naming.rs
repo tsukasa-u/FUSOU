@@ -23,5 +23,5 @@ pub fn generate_port_table_filename() -> String {
 /// Generate a filename for a master data table
 /// Format: {table_name}.avro
 pub fn generate_master_data_filename(table_name: &str) -> String {
-    format!("{}{}", table_name, AVRO_FILE_EXTENSION)
+    format!("{table_name}{AVRO_FILE_EXTENSION}")
 }

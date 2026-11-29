@@ -1,4 +1,5 @@
 #[derive(Debug, Clone)]
+#[allow(clippy::upper_case_acronyms)]
 pub enum StatusInfo {
     HEALTH {
         status: String,

@@ -28,17 +28,15 @@ fn combine<T>(list: &[Option<Vec<T>>]) -> Option<Vec<T>>
 where
     T: Clone,
 {
-    let mut combined: Vec<T> = Vec::new();
-    for x in list {
-        match x {
-            Some(y) => combined.extend(y.clone()),
-            None => continue,
-        }
+    let total_len: usize = list.iter().flatten().map(Vec::len).sum();
+    if total_len == 0 {
+        return None;
     }
-    match combined.is_empty() {
-        true => None,
-        false => Some(combined),
+    let mut combined = Vec::with_capacity(total_len);
+    for slice in list.iter().flatten() {
+        combined.extend_from_slice(slice);
     }
+    Some(combined)
 }
 
 fn has_fractional_part(value: f32) -> bool {
@@ -69,6 +67,7 @@ fn calc_group_protect_flag(damages: &[f32], group_size: usize) -> Vec<bool> {
 }
 
 #[derive(Clone, Copy)]
+#[allow(clippy::enum_variant_names)]
 pub(super) enum SpritePlaneTypeSet {
     AirWar,
     AirWarJet,
@@ -99,15 +98,15 @@ fn is_sprite_plane_equip_type(set: SpritePlaneTypeSet, equip_type_sp: i32) -> bo
 
 fn count_ship_sprite_planes_from_mst_slot_ids(
     set: SpritePlaneTypeSet,
-    mst_slot_ids: &[i64],
+    mst_slot_ids: impl IntoIterator<Item = i64>,
     mst_slots: &MstSlotItems,
 ) -> i64 {
     let mut count = 0;
     for mst_slot_id in mst_slot_ids {
-        if *mst_slot_id <= 0 {
+        if mst_slot_id <= 0 {
             continue;
         }
-        let Some(mst) = mst_slots.mst_slot_items.get(&(*mst_slot_id as i32)) else {
+        let Some(mst) = mst_slots.mst_slot_items.get(&(mst_slot_id as i32)) else {
             continue;
         };
         let Some(equip_type_sp) = mst.r#type.get(2).copied() else {
@@ -131,48 +130,48 @@ fn build_friend_ship_sprite_capacity(
     let decks = DeckPorts::load();
     let deck = decks.deck_ports.get(&deck_id)?;
 
-    let mut ship_ids = deck.ship.clone().unwrap_or_default();
-    if should_include_friend_escort(decks.combined_flag, deck_id) {
-        if let Some(escort) = decks.deck_ports.get(&2).and_then(|d| d.ship.clone()) {
-            ship_ids.extend(escort);
-        }
-    }
+    let main_ship_ids: &[i64] = deck.ship.as_deref().unwrap_or(&[]);
+    let escort_ship_ids: &[i64] = if should_include_friend_escort(decks.combined_flag, deck_id) {
+        decks
+            .deck_ports
+            .get(&2)
+            .and_then(|d| d.ship.as_deref())
+            .unwrap_or(&[])
+    } else {
+        &[]
+    };
 
     let ships = Ships::load();
     let slot_items = SlotItems::load();
     let mst_slots = MstSlotItems::load();
 
-    let capacities = ship_ids
-        .into_iter()
-        .map(|ship_id| {
-            if ship_id <= 0 {
-                return Some(0);
-            }
-            let Some(ship) = ships.ships.get(&ship_id) else {
-                return Some(0);
-            };
-            let Some(slot_instance_ids) = ship.slot.as_ref() else {
-                return Some(0);
-            };
+    let mut capacities = Vec::with_capacity(main_ship_ids.len() + escort_ship_ids.len());
+    for &ship_id in main_ship_ids.iter().chain(escort_ship_ids.iter()) {
+        if ship_id <= 0 {
+            capacities.push(Some(0));
+            continue;
+        }
+        let Some(ship) = ships.ships.get(&ship_id) else {
+            capacities.push(Some(0));
+            continue;
+        };
+        let Some(slot_instance_ids) = ship.slot.as_deref() else {
+            capacities.push(Some(0));
+            continue;
+        };
 
-            let mut mst_slot_ids = Vec::with_capacity(slot_instance_ids.len());
-            for slot_instance_id in slot_instance_ids {
-                if *slot_instance_id <= 0 {
-                    continue;
-                }
-                let Some(slot_item) = slot_items.slot_items.get(slot_instance_id) else {
-                    continue;
-                };
-                mst_slot_ids.push(slot_item.slotitem_id);
-            }
-
-            Some(count_ship_sprite_planes_from_mst_slot_ids(
-                set,
-                &mst_slot_ids,
-                &mst_slots,
-            ))
-        })
-        .collect::<Vec<_>>();
+        let mst_slot_ids = slot_instance_ids.iter().filter_map(|&slot_instance_id| {
+            (slot_instance_id > 0)
+                .then(|| slot_items.slot_items.get(&slot_instance_id))
+                .flatten()
+                .map(|slot_item| slot_item.slotitem_id)
+        });
+        capacities.push(Some(count_ship_sprite_planes_from_mst_slot_ids(
+            set,
+            mst_slot_ids,
+            &mst_slots,
+        )));
+    }
 
     Some(capacities)
 }
@@ -182,7 +181,7 @@ fn should_include_friend_escort(combined_flag: Option<i64>, deck_id: i64) -> boo
 }
 
 pub(super) fn build_enemy_ship_sprite_capacity(
-    e_slots: Option<Vec<Vec<i64>>>,
+    e_slots: Option<&[Vec<i64>]>,
     set: SpritePlaneTypeSet,
 ) -> Option<SpriteCapacity> {
     let e_slots = e_slots?;
@@ -192,7 +191,9 @@ pub(super) fn build_enemy_ship_sprite_capacity(
             .iter()
             .map(|slot_list| {
                 Some(count_ship_sprite_planes_from_mst_slot_ids(
-                    set, slot_list, &mst_slots,
+                    set,
+                    slot_list.iter().copied(),
+                    &mst_slots,
                 ))
             })
             .collect(),
@@ -204,7 +205,7 @@ pub(super) fn build_enemy_ship_sprite_capacity(
 /// When `plane_from` is `None` (stage3 data absent), falls back to summing all ships.
 /// When `plane_from` is `Some([])` (no stage3 participation), returns `Some(0)`.
 pub(super) fn count_sprite_fly_from_capacity(
-    capacity: Option<&SpriteCapacity>,
+    capacity: Option<&[Option<i64>]>,
     plane_from: Option<&[i64]>,
 ) -> Option<i64> {
     let capacity = capacity?;
@@ -218,42 +219,37 @@ pub(super) fn count_sprite_fly_from_capacity(
                 capacity.get(idx as usize).and_then(|&c| c)
             })
             .sum(),
-        None => capacity.iter().filter_map(|&c| c).sum(),
+        None => capacity.iter().copied().flatten().sum(),
     };
     Some(total)
 }
 
-fn count_support_friend_sprite_fly_from_ship_ids(ship_ids: &[i64]) -> Option<i64> {
+fn count_support_friend_sprite_fly_from_ship_ids(ship_ids: &[i64]) -> i64 {
     let ships = Ships::load();
     let slot_items = SlotItems::load();
     let mst_slots = MstSlotItems::load();
     let mut count = 0;
 
-    for ship_id in ship_ids {
-        if *ship_id <= 0 {
+    for &ship_id in ship_ids {
+        if ship_id <= 0 {
             continue;
         }
-        let Some(ship) = ships.ships.get(ship_id) else {
+        let Some(ship) = ships.ships.get(&ship_id) else {
             continue;
         };
-        let Some(slot_instance_ids) = ship.slot.as_ref() else {
+        let Some(slot_instance_ids) = ship.slot.as_deref() else {
             continue;
         };
 
-        let mut mst_slot_ids = Vec::with_capacity(slot_instance_ids.len());
-        for slot_instance_id in slot_instance_ids {
-            if *slot_instance_id <= 0 {
-                continue;
-            }
-            let Some(slot_item) = slot_items.slot_items.get(slot_instance_id) else {
-                continue;
-            };
-            mst_slot_ids.push(slot_item.slotitem_id);
-        }
-
+        let mst_slot_ids = slot_instance_ids.iter().filter_map(|&slot_instance_id| {
+            (slot_instance_id > 0)
+                .then(|| slot_items.slot_items.get(&slot_instance_id))
+                .flatten()
+                .map(|slot_item| slot_item.slotitem_id)
+        });
         let ship_sprite_planes = count_ship_sprite_planes_from_mst_slot_ids(
             SpritePlaneTypeSet::AirWar,
-            &mst_slot_ids,
+            mst_slot_ids,
             &mst_slots,
         );
         if ship_sprite_planes > 0 {
@@ -262,36 +258,31 @@ fn count_support_friend_sprite_fly_from_ship_ids(ship_ids: &[i64]) -> Option<i64
         }
     }
 
-    Some(count.min(6))
+    count.min(6)
 }
 
 fn count_friend_sprite_fly_from_airbase_squadrons(counts: &[i64]) -> i64 {
     counts
         .iter()
-        .map(|count| {
-            let mut sprite_count = 0;
-            if *count > 0 {
-                sprite_count += 1;
-            }
-            if *count > 6 {
-                sprite_count += 1;
-            }
-            sprite_count
-        })
+        .map(|&count| i64::from(count > 0) + i64::from(count > 6))
         .sum()
 }
 
 fn count_friend_sprite_fly_from_optional_airbase_squadrons(
-    counts: Option<&Vec<Option<i64>>>,
+    counts: Option<&[Option<i64>]>,
 ) -> Option<i64> {
     let counts = counts?;
     // API may return null for unused squadrons; treat null as 0 instead of
     // dropping the entire metric to keep sprite display stable.
-    let resolved = counts
-        .iter()
-        .map(|count| count.unwrap_or(0))
-        .collect::<Vec<_>>();
-    Some(count_friend_sprite_fly_from_airbase_squadrons(&resolved))
+    Some(
+        counts
+            .iter()
+            .map(|count| {
+                let c = count.unwrap_or(0);
+                i64::from(c > 0) + i64::from(c > 6)
+            })
+            .sum(),
+    )
 }
 
 #[cfg(test)]
@@ -372,10 +363,11 @@ fn calc_sprite_motion_stage_counts_with_rng<R: Rng + ?Sized>(
 }
 
 /// Returns `(unique_crash, unique_damage, unique_non_normal)` satisfying conservation law.
-/// - unique_crash: distinct sprites that were completely destroyed (power == 0)
-/// - unique_damage: distinct sprites that received partial damage (0 < power < 1)
-/// - unique_non_normal: crashed + damaged (all affected sprites, always <= fly_count)
-/// Conservation holds: fly_count = unique_crash + unique_damage + normal_survived
+/// - `unique_crash`: distinct sprites that were completely destroyed (`power == 0`)
+/// - `unique_damage`: distinct sprites that received partial damage (`0 < power < 1`)
+/// - `unique_non_normal`: crashed + damaged (all affected sprites, always <= `fly_count`)
+///
+/// Conservation holds: `fly_count = unique_crash + unique_damage + normal_survived`
 fn calc_sprite_motion_total(
     fly_count: Option<i64>,
     loss_stage1: i64,
@@ -652,38 +644,36 @@ mod tests {
 }
 
 pub(super) fn apply_sprite_metrics(battle: &mut Battle) {
-    let f_air_war = build_friend_ship_sprite_capacity(battle.deck_id, SpritePlaneTypeSet::AirWar);
-    let e_air_war =
-        build_enemy_ship_sprite_capacity(battle.e_slot.clone(), SpritePlaneTypeSet::AirWar);
-    let f_air_war_jet =
-        build_friend_ship_sprite_capacity(battle.deck_id, SpritePlaneTypeSet::AirWarJet);
-    let e_air_war_jet =
-        build_enemy_ship_sprite_capacity(battle.e_slot.clone(), SpritePlaneTypeSet::AirWarJet);
-    let e_air_unit =
-        build_enemy_ship_sprite_capacity(battle.e_slot.clone(), SpritePlaneTypeSet::AirUnit);
-    let e_air_unit_jet =
-        build_enemy_ship_sprite_capacity(battle.e_slot.clone(), SpritePlaneTypeSet::AirUnitJet);
+    let has_support_air = battle
+        .support_attack
+        .as_ref()
+        .is_some_and(|attack| attack.support_airatack.is_some());
+    let e_air_war = if battle.opening_air_attack.is_some() || has_support_air {
+        build_enemy_ship_sprite_capacity(battle.e_slot.as_deref(), SpritePlaneTypeSet::AirWar)
+    } else {
+        None
+    };
 
     if let Some(opening_air_attack) = battle.opening_air_attack.as_mut() {
+        let f_air_war =
+            build_friend_ship_sprite_capacity(battle.deck_id, SpritePlaneTypeSet::AirWar);
         for attack in opening_air_attack.iter_mut().flatten() {
             attack.f_sprite_fly_count = count_sprite_fly_from_capacity(
-                f_air_war.as_ref(),
+                f_air_war.as_deref(),
                 attack.f_damage.plane_from.as_deref(),
             );
             attack.e_sprite_fly_count = count_sprite_fly_from_capacity(
-                e_air_war.as_ref(),
+                e_air_war.as_deref(),
                 attack.e_damage.plane_from.as_deref(),
             );
-            let (f_crash, f_damage, f_non_normal) =
-                calc_sprite_motion_stage_counts(
+            let (f_crash, f_damage, f_non_normal) = calc_sprite_motion_stage_counts(
                 attack.f_sprite_fly_count,
                 attack.f_damage.loss_plane1,
                 attack.f_damage.total_plane1,
                 attack.f_damage.loss_plane2,
                 attack.f_damage.total_plane2,
             );
-            let (e_crash, e_damage, e_non_normal) =
-                calc_sprite_motion_stage_counts(
+            let (e_crash, e_damage, e_non_normal) = calc_sprite_motion_stage_counts(
                 attack.e_sprite_fly_count,
                 attack.e_damage.loss_plane1,
                 attack.e_damage.total_plane1,
@@ -700,12 +690,18 @@ pub(super) fn apply_sprite_metrics(battle: &mut Battle) {
     }
 
     if let Some(carrier_base_assault) = battle.carrier_base_assault.as_mut() {
+        let f_air_war_jet =
+            build_friend_ship_sprite_capacity(battle.deck_id, SpritePlaneTypeSet::AirWarJet);
+        let e_air_war_jet = build_enemy_ship_sprite_capacity(
+            battle.e_slot.as_deref(),
+            SpritePlaneTypeSet::AirWarJet,
+        );
         carrier_base_assault.f_sprite_fly_count = count_sprite_fly_from_capacity(
-            f_air_war_jet.as_ref(),
+            f_air_war_jet.as_deref(),
             carrier_base_assault.f_damage.plane_from.as_deref(),
         );
         carrier_base_assault.e_sprite_fly_count = count_sprite_fly_from_capacity(
-            e_air_war_jet.as_ref(),
+            e_air_war_jet.as_deref(),
             carrier_base_assault.e_damage.plane_from.as_deref(),
         );
         let (f_crash, f_damage, f_non_normal) = calc_sprite_motion_stage_counts(
@@ -731,11 +727,15 @@ pub(super) fn apply_sprite_metrics(battle: &mut Battle) {
     }
 
     if let Some(air_base_assault) = battle.air_base_assault.as_mut() {
+        let e_air_unit_jet = build_enemy_ship_sprite_capacity(
+            battle.e_slot.as_deref(),
+            SpritePlaneTypeSet::AirUnitJet,
+        );
         air_base_assault.f_sprite_fly_count = Some(count_friend_sprite_fly_from_airbase_squadrons(
             &air_base_assault.squadron_count,
         ));
         air_base_assault.e_sprite_fly_count = count_sprite_fly_from_capacity(
-            e_air_unit_jet.as_ref(),
+            e_air_unit_jet.as_deref(),
             air_base_assault.e_damage.plane_from.as_deref(),
         );
         let (f_crash, f_damage, f_non_normal) = calc_sprite_motion_stage_counts(
@@ -761,24 +761,26 @@ pub(super) fn apply_sprite_metrics(battle: &mut Battle) {
     }
 
     if let Some(air_base_air_attacks) = battle.air_base_air_attacks.as_mut() {
+        let e_air_unit = build_enemy_ship_sprite_capacity(
+            battle.e_slot.as_deref(),
+            SpritePlaneTypeSet::AirUnit,
+        );
         for attack in &mut air_base_air_attacks.attacks {
             attack.f_sprite_fly_count = count_friend_sprite_fly_from_optional_airbase_squadrons(
-                attack.squadron_count.as_ref(),
+                attack.squadron_count.as_deref(),
             );
             attack.e_sprite_fly_count = count_sprite_fly_from_capacity(
-                e_air_unit.as_ref(),
+                e_air_unit.as_deref(),
                 attack.e_damage.plane_from.as_deref(),
             );
-            let (f_crash, f_damage, f_non_normal) =
-                calc_sprite_motion_stage_counts(
+            let (f_crash, f_damage, f_non_normal) = calc_sprite_motion_stage_counts(
                 attack.f_sprite_fly_count,
                 attack.f_damage.loss_plane1,
                 attack.f_damage.total_plane1,
                 attack.f_damage.loss_plane2,
                 attack.f_damage.total_plane2,
             );
-            let (e_crash, e_damage, e_non_normal) =
-                calc_sprite_motion_stage_counts(
+            let (e_crash, e_damage, e_non_normal) = calc_sprite_motion_stage_counts(
                 attack.e_sprite_fly_count,
                 attack.e_damage.loss_plane1,
                 attack.e_damage.total_plane1,
@@ -800,9 +802,9 @@ pub(super) fn apply_sprite_metrics(battle: &mut Battle) {
         .and_then(|attack| attack.support_airatack.as_mut())
     {
         support_airattack.f_sprite_fly_count =
-            count_support_friend_sprite_fly_from_ship_ids(&support_airattack.ship_id);
+            Some(count_support_friend_sprite_fly_from_ship_ids(&support_airattack.ship_id));
         support_airattack.e_sprite_fly_count = count_sprite_fly_from_capacity(
-            e_air_war.as_ref(),
+            e_air_war.as_deref(),
             support_airattack.e_damage.plane_from.as_deref(),
         );
         let f_motion = calc_sprite_motion_total(
@@ -874,20 +876,19 @@ impl From<kcapi_main::api_req_sortie::battleresult::ApiData> for InterfaceWrappe
 impl From<kcapi_common::common_air::ApiAirBaseAttack> for InterfaceWrapper<AirBaseAirAttack> {
     fn from(air_base_air_attack: kcapi_common::common_air::ApiAirBaseAttack) -> Self {
         let (f_damage, e_damage) = calc_air_damage(
-            air_base_air_attack.api_plane_from.clone(),
-            air_base_air_attack.api_stage1.clone(),
-            air_base_air_attack.api_stage2.clone(),
-            air_base_air_attack.api_stage3.clone(),
-            air_base_air_attack.api_stage3_combined.clone(),
+            air_base_air_attack.api_plane_from.as_deref(),
+            air_base_air_attack.api_stage1.as_ref(),
+            air_base_air_attack.api_stage2.as_ref(),
+            air_base_air_attack.api_stage3.as_ref(),
+            air_base_air_attack.api_stage3_combined.as_ref(),
         );
-        let squadron_plane_src = air_base_air_attack.api_squadron_plane.clone();
+        let squadron_plane_src = air_base_air_attack.api_squadron_plane;
         Self(AirBaseAirAttack {
             air_superiority: air_base_air_attack
                 .api_stage1
-                .clone()
                 .and_then(|stage1| stage1.api_disp_seiku),
             stage_flag: air_base_air_attack.api_stage_flag,
-            squadron_plane: squadron_plane_src.clone().map(|squadron_planes| {
+            squadron_plane: squadron_plane_src.as_ref().map(|squadron_planes| {
                 squadron_planes
                     .iter()
                     .map(|squadron_plane| squadron_plane.api_mst_id)
@@ -936,147 +937,104 @@ impl From<Vec<kcapi_common::common_air::ApiAirBaseAttack>> for InterfaceWrapper<
 }
 
 pub fn calc_air_damage(
-    plane_from: Option<Vec<Option<Vec<i64>>>>,
-    stage1: Option<kcapi_common::common_air::ApiStage1>,
-    stage2: Option<kcapi_common::common_air::ApiStage2>,
-    stage3: Option<kcapi_common::common_air::ApiStage3>,
-    stage3_combined: Option<kcapi_common::common_air::ApiStage3>,
+    plane_from: Option<&[Option<Vec<i64>>]>,
+    stage1: Option<&kcapi_common::common_air::ApiStage1>,
+    stage2: Option<&kcapi_common::common_air::ApiStage2>,
+    stage3: Option<&kcapi_common::common_air::ApiStage3>,
+    stage3_combined: Option<&kcapi_common::common_air::ApiStage3>,
 ) -> (AirDamage, AirDamage) {
-    let f_damages: Option<Vec<f32>> = stage3
-        .clone()
-        .and_then(|stage3| stage3.api_fdam.map(|f_damages| calc_floor(&f_damages)));
-    let e_damages: Option<Vec<f32>> = stage3
-        .clone()
-        .and_then(|stage3| stage3.api_edam.map(|e_damages| calc_floor(&e_damages)));
+    let f_damages: Option<Vec<f32>> =
+        stage3.and_then(|s3| s3.api_fdam.as_deref().map(calc_floor));
+    let e_damages: Option<Vec<f32>> =
+        stage3.and_then(|s3| s3.api_edam.as_deref().map(calc_floor));
     let f_damages_combined: Option<Vec<f32>> =
-        stage3_combined.clone().and_then(|stage3_combined| {
-            stage3_combined
-                .api_fdam
-                .map(|f_damages| calc_floor(&f_damages))
-        });
+        stage3_combined.and_then(|s3| s3.api_fdam.as_deref().map(calc_floor));
     let e_damages_combined: Option<Vec<f32>> =
-        stage3_combined.clone().and_then(|stage3_combined| {
-            stage3_combined
-                .api_edam
-                .map(|e_damages| calc_floor(&e_damages))
-        });
+        stage3_combined.and_then(|s3| s3.api_edam.as_deref().map(calc_floor));
 
-    let f_cl: Option<Vec<i64>> = stage3.clone().and_then(|stage3| {
-        stage3
-            .api_fcl_flag
-            .map(|f_cl| calc_critical(&f_damages.clone().unwrap_or(vec![0_f32; f_cl.len()]), &f_cl))
+    let calc_cl = |damages: Option<&[f32]>, cl_flag: &[i64]| -> Vec<i64> {
+        match damages {
+            Some(d) => calc_critical(d, cl_flag),
+            None => calc_critical(&vec![0_f32; cl_flag.len()], cl_flag),
+        }
+    };
+
+    let f_cl: Option<Vec<i64>> = stage3.and_then(|s3| {
+        s3.api_fcl_flag
+            .as_deref()
+            .map(|f_cl| calc_cl(f_damages.as_deref(), f_cl))
     });
-    let e_cl: Option<Vec<i64>> = stage3.clone().and_then(|stage3| {
-        stage3
-            .api_ecl_flag
-            .map(|e_cl| calc_critical(&e_damages.clone().unwrap_or(vec![0_f32; e_cl.len()]), &e_cl))
+    let e_cl: Option<Vec<i64>> = stage3.and_then(|s3| {
+        s3.api_ecl_flag
+            .as_deref()
+            .map(|e_cl| calc_cl(e_damages.as_deref(), e_cl))
     });
-    let f_cl_combined: Option<Vec<i64>> = stage3_combined.clone().and_then(|stage3_combined| {
-        stage3_combined.api_fcl_flag.map(|f_cl| {
-            calc_critical(
-                &f_damages_combined
-                    .clone()
-                    .unwrap_or(vec![0_f32; f_cl.len()]),
-                &f_cl,
-            )
-        })
+    let f_cl_combined: Option<Vec<i64>> = stage3_combined.and_then(|s3| {
+        s3.api_fcl_flag
+            .as_deref()
+            .map(|f_cl| calc_cl(f_damages_combined.as_deref(), f_cl))
     });
-    let e_cl_combined: Option<Vec<i64>> = stage3_combined.clone().and_then(|stage3_combined| {
-        stage3_combined.api_ecl_flag.map(|e_cl| {
-            calc_critical(
-                &e_damages_combined
-                    .clone()
-                    .unwrap_or(vec![0_f32; e_cl.len()]),
-                &e_cl,
-            )
-        })
+    let e_cl_combined: Option<Vec<i64>> = stage3_combined.and_then(|s3| {
+        s3.api_ecl_flag
+            .as_deref()
+            .map(|e_cl| calc_cl(e_damages_combined.as_deref(), e_cl))
     });
 
     // In main.js, AirWarStage3Model.isShield(idx) evaluates `this.getDamage(idx) % 1 != 0`
     // where getDamage() already returns Math.floor(raw_damage), so Stage3 air attacks never
     // display a shield mark or shield motion in-game even when raw api_fdam/api_edam has .1.
-    let f_protect: Option<Vec<bool>> = stage3
-        .clone()
-        .and_then(|stage3| stage3.api_fdam.map(|values| vec![false; values.len()]));
-    let e_protect: Option<Vec<bool>> = stage3
-        .clone()
-        .and_then(|stage3| stage3.api_edam.map(|values| vec![false; values.len()]));
+    let f_protect: Option<Vec<bool>> =
+        stage3.and_then(|s3| s3.api_fdam.as_ref().map(|values| vec![false; values.len()]));
+    let e_protect: Option<Vec<bool>> =
+        stage3.and_then(|s3| s3.api_edam.as_ref().map(|values| vec![false; values.len()]));
     let f_protect_combined: Option<Vec<bool>> = stage3_combined
-        .clone()
-        .and_then(|stage3| stage3.api_fdam.map(|values| vec![false; values.len()]));
+        .and_then(|s3| s3.api_fdam.as_ref().map(|values| vec![false; values.len()]));
     let e_protect_combined: Option<Vec<bool>> = stage3_combined
-        .clone()
-        .and_then(|stage3| stage3.api_edam.map(|values| vec![false; values.len()]));
+        .and_then(|s3| s3.api_edam.as_ref().map(|values| vec![false; values.len()]));
 
-    let f_sp: Option<Vec<Option<Vec<i64>>>> =
-        stage3.clone().and_then(|stage3| stage3.api_f_sp_list);
-    let e_sp: Option<Vec<Option<Vec<i64>>>> =
-        stage3.clone().and_then(|stage3| stage3.api_e_sp_list);
-    let f_sp_combined: Option<Vec<Option<Vec<i64>>>> = stage3_combined
-        .clone()
-        .and_then(|stage3_combined| stage3_combined.api_f_sp_list);
-    let e_sp_combined: Option<Vec<Option<Vec<i64>>>> = stage3_combined
-        .clone()
-        .and_then(|stage3_combined| stage3_combined.api_e_sp_list);
+    let f_sp: Option<Vec<Option<Vec<i64>>>> = stage3.and_then(|s3| s3.api_f_sp_list.clone());
+    let e_sp: Option<Vec<Option<Vec<i64>>>> = stage3.and_then(|s3| s3.api_e_sp_list.clone());
+    let f_sp_combined: Option<Vec<Option<Vec<i64>>>> =
+        stage3_combined.and_then(|s3| s3.api_f_sp_list.clone());
+    let e_sp_combined: Option<Vec<Option<Vec<i64>>>> =
+        stage3_combined.and_then(|s3| s3.api_e_sp_list.clone());
 
-    let f_rai_flag: Option<Vec<Option<i64>>> =
-        stage3.clone().and_then(|stage3| stage3.api_frai_flag);
-    let f_bak_flag: Option<Vec<Option<i64>>> =
-        stage3.clone().and_then(|stage3| stage3.api_fbak_flag);
-    let f_rai_flag_combined: Option<Vec<Option<i64>>> = stage3_combined
-        .clone()
-        .and_then(|stage3_combined| stage3_combined.api_frai_flag);
-    let f_bak_flag_combined: Option<Vec<Option<i64>>> = stage3_combined
-        .clone()
-        .and_then(|stage3_combined| stage3_combined.api_fbak_flag);
+    let f_rai_flag: Option<Vec<Option<i64>>> = stage3.and_then(|s3| s3.api_frai_flag.clone());
+    let f_bak_flag: Option<Vec<Option<i64>>> = stage3.and_then(|s3| s3.api_fbak_flag.clone());
+    let f_rai_flag_combined: Option<Vec<Option<i64>>> =
+        stage3_combined.and_then(|s3| s3.api_frai_flag.clone());
+    let f_bak_flag_combined: Option<Vec<Option<i64>>> =
+        stage3_combined.and_then(|s3| s3.api_fbak_flag.clone());
 
-    let e_rai_flag: Option<Vec<Option<i64>>> =
-        stage3.clone().and_then(|stage3| stage3.api_erai_flag);
-    let e_bak_flag: Option<Vec<Option<i64>>> =
-        stage3.clone().and_then(|stage3| stage3.api_ebak_flag);
-    let e_rai_flag_combined: Option<Vec<Option<i64>>> = stage3_combined
-        .clone()
-        .and_then(|stage3_combined| stage3_combined.api_erai_flag);
-    let e_bak_flag_combined: Option<Vec<Option<i64>>> = stage3_combined
-        .clone()
-        .and_then(|stage3_combined| stage3_combined.api_ebak_flag);
+    let e_rai_flag: Option<Vec<Option<i64>>> = stage3.and_then(|s3| s3.api_erai_flag.clone());
+    let e_bak_flag: Option<Vec<Option<i64>>> = stage3.and_then(|s3| s3.api_ebak_flag.clone());
+    let e_rai_flag_combined: Option<Vec<Option<i64>>> =
+        stage3_combined.and_then(|s3| s3.api_erai_flag.clone());
+    let e_bak_flag_combined: Option<Vec<Option<i64>>> =
+        stage3_combined.and_then(|s3| s3.api_ebak_flag.clone());
 
     // api_plane_from layout: [friend_indices, enemy_indices]
     // Raw indices are 1-based in the API, so normalize them to zero-based here.
     // Each sub-array may be null (= side did not participate → 0 sprites, shown as Some([])).
     // When api_plane_from is absent entirely, keep None so fly_count falls back to all ships.
-    let f_plane_from: Option<Vec<i64>> = parse_plane_from_side(plane_from.as_ref(), 0);
-    let e_plane_from: Option<Vec<i64>> = parse_plane_from_side(plane_from.as_ref(), 1);
+    let f_plane_from: Option<Vec<i64>> = parse_plane_from_side(plane_from, 0);
+    let e_plane_from: Option<Vec<i64>> = parse_plane_from_side(plane_from, 1);
 
-    // let f_now_hps = vec![0; f_damages.clone().and_then(|f_damages| Some(f_damages.len())).unwrap_or(12)];
-    // let e_now_hps = vec![0; e_damages.clone().and_then(|e_damages| Some(e_damages.len())).unwrap_or(12)];
     let f_now_hps = vec![0; 12];
     let e_now_hps = vec![0; 12];
 
     (
         AirDamage {
             plane_from: f_plane_from,
-            touch_plane: stage1
-                .clone()
-                .and_then(|stage1| {
-                    stage1.api_touch_plane.and_then(|touch_plane| {
-                        if touch_plane[0] == -1 {
-                            None
-                        } else {
-                            Some(touch_plane[0])
-                        }
-                    })
-                }),
-            total_plane1: stage1.clone().map(|stage1| stage1.api_f_count).unwrap_or(0),
-            loss_plane1: stage1
-                .clone()
-                .map(|stage1| stage1.api_f_lostcount)
-                .unwrap_or(0),
-            total_plane2: stage2.clone().map(|stage2| stage2.api_f_count).unwrap_or(0),
-            loss_plane2: stage2
-                .clone()
-                .map(|stage2| stage2.api_f_lostcount)
-                .unwrap_or(0),
+            touch_plane: stage1.and_then(|s1| {
+                s1.api_touch_plane
+                    .as_deref()
+                    .and_then(|tp| (tp[0] != -1).then_some(tp[0]))
+            }),
+            total_plane1: stage1.map_or(0, |s1| s1.api_f_count),
+            loss_plane1: stage1.map_or(0, |s1| s1.api_f_lostcount),
+            total_plane2: stage2.map_or(0, |s2| s2.api_f_count),
+            loss_plane2: stage2.map_or(0, |s2| s2.api_f_lostcount),
             damages: combine(&[f_damages, f_damages_combined]),
             cl: combine(&[f_cl, f_cl_combined]),
             sp: combine(&[f_sp, f_sp_combined]),
@@ -1087,30 +1045,15 @@ pub fn calc_air_damage(
         },
         AirDamage {
             plane_from: e_plane_from,
-            touch_plane: stage1
-                .clone()
-                .and_then(|stage1| {
-                    stage1.api_touch_plane.and_then(|touch_plane| {
-                        if touch_plane[1] == -1 {
-                            None
-                        } else {
-                            Some(touch_plane[1])
-                        }
-                    })
-                }),
-            total_plane1: stage1.clone().map(|stage1| stage1.api_e_count).unwrap_or(0),
-            loss_plane1: stage1
-                .clone()
-                .map(|stage1| stage1.api_e_lostcount)
-                .unwrap_or(0),
-            total_plane2: stage2
-                .clone()
-                .map(|stage2| stage2.api_e_count.unwrap_or(0))
-                .unwrap_or(0),
-            loss_plane2: stage2
-                .clone()
-                .map(|stage2| stage2.api_e_lostcount.unwrap_or(0))
-                .unwrap_or(0),
+            touch_plane: stage1.and_then(|s1| {
+                s1.api_touch_plane
+                    .as_deref()
+                    .and_then(|tp| (tp[1] != -1).then_some(tp[1]))
+            }),
+            total_plane1: stage1.map_or(0, |s1| s1.api_e_count),
+            loss_plane1: stage1.map_or(0, |s1| s1.api_e_lostcount),
+            total_plane2: stage2.and_then(|s2| s2.api_e_count).unwrap_or(0),
+            loss_plane2: stage2.and_then(|s2| s2.api_e_lostcount).unwrap_or(0),
             damages: combine(&[e_damages, e_damages_combined]),
             cl: combine(&[e_cl, e_cl_combined]),
             sp: combine(&[e_sp, e_sp_combined]),
@@ -1122,41 +1065,36 @@ pub fn calc_air_damage(
     )
 }
 
-fn parse_plane_from_side(plane_from: Option<&Vec<Option<Vec<i64>>>>, side_idx: usize) -> Option<Vec<i64>> {
+fn parse_plane_from_side(
+    plane_from: Option<&[Option<Vec<i64>>]>,
+    side_idx: usize,
+) -> Option<Vec<i64>> {
     let plane_from = plane_from?;
     let indices = plane_from
         .get(side_idx)
-        .and_then(|entry| entry.as_ref())
-        .cloned()
-        .unwrap_or_default();
-    Some(indices.into_iter().map(|x| x - 1).collect())
+        .and_then(|entry| entry.as_deref())
+        .unwrap_or(&[]);
+    Some(indices.iter().map(|&x| x - 1).collect())
 }
 
 impl From<kcapi_common::common_air::ApiKouku> for InterfaceWrapper<OpeningAirAttack> {
     fn from(air: kcapi_common::common_air::ApiKouku) -> Self {
         let (f_damage, e_damage) = calc_air_damage(
-            air.api_plane_from.clone(),
-            air.api_stage1.clone(),
-            air.api_stage2.clone(),
-            air.api_stage3.clone(),
-            air.api_stage3_combined.clone(),
+            air.api_plane_from.as_deref(),
+            air.api_stage1.as_ref(),
+            air.api_stage2.as_ref(),
+            air.api_stage3.as_ref(),
+            air.api_stage3_combined.as_ref(),
         );
         Self(OpeningAirAttack {
-            air_superiority: air
-                .api_stage1
-                .clone()
-                .and_then(|stage1| stage1.api_disp_seiku),
-            air_fire: match air
+            air_superiority: air.api_stage1.and_then(|stage1| stage1.api_disp_seiku),
+            air_fire: air
                 .api_stage2
-                .clone()
                 .and_then(|stage2| stage2.api_air_fire)
-            {
-                Some(air_fire) => Some(AirFire {
+                .map(|air_fire| AirFire {
                     use_item: air_fire.api_use_items,
                     idx: air_fire.api_idx,
                 }),
-                None => None,
-            },
             f_damage,
             e_damage,
             f_sprite_fly_count: None,
@@ -1181,7 +1119,11 @@ impl From<kcapi_common::common_air::ApiKouku> for InterfaceWrapper<OpeningAirAtt
 
 impl From<kcapi_common::common_battle::ApiOpeningTaisen> for InterfaceWrapper<OpeningTaisen> {
     fn from(opening_taisen: kcapi_common::common_battle::ApiOpeningTaisen) -> Self {
-        let damages: Vec<Vec<f32>> = opening_taisen.api_damage.iter().map(calc_floor).collect();
+        let damages: Vec<Vec<f32>> = opening_taisen
+            .api_damage
+            .iter()
+            .map(|d| calc_floor(d))
+            .collect();
         let cl_list: Vec<Vec<i64>> = opening_taisen
             .api_cl_list
             .iter()
@@ -1191,7 +1133,7 @@ impl From<kcapi_common::common_battle::ApiOpeningTaisen> for InterfaceWrapper<Op
         let protect_flag: Vec<Vec<bool>> = opening_taisen
             .api_damage
             .iter()
-            .map(calc_protect_flag)
+            .map(|d| calc_protect_flag(d))
             .collect();
         let f_now_hps: Vec<Vec<i64>> = vec![vec![0; 12]; damages.len()];
         let e_now_hps: Vec<Vec<i64>> = vec![vec![0; 12]; damages.len()];
@@ -1206,7 +1148,7 @@ impl From<kcapi_common::common_battle::ApiOpeningTaisen> for InterfaceWrapper<Op
             si_list: opening_taisen
                 .api_si_list
                 .iter()
-                .map(calc_si_list)
+                .map(|si| calc_si_list(si))
                 .collect(),
             protect_flag,
             f_now_hps,
@@ -1231,28 +1173,16 @@ impl From<kcapi_common::common_battle::ApiOpeningAtack> for InterfaceWrapper<Ope
             &f_damages,
             &opening_raigeki
                 .api_fcl_list_items
-                .clone()
                 .iter()
-                .map(|fcl_list| {
-                    fcl_list
-                        .clone()
-                        .map(|fcl| calc_max_critical(&fcl))
-                        .unwrap_or(0)
-                })
+                .map(|fcl_list| fcl_list.as_deref().map_or(0, calc_max_critical))
                 .collect::<Vec<i64>>(),
         );
         let e_cl_list = calc_critical(
             &e_damages,
             &opening_raigeki
                 .api_ecl_list_items
-                .clone()
                 .iter()
-                .map(|ecl_list| {
-                    ecl_list
-                        .clone()
-                        .map(|ecl| calc_max_critical(&ecl))
-                        .unwrap_or(0)
-                })
+                .map(|ecl_list| ecl_list.as_deref().map_or(0, calc_max_critical))
                 .collect::<Vec<i64>>(),
         );
 
@@ -1276,14 +1206,14 @@ impl From<kcapi_common::common_battle::ApiOpeningAtack> for InterfaceWrapper<Ope
 impl From<kcapi_common::common_battle::ApiRaigeki> for InterfaceWrapper<ClosingRaigeki> {
     fn from(closing_raigeki: kcapi_common::common_battle::ApiRaigeki) -> Self {
         let f_damages: Vec<f32> = calc_floor(&closing_raigeki.api_fdam);
-        let f_cl = calc_critical(&f_damages, &closing_raigeki.api_fcl.to_vec());
+        let f_cl = calc_critical(&f_damages, &closing_raigeki.api_fcl);
         // In main.js PhaseRaigeki._damageEffect, torpedoes strike simultaneously and
         // `showShieldAtBanner` only renders on flagship index 0 based on `hasShield_f()`
         // (`api_fdam`) / `hasShield_e()` (`api_edam`). Broadcast fleet-wide so DB and UI
         // match screen observability without leaking which individual ship protected.
         let f_protect_flag: Vec<bool> = calc_fleet_protect_flag(&closing_raigeki.api_fdam);
         let e_damages: Vec<f32> = calc_floor(&closing_raigeki.api_edam);
-        let e_cl = calc_critical(&e_damages, &closing_raigeki.api_ecl.to_vec());
+        let e_cl = calc_critical(&e_damages, &closing_raigeki.api_ecl);
         let e_protect_flag: Vec<bool> = calc_fleet_protect_flag(&closing_raigeki.api_edam);
 
         let f_now_hps: Vec<i64> = vec![0; f_damages.len()];
@@ -1308,7 +1238,11 @@ impl From<kcapi_common::common_battle::ApiRaigeki> for InterfaceWrapper<ClosingR
 
 impl From<kcapi_common::common_battle::ApiHougeki> for InterfaceWrapper<Hougeki> {
     fn from(hougeki: kcapi_common::common_battle::ApiHougeki) -> Self {
-        let si_list: Vec<Vec<Option<i64>>> = hougeki.api_si_list.iter().map(calc_si_list).collect();
+        let si_list: Vec<Vec<Option<i64>>> = hougeki
+            .api_si_list
+            .iter()
+            .map(|si| calc_si_list(si))
+            .collect();
 
         let damages_clean: Vec<Vec<f32>> = hougeki
             .api_damage
@@ -1378,20 +1312,17 @@ impl From<kcapi_common::common_battle::ApiHougeki> for InterfaceWrapper<Hougeki>
             .enumerate()
             .map(|(idx, df_list)| remove_m1(df_list, &hougeki.api_df_list[idx]))
             .enumerate()
-            .map(|(idx, df_list)| {
-                match hougeki.api_at_type[idx] {
-                    0..=2 => df_list,
-                    n if n < 100 => {
-                        let df_0 = df_list[0];
-                        if df_list.iter().all(|x| *x == df_0) {
-                            return vec![df_0];
-                        } else {
-                            return df_list;
-                        }
+            .map(|(idx, df_list)| match hougeki.api_at_type[idx] {
+                0..=2 => df_list,
+                n if n < 100 => {
+                    let df_0 = df_list[0];
+                    if df_list.iter().all(|x| *x == df_0) {
+                        vec![df_0]
+                    } else {
+                        df_list
                     }
-                    _ => df_list,
                 }
-                .to_vec()
+                _ => df_list,
             })
             .collect();
 
@@ -1418,9 +1349,7 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
         let si_list: Option<Vec<Vec<Option<i64>>>> = hougeki.api_si_list.map(|api_si_list| {
             api_si_list
                 .iter()
-                .map(|si_list| {
-                    calc_si_list(&si_list.iter().map(|si| Some(si.to_owned())).collect())
-                })
+                .map(|si_list| si_list.iter().map(parse_si_item).collect())
                 .collect()
         });
 
@@ -1533,19 +1462,11 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
         });
 
         let f_now_hps: Vec<Vec<i64>> = damages
-            .clone()
-            .map(|damages| vec![vec![0; 12]; damages.len()])
-            .unwrap_or({
-                vec![0; 12];
-                vec![] as Vec<Vec<i64>>
-            });
+            .as_ref()
+            .map_or_else(Vec::new, |damages| vec![vec![0; 12]; damages.len()]);
         let e_now_hps: Vec<Vec<i64>> = damages
-            .clone()
-            .map(|damages| vec![vec![0; 12]; damages.len()])
-            .unwrap_or({
-                vec![0; 12];
-                vec![] as Vec<Vec<i64>>
-            });
+            .as_ref()
+            .map_or_else(Vec::new, |damages| vec![vec![0; 12]; damages.len()]);
 
         Self(MidnightHougeki {
             at_list: hougeki.api_at_list,
@@ -1603,11 +1524,11 @@ impl From<kcapi_common::common_battle::ApiSupportHourai> for InterfaceWrapper<Su
 impl From<kcapi_common::common_air::ApiSupportAiratack> for InterfaceWrapper<SupportAiratack> {
     fn from(support_airatack: kcapi_common::common_air::ApiSupportAiratack) -> Self {
         let (f_damage, e_damage) = calc_air_damage(
-            Some(support_airatack.api_plane_from.clone()),
-            Some(support_airatack.api_stage1.clone()),
-            Some(support_airatack.api_stage2.clone()),
-            Some(support_airatack.api_stage3.clone()),
-            support_airatack.api_stage3_combined.clone(),
+            Some(&support_airatack.api_plane_from),
+            Some(&support_airatack.api_stage1),
+            Some(&support_airatack.api_stage2),
+            Some(&support_airatack.api_stage3),
+            support_airatack.api_stage3_combined.as_ref(),
         );
         Self(SupportAiratack {
             deck_id: support_airatack.api_deck_id,
@@ -1629,11 +1550,11 @@ impl From<kcapi_common::common_air::ApiSupportAiratack> for InterfaceWrapper<Sup
 impl From<kcapi_common::common_air::ApiAirBaseInjection> for InterfaceWrapper<AirBaseAssult> {
     fn from(air_base_injection: kcapi_common::common_air::ApiAirBaseInjection) -> Self {
         let (f_damage, e_damage) = calc_air_damage(
-            Some(air_base_injection.api_plane_from.clone()),
-            Some(air_base_injection.api_stage1.clone()),
-            Some(air_base_injection.api_stage2.clone()),
-            Some(air_base_injection.api_stage3.clone()),
-            air_base_injection.api_stage3_combined.clone(),
+            Some(&air_base_injection.api_plane_from),
+            Some(&air_base_injection.api_stage1),
+            Some(&air_base_injection.api_stage2),
+            Some(&air_base_injection.api_stage3),
+            air_base_injection.api_stage3_combined.as_ref(),
         );
         Self(AirBaseAssult {
             air_superiority: Some(air_base_injection.api_stage1.api_disp_seiku).flatten(),
@@ -1672,11 +1593,11 @@ impl From<kcapi_common::common_air::ApiAirBaseInjection> for InterfaceWrapper<Ai
 impl From<kcapi_common::common_air::ApiKouku> for InterfaceWrapper<CarrierBaseAssault> {
     fn from(value: kcapi_common::common_air::ApiKouku) -> Self {
         let (f_damage, e_damage) = calc_air_damage(
-            value.api_plane_from.clone(),
-            value.api_stage1.clone(),
-            value.api_stage2.clone(),
-            value.api_stage3.clone(),
-            value.api_stage3_combined.clone(),
+            value.api_plane_from.as_deref(),
+            value.api_stage1.as_ref(),
+            value.api_stage2.as_ref(),
+            value.api_stage3.as_ref(),
+            value.api_stage3_combined.as_ref(),
         );
         Self(CarrierBaseAssault {
             f_damage,
@@ -1764,39 +1685,33 @@ pub fn calc_dmg(battle: &mut Battle) {
     let mut midnight_f_total_damages: Vec<i64> = vec![0; 12];
     let mut midnight_e_total_damages: Vec<i64> = vec![0; 12];
 
-    let f_nowhps: Vec<i64> = battle
-        .f_nowhps
-        .clone()
-        .map(|hps| hps.into_iter().map(|hp| hp.unwrap_or(0)).collect())
-        .unwrap_or(vec![0; 12]);
-    let e_nowhps: Vec<i64> = battle
-        .e_nowhps
-        .clone()
-        .map(|hps| hps.into_iter().map(|hp| hp.unwrap_or(0)).collect())
-        .unwrap_or(vec![0; 12]);
-    let midnight_f_nowhps: Vec<i64> = battle
-        .midnight_f_nowhps
-        .clone()
-        .map(|hps| hps.into_iter().map(|hp| hp.unwrap_or(0)).collect())
-        .unwrap_or(vec![0; 12]);
-    let midnight_e_nowhps: Vec<i64> = battle
-        .midnight_e_nowhps
-        .clone()
-        .map(|hps| hps.into_iter().map(|hp| hp.unwrap_or(0)).collect())
-        .unwrap_or(vec![0; 12]);
-    let friend_nowhps: Vec<i64> = battle
-        .friendly_force_attack
-        .clone()
-        .map(|friendly_force_attack| friendly_force_attack.fleet_info.now_hps.clone())
-        .unwrap_or(vec![0; 6]);
+    let f_nowhps: Vec<i64> = battle.f_nowhps.as_deref().map_or_else(
+        || vec![0; 12],
+        |hps| hps.iter().map(|hp| hp.unwrap_or(0)).collect(),
+    );
+    let e_nowhps: Vec<i64> = battle.e_nowhps.as_deref().map_or_else(
+        || vec![0; 12],
+        |hps| hps.iter().map(|hp| hp.unwrap_or(0)).collect(),
+    );
+    let midnight_f_nowhps: Vec<i64> = battle.midnight_f_nowhps.as_deref().map_or_else(
+        || vec![0; 12],
+        |hps| hps.iter().map(|hp| hp.unwrap_or(0)).collect(),
+    );
+    let midnight_e_nowhps: Vec<i64> = battle.midnight_e_nowhps.as_deref().map_or_else(
+        || vec![0; 12],
+        |hps| hps.iter().map(|hp| hp.unwrap_or(0)).collect(),
+    );
+    let friend_nowhps: Vec<i64> = battle.friendly_force_attack.as_ref().map_or_else(
+        || vec![0; 6],
+        |friendly_force_attack| friendly_force_attack.fleet_info.now_hps.clone(),
+    );
 
     let Some(battle_order) = battle.battle_order.clone() else {
         return;
     };
 
-    battle_order
-        .iter()
-        .for_each(|battle_order| match battle_order {
+    for battle_order in &battle_order {
+        match battle_order {
             BattleType::AirBaseAssult(()) => {
                 if let Some(air_base_assault) = battle.air_base_assault.as_mut() {
                     day_flag = true;
@@ -1809,27 +1724,17 @@ pub fn calc_dmg(battle: &mut Battle) {
                         air_base_assault.e_damage.now_hps[idx] = e_nowhp - e_total_damages[idx];
                     });
 
-                    air_base_assault
-                        .f_damage
-                        .damages
-                        .clone()
-                        .unwrap_or(vec![0_f32; 0])
-                        .iter()
-                        .enumerate()
-                        .for_each(|(idx, &x)| {
+                    if let Some(damages) = &air_base_assault.f_damage.damages {
+                        for (idx, &x) in damages.iter().enumerate() {
                             f_total_damages[idx] += x as i64;
-                        });
+                        }
+                    }
 
-                    air_base_assault
-                        .e_damage
-                        .damages
-                        .clone()
-                        .unwrap_or(vec![0_f32; 0])
-                        .iter()
-                        .enumerate()
-                        .for_each(|(idx, &x)| {
+                    if let Some(damages) = &air_base_assault.e_damage.damages {
+                        for (idx, &x) in damages.iter().enumerate() {
                             e_total_damages[idx] += x as i64;
-                        });
+                        }
+                    }
                 }
             }
             BattleType::CarrierBaseAssault(()) => {
@@ -1844,73 +1749,47 @@ pub fn calc_dmg(battle: &mut Battle) {
                         carrier_base_assault.e_damage.now_hps[idx] = e_nowhp - e_total_damages[idx];
                     });
 
-                    carrier_base_assault
-                        .f_damage
-                        .damages
-                        .clone()
-                        .unwrap_or(vec![0_f32; 0])
-                        .iter()
-                        .enumerate()
-                        .for_each(|(idx, &x)| {
+                    if let Some(damages) = &carrier_base_assault.f_damage.damages {
+                        for (idx, &x) in damages.iter().enumerate() {
                             f_total_damages[idx] += x as i64;
-                        });
+                        }
+                    }
 
-                    carrier_base_assault
-                        .e_damage
-                        .damages
-                        .clone()
-                        .unwrap_or(vec![0_f32; 0])
-                        .iter()
-                        .enumerate()
-                        .for_each(|(idx, &x)| {
+                    if let Some(damages) = &carrier_base_assault.e_damage.damages {
+                        for (idx, &x) in damages.iter().enumerate() {
                             e_total_damages[idx] += x as i64;
-                        });
+                        }
+                    }
                 }
             }
             BattleType::AirBaseAirAttack(()) => {
                 if let Some(air_base_air_attacks) = battle.air_base_air_attacks.as_mut() {
                     day_flag = true;
 
-                    air_base_air_attacks
-                        .attacks
-                        .iter_mut()
-                        .for_each(|air_base_air_attack| {
-                            f_nowhps.iter().enumerate().for_each(|(idx, &f_nowhp)| {
-                                air_base_air_attack.f_damage.now_hps[idx] =
-                                    f_nowhp - f_total_damages[idx];
-                            });
-
-                            air_base_air_attack
-                                .f_damage
-                                .damages
-                                .clone()
-                                .unwrap_or(vec![0_f32; 0])
-                                .iter()
-                                .enumerate()
-                                .for_each(|(idx, &x)| {
-                                    f_total_damages[idx] += x as i64;
-                                });
+                    for air_base_air_attack in &mut air_base_air_attacks.attacks {
+                        f_nowhps.iter().enumerate().for_each(|(idx, &f_nowhp)| {
+                            air_base_air_attack.f_damage.now_hps[idx] =
+                                f_nowhp - f_total_damages[idx];
                         });
-                    air_base_air_attacks
-                        .attacks
-                        .iter_mut()
-                        .for_each(|air_base_air_attack| {
-                            e_nowhps.iter().enumerate().for_each(|(idx, &e_nowhp)| {
-                                air_base_air_attack.e_damage.now_hps[idx] =
-                                    e_nowhp - e_total_damages[idx];
-                            });
 
-                            air_base_air_attack
-                                .e_damage
-                                .damages
-                                .clone()
-                                .unwrap_or(vec![0_f32; 0])
-                                .iter()
-                                .enumerate()
-                                .for_each(|(idx, &x)| {
-                                    e_total_damages[idx] += x as i64;
-                                });
+                        if let Some(damages) = &air_base_air_attack.f_damage.damages {
+                            for (idx, &x) in damages.iter().enumerate() {
+                                f_total_damages[idx] += x as i64;
+                            }
+                        }
+                    }
+                    for air_base_air_attack in &mut air_base_air_attacks.attacks {
+                        e_nowhps.iter().enumerate().for_each(|(idx, &e_nowhp)| {
+                            air_base_air_attack.e_damage.now_hps[idx] =
+                                e_nowhp - e_total_damages[idx];
                         });
+
+                        if let Some(damages) = &air_base_air_attack.e_damage.damages {
+                            for (idx, &x) in damages.iter().enumerate() {
+                                e_total_damages[idx] += x as i64;
+                            }
+                        }
+                    }
                 }
             }
             BattleType::OpeningAirAttack(x) => {
@@ -1928,26 +1807,16 @@ pub fn calc_dmg(battle: &mut Battle) {
                                 e_nowhp - e_total_damages[idx];
                         });
 
-                        opening_air_attack
-                            .f_damage
-                            .damages
-                            .clone()
-                            .unwrap_or(vec![0_f32; 0])
-                            .iter()
-                            .enumerate()
-                            .for_each(|(idx, &x)| {
+                        if let Some(damages) = &opening_air_attack.f_damage.damages {
+                            for (idx, &x) in damages.iter().enumerate() {
                                 f_total_damages[idx] += x as i64;
-                            });
-                        opening_air_attack
-                            .e_damage
-                            .damages
-                            .clone()
-                            .unwrap_or(vec![0_f32; 0])
-                            .iter()
-                            .enumerate()
-                            .for_each(|(idx, &x)| {
+                            }
+                        }
+                        if let Some(damages) = &opening_air_attack.e_damage.damages {
+                            for (idx, &x) in damages.iter().enumerate() {
                                 e_total_damages[idx] += x as i64;
-                            });
+                            }
+                        }
                     }
                 }
             }
@@ -1973,16 +1842,11 @@ pub fn calc_dmg(battle: &mut Battle) {
                             support_airatack.e_damage.now_hps[idx] = e_nowhp - e_total_damages[idx];
                         });
 
-                        support_airatack
-                            .e_damage
-                            .damages
-                            .clone()
-                            .unwrap_or(vec![0_f32; 0])
-                            .iter()
-                            .enumerate()
-                            .for_each(|(idx, &x)| {
+                        if let Some(damages) = &support_airatack.e_damage.damages {
+                            for (idx, &x) in damages.iter().enumerate() {
                                 e_total_damages[idx] += x as i64;
-                            });
+                            }
+                        }
                     }
                 }
             }
@@ -2046,7 +1910,7 @@ pub fn calc_dmg(battle: &mut Battle) {
                         .for_each(|(idx, &x)| {
                             e_total_damages[idx] += x as i64;
                         });
-                };
+                }
             }
             BattleType::Hougeki(x) => {
                 if let Some(hougeki_list) = battle.hougeki.as_mut() {
@@ -2235,7 +2099,8 @@ pub fn calc_dmg(battle: &mut Battle) {
                     }
                 }
             }
-        });
+        }
+    }
 
     if day_flag {
         battle.f_total_damages = Some(f_total_damages);
@@ -2747,7 +2612,7 @@ impl From<kcapi_main::api_req_sortie::airbattle::ApiData> for InterfaceWrapper<B
 //     }
 // }
 
-fn calc_critical(damages: &Vec<f32>, cl_list: &Vec<i64>) -> Vec<i64> {
+fn calc_critical(damages: &[f32], cl_list: &[i64]) -> Vec<i64> {
     cl_list
         .iter()
         .enumerate()
@@ -2759,52 +2624,40 @@ fn calc_critical(damages: &Vec<f32>, cl_list: &Vec<i64>) -> Vec<i64> {
         .collect()
 }
 
-fn calc_floor(damages: &Vec<f32>) -> Vec<f32> {
+fn calc_floor(damages: &[f32]) -> Vec<f32> {
     damages.iter().map(|dmg| (*dmg).floor()).collect()
 }
 
-fn calc_si_list(si_list: &Vec<Option<DuoType<i64, String>>>) -> Vec<Option<i64>> {
+fn parse_si_item(si: &DuoType<i64, String>) -> Option<i64> {
+    match si {
+        DuoType::Type1(num) => (*num != -1).then_some(*num),
+        DuoType::Type2(string) => string.parse::<i64>().ok(),
+    }
+}
+
+fn calc_si_list(si_list: &[Option<DuoType<i64, String>>]) -> Vec<Option<i64>> {
     si_list
         .iter()
-        .map(|si| match si {
-            Some(si) => match si {
-                DuoType::Type1(num) => {
-                    if *num == -1 {
-                        None
-                    } else {
-                        Some(*num)
-                    }
-                }
-                DuoType::Type2(string) => string.parse::<i64>().ok(),
-            },
-            None => None,
-        })
+        .map(|si| si.as_ref().and_then(parse_si_item))
         .collect()
 }
 
-fn calc_protect_flag(damages: &Vec<f32>) -> Vec<bool> {
+fn calc_protect_flag(damages: &[f32]) -> Vec<bool> {
     damages.iter().copied().map(has_fractional_part).collect()
 }
 
-fn calc_max_critical(cl_list: &Vec<i64>) -> i64 {
+fn calc_max_critical(cl_list: &[i64]) -> i64 {
     cl_list.iter().max().copied().unwrap_or(0)
 }
 
-fn remove_m1<T>(vec: &Vec<T>, df_list: &Vec<i64>) -> Vec<T>
+fn remove_m1<T>(vec: &[T], df_list: &[i64]) -> Vec<T>
 where
     T: Clone,
 {
-    vec.clone()
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, y)| {
-            if df_list[idx] != -1 {
-                Some(y.clone())
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<T>>()
+    vec.iter()
+        .zip(df_list.iter())
+        .filter_map(|(y, &df)| if df == -1 { None } else { Some(y.clone()) })
+        .collect()
 }
 
 pub fn calc_escape_idx(
@@ -2926,7 +2779,7 @@ mod protect_flag_tests {
         }))
         .unwrap();
 
-        let (f_dmg, e_dmg) = calc_air_damage(None, None, None, Some(stage3), None);
+        let (f_dmg, e_dmg) = calc_air_damage(None, None, None, Some(&stage3), None);
         assert_eq!(f_dmg.protect_flag, Some(vec![false, false]));
         assert_eq!(e_dmg.protect_flag, Some(vec![false, false]));
     }

@@ -11,7 +11,6 @@ use crate::{
 
 use fusou_auth::{AuthManager, FileStorage};
 use fusou_upload::{PendingStore, UploadContext, UploadRetryService};
-use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,7 +18,7 @@ use tokio::sync::Mutex;
 
 type StorageDeps = (Arc<PendingStore>, Arc<UploadRetryService>);
 
-static STORAGE_DEPS: Lazy<Mutex<Option<StorageDeps>>> = Lazy::new(|| Mutex::new(None));
+static STORAGE_DEPS: Mutex<Option<StorageDeps>> = Mutex::const_new(None);
 
 pub async fn initialize_storage_deps(
     pending_store: Arc<PendingStore>,
@@ -92,10 +91,13 @@ fn save_deferred_port_table(
     cells: &Cells,
     timestamp: i64,
 ) -> Result<(), String> {
-    let payload = DeferredPortTablePayload {
-        cells: cells.clone(),
-        timestamp,
-    };
+    #[derive(Serialize)]
+    struct DeferredPortTablePayloadRef<'a> {
+        cells: &'a Cells,
+        timestamp: i64,
+    }
+
+    let payload = DeferredPortTablePayloadRef { cells, timestamp };
     let payload_bytes = serde_json::to_vec(&payload)
         .map_err(|e| format!("Failed to serialize deferred port table payload: {e}"))?;
     let context_json = serde_json::to_string(&UploadContext::Custom(serde_json::json!({
@@ -193,7 +195,7 @@ async fn process_captured_port_table(cells: Cells, timestamp: i64, deps_opt: Opt
     };
 
     let storage_service =
-        StorageService::get_instance(pending_store.clone(), retry_service.clone()).await;
+        StorageService::get_instance(Arc::clone(&pending_store), Arc::clone(&retry_service)).await;
     let period_tag = if storage_service.is_some() {
         supabase::get_period_tag().await
     } else {
@@ -263,7 +265,9 @@ pub(crate) async fn retry_deferred_port_table(
 }
 
 pub fn submit_port_table() {
-    if !Cells::reset_flag() {
+    if Cells::reset_flag() {
+        tracing::info!("submit_port_table: skipped (Cells reset_flag true, no accumulated data)");
+    } else {
         let cells = Cells::load();
         // Reset synchronously before spawning so a new sortie starting concurrently is never wiped.
         Cells::reset();
@@ -283,8 +287,6 @@ pub fn submit_port_table() {
             };
             process_captured_port_table(cells, timestamp, deps_opt).await;
         });
-    } else {
-        tracing::info!("submit_port_table: skipped (Cells reset_flag true, no accumulated data)");
     }
 }
 
@@ -294,11 +296,11 @@ mod tests {
     use fusou_auth::{manager::AuthConfig, AuthManager, FileStorage};
     use uuid::Uuid;
 
-    static CELLS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static CELLS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
     async fn deferred_port_table_persists_when_period_tag_missing_and_isolates_next_sortie() {
-        let _test_guard = CELLS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _test_guard = CELLS_TEST_LOCK.lock().await;
         Cells::reset();
 
         let mut sortie1 = Cells::load();

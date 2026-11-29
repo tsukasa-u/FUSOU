@@ -1,9 +1,9 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use ts_rs::TS;
 
-pub static KCS_NDOCKS: Lazy<Mutex<NDocks>> = Lazy::new(|| Mutex::new(NDocks { n_docks: vec![] }));
+pub static KCS_NDOCKS: LazyLock<Mutex<NDocks>> = LazyLock::new(|| Mutex::new(NDocks { n_docks: vec![] }));
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "port.ts")]

@@ -49,7 +49,7 @@ fn weekday_jst() -> i64 {
     use chrono::{Datelike, FixedOffset, Utc};
     let jst = FixedOffset::east_opt(9 * 3600).unwrap();
     let now = Utc::now().with_timezone(&jst);
-    now.weekday().num_days_from_monday() as i64
+    i64::from(now.weekday().num_days_from_monday())
 }
 
 fn req_slot_id_for_epoch(d: &remodel_slotlist::ApiData) -> i64 {
@@ -65,14 +65,9 @@ fn req_slot_num_for_epoch(d: &remodel_slotlist::ApiData) -> i64 {
 impl TraitForConvert for remodel_slotlist::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let secretary = match get_secretary_ship_master_id() {
-            Some(v) => v,
-            None => {
-                eprintln!(
-                    "remodel_slotlist: secretary ship not found; skip"
-                );
-                return Some(vec![]);
-            }
+        let Some(secretary) = get_secretary_ship_master_id() else {
+            eprintln!("remodel_slotlist: secretary ship not found; skip");
+            return Some(vec![]);
         };
         let api_data = self.api_data.as_ref()?;
         let weekday = weekday_jst();
@@ -108,15 +103,16 @@ impl TraitForConvert for remodel_slotlist::Res {
 impl TraitForConvert for remodel_slotlist_detail::Req {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let mut q = PENDING_DETAIL_REQ.lock().unwrap();
-        if q.len() >= PENDING_DETAIL_REQ_CAP {
-            eprintln!(
-                "PENDING_DETAIL_REQ overflow (cap={}); dropping oldest entry",
-                PENDING_DETAIL_REQ_CAP
-            );
-            q.pop_front();
+        {
+            let mut q = PENDING_DETAIL_REQ.lock().unwrap();
+            if q.len() >= PENDING_DETAIL_REQ_CAP {
+                eprintln!(
+                    "PENDING_DETAIL_REQ overflow (cap={PENDING_DETAIL_REQ_CAP}); dropping oldest entry"
+                );
+                q.pop_front();
+            }
+            q.push_back((self.api_slot_id, self.api_id));
         }
-        q.push_back((self.api_slot_id, self.api_id));
         Some(vec![])
     }
 }
@@ -125,14 +121,9 @@ impl TraitForConvert for remodel_slotlist_detail::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
         let ctx = PENDING_DETAIL_REQ.lock().unwrap().pop_front();
-        let (master_id, step_id) = match ctx {
-            Some(v) => v,
-            None => {
-                eprintln!(
-                    "remodel_slotlist_detail: Req context not found (spawn race); skip"
-                );
-                return Some(vec![]);
-            }
+        let Some((master_id, step_id)) = ctx else {
+            eprintln!("remodel_slotlist_detail: Req context not found (spawn race); skip");
+            return Some(vec![]);
         };
         let d = self.api_data.as_ref()?;
         let detail = RemodelDetail {

@@ -221,9 +221,7 @@ fn resolve_selected_epoch() -> SelectedEpoch {
     let feature_name = option_env!("SELECTED_EPOCH")
         .unwrap_or_else(|| panic!("SELECTED_EPOCH is not set by build.rs"));
 
-    if kc_api_build_config::feature_to_unix(feature_name).is_none() {
-        panic!("Unknown selected epoch feature: {feature_name}");
-    }
+    assert!(kc_api_build_config::feature_to_unix(feature_name).is_some(), "Unknown selected epoch feature: {feature_name}");
 
     SelectedEpoch {
         feature_name: feature_name.to_string(),
@@ -258,16 +256,14 @@ pub fn check_struct_dependency_syn() {
     let target = path::PathBuf::from(target_path);
     let folders = target.read_dir().expect("read_dir call failed");
 
-    for dir_entry in folders {
-        if dir_entry.is_ok() {
-            let dir_entry_path = dir_entry.unwrap().path();
+    for dir_entry in folders.flatten() {
+        let dir_entry_path = dir_entry.path();
 
-            if dir_entry_path.clone().is_dir() {
-                let files = dir_entry_path.read_dir().expect("read_dir call failed");
-                for entry in files.flatten() {
-                    let file_path = entry.path();
-                    file_path_list.push(file_path);
-                }
+        if dir_entry_path.is_dir() {
+            let files = dir_entry_path.read_dir().expect("read_dir call failed");
+            for entry in files.flatten() {
+                let file_path = entry.path();
+                file_path_list.push(file_path);
             }
         }
     }
@@ -275,7 +271,11 @@ pub fn check_struct_dependency_syn() {
     for file_path in file_path_list {
         let file_path_str = file_path.to_string_lossy().to_string();
 
-        if file_path_str.ends_with(".rs") && !file_path_str.ends_with("mod.rs") {
+        if file_path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+            && !file_path_str.ends_with("mod.rs")
+        {
             let mut bookm_ext: StructFieldTypeInfoExt = StructFieldTypeInfoExt::new();
 
             let content = fs::read_to_string(file_path.clone()).expect("failed to read file");
@@ -285,8 +285,8 @@ pub fn check_struct_dependency_syn() {
 
             #[cfg(target_os = "windows")]
             let api_name_splited: Vec<String> = file_path_str
-                .replace("\\", "/")
-                .split("/")
+                .replace('\\', "/")
+                .split('/')
                 .map(|s| s.replace(".rs", ""))
                 .collect();
             #[cfg(target_os = "linux")]
@@ -305,9 +305,8 @@ pub fn check_struct_dependency_syn() {
 
                     if let syn::Fields::Named(fields_named) = &item_struct.fields {
                         for field in &fields_named.named {
-                            let field_rename = match extract_serde_rename(&field.attrs) {
-                                Some(r) => r,
-                                None => continue,
+                            let Some(field_rename) = extract_serde_rename(&field.attrs) else {
+                                continue;
                             };
 
                             let field_type = type_to_string(&field.ty);
@@ -338,9 +337,9 @@ pub fn check_struct_dependency_syn() {
     // Build books filtered by selected epoch predicate evaluation
     let mut books = filter_books_for_epoch(&books_ext, &selected_epoch);
 
-    for ((api_name_1, api_name_2), fieldm) in books.clone().iter() {
-        for (struct_name, field) in fieldm.iter() {
-            for (field_name, (_field_type_location, _field_type, type_name)) in field.iter() {
+    for ((api_name_1, api_name_2), fieldm) in &books.clone() {
+        for (struct_name, field) in fieldm {
+            for (field_name, (_field_type_location, _field_type, type_name)) in field {
                 if fieldm.get(&type_name.clone()).is_some() {
                     books
                         .get_mut(&(api_name_1.clone(), api_name_2.clone()))
@@ -356,8 +355,8 @@ pub fn check_struct_dependency_syn() {
     }
 
     let mut double_resitering_struct_name = HashMap::<String, i64>::new();
-    for ((_api_name_1, _api_name_2), fieldm) in books.clone().iter() {
-        for (struct_name, _fields) in fieldm.iter() {
+    for ((_api_name_1, _api_name_2), fieldm) in &books.clone() {
+        for struct_name in fieldm.keys() {
             if double_resitering_struct_name.contains_key(struct_name) {
                 let count = double_resitering_struct_name.get_mut(struct_name).unwrap();
                 *count += 1;
@@ -420,11 +419,11 @@ pub fn check_struct_dependency_syn() {
             let mut writer: DotWriter = create_writer(&mut output_bytes);
             let mut deps_graph: Scope = create_deps_graph(&mut writer);
 
-            for ((api_name_1, api_name_2), fieldm) in books_vec_clone.iter() {
+            for ((api_name_1, api_name_2), fieldm) in &books_vec_clone {
                 let mut cluster: Scope<'_, '_> = deps_graph.cluster();
                 set_cluster(&mut cluster, api_name_1, api_name_2);
 
-                for (struct_name, fields) in fieldm.iter() {
+                for (struct_name, fields) in *fieldm {
                     let node_struct_name_id = {
                         let mut node_struct_name = cluster
                             .node_named(format!("{api_name_1}__{api_name_2}__{struct_name}"));
@@ -442,9 +441,9 @@ pub fn check_struct_dependency_syn() {
                         node_struct_name_id.clone(),
                     );
 
-                    for (field_name, (field_type_location, _field_type, type_name)) in fields.iter()
+                    for (field_name, (field_type_location, _field_type, type_name)) in fields
                     {
-                        match field_type_location.to_string().as_str() {
+                        match field_type_location.clone().as_str() {
                             "self" => {
                                 let node_field_type_id = get_self_node_field_type_id(
                                     &mut cluster,
@@ -650,7 +649,7 @@ pub fn check_struct_dependency_syn() {
                 {
                     let mut cluster: Scope<'_, '_> = deps_graph.cluster();
                     set_cluster(&mut cluster, api_name_1, api_name_2);
-                    for (struct_name, fields) in fieldm.iter() {
+                    for (struct_name, fields) in *fieldm {
                         let node_struct_name_id = {
                             let mut node_struct_name = cluster.node_named(format!(
                                 "{api_name_1}__{api_name_2}__{struct_name}"
@@ -665,9 +664,9 @@ pub fn check_struct_dependency_syn() {
                         );
 
                         for (field_name, (field_type_location, _field_type, type_name)) in
-                            fields.iter()
+                            fields
                         {
-                            match field_type_location.to_string().as_str() {
+                            match field_type_location.clone().as_str() {
                                 "self" => {
                                     let node_field_type_id = get_self_node_field_type_id(
                                         &mut cluster,
@@ -738,10 +737,10 @@ pub fn check_struct_dependency_syn() {
                             .get(&struct_name)
                             .unwrap();
 
-                        for (_field_name, (field_type_location, _field_type, type_name)) in
-                            fields.iter()
+                        for (field_type_location, _field_type, type_name) in
+                            fields.values()
                         {
-                            match field_type_location.to_string().as_str() {
+                            match field_type_location.clone().as_str() {
                                 "self" => {
                                     field_type_location_list.push(vec![
                                         field_type_location_parse
@@ -762,7 +761,7 @@ pub fn check_struct_dependency_syn() {
                     }
                 }
 
-                for (api_name, struct_vec) in field_type_location_parse_uniq.iter() {
+                for (api_name, struct_vec) in &field_type_location_parse_uniq {
                     let api_name_1_2 = api_name.split("__").collect::<Vec<&str>>();
                     let api_name_1 = api_name_1_2[0].to_string();
                     let api_name_2 = api_name_1_2[1].to_string();
@@ -789,9 +788,9 @@ pub fn check_struct_dependency_syn() {
                         );
 
                         for (field_name, (field_type_location, _field_type, type_name)) in
-                            fields.iter()
+                            fields
                         {
-                            match field_type_location.to_string().as_str() {
+                            match field_type_location.clone().as_str() {
                                 "self" => {
                                     let node_field_type_id = get_self_node_field_type_id(
                                         &mut cluster,
@@ -882,7 +881,7 @@ fn set_cluster(cluster: &mut Scope, api_name_1: &str, api_name_2: &str) {
 #[cfg(feature = "graphviz")]
 fn get_struct_label(fields: &FieldTypeInfo) -> String {
     fields.iter().fold(
-        "".to_string(),
+        String::new(),
         |acc, (field_name, (_field_type_location, field_type, _type_name))| {
             format!(
                 "{} | {} {} | <{}> {} {}",
@@ -890,7 +889,7 @@ fn get_struct_label(fields: &FieldTypeInfo) -> String {
                 "{",
                 field_name,
                 field_name,
-                field_type.replace("<", r"\<").replace(">", r"\>"),
+                field_type.replace('<', r"\<").replace('>', r"\>"),
                 "}"
             )
         },
@@ -960,7 +959,7 @@ fn get_self_node_field_type_id(
     }
 }
 
-fn get_crate_node_key(field_type_location: &String) -> String {
+fn get_crate_node_key(field_type_location: &str) -> String {
     let field_type_location_parse = field_type_location.split("::").collect::<Vec<&str>>();
 
     let key = format!(
@@ -1006,12 +1005,12 @@ fn filter_books_for_epoch(
     selected: &SelectedEpoch,
 ) -> ApiFieldTypeInfo {
     let mut result = ApiFieldTypeInfo::new();
-    for (key, struct_fields_ext) in books_ext.iter() {
+    for (key, struct_fields_ext) in books_ext {
         let mut struct_info = StructFieldTypeInfo::new();
-        for (struct_name, fields) in struct_fields_ext.iter() {
+        for (struct_name, fields) in struct_fields_ext {
             let mut field_info = FieldTypeInfo::new();
             for (field_rename, field_type_location, field_type, type_name, cfg_cond) in
-                fields.iter()
+                fields
             {
                 let include = eval_predicate(cfg_cond, selected);
                 if include {
@@ -1055,12 +1054,12 @@ fn compute_field_diffs_by_epoch(
 
         let mut raw_epoch_diffs: HashMap<String, HashMap<String, EpochFieldDiff>> = HashMap::new();
 
-        for ((api_name_1, api_name_2), struct_fields_ext) in books_ext.iter() {
-            for (struct_name, fields) in struct_fields_ext.iter() {
+        for ((api_name_1, api_name_2), struct_fields_ext) in books_ext {
+            for (struct_name, fields) in struct_fields_ext {
                 let struct_key = format!("{api_name_1}__{api_name_2}__{struct_name}");
                 let struct_entry = raw_epoch_diffs.entry(struct_key).or_default();
 
-                for (field_rename, _loc, field_type, _type_name, cfg_cond) in fields.iter() {
+                for (field_rename, _loc, field_type, _type_name, cfg_cond) in fields {
                     let with_epoch = eval_predicate(cfg_cond, epoch);
                     let without_epoch = eval_predicate(cfg_cond, base_epoch);
                     if !with_epoch && !without_epoch {

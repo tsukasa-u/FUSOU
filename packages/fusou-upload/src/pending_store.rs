@@ -62,12 +62,12 @@ pub enum PendingSaveOutcome {
 impl PendingSaveOutcome {
     pub fn meta(&self) -> &PendingMeta {
         match self {
-            PendingSaveOutcome::Created(meta) | PendingSaveOutcome::Existing(meta) => meta,
+            Self::Created(meta) | Self::Existing(meta) => meta,
         }
     }
 
     pub fn was_created(&self) -> bool {
-        matches!(self, PendingSaveOutcome::Created(_))
+        matches!(self, Self::Created(_))
     }
 }
 
@@ -164,7 +164,7 @@ impl PendingStore {
         }
 
         let id = Uuid::new_v4().to_string();
-        let file_name = format!("{}.bin", id);
+        let file_name = format!("{id}.bin");
         let file_path = self.base_dir.join(&file_name);
 
         // Write data to file
@@ -249,8 +249,8 @@ impl PendingStore {
     }
 
     pub fn delete_pending(&self, id: &str) -> Result<(), io::Error> {
-        let meta_path = self.base_dir.join(format!("{}.json", id));
-        let bin_path = self.base_dir.join(format!("{}.bin", id));
+        let meta_path = self.base_dir.join(format!("{id}.json"));
+        let bin_path = self.base_dir.join(format!("{id}.bin"));
 
         if meta_path.exists() {
             fs::remove_file(meta_path)?;
@@ -323,6 +323,7 @@ impl PendingStore {
         }
     }
 
+    #[allow(clippy::unused_self)]
     pub fn read_data(&self, meta: &PendingMeta) -> Result<Vec<u8>, io::Error> {
         fs::read(&meta.file_path)
     }
@@ -372,7 +373,11 @@ mod tests {
         meta.increment_attempt(1);
         store.update_meta(&meta).unwrap();
         let mut previous = String::new();
-        reader.read_to_string(&mut previous).unwrap();
+        // Intentionally reads from an already-open file handle after replacing the file on disk.
+        #[allow(clippy::verbose_file_reads)]
+        {
+            reader.read_to_string(&mut previous).unwrap();
+        }
         let previous: PendingMeta = serde_json::from_str(&previous).unwrap();
         assert_eq!(previous.attempt_count, 0);
         assert_eq!(store.list_pending()[0].attempt_count, 1);

@@ -16,29 +16,25 @@ use crate::constants::{
 
 pub fn quest_tree_jsonl_relative_path() -> String {
     format!(
-        "{}/{}/{}",
-        PERIOD_ROOT_FOLDER_NAME, QUEST_DATA_FOLDER_NAME, QUEST_TREE_JSONL_FILE_NAME
+        "{PERIOD_ROOT_FOLDER_NAME}/{QUEST_DATA_FOLDER_NAME}/{QUEST_TREE_JSONL_FILE_NAME}"
     )
 }
 
 pub fn ship_growth_jsonl_relative_path() -> String {
     format!(
-        "{}/{}/{}",
-        PERIOD_ROOT_FOLDER_NAME, SHIP_GROWTH_DATA_FOLDER_NAME, SHIP_GROWTH_JSONL_FILE_NAME
+        "{PERIOD_ROOT_FOLDER_NAME}/{SHIP_GROWTH_DATA_FOLDER_NAME}/{SHIP_GROWTH_JSONL_FILE_NAME}"
     )
 }
 
 pub fn soku_speed_jsonl_relative_path() -> String {
     format!(
-        "{}/{}/{}",
-        PERIOD_ROOT_FOLDER_NAME, SOKU_SPEED_DATA_FOLDER_NAME, SOKU_SPEED_JSONL_FILE_NAME
+        "{PERIOD_ROOT_FOLDER_NAME}/{SOKU_SPEED_DATA_FOLDER_NAME}/{SOKU_SPEED_JSONL_FILE_NAME}"
     )
 }
 
 pub fn remodel_jsonl_relative_path() -> String {
     format!(
-        "{}/{}/{}",
-        PERIOD_ROOT_FOLDER_NAME, REMODEL_DATA_FOLDER_NAME, REMODEL_JSONL_FILE_NAME
+        "{PERIOD_ROOT_FOLDER_NAME}/{REMODEL_DATA_FOLDER_NAME}/{REMODEL_JSONL_FILE_NAME}"
     )
 }
 
@@ -46,15 +42,13 @@ pub fn remodel_jsonl_relative_path() -> String {
 
 pub fn master_folder(period_tag: &str) -> String {
     format!(
-        "{}/{}/{}",
-        PERIOD_ROOT_FOLDER_NAME, period_tag, MASTER_DATA_FOLDER_NAME
+        "{PERIOD_ROOT_FOLDER_NAME}/{period_tag}/{MASTER_DATA_FOLDER_NAME}"
     )
 }
 
 pub fn transaction_root(period_tag: &str) -> String {
     format!(
-        "{}/{}/{}",
-        PERIOD_ROOT_FOLDER_NAME, period_tag, TRANSACTION_DATA_FOLDER_NAME
+        "{PERIOD_ROOT_FOLDER_NAME}/{period_tag}/{TRANSACTION_DATA_FOLDER_NAME}"
     )
 }
 
@@ -69,7 +63,7 @@ pub fn transaction_root_dir(root: &Path, period_tag: &str) -> PathBuf {
 }
 
 pub fn map_dir(root: &Path, period_tag: &str, maparea_id: i64, mapinfo_no: i64) -> PathBuf {
-    transaction_root_dir(root, period_tag).join(format!("{}-{}", maparea_id, mapinfo_no))
+    transaction_root_dir(root, period_tag).join(format!("{maparea_id}-{mapinfo_no}"))
 }
 
 pub fn table_dir(root: &Path, period_tag: &str, maparea_id: i64, mapinfo_no: i64, table_name: &str) -> PathBuf {

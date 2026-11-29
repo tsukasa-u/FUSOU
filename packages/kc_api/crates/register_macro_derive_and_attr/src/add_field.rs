@@ -49,21 +49,21 @@ pub fn add_field(attr: TokenStream, ast: &mut DeriveInput) -> Result<TokenStream
     match ast.data {
         syn::Data::Struct(ref mut struct_data) => {
             let tokens_name = match args.struct_name {
-                Some(_) => quote! {
+                Some(()) => quote! {
                     pub struct_name: HashSet<String, RandomState>
                 },
                 None => quote! {},
             };
 
             let tokens_extra_with_flatten = match args.extra_with_flatten {
-                Some(_) => quote! {
+                Some(()) => quote! {
                     #[serde(flatten)]
                     extra: std::collections::HashMap<String, serde_json::Value>
                 },
                 None => quote! {},
             };
             let tokens_extra_for_qs = match args.extra_for_qs {
-                Some(_) => quote! {
+                Some(()) => quote! {
                     #[qs(extra)]
                     extra: std::collections::HashMap<String, serde_json::Value>
                 },
@@ -76,22 +76,26 @@ pub fn add_field(attr: TokenStream, ast: &mut DeriveInput) -> Result<TokenStream
                         fields
                             .named
                             .push(syn::Field::parse_named.parse2(tokens_name).unwrap());
-                    };
+                    }
                     if args.extra_with_flatten.is_some() {
                         fields.named.push(
                             syn::Field::parse_named
                                 .parse2(tokens_extra_with_flatten)
                                 .unwrap(),
                         );
-                    };
+                    }
                     if args.extra_for_qs.is_some() {
                         fields
                             .named
                             .push(syn::Field::parse_named.parse2(tokens_extra_for_qs).unwrap());
-                    };
+                    }
                 }
-                syn::Fields::Unnamed(_) => todo!(),
-                syn::Fields::Unit => todo!(),
+                syn::Fields::Unnamed(_) | syn::Fields::Unit => {
+                    return Err(syn::Error::new_spanned(
+                        &ast.ident,
+                        "#[add_field(...)] is only supported on structs with named fields.",
+                    ));
+                }
             }
         }
         _ => {

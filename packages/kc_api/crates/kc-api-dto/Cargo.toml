@@ -32,3 +32,6 @@ cytoscape = []
 
 genesis = []
 epoch_20250627 = []
+
+[lints]
+workspace = true

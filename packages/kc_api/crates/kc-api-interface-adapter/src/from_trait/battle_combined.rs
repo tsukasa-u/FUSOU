@@ -728,17 +728,14 @@ impl From<kcapi_main::api_req_combined_battle::ld_airbattle::ApiData> for Interf
         let escape_idx_combined: Option<Vec<i64>> =
             calc_escape_idx(airbattle.api_escape_idx, airbattle.api_escape_idx_combined);
 
-        let e_combined_flag: i64 = if airbattle.api_ship_ke_combined.is_some()
-            || airbattle.api_ship_lv_combined.is_some()
-            || airbattle.api_e_param_combined.is_some()
-            || airbattle.api_e_slot_combined.is_some()
-            || airbattle.api_e_maxhps_combined.is_some()
-            || airbattle.api_e_nowhps_combined.is_some()
-        {
-            1
-        } else {
-            0
-        };
+        let e_combined_flag: i64 = i64::from(
+            airbattle.api_ship_ke_combined.is_some()
+                || airbattle.api_ship_lv_combined.is_some()
+                || airbattle.api_e_param_combined.is_some()
+                || airbattle.api_e_slot_combined.is_some()
+                || airbattle.api_e_maxhps_combined.is_some()
+                || airbattle.api_e_nowhps_combined.is_some(),
+        );
         let enemy_ship_id: Vec<i64> =
             merge_optional_vec(airbattle.api_ship_ke, airbattle.api_ship_ke_combined);
         let e_lv: Vec<i64> = merge_optional_vec(airbattle.api_ship_lv, airbattle.api_ship_lv_combined);

@@ -50,3 +50,76 @@ uuid = { version = "1.16.0", features = ["v4", "v7"] }
 
 [profile.dev]
 codegen-units = 1024
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+# Reference:
+# - The Cargo Book (Workspace Lints): https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section
+# - Clippy Documentation: https://doc.rust-lang.org/clippy/
+# - The Rust Performance Book: https://nnethercote.github.io/perf-book/
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+
+[workspace.lints.clippy]
+# Core lint groups (priority = -1 allows individual lint overrides below)
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+perf = { level = "deny", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# High-impact performance, allocation, and clone prevention lints
+# (cherry-picked from nursery / restriction / pedantic per official Clippy guidance)
+redundant_clone = "deny"
+needless_collect = "deny"
+collection_is_never_read = "deny"
+assigning_clones = "deny"
+cloned_instead_of_copied = "deny"
+implicit_clone = "deny"
+inefficient_to_string = "deny"
+option_as_ref_cloned = "deny"
+await_holding_lock = "deny"
+
+# Distinguish cheap reference-count increments (Arc::clone / Rc::clone) from deep clones
+clone_on_ref_ptr = "warn"
+
+# Allocation, lock-scope, and API efficiency lints
+or_fun_call = "warn"
+clear_with_drain = "warn"
+iter_with_drain = "warn"
+set_contains_or_insert = "warn"
+significant_drop_tightening = "warn"
+needless_pass_by_ref_mut = "warn"
+suboptimal_flops = "warn"
+read_zero_byte_vec = "warn"
+string_lit_as_bytes = "warn"
+rc_buffer = "warn"
+rc_mutex = "warn"
+verbose_file_reads = "warn"
+string_lit_chars_any = "warn"
+mem_forget = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+use_self = "warn"
+
+# Pedantic lints intentionally allowed: documentation formatting, heuristic complexity,
+# or deliberate i64 <-> i32 / index conversions in KC API & Avro schema boundaries.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+doc_markdown = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+similar_names = "allow"
+struct_excessive_bools = "allow"
+struct_field_names = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"

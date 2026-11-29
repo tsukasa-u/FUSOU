@@ -3,12 +3,11 @@ use std::{
     error::Error,
     io::{Error as IoError, ErrorKind},
     path::PathBuf,
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use kc_api::{interface::cells::Cells, kcapi_dto::resources::map::MapCellLabels};
-use once_cell::sync::Lazy;
 use tauri::Emitter;
 
 use crate::events;
@@ -18,7 +17,7 @@ const LABEL_CACHE_FILE: &str = "cell_labels_web.json";
 type MapCellLabelBundle = HashMap<String, MapCellLabels>;
 type LabelResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
-static WEB_LABELS: Lazy<Mutex<MapCellLabelBundle>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static WEB_LABELS: LazyLock<Mutex<MapCellLabelBundle>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn map_ids_from_resource_path(path: &str) -> Option<(i64, i64)> {
     let relative_path = path.strip_prefix("/kcs2/resources/map/")?;
@@ -70,13 +69,13 @@ pub async fn refresh_from_web(handle: tauri::AppHandle, bundle_url: String) {
     };
 
     let map_count = bundle.len();
-    if let Err(error) = replace_bundle(bundle.clone()) {
-        tracing::error!(error = %error, "failed to update in-memory map cell labels");
-        return;
-    }
-
     if let Err(error) = save_bundle(&bundle) {
         tracing::warn!(error = %error, "failed to save downloaded map cell label cache");
+    }
+
+    if let Err(error) = replace_bundle(bundle) {
+        tracing::error!(error = %error, "failed to update in-memory map cell labels");
+        return;
     }
 
     if let Err(error) = refresh_current_cells(&handle) {
@@ -163,8 +162,8 @@ fn validate_bundle(bundle: &MapCellLabelBundle) -> Result<(), String> {
             return Err(format!("invalid map key: {map_key}"));
         };
         if map_info_no.contains('-')
-            || area_id.parse::<i64>().map_or(true, |id| id <= 0)
-            || map_info_no.parse::<i64>().map_or(true, |id| id <= 0)
+            || !area_id.parse::<i64>().is_ok_and(|id| id > 0)
+            || !map_info_no.parse::<i64>().is_ok_and(|id| id > 0)
         {
             return Err(format!("invalid map key: {map_key}"));
         }
@@ -191,10 +190,9 @@ fn validate_bundle(bundle: &MapCellLabelBundle) -> Result<(), String> {
 }
 
 fn replace_bundle(bundle: MapCellLabelBundle) -> Result<(), String> {
-    let mut current = WEB_LABELS
+    *WEB_LABELS
         .lock()
-        .map_err(|error| format!("map cell label cache lock is poisoned: {error}"))?;
-    *current = bundle;
+        .map_err(|error| format!("map cell label cache lock is poisoned: {error}"))? = bundle;
     Ok(())
 }
 

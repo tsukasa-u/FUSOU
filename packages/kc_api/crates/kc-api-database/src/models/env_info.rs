@@ -40,7 +40,7 @@ impl EnvInfo {
     ) -> EnvInfoId {
         let new_uuid = Uuid::new_v7(ts);
 
-        let new_data: EnvInfo = EnvInfo {
+        let new_data = Self {
             version: DATABASE_TABLE_VERSION.to_string(),
             uuid: new_uuid,
             user_env_unique: data.0,

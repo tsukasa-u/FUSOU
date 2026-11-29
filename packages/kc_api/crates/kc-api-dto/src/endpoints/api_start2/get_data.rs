@@ -702,8 +702,8 @@ mod tests {
         let log_path = "./src/endpoints/api_start2/get_data@S.log";
         simple_root_test_with_range::<Res>(
             target_path.clone(),
-            pattern_str.to_string(),
-            log_path.to_string(),
+            pattern_str,
+            log_path,
             range_start,
             range_end,
         );
@@ -711,9 +711,9 @@ mod tests {
         let pattern_str = "Q@api_start2@getData";
         let log_path = "./src/endpoints/api_start2/get_data@Q.log";
         simple_root_test_with_range::<Req>(
-            target_path.clone(),
-            pattern_str.to_string(),
-            log_path.to_string(),
+            target_path,
+            pattern_str,
+            log_path,
             range_start,
             range_end,
         );
@@ -725,31 +725,29 @@ mod tests {
         let target_path = std::env::var("TEST_DATA_PATH").expect("failed to get env data");
         let snap_file_path = std::env::var("TEST_DATA_REPO_PATH").expect("failed to get env data");
 
-        let (range_start, range_end) = range_for_get_data();
+        let range = range_for_get_data();
 
         let req_and_res_pattern_str = "@api_start2@getData";
         let snap_path = format!("{snap_file_path}/kcsapi");
         let log_path = "./src/endpoints/api_start2/get_data@snap_data@S.log";
         glob_match_normalize_with_range::<Req, Res>(
-            target_path.clone(),
-            req_and_res_pattern_str.to_string(),
-            snap_path.to_string(),
+            &target_path,
+            req_and_res_pattern_str,
+            &snap_path,
             FormatType::Json,
-            log_path.to_string(),
-            range_start,
-            range_end,
+            log_path,
+            range,
             None,
         );
 
         let log_path = "./src/endpoints/api_start2/get_data@snap_data@Q.log";
         glob_match_normalize_with_range::<Req, Res>(
-            target_path.clone(),
-            req_and_res_pattern_str.to_string(),
-            snap_path.to_string(),
+            &target_path,
+            req_and_res_pattern_str,
+            &snap_path,
             FormatType::QueryString,
-            log_path.to_string(),
-            range_start,
-            range_end,
+            log_path,
+            range,
             None,
         );
     }

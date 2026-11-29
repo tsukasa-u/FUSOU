@@ -28,7 +28,7 @@ struct PacAddrResetGuard;
 
 impl Drop for PacAddrResetGuard {
     fn drop(&mut self) {
-        let mut guard = pac_server_addr().lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = pac_server_addr().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = None;
     }
 }
@@ -145,7 +145,7 @@ where
     let use_generated_certs = proxy_configs.certificates.get_use_generated_certs();
 
     if use_generated_certs {
-        let ca_check_result = proxy_https::proxy_server_https::check_ca(ca_path.clone());
+        let ca_check_result = proxy_https::proxy_server_https::check_ca(&ca_path);
 
         if ca_check_result {
             tracing::info!("Generated CA certificate already exists");
@@ -154,14 +154,14 @@ where
             }
         } else {
             tracing::info!("Generated CA certificate does not exist, creating...");
-            proxy_https::proxy_server_https::create_ca(ca_path.clone());
+            proxy_https::proxy_server_https::create_ca(&ca_path);
             if !check_ca_and_install(app).await {
                 return Err("Failed to install or verify generated CA certificate".into());
             }
         }
     } else {
         if let Err(err) = validate_custom_certificate_mode_settings() {
-            tracing::warn!("custom certificate preflight failed: {}", err);
+            tracing::warn!("custom certificate preflight failed: {err}");
             return Err(err.into());
         }
         tracing::info!("Custom CA mode is enabled by settings; skipping generated CA create/check");
@@ -175,7 +175,7 @@ where
     // let proxy_addr = proxy::proxy_server_http::serve_proxy(proxy_target, 0, proxy_bidirectional_channel_slave, proxy_log_bidirectional_channel_master, save_path);
 
     let auth_manager_for_proxy = {
-        let guard = auth_manager.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = auth_manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Arc::new(guard.clone())
     };
 
@@ -186,38 +186,35 @@ where
         save_path,
         asset_sync_save_path,
         ca_path,
-        file_prefix.unwrap_or("".to_string()),
+        file_prefix.unwrap_or_default(),
         auth_manager_for_proxy,
     )
     .map_err(|err| format!("Failed to start proxy server: {err}"))?;
 
-    let existing_pac_addr = { *pac_server_addr().lock().unwrap_or_else(|e| e.into_inner()) };
-    let pac_socket = match existing_pac_addr {
-        Some(addr) => addr,
-        None => {
-            let (addr, pac_handle) = match proxy_https::pac_server::serve_pac_file_with_handle(
-                pac_path.clone(),
-                0,
-                pac_bidirectional_channel_slave,
-            )
-            .map_err(|err| format!("Failed to start pac server: {err}"))
-            {
-                Ok(started) => started,
-                Err(msg) => {
-                    shutdown_proxy_after_partial_failure(proxy_handle).await;
-                    return Err(msg.into());
-                }
-            };
-            {
-                let mut guard = pac_server_addr().lock().unwrap_or_else(|e| e.into_inner());
-                *guard = Some(addr);
+    let existing_pac_addr = { *pac_server_addr().lock().unwrap_or_else(std::sync::PoisonError::into_inner) };
+    let pac_socket = if let Some(addr) = existing_pac_addr { addr } else {
+        let (addr, pac_handle) = match proxy_https::pac_server::serve_pac_file_with_handle(
+            pac_path.clone(),
+            0,
+            pac_bidirectional_channel_slave,
+        )
+        .map_err(|err| format!("Failed to start pac server: {err}"))
+        {
+            Ok(started) => started,
+            Err(msg) => {
+                shutdown_proxy_after_partial_failure(proxy_handle).await;
+                return Err(msg.into());
             }
-            tokio::spawn(async move {
-                let _reset_guard = PacAddrResetGuard;
-                let _ = pac_handle.await;
-            });
-            addr
+        };
+        {
+            let mut guard = pac_server_addr().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            *guard = Some(addr);
         }
+        tokio::spawn(async move {
+            let _reset_guard = PacAddrResetGuard;
+            let _ = pac_handle.await;
+        });
+        addr
     };
 
     let host = if proxy_target.is_empty() {
@@ -233,12 +230,9 @@ where
         app,
     );
 
-    let proxy_url = match Url::parse(&format!("http://{proxy_addr_string}")) {
-        Ok(url) => url,
-        Err(_) => {
-            shutdown_proxy_after_partial_failure(proxy_handle).await;
-            return Err("Failed to parse proxy URL".into());
-        }
+    let Ok(proxy_url) = Url::parse(&format!("http://{proxy_addr_string}")) else {
+        shutdown_proxy_after_partial_failure(proxy_handle).await;
+        return Err("Failed to parse proxy URL".into());
     };
     Ok((proxy_url, proxy_handle))
 }

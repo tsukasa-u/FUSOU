@@ -42,14 +42,14 @@ pub fn connect() {
         return;
     }
 
-    let mut guard = DISCORD_CLIENT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = DISCORD_CLIENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !ensure_client_initialized(&mut guard) {
         return;
     }
 
     if let Some(client) = guard.as_mut() {
         match client.connect() {
-            Ok(_) => tracing::info!("Connected to Discord"),
+            Ok(()) => tracing::info!("Connected to Discord"),
             Err(e) => tracing::error!("Failed to connect to Discord: {}", e),
         }
     }
@@ -60,19 +60,26 @@ pub fn set_activity(state: &str, details: &str) {
         return;
     }
 
-    let mut guard = DISCORD_CLIENT.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(client) = guard.as_mut() else {
-        tracing::debug!("Skipping Discord activity update because client is not initialized");
-        return;
+    let result = {
+        let mut guard = DISCORD_CLIENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.as_mut().map(|client| {
+            client.set_activity(
+                activity::Activity::new()
+                    .state(state)
+                    .details(details)
+                    .timestamps(activity::Timestamps::new().start(0)),
+            )
+        })
     };
 
-    if let Err(e) = client.set_activity(
-        activity::Activity::new()
-            .state(state)
-            .details(details)
-            .timestamps(activity::Timestamps::new().start(0)),
-    ) {
-        tracing::error!("Failed to set Discord activity: {}", e);
+    match result {
+        None => {
+            tracing::debug!("Skipping Discord activity update because client is not initialized");
+        }
+        Some(Err(e)) => tracing::error!("Failed to set Discord activity: {e}"),
+        Some(Ok(())) => {}
     }
 }
 
@@ -88,25 +95,13 @@ pub fn set_activity_button(state: &str, details: &str, label: &str, url: &str) {
         };
 
     let buttons = vec![activity::Button::new(label, url)];
-    let large_image = configs::get_user_configs_for_app()
-        .discord
-        .get_custom_image_url()
-        .to_string();
-    let custom_message = configs::get_user_configs_for_app()
-        .discord
-        .get_custom_message();
-    let custom_details = configs::get_user_configs_for_app()
-        .discord
-        .get_custom_details();
+    let discord_cfg = configs::get_user_configs_for_app().discord;
+    let large_image = discord_cfg.get_custom_image_url();
+    let custom_message = discord_cfg.get_custom_message();
+    let custom_details = discord_cfg.get_custom_details();
 
-    let activity_payload = if configs::get_user_configs_for_app()
-        .discord
-        .get_use_custom_message()
-    {
-        if configs::get_user_configs_for_app()
-            .discord
-            .get_use_custom_image()
-        {
+    let activity_payload = if discord_cfg.get_use_custom_message() {
+        if discord_cfg.get_use_custom_image() {
             activity::Activity::new()
                 .state(&custom_message)
                 .details(&custom_details)
@@ -126,19 +121,26 @@ pub fn set_activity_button(state: &str, details: &str, label: &str, url: &str) {
             .buttons(buttons)
     };
 
-    let mut guard = DISCORD_CLIENT.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(client) = guard.as_mut() else {
-        tracing::debug!("Skipping Discord activity update because client is not initialized");
-        return;
+    let result = {
+        let mut guard = DISCORD_CLIENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .as_mut()
+            .map(|client| client.set_activity(activity_payload))
     };
 
-    if let Err(e) = client.set_activity(activity_payload) {
-        tracing::error!("Failed to set Discord activity: {}", e);
+    match result {
+        None => {
+            tracing::debug!("Skipping Discord activity update because client is not initialized");
+        }
+        Some(Err(e)) => tracing::error!("Failed to set Discord activity: {e}"),
+        Some(Ok(())) => {}
     }
 }
 
 pub fn close() {
-    let mut guard = DISCORD_CLIENT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = DISCORD_CLIENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(client) = guard.as_mut() else {
         return;
     };
@@ -148,7 +150,7 @@ pub fn close() {
     }
 
     match client.close() {
-        Ok(_) => tracing::info!("Disconnected from Discord"),
+        Ok(()) => tracing::info!("Disconnected from Discord"),
         Err(e) => tracing::error!("Failed to disconnect from Discord: {}", e),
     }
 

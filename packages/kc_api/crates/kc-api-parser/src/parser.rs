@@ -10,8 +10,8 @@ use kc_api_interface_adapter::TraitForConvert;
     path = "../kc-api-dto/src/endpoints",
     subpath = "./crates/kc-api-dto/src/endpoints"
 )]
-pub fn response_parser(name: String, data: String) -> Result<Vec<EmitData>, Box<dyn Error>> {
-    let root_wrap: Result<kcsapi_lib::Res, serde_json::Error> = serde_json::from_str(&data);
+pub fn response_parser(name: &str, data: &str) -> Result<Vec<EmitData>, Box<dyn Error>> {
+    let root_wrap: Result<kcsapi_lib::Res, serde_json::Error> = serde_json::from_str(data);
 
     match root_wrap {
         Ok(root) => match root.convert() {
@@ -23,7 +23,7 @@ pub fn response_parser(name: String, data: String) -> Result<Vec<EmitData>, Box<
             }
         },
         Err(e) => {
-            tracing::error!("Failed to parse Res JSON({:?}): {}", name, e);
+            tracing::error!("Failed to parse Res JSON({name:?}): {e}");
             return Err(Box::new(e));
         }
     };
@@ -33,8 +33,8 @@ pub fn response_parser(name: String, data: String) -> Result<Vec<EmitData>, Box<
     path = "../kc-api-dto/src/endpoints",
     subpath = "./crates/kc-api-dto/src/endpoints"
 )]
-pub fn request_parser(name: String, data: String) -> Result<Vec<EmitData>, Box<dyn Error>> {
-    let root_wrap: Result<kcsapi_lib::Req, serde_qs::Error> = serde_qs::from_str(&data);
+pub fn request_parser(name: &str, data: &str) -> Result<Vec<EmitData>, Box<dyn Error>> {
+    let root_wrap: Result<kcsapi_lib::Req, serde_qs::Error> = serde_qs::from_str(data);
 
     match root_wrap {
         Ok(root) => match root.convert() {
@@ -46,7 +46,7 @@ pub fn request_parser(name: String, data: String) -> Result<Vec<EmitData>, Box<d
             }
         },
         Err(e) => {
-            tracing::error!("Failed to parse Req JSON({:?}): {}", name, e);
+            tracing::error!("Failed to parse Req JSON({name:?}): {e}");
             return Err(Box::new(e));
         }
     };

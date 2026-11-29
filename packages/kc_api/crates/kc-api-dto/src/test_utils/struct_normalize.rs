@@ -1,61 +1,56 @@
 #![cfg(test)]
 
-use chrono;
-use core::panic;
-use std::{
-    fs::File,
-    path::{self, PathBuf},
-};
-
-use serde_json::Value;
-use serde_qs;
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
-#[derive(Clone)]
+use regex::Regex;
+use serde_json::Value;
+
+static RE_METADATA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"---\r?\n.*\r?\n.*\r?\n.*\r?\n.*\s*---\r?\n").unwrap());
+static RE_TIMESTAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Timestamp: ([0-9]+)").unwrap());
+
+#[derive(Clone, Copy)]
 pub enum FormatType {
     Json,
     QueryString,
 }
 
-fn remove_metadata(data: String) -> String {
-    let re_metadata = regex::Regex::new(r"---\r?\n.*\r?\n.*\r?\n.*\r?\n.*\s*---\r?\n").unwrap();
-    let data_removed_bom: String = data.replace("\u{feff}", "");
-    let data_removed_svdata: String = data_removed_bom.replace("svdata=", "");
-    let data_removed_metadata: String = re_metadata.replace(&data_removed_svdata, "").to_string();
-    data_removed_metadata
+fn remove_metadata(data: &str) -> String {
+    let data_removed_bom = data.replace('\u{feff}', "");
+    let data_removed_svdata = data_removed_bom.replace("svdata=", "");
+    RE_METADATA.replace(&data_removed_svdata, "").into_owned()
 }
 
 fn normalize_for_mask_seacret(
-    key: String,
+    key: &str,
     val: Value,
-    keys: Vec<String>,
-    mask_patterns: Vec<&str>,
+    keys: &mut Vec<String>,
+    mask_patterns: &[Regex],
 ) -> Value {
-    let matched_mask = mask_patterns.iter().find_map(|mask| {
+    if !mask_patterns.is_empty() {
         let joined_keys = keys.join(".");
-        if regex::Regex::new(mask).unwrap().is_match(&joined_keys) {
-            match val {
-                Value::Number(_) => Some(Value::Number(i64::MIN.into())),
+        if mask_patterns.iter().any(|re| re.is_match(&joined_keys)) {
+            return match val {
+                Value::Number(_) => Value::Number(i64::MIN.into()),
                 Value::String(_) => {
-                    Some(Value::String(format!("__MASKED_{}__", key.to_uppercase())))
+                    Value::String(format!("__MASKED_{}__", key.to_uppercase()))
                 }
-                Value::Bool(_) => Some(Value::Bool(false)),
-                Value::Null => Some(Value::Null),
-                Value::Array(_) => Some(Value::Array(vec![])),
-                Value::Object(_) => Some(Value::Object(serde_json::Map::new())),
-            }
-        } else {
-            None
+                Value::Bool(_) => Value::Bool(false),
+                Value::Null => Value::Null,
+                Value::Array(_) => Value::Array(Vec::new()),
+                Value::Object(_) => Value::Object(serde_json::Map::new()),
+            };
         }
-    });
-    if let Some(masked) = matched_mask {
-        return masked;
     }
     match val {
         Value::Number(n) => Value::Number(n),
 
         Value::String(s) => {
-            if key.eq("api_token") {
+            if key == "api_token" {
                 Value::String("__MASKED_API_TOKEN__".to_string())
             } else {
                 Value::String(s)
@@ -65,32 +60,19 @@ fn normalize_for_mask_seacret(
         Value::Array(arr) => {
             let normalized_arr = arr
                 .into_iter()
-                .map(|v| {
-                    normalize_for_mask_seacret(key.clone(), v, keys.clone(), mask_patterns.clone())
-                })
+                .map(|v| normalize_for_mask_seacret(key, v, keys, mask_patterns))
                 .collect();
             Value::Array(normalized_arr)
         }
 
         Value::Object(map) => {
-            let normalized_map = map
-                .into_iter()
-                .map(|(k, v)| {
-                    let key_for_map = k.clone();
-                    let key_for_call = k.clone();
-                    let mut new_keys = keys.clone();
-                    new_keys.push(key_for_call.clone());
-                    (
-                        key_for_map,
-                        normalize_for_mask_seacret(
-                            key_for_call,
-                            v,
-                            new_keys,
-                            mask_patterns.clone(),
-                        ),
-                    )
-                })
-                .collect();
+            let mut normalized_map = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                keys.push(k.clone());
+                let normalized_v = normalize_for_mask_seacret(&k, v, keys, mask_patterns);
+                keys.pop();
+                normalized_map.insert(k, normalized_v);
+            }
             Value::Object(normalized_map)
         }
         Value::Bool(b) => Value::Bool(b),
@@ -101,85 +83,80 @@ fn normalize_for_mask_seacret(
 fn keep_test_data(
     val: Value,
     another_val: Value,
-    file_name: String,
-    snap_file_path: String,
-    timestamp: String,
+    file_name: &str,
+    snap_file_path: &str,
+    timestamp: &str,
     format_type: FormatType,
-    mask_patterns: Vec<&str>,
+    mask_patterns: &[&str],
 ) {
-    let key_root = match format_type {
-        FormatType::Json => "res".to_string(),
-        FormatType::QueryString => "req".to_string(),
+    let compiled_masks: Vec<Regex> = mask_patterns
+        .iter()
+        .map(|mask| Regex::new(mask).unwrap())
+        .collect();
+    let (key_root, another_key_root) = match format_type {
+        FormatType::Json => ("res", "req"),
+        FormatType::QueryString => ("req", "res"),
     };
-    let another_key_root = match format_type {
-        FormatType::Json => "req".to_string(),
-        FormatType::QueryString => "res".to_string(),
-    };
-    let val_masked =
-        normalize_for_mask_seacret(key_root.clone(), val, vec![key_root], mask_patterns.clone());
+    let mut keys = vec![key_root.to_string()];
+    let val_masked = normalize_for_mask_seacret(key_root, val, &mut keys, &compiled_masks);
     let serialized = match format_type {
         FormatType::Json => serde_json::to_string_pretty(&val_masked).unwrap(),
         FormatType::QueryString => serde_qs::to_string(&val_masked).unwrap(),
     };
-    let another_val_masked = normalize_for_mask_seacret(
-        another_key_root.clone(),
-        another_val,
-        vec![another_key_root],
-        mask_patterns,
-    );
+    keys.clear();
+    keys.push(another_key_root.to_string());
+    let another_val_masked =
+        normalize_for_mask_seacret(another_key_root, another_val, &mut keys, &compiled_masks);
     let another_serialized = match format_type {
         FormatType::QueryString => serde_json::to_string_pretty(&another_val_masked).unwrap(),
         FormatType::Json => serde_qs::to_string(&another_val_masked).unwrap(),
     };
 
     let file_name_formatted = file_name
-        .split_once("@")
+        .split_once('@')
         .map(|(_prefix, suffix)| format!("{timestamp}#@{suffix}"))
         .expect("can not get 1th of file name splitted with '@'");
 
+    let trimmed_snap_dir = snap_file_path.trim_end_matches('/');
     let req_file_name_formatted = {
         let formatted = file_name_formatted
-            .split_once("#")
-            .map(|(prefix, suffix)| format!("{prefix}Q{suffix}"))
-            .unwrap_or(file_name_formatted.clone());
-        format!("{}/{}", snap_file_path.trim_end_matches("/"), formatted)
+            .split_once('#')
+            .map_or_else(|| file_name_formatted.clone(), |(p, s)| format!("{p}Q{s}"));
+        format!("{trimmed_snap_dir}/{formatted}")
     };
     let res_file_name_formatted = {
         let formatted = file_name_formatted
-            .split_once("#")
-            .map(|(prefix, suffix)| format!("{prefix}S{suffix}"))
-            .unwrap_or(file_name_formatted.clone());
-        format!("{}/{}", snap_file_path.trim_end_matches("/"), formatted)
+            .split_once('#')
+            .map_or_else(|| file_name_formatted.clone(), |(p, s)| format!("{p}S{s}"));
+        format!("{trimmed_snap_dir}/{formatted}")
     };
 
-    let mut req_file = std::fs::File::create(req_file_name_formatted).expect("can not create file");
+    let mut req_file = File::create(req_file_name_formatted).expect("can not create file");
     match format_type {
         FormatType::Json => writeln!(req_file, "{another_serialized}").expect("can not write."),
         FormatType::QueryString => writeln!(req_file, "{serialized}").expect("can not write."),
     }
-    let mut res_file = std::fs::File::create(res_file_name_formatted).expect("can not create file");
+    let mut res_file = File::create(res_file_name_formatted).expect("can not create file");
     match format_type {
         FormatType::Json => writeln!(res_file, "{serialized}").expect("can not write."),
         FormatType::QueryString => {
-            writeln!(res_file, "{another_serialized}").expect("can not write.")
+            writeln!(res_file, "{another_serialized}").expect("can not write.");
         }
     }
     println!(
-        "\x1b[38;5;{}m added test data to snap file path: {}\x1b[m ",
-        10, snap_file_path
+        "\x1b[38;5;{}m added test data to snap file path: {snap_file_path}\x1b[m ",
+        10
     );
 }
 
-fn normalize_for_test(key: String, val: Value) -> Value {
+fn normalize_for_test(key: &str, val: Value) -> Value {
     match val {
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
-                if i > 0 {
-                    Value::String("__POS_INT__".to_string())
-                } else if i < 0 {
-                    Value::String("__NEG_INT__".to_string())
-                } else {
-                    Value::String("__ZERO_INT__".to_string())
+                match i.cmp(&0) {
+                    std::cmp::Ordering::Greater => Value::String("__POS_INT__".to_string()),
+                    std::cmp::Ordering::Less => Value::String("__NEG_INT__".to_string()),
+                    std::cmp::Ordering::Equal => Value::String("__ZERO_INT__".to_string()),
                 }
             } else if let Some(f) = n.as_f64() {
                 if f > 0.0 {
@@ -197,24 +174,23 @@ fn normalize_for_test(key: String, val: Value) -> Value {
         Value::String(_s) => Value::String(format!("__{}__", key.to_uppercase())),
 
         Value::Array(arr) => {
-            let normalized_set: std::collections::HashSet<Value> = arr
+            let normalized_set: HashSet<Value> = arr
                 .into_iter()
-                .map(|v| normalize_for_test(key.clone(), v))
+                .map(|v| normalize_for_test(key, v))
                 .collect();
-            let mut normalized_vec = normalized_set.iter().cloned().collect::<Vec<_>>();
-            normalized_vec.sort_by_key(|a| a.to_string());
+            let mut normalized_vec: Vec<Value> = normalized_set.into_iter().collect();
+            normalized_vec.sort_by_cached_key(ToString::to_string);
             Value::Array(normalized_vec)
         }
 
         Value::Object(map) => {
-            let mut seen: std::collections::HashSet<(String, Value)> =
-                std::collections::HashSet::new();
-            let mut normalized_vec = map
+            let mut seen: HashSet<(String, Value)> = HashSet::with_capacity(map.len());
+            let mut normalized_vec: Vec<(String, Value)> = map
                 .into_iter()
                 .filter_map(|(k, v)| {
-                    let normalized_v = normalize_for_test(k.clone(), v);
+                    let normalized_v = normalize_for_test(&k, v);
                     if seen.insert((k.clone(), normalized_v.clone())) {
-                        if let Ok(_i) = k.parse::<i64>() {
+                        if k.parse::<i64>().is_ok() {
                             Some((format!("__{}__INT_KEY__", key.to_uppercase()), normalized_v))
                         } else {
                             Some((k, normalized_v))
@@ -223,8 +199,8 @@ fn normalize_for_test(key: String, val: Value) -> Value {
                         None
                     }
                 })
-                .collect::<Vec<_>>();
-            normalized_vec.sort_by_key(|(k, v)| format!("{}: {}", k, v));
+                .collect();
+            normalized_vec.sort_by_cached_key(|(k, v)| format!("{k}: {v}"));
             let normalized_map: serde_json::Map<String, Value> =
                 normalized_vec.into_iter().collect();
             Value::Object(normalized_map)
@@ -236,25 +212,24 @@ fn normalize_for_test(key: String, val: Value) -> Value {
 }
 
 fn test_match_stored_set(
-    expected_set: &std::collections::HashSet<(String, Value)>,
-    snap_set: &std::collections::HashSet<(String, Value)>,
+    expected_set: &HashSet<(String, Value)>,
+    snap_set: &HashSet<(String, Value)>,
 ) -> bool {
-    expected_set.difference(snap_set).count() == 0
+    expected_set.is_subset(snap_set)
 }
 
 fn convert_test_data_to_value<T, U>(
-    file_content: String,
+    data_removed_metadata: &str,
     format_type: FormatType,
-    file_path: PathBuf,
+    file_path: &Path,
 ) -> Value
 where
     T: serde::de::DeserializeOwned + serde::Serialize,
     U: serde::de::DeserializeOwned + serde::Serialize,
 {
-    let data_removed_metadata = remove_metadata(file_content);
-    let parsed: Value = match format_type {
+    match format_type {
         FormatType::Json => {
-            let parsed: U = serde_json::from_str(&data_removed_metadata).unwrap_or_else(|_| {
+            let parsed: U = serde_json::from_str(data_removed_metadata).unwrap_or_else(|_| {
                 panic!(
                     "failed to parse test data file as JSON: {}",
                     file_path.display()
@@ -268,7 +243,11 @@ where
             })
         }
         FormatType::QueryString => {
-            let data_replaced = data_removed_metadata.replace("%5B", "[").replace("%5D", "]").replace("%2C", ",").replace("%3A", ":");
+            let data_replaced = data_removed_metadata
+                .replace("%5B", "[")
+                .replace("%5D", "]")
+                .replace("%2C", ",")
+                .replace("%3A", ":");
             let parsed: T = serde_qs::from_str(&data_replaced).unwrap_or_else(|_| {
                 panic!(
                     "failed to parse test data file as query string: {}",
@@ -282,22 +261,20 @@ where
                 )
             })
         }
-    };
-    parsed
+    }
 }
 
-fn get_timestamp_from_file_content(file_path: PathBuf) -> String {
-    let regex_timestamp = regex::Regex::new(r#"Timestamp: ([0-9]+)"#).unwrap();
-    let file_content = std::fs::read_to_string(file_path.clone())
+fn get_timestamp_from_file_content(file_path: &Path) -> String {
+    let file_content = std::fs::read_to_string(file_path)
         .unwrap_or_else(|_| panic!("failed to read test data file: {}", file_path.display()));
-    let timestamp = file_content
+    file_content
         .lines()
         .find_map(|line| {
-            regex_timestamp
+            RE_TIMESTAMP
                 .captures(line)
                 .and_then(|caps| caps.get(1).map(|m| m.as_str().to_string()))
         })
-        .unwrap_or({
+        .unwrap_or_else(|| {
             let (prefix, _) = file_path
                 .file_name()
                 .unwrap_or_else(|| panic!("failed to get file name: {}", file_path.display()))
@@ -308,55 +285,50 @@ fn get_timestamp_from_file_content(file_path: PathBuf) -> String {
                         file_path.display()
                     )
                 })
-                .split_once("@")
+                .split_once('@')
                 .unwrap_or_else(|| panic!("failed to split file name: {}", file_path.display()));
-            let splited_under = match prefix.split_once("_") {
-                Some((_, suffix)) => suffix.to_string(),
-                None => prefix.to_string(),
+            let splited_under = match prefix.split_once('_') {
+                Some((_, suffix)) => suffix,
+                None => prefix,
             };
 
-            if splited_under.ends_with('S') || splited_under.ends_with('Q') {
-                splited_under[..splited_under.len() - 1].to_string()
-            } else {
-                panic!(
-                    "failed to get timestamp from file name: {}",
-                    file_path.display()
+            splited_under
+                .strip_suffix(['S', 'Q'])
+                .map_or_else(
+                    || {
+                        panic!(
+                            "failed to get timestamp from file name: {}",
+                            file_path.display()
+                        )
+                    },
+                    str::to_string,
                 )
-            }
-        });
-    timestamp
+        })
 }
 
 fn merge_keys_and_value_set(
-    target_key_value_set: &std::collections::HashSet<(String, Value)>,
-    snap_key_value_set: &mut std::collections::HashSet<(String, Value)>,
+    target_key_value_set: HashSet<(String, Value)>,
+    snap_key_value_set: &mut HashSet<(String, Value)>,
 ) {
-    snap_key_value_set.extend(target_key_value_set.iter().cloned());
+    snap_key_value_set.extend(target_key_value_set);
 }
 
 fn store_key_and_value_set(
-    key: String,
     val: &Value,
     keys: &mut Vec<String>,
-    key_value_set: &mut std::collections::HashSet<(String, Value)>,
+    key_value_set: &mut HashSet<(String, Value)>,
 ) {
     match val {
         Value::Object(map) => {
             for (k, v) in map {
-                let key_for_call = k.clone();
-                keys.push(key_for_call.clone());
-                store_key_and_value_set(
-                    key_for_call,
-                    v,
-                    keys,
-                    key_value_set,
-                );
+                keys.push(k.clone());
+                store_key_and_value_set(v, keys, key_value_set);
                 keys.pop();
             }
         }
         Value::Array(arr) => {
             for v in arr {
-                store_key_and_value_set(key.clone(), v, keys, key_value_set);
+                store_key_and_value_set(v, keys, key_value_set);
             }
         }
         _ => {
@@ -366,88 +338,68 @@ fn store_key_and_value_set(
     }
 }
 
-fn convert_content_to_value<T, U>(file_path: PathBuf, format_type: FormatType) -> Value
+fn convert_content_to_value<T, U>(file_path: &Path, format_type: FormatType) -> Value
 where
     T: serde::de::DeserializeOwned + serde::Serialize,
     U: serde::de::DeserializeOwned + serde::Serialize,
 {
-    let file_content = std::fs::read_to_string(file_path.clone())
+    let file_content = std::fs::read_to_string(file_path)
         .unwrap_or_else(|_| panic!("failed to read test data file: {}", file_path.display()));
-    let data_removed_metadata = remove_metadata(file_content.clone());
-    convert_test_data_to_value::<T, U>(data_removed_metadata, format_type, file_path)
+    let data_removed_metadata = remove_metadata(&file_content);
+    convert_test_data_to_value::<T, U>(&data_removed_metadata, format_type, file_path)
 }
 
 pub fn custom_match_normalize<T, U>(
     test_data_paths: impl Iterator<Item = PathBuf>,
     another_test_data_paths: impl Iterator<Item = PathBuf>,
     snap_file_paths: impl Iterator<Item = PathBuf>,
-    snap_file_directory_path: String,
+    snap_file_directory_path: impl AsRef<str>,
     format_type: FormatType,
-    log_path: String,
-    mask_patterns: Vec<&str>,
+    log_path: impl AsRef<Path>,
+    mask_patterns: &[&str],
 ) where
     T: serde::de::DeserializeOwned + serde::Serialize,
     U: serde::de::DeserializeOwned + serde::Serialize,
 {
-    let snap_values: Vec<Value> = snap_file_paths
+    let snap_file_directory_path = snap_file_directory_path.as_ref();
+    let mut snap_values_normalized: Vec<Value> = snap_file_paths
         .map(|snap_file_path| {
-            convert_content_to_value::<T, U>(snap_file_path.clone(), format_type.clone())
+            let val = convert_content_to_value::<T, U>(&snap_file_path, format_type);
+            normalize_for_test("req_or_res", val)
         })
         .collect();
-    let snap_values_normalized: Vec<Value> = snap_values
-        .iter()
-        .map(|v| normalize_for_test(
-            "req_or_res".to_string(),
-            v.clone(),
-        ))
-        .collect();
-    let mut snap_sotred_set: std::collections::HashSet<(String, Value)> =
-        std::collections::HashSet::new();
+    let mut snap_sotred_set: HashSet<(String, Value)> = HashSet::new();
+    let mut keys_buf = vec!["req_or_res".to_string()];
     for snap_value in &snap_values_normalized {
-        store_key_and_value_set(
-            "req_or_res".to_string(),
-            snap_value,
-            &mut vec!["req_or_res".to_string()],
-            &mut snap_sotred_set,
-        );
+        store_key_and_value_set(snap_value, &mut keys_buf, &mut snap_sotred_set);
     }
 
-    let another_timestamp_map: std::collections::HashMap<i64, PathBuf> = another_test_data_paths
-        .map(|path| {
-            let timestamp = get_timestamp_from_file_content(path.clone());
-            (timestamp.parse::<i64>().unwrap_or(0), path)
+    let another_timestamp_map: HashMap<i64, PathBuf> = another_test_data_paths
+        .filter_map(|path| {
+            let ts_int = get_timestamp_from_file_content(&path)
+                .parse::<i64>()
+                .unwrap_or(0);
+            (ts_int > 0).then_some((ts_int, path))
         })
-        .filter(|(ts_int, _)| *ts_int > 0)
         .collect();
 
     for test_data_path in test_data_paths {
-        let expected_value: Value =
-            convert_content_to_value::<T, U>(test_data_path.clone(), format_type.clone());
+        let expected_value = convert_content_to_value::<T, U>(&test_data_path, format_type);
+        let expected_value_normalized = normalize_for_test("req_or_res", expected_value.clone());
 
-        let expected_value_normalized = normalize_for_test(
-            "req_or_res".to_string(),
-            expected_value.clone(),
+        let mut expected_stored_set: HashSet<(String, Value)> = HashSet::new();
+        keys_buf.truncate(1);
+        store_key_and_value_set(
+            &expected_value_normalized,
+            &mut keys_buf,
+            &mut expected_stored_set,
         );
 
-        let expected_stored_set: std::collections::HashSet<(String, Value)> = {
-            let mut set: std::collections::HashSet<(String, Value)> =
-                std::collections::HashSet::new();
-            store_key_and_value_set(
-                "req_or_res".to_string(),
-                &expected_value_normalized,
-                &mut vec!["req_or_res".to_string()],
-                &mut set,
-            );
-            set
-        };
-
-        let keep_value = expected_value.clone();
         if !test_match_stored_set(&expected_stored_set, &snap_sotred_set) {
             println!(
-                "\x1b[38;5;{}m unmatched snapshot, tray to add test data {} to snap file path {}\x1b[m ",
+                "\x1b[38;5;{}m unmatched snapshot, tray to add test data {} to snap file path {snap_file_directory_path}\x1b[m ",
                 13,
                 test_data_path.display(),
-                snap_file_directory_path
             );
 
             let test_file_name = test_data_path
@@ -459,40 +411,32 @@ pub fn custom_match_normalize<T, U>(
                         "failed to convert file name to str: {}",
                         test_data_path.display()
                     )
-                })
-                .to_string();
+                });
 
-            let timestamp = get_timestamp_from_file_content(test_data_path.clone());
+            let timestamp = get_timestamp_from_file_content(&test_data_path);
+            let ts_int = timestamp.parse::<i64>().unwrap_or(0);
+            if ts_int == 0 {
+                continue;
+            }
 
-            let another_test_data_path = {
-                let ts_int = timestamp.parse::<i64>().unwrap_or(0);
-                if ts_int == 0 {
-                    continue;
-                }
-
-                let value = match format_type {
-                    FormatType::Json => another_timestamp_map
-                        .keys()
-                        .filter(|&&ts| ts <= ts_int && ts + 2000 >= ts_int)
-                        .max_by_key(|&&ts| ts)
-                        .and_then(|&ts| another_timestamp_map.get(&ts)),
-                    FormatType::QueryString => another_timestamp_map
-                        .keys()
-                        .filter(|&&ts| ts >= ts_int && ts <= ts_int + 2000)
-                        .min_by_key(|&&ts| ts)
-                        .and_then(|&ts| another_timestamp_map.get(&ts)),
-                };
-                let ret = match value {
-                    Some(path) => path,
-                    None => {
-                        println!(
-                            "\x1b[38;5;{}m another test data file not found for timestamp: {}\x1b[m ",
-                            9, timestamp
-                        );
-                        continue;
-                    }
-                };
-                ret.clone()
+            let matched_path = match format_type {
+                FormatType::Json => another_timestamp_map
+                    .keys()
+                    .filter(|&&ts| ts <= ts_int && ts + 2000 >= ts_int)
+                    .max()
+                    .and_then(|ts| another_timestamp_map.get(ts)),
+                FormatType::QueryString => another_timestamp_map
+                    .keys()
+                    .filter(|&&ts| ts >= ts_int && ts <= ts_int + 2000)
+                    .min()
+                    .and_then(|ts| another_timestamp_map.get(ts)),
+            };
+            let Some(another_test_data_path) = matched_path else {
+                println!(
+                    "\x1b[38;5;{}m another test data file not found for timestamp: {timestamp}\x1b[m ",
+                    9
+                );
+                continue;
             };
             if !another_test_data_path.exists() {
                 println!(
@@ -506,19 +450,19 @@ pub fn custom_match_normalize<T, U>(
                 FormatType::Json => FormatType::QueryString,
                 FormatType::QueryString => FormatType::Json,
             };
-            let another_expected_value: Value =
+            let another_expected_value =
                 convert_content_to_value::<T, U>(another_test_data_path, another_format_type);
 
             keep_test_data(
-                keep_value,
+                expected_value,
                 another_expected_value,
                 test_file_name,
-                snap_file_directory_path.clone(),
-                timestamp,
-                format_type.clone(),
-                mask_patterns.clone(),
+                snap_file_directory_path,
+                &timestamp,
+                format_type,
+                mask_patterns,
             );
-            merge_keys_and_value_set(&expected_stored_set, &mut snap_sotred_set);
+            merge_keys_and_value_set(expected_stored_set, &mut snap_sotred_set);
         }
     }
 
@@ -528,23 +472,19 @@ pub fn custom_match_normalize<T, U>(
     let local: chrono::DateTime<chrono::Local> = chrono::Local::now();
     writeln!(file, "test result [{local}]")
         .unwrap_or_else(|_| panic!("\x1b[38;5;{}m cannot write.\x1b[m ", 8));
-    let mut normalized_snap = snap_values
-        .iter()
-        .map(|v| normalize_for_test("req_or_res".to_string(), v.clone()))
-        .collect::<Vec<_>>();
-    normalized_snap.sort_by_key(|a| a.to_string());
-    for normalized in &normalized_snap {
-        writeln!(file, "{:?}", normalized)
+    snap_values_normalized.sort_by_cached_key(ToString::to_string);
+    for normalized in &snap_values_normalized {
+        writeln!(file, "{normalized:?}")
             .unwrap_or_else(|_| panic!("\x1b[38;5;{}m cannot write.\x1b[m ", 8));
     }
 }
 
 fn filter_range_start_end(
-    file_path: PathBuf,
+    file_path: &Path,
     range_start: Option<i64>,
     range_end: Option<i64>,
 ) -> bool {
-    let ts_int = get_timestamp_from_file_content(file_path.clone())
+    let ts_int = get_timestamp_from_file_content(file_path)
         .parse::<i64>()
         .unwrap_or(0);
     if ts_int == 0 {
@@ -559,18 +499,22 @@ fn filter_range_start_end(
 }
 
 pub fn glob_match_normalize_with_range<T, U>(
-    test_data_path: String,
-    pattern_str: String,
-    snap_file_path: String,
+    test_data_path: impl AsRef<str>,
+    pattern_str: impl AsRef<str>,
+    snap_file_path: impl AsRef<str>,
     format_type: FormatType,
-    log_path: String,
-    range_start: Option<i64>,
-    range_end: Option<i64>,
-    mask_patterns: Option<Vec<&str>>,
+    log_path: impl AsRef<Path>,
+    range: (Option<i64>, Option<i64>),
+    mask_patterns: Option<&[&str]>,
 ) where
     T: serde::de::DeserializeOwned + serde::Serialize,
     U: serde::de::DeserializeOwned + serde::Serialize,
 {
+    let test_data_path = test_data_path.as_ref();
+    let pattern_str = pattern_str.as_ref();
+    let snap_file_path = snap_file_path.as_ref();
+    let (range_start, range_end) = range;
+
     let target_pattern = match format_type {
         FormatType::Json => format!("S{pattern_str}"),
         FormatType::QueryString => format!("Q{pattern_str}"),
@@ -580,77 +524,73 @@ pub fn glob_match_normalize_with_range<T, U>(
         FormatType::QueryString => format!("S{pattern_str}"),
     };
 
-    let target_files = register_trait::test::get_cached_test_data_files(&test_data_path);
-    let target_file_list = target_files
+    let target_files = register_trait::test::get_cached_test_data_files(test_data_path);
+    let target_file_iter = target_files
         .iter()
         .filter(|file_path| {
             let s = file_path.to_str().unwrap_or("");
             let base = s.strip_suffix(".json").unwrap_or(s);
             base.ends_with(&target_pattern)
-                && filter_range_start_end((*file_path).clone(), range_start, range_end)
+                && filter_range_start_end(file_path, range_start, range_end)
         })
-        .cloned()
-        .collect::<Vec<_>>();
+        .cloned();
 
-    let another_target_file_list = target_files
+    let another_target_file_iter = target_files
         .iter()
         .filter(|file_path| {
             let s = file_path.to_str().unwrap_or("");
             let base = s.strip_suffix(".json").unwrap_or(s);
             base.ends_with(&another_target_pattern)
-                && filter_range_start_end((*file_path).clone(), range_start, range_end)
+                && filter_range_start_end(file_path, range_start, range_end)
         })
-        .cloned()
-        .collect::<Vec<_>>();
+        .cloned();
 
-    let snap_files = path::PathBuf::from(snap_file_path.clone())
+    let snap_files = Path::new(snap_file_path)
         .read_dir()
         .unwrap_or_else(|_| panic!("\x1b[38;5;{}m read_dir call failed\x1b[m ", 8));
-    let snap_file_list = snap_files
+    let snap_file_iter = snap_files
         .map(|dir_entry| dir_entry.unwrap().path())
         .filter(|file_path| {
             let s = file_path.to_str().unwrap_or("");
             let base = s.strip_suffix(".json").unwrap_or(s);
             base.ends_with(&target_pattern)
-                && filter_range_start_end((*file_path).clone(), range_start, range_end)
-        })
-        .collect::<Vec<_>>();
+                && filter_range_start_end(file_path, range_start, range_end)
+        });
 
     custom_match_normalize::<T, U>(
-        target_file_list.into_iter(),
-        another_target_file_list.into_iter(),
-        snap_file_list.into_iter(),
+        target_file_iter,
+        another_target_file_iter,
+        snap_file_iter,
         snap_file_path,
         format_type,
-        log_path.clone(),
-        mask_patterns.unwrap_or_default(),
+        log_path,
+        mask_patterns.unwrap_or(&[]),
     );
     println!(
-        "\x1b[38;5;{}m completed test data normalization for target pattern: {}\x1b[m ",
-        10, target_pattern
+        "\x1b[38;5;{}m completed test data normalization for target pattern: {target_pattern}\x1b[m ",
+        10
     );
 }
 
 pub fn glob_match_normalize<T, U>(
-    test_data_path: String,
-    pattern_str: String,
-    snap_file_path: String,
+    test_data_path: impl AsRef<str>,
+    pattern_str: impl AsRef<str>,
+    snap_file_path: impl AsRef<str>,
     format_type: FormatType,
-    log_path: String,
-    mask_patterns: Option<Vec<&str>>,
+    log_path: impl AsRef<Path>,
+    mask_patterns: Option<&[&str]>,
 ) where
     T: serde::de::DeserializeOwned + serde::Serialize,
     U: serde::de::DeserializeOwned + serde::Serialize,
 {
-    let (range_start, range_end) = register_trait::test::active_epoch_range();
+    let range = register_trait::test::active_epoch_range();
     glob_match_normalize_with_range::<T, U>(
         test_data_path,
         pattern_str,
         snap_file_path,
         format_type,
         log_path,
-        range_start,
-        range_end,
+        range,
         mask_patterns,
     );
 }

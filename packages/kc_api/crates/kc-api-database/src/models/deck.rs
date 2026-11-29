@@ -55,59 +55,43 @@ impl OwnDeck {
         cashe: bool,
     ) -> Option<()> {
         let decks = DeckPorts::load();
-        let deck_option = decks.deck_ports.get(&data);
-        let deck = match deck_option {
-            Some(d) => d,
-            None => {
-                tracing::warn!("OwnDeck::new: deck not found for id {}", data);
-                return None;
-            }
+        let Some(deck) = decks.deck_ports.get(&data) else {
+            tracing::warn!("OwnDeck::new: deck not found for id {data}");
+            return None;
         };
 
         let ships = Ships::load();
         let new_ship_ids = Uuid::new_v7(ts);
-        let result = deck.ship.clone().map(|ship_ids| {
+        let has_ship = deck.ship.as_deref().is_some_and(|ship_ids| {
             ship_ids
                 .iter()
                 .enumerate()
-                .map(|(ship_id_index, ship_id)| {
-                    let ship = match ships.ships.get(ship_id) {
-                        Some(ship) => ship,
-                        None => {
-                            if *ship_id == -1 {
-                                tracing::debug!("OwnDeck::new: empty slot for id {}", ship_id);
-                            } else {
-                                tracing::warn!("OwnDeck::new: ship not found for id {}", ship_id);
-                            }
-                            return None;
+                .fold(false, |has_any, (ship_id_index, ship_id)| {
+                    let Some(ship) = ships.ships.get(ship_id) else {
+                        if *ship_id == -1 {
+                            tracing::debug!("OwnDeck::new: empty slot for id {}", ship_id);
+                        } else {
+                            tracing::warn!("OwnDeck::new: ship not found for id {}", ship_id);
                         }
+                        return has_any;
                     };
-                    // let ship_id = match ship.ship_id {
-                    //     Some(id) => id,
-                    //     None => {
-                    //         tracing::warn!("OwnDeck::new: ship_id is None for ship id {}", ship_id);
-                    //         return None;
-                    //     }
-                    // };
                     let ship_id = ship.id;
-                    OwnShip::new_ret_option(
-                        ts,
-                        new_ship_ids,
-                        ship_id,
-                        table,
-                        env_uuid,
-                        ship_id_index,
-                        cashe,
-                    )
+                    has_any
+                        | OwnShip::new_ret_option(
+                            ts,
+                            new_ship_ids,
+                            ship_id,
+                            table,
+                            env_uuid,
+                            ship_id_index,
+                            cashe,
+                        )
+                        .is_some()
                 })
-                .collect::<Vec<_>>()
         });
-        let new_ship_ids_wrap = match result {
-            Some(v) if v.iter().any(|x| x.is_some()) => Some(new_ship_ids),
-            _ => None,
-        };
+        let new_ship_ids_wrap = has_ship.then_some(new_ship_ids);
 
-        let new_data = OwnDeck {
+        let new_data = Self {
             env_uuid,
             uuid,
             ship_ids: new_ship_ids_wrap,
@@ -175,12 +159,9 @@ impl SupportDeck {
         } else {
             DeckPorts::load()
         };
-        let deck = match decks.deck_ports.get(&data) {
-            Some(deck) => deck,
-            None => {
-                tracing::warn!("SupportDeck::new: deck not found for id {}", data);
-                return None;
-            }
+        let Some(deck) = decks.deck_ports.get(&data) else {
+            tracing::warn!("SupportDeck::new: deck not found for id {data}");
+            return None;
         };
 
         let ships = if cashe {
@@ -194,54 +175,39 @@ impl SupportDeck {
             Ships::load()
         };
         let new_ship_ids = Uuid::new_v7(ts);
-        let result = deck.ship.clone().map(|ship_ids| {
+        let has_ship = deck.ship.as_deref().is_some_and(|ship_ids| {
             ship_ids
                 .iter()
                 .enumerate()
-                .map(|(ship_id_index, ship_id)| {
-                    let ship = match ships.ships.get(ship_id) {
-                        Some(ship) => ship,
-                        None => {
-                            if *ship_id == -1 {
-                                tracing::debug!("SupportDeck::new: empty slot for id {}", ship_id);
-                            } else {
-                                tracing::warn!("SupportDeck::new: ship not found for id {}", ship_id);
-                            }
-                            return None;
+                .fold(false, |has_any, (ship_id_index, ship_id)| {
+                    let Some(ship) = ships.ships.get(ship_id) else {
+                        if *ship_id == -1 {
+                            tracing::debug!("SupportDeck::new: empty slot for id {}", ship_id);
+                        } else {
+                            tracing::warn!("SupportDeck::new: ship not found for id {}", ship_id);
                         }
+                        return has_any;
                     };
-                    // let ship_id = match ship.ship_id {
-                    //     Some(id) => id,
-                    //     None => {
-                    //         tracing::warn!(
-                    //             "SupportDeck::new: ship_id is None for ship id {}",
-                    //             ship_id
-                    //         );
-                    //         return None;
-                    //     }
-                    // };
                     let ship_id = ship.id;
-                    OwnShip::new_ret_option(
-                        ts,
-                        new_ship_ids,
-                        ship_id,
-                        table,
-                        env_uuid,
-                        ship_id_index,
-                        cashe
-                    )
+                    has_any
+                        | OwnShip::new_ret_option(
+                            ts,
+                            new_ship_ids,
+                            ship_id,
+                            table,
+                            env_uuid,
+                            ship_id_index,
+                            cashe,
+                        )
+                        .is_some()
                 })
-                .collect::<Vec<_>>()
         });
-        let new_ship_ids_wrap = match result {
-            Some(v) if v.iter().any(|x| x.is_some()) => Some(new_ship_ids),
-            _ => None,
-        };
+        let new_ship_ids_wrap = has_ship.then_some(new_ship_ids);
 
         #[cfg(schema_since = "0.6.1")]
         let support_mission_id = resolve_support_mission_id(&deck.mission, &MstMissions::load());
 
-        let new_data = SupportDeck {
+        let new_data = Self {
             env_uuid,
             uuid,
             ship_ids: new_ship_ids_wrap,
@@ -278,64 +244,57 @@ pub struct EnemyDeck {
 }
 
 impl EnemyDeck {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::battle::Battle,
+        data: &kc_api_interface::battle::Battle,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
         let new_ship_ids = Uuid::new_v7(ts);
-        let result = data.enemy_ship_id.map(|ship_ids| {
+        let has_ship = data.enemy_ship_id.as_deref().is_some_and(|ship_ids| {
             ship_ids
                 .iter()
                 .enumerate()
-                .map(|(ship_id_index, ship_id)| {
+                .fold(false, |has_any, (ship_id_index, ship_id)| {
+                    let max_hp = data
+                        .e_hp_max
+                        .as_deref()
+                        .and_then(|hp| hp.get(ship_id_index).copied().flatten().map(|v| v as i32));
                     let props: EnemyShipProps = (
-                        data.e_lv
-                            .clone()
-                            .map(|lv| lv[ship_id_index] as i32),
-                        data.e_hp_max
-                            .as_ref()
-                            .and_then(|hp| hp.get(ship_id_index).copied().flatten().map(|v| v as i32)),
-                        data.e_hp_max
-                            .as_ref()
-                            .and_then(|hp| hp.get(ship_id_index).copied().flatten().map(|v| v as i32)),
-                        data.e_slot.clone().map(|slot| {
+                        data.e_lv.as_deref().map(|lv| lv[ship_id_index] as i32),
+                        max_hp,
+                        max_hp,
+                        data.e_slot.as_deref().map(|slot| {
                             slot[ship_id_index]
-                                .clone()
-                                .into_iter()
-                                .map(|value| value as i32)
+                                .iter()
+                                .map(|&value| value as i32)
                                 .collect()
                         }),
-                        data.e_params
-                            .clone()
-                            .map(|param| {
-                                param[ship_id_index]
-                                    .clone()
-                                    .into_iter()
-                                    .map(|value| value as i32)
-                                    .collect()
-                            }),
+                        data.e_params.as_deref().map(|param| {
+                            param[ship_id_index]
+                                .iter()
+                                .map(|&value| value as i32)
+                                .collect()
+                        }),
                         *ship_id as i32,
                     );
-                    EnemyShip::new_ret_option(
-                        ts,
-                        new_ship_ids,
-                        props,
-                        table,
-                        env_uuid,
-                        ship_id_index,
-                    )
+                    has_any
+                        | EnemyShip::new_ret_option(
+                            ts,
+                            new_ship_ids,
+                            props,
+                            table,
+                            env_uuid,
+                            ship_id_index,
+                        )
+                        .is_some()
                 })
-                .collect::<Vec<_>>()
         });
-        let new_ship_ids_wrap = match result {
-            Some(v) if v.iter().any(|x| x.is_some()) => Some(new_ship_ids),
-            _ => None,
-        };
+        let new_ship_ids_wrap = has_ship.then_some(new_ship_ids);
 
-        let new_data = EnemyDeck {
+        let new_data = Self {
             env_uuid,
             uuid,
             ship_ids: new_ship_ids_wrap,
@@ -348,6 +307,7 @@ impl EnemyDeck {
     }
 
     #[cfg(schema_since = "0.5.1")]
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option_from_destruction(
         ts: uuid::Timestamp,
         uuid: Uuid,
@@ -356,39 +316,45 @@ impl EnemyDeck {
         env_uuid: EnvInfoId,
     ) -> Option<()> {
         let new_ship_ids = Uuid::new_v7(ts);
-        let result = data
-            .ship_ke
-            .iter()
-            .enumerate()
-            .map(|(ship_id_index, ship_id)| {
-                let props: EnemyShipProps = (
-                    data.ship_lv.get(ship_id_index).copied().map(|value| value as i32),
-                    data.e_nowhps.get(ship_id_index).copied().map(|value| value as i32),
-                    data.e_maxhps.get(ship_id_index).copied().map(|value| value as i32),
-                    data.e_slot.get(ship_id_index).map(|slot| {
-                        slot.iter().map(|value| *value as i32).collect::<Vec<_>>()
-                    }),
-                    None,
-                    *ship_id as i32,
-                );
-                EnemyShip::new_ret_option(
-                    ts,
-                    new_ship_ids,
-                    props,
-                    table,
-                    env_uuid,
-                    ship_id_index,
-                )
-            })
-            .collect::<Vec<_>>();
+        let has_ship =
+            data.ship_ke
+                .iter()
+                .enumerate()
+                .fold(false, |has_any, (ship_id_index, ship_id)| {
+                    let props: EnemyShipProps = (
+                        data.ship_lv
+                            .get(ship_id_index)
+                            .copied()
+                            .map(|value| value as i32),
+                        data.e_nowhps
+                            .get(ship_id_index)
+                            .copied()
+                            .map(|value| value as i32),
+                        data.e_maxhps
+                            .get(ship_id_index)
+                            .copied()
+                            .map(|value| value as i32),
+                        data.e_slot.get(ship_id_index).map(|slot| {
+                            slot.iter().map(|&value| value as i32).collect::<Vec<_>>()
+                        }),
+                        None,
+                        *ship_id as i32,
+                    );
+                    has_any
+                        | EnemyShip::new_ret_option(
+                            ts,
+                            new_ship_ids,
+                            props,
+                            table,
+                            env_uuid,
+                            ship_id_index,
+                        )
+                        .is_some()
+                });
 
-        let new_ship_ids_wrap = if result.iter().any(|x| x.is_some()) {
-            Some(new_ship_ids)
-        } else {
-            None
-        };
+        let new_ship_ids_wrap = has_ship.then_some(new_ship_ids);
 
-        let new_data = EnemyDeck {
+        let new_data = Self {
             env_uuid,
             uuid,
             ship_ids: new_ship_ids_wrap,
@@ -419,56 +385,53 @@ pub struct FriendDeck {
 }
 
 impl FriendDeck {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::battle::FriendlyForceInfo,
+        data: &kc_api_interface::battle::FriendlyForceInfo,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
         let new_ship_ids = Uuid::new_v7(ts);
-        let result = data
-            .ship_id
-            .iter()
-            .enumerate()
-            .map(|(ship_id_index, ship_id)| {
-                let friend_props: FriendShipProps = (
-                    Some(data.ship_lv[ship_id_index] as i32),
-                    Some(data.now_hps[ship_id_index] as i32),
-                    Some(data.max_hps[ship_id_index] as i32),
-                    Some(
-                        data.slot[ship_id_index]
-                            .clone()
-                            .into_iter()
-                            .map(|value| value as i32)
-                            .collect(),
-                    ),
-                    Some(data.slot_ex[ship_id_index] as i32),
-                    Some(
-                        data.params[ship_id_index]
-                            .clone()
-                            .into_iter()
-                            .map(|value| value as i32)
-                            .collect(),
-                    ),
-                    *ship_id as i32,
-                );
-                FriendShip::new_ret_option(
-                    ts,
-                    new_ship_ids,
-                    friend_props,
-                    table,
-                    env_uuid,
-                    ship_id_index,
-                )
-            })
-            .collect::<Vec<_>>();
-        let new_ship_ids_wrap = match result.iter().any(|x| x.is_some()) {
-            true => Some(new_ship_ids),
-            false => None,
-        };
+        let has_ship =
+            data.ship_id
+                .iter()
+                .enumerate()
+                .fold(false, |has_any, (ship_id_index, ship_id)| {
+                    let friend_props: FriendShipProps = (
+                        Some(data.ship_lv[ship_id_index] as i32),
+                        Some(data.now_hps[ship_id_index] as i32),
+                        Some(data.max_hps[ship_id_index] as i32),
+                        Some(
+                            data.slot[ship_id_index]
+                                .iter()
+                                .map(|&value| value as i32)
+                                .collect(),
+                        ),
+                        Some(data.slot_ex[ship_id_index] as i32),
+                        Some(
+                            data.params[ship_id_index]
+                                .iter()
+                                .map(|&value| value as i32)
+                                .collect(),
+                        ),
+                        *ship_id as i32,
+                    );
+                    has_any
+                        | FriendShip::new_ret_option(
+                            ts,
+                            new_ship_ids,
+                            friend_props,
+                            table,
+                            env_uuid,
+                            ship_id_index,
+                        )
+                        .is_some()
+                });
+        let new_ship_ids_wrap = has_ship.then_some(new_ship_ids);
 
-        let new_data = FriendDeck {
+        let new_data = Self {
             env_uuid,
             uuid,
             ship_ids: new_ship_ids_wrap,

@@ -1,6 +1,5 @@
 use core::panic;
 use std::fs;
-use std::ops::Deref;
 use std::path;
 
 use proc_macro::TokenStream;
@@ -23,20 +22,8 @@ pub fn expand_struct_selector(
     attr: TokenStream,
     ast: &mut ItemFn,
 ) -> Result<TokenStream, syn::Error> {
-    let attr_args = match NestedMeta::parse_meta_list(attr.into()) {
-        Ok(v) => v,
-        Err(e) => {
-            return Err(e);
-        }
-    };
-    // let _input = syn::parse_macro_input!(item as ItemFn);
-
-    let args = match MacroArgs4ExpandStructSelector::from_list(&attr_args) {
-        Ok(v) => v,
-        Err(e) => {
-            return Err(e.into());
-        }
-    };
+    let attr_args = NestedMeta::parse_meta_list(attr.into())?;
+    let args = MacroArgs4ExpandStructSelector::from_list(&attr_args)?;
 
     let name_in = ast.sig.inputs.iter().any(|fn_arg| {
         if let syn::FnArg::Typed(pat_type) = fn_arg {
@@ -44,9 +31,8 @@ pub fn expand_struct_selector(
                 return false;
             }
 
-            if let syn::Pat::Ident(pat_ident) = pat_type.pat.deref() {
-                // I don't feel like to use '==' because '==' let me feel like I compare the reference of the string.
-                if !(pat_ident.ident.to_string().eq("name")
+            if let syn::Pat::Ident(pat_ident) = &*pat_type.pat {
+                if !(pat_ident.ident == "name"
                     && pat_ident.attrs.is_empty()
                     && pat_ident.by_ref.is_none()
                     && pat_ident.mutability.is_none()
@@ -58,46 +44,49 @@ pub fn expand_struct_selector(
                 return false;
             }
 
-            // if let syn::token::Colon(colon) = pat_type.colon_token {} else {
-            //     return false;
-            // }
-
-            if let syn::Type::Path(type_path) = pat_type.ty.deref() {
-                if !(type_path.qself.is_none()
-                    && type_path.path.leading_colon.is_none()
-                    && type_path.path.segments.len() == 1)
-                {
-                    return false;
+            let is_valid_name_ty = match &*pat_type.ty {
+                syn::Type::Path(type_path) => {
+                    type_path.qself.is_none()
+                        && type_path.path.leading_colon.is_none()
+                        && type_path.path.segments.len() == 1
+                        && type_path.path.segments[0].ident == "String"
+                        && matches!(type_path.path.segments[0].arguments, syn::PathArguments::None)
                 }
-                if !type_path.path.segments[0].ident.to_string().eq("String") {
-                    return false;
+                syn::Type::Reference(type_ref) => {
+                    type_ref.mutability.is_none()
+                        && matches!(
+                            &*type_ref.elem,
+                            syn::Type::Path(tp)
+                                if tp.qself.is_none()
+                                    && tp.path.leading_colon.is_none()
+                                    && tp.path.segments.len() == 1
+                                    && tp.path.segments[0].ident == "str"
+                                    && matches!(tp.path.segments[0].arguments, syn::PathArguments::None)
+                        )
                 }
-                if let syn::PathArguments::None = type_path.path.segments[0].arguments {
-                    return true;
-                }
-            } else {
-                return false;
+                _ => false,
+            };
+            if is_valid_name_ty {
+                return true;
             }
-        } else {
-            return false;
         }
         false
     });
 
     if !name_in {
         return Err(syn::Error::new_spanned(
-            ast.sig.inputs.clone(),
+            &ast.sig.inputs,
             "The function should have the reservedargument named 'name: String'",
         ));
     }
 
     let mut resutlt_out = false;
     if let syn::ReturnType::Type(_, box_type) = &ast.sig.output {
-        if let syn::Type::Path(path) = box_type.deref() {
+        if let syn::Type::Path(path) = &**box_type {
             if path.qself.is_none()
                 && path.path.leading_colon.is_none()
                 && path.path.segments.len() == 1
-                && path.path.segments[0].ident.to_string().eq("Result")
+                && path.path.segments[0].ident == "Result"
             {
                 resutlt_out = true;
             }
@@ -106,15 +95,12 @@ pub fn expand_struct_selector(
 
     if !resutlt_out {
         return Err(syn::Error::new_spanned(
-            ast.sig.output.clone(),
+            &ast.sig.output,
             "The function should return Result<_, Box<dyn std::error::Error>>",
         ));
     }
 
-    let mut body = Vec::new();
-    for s in &ast.block.stmts {
-        body.push(quote! { #s});
-    }
+    let body: Vec<_> = ast.block.stmts.iter().map(|s| quote! { #s }).collect();
 
     let mut file_list: Vec<((String, String), (String, String))> = Vec::new();
     let candidate_paths = [
@@ -132,22 +118,18 @@ pub fn expand_struct_selector(
         .into_iter()
         .find(|p| !p.as_os_str().is_empty() && p.exists());
 
-    let paths = match target_path {
-        Some(p) => fs::read_dir(p),
-        None => {
-            return Err(syn::Error::new_spanned(
-                ast.sig.output.clone(),
-                "The path is not exist.",
-            ));
-        }
-    };
-    if paths.is_err() {
+    let Some(target_path) = target_path else {
         return Err(syn::Error::new_spanned(
-            ast.sig.output.clone(),
+            &ast.sig.output,
+            "The path is not exist.",
+        ));
+    };
+    let Ok(paths) = fs::read_dir(target_path) else {
+        return Err(syn::Error::new_spanned(
+            &ast.sig.output,
             "The path is not a directory",
         ));
-    }
-    let paths = paths.unwrap();
+    };
 
     let Ok(re) = regex::Regex::new(
         r#"#\[(register_macro_derive_and_attr::)?register_struct\(name\s*=\s*\\?\"(?<arg1>[a-zA-Z0-9_]+)/(?<arg2>[a-zA-Z0-9_]+)\\?\"\)\]"#,
@@ -156,47 +138,40 @@ pub fn expand_struct_selector(
     };
 
     for file_path in paths.flatten().map(|entry| entry.path()) {
-        let metadata = fs::metadata(file_path.clone()).unwrap_or_else(|_| panic!("can not get metadata of the file({})",
-            file_path.display()));
+        let metadata = fs::metadata(&file_path).unwrap_or_else(|_| {
+            panic!("can not get metadata of the file({})", file_path.display())
+        });
         let file_type = metadata.file_type();
         if file_type.is_dir() {
-            let file_dir = fs::read_dir(file_path.clone());
-            if file_dir.is_err() {
+            let Ok(file_dir) = fs::read_dir(&file_path) else {
                 continue;
-            }
-            let file_dir = file_dir.unwrap();
-            for entry in file_dir {
-                if entry.is_err() {
-                    continue;
-                }
-                let entry = entry.unwrap().path();
-                if entry.to_str().unwrap().ends_with(".rs")
-                    && !entry.to_str().unwrap().ends_with("mod.rs")
-                {
-                    // let lit = syn::LitStr::new(&format!("kcsapi/{}/{}", file_path.display(), entry.display()), Span::call_site());
+            };
+            for entry in file_dir.flatten() {
+                let entry = entry.path();
+                let is_rs = entry
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"));
+                let is_mod = entry.file_name().is_some_and(|name| name == "mod.rs");
+                if is_rs && !is_mod {
                     let file_name = (
-                        file_path.file_stem().unwrap().to_string_lossy().to_string(),
-                        entry.file_stem().unwrap().to_string_lossy().to_string(),
+                        file_path.file_stem().unwrap().to_string_lossy().into_owned(),
+                        entry.file_stem().unwrap().to_string_lossy().into_owned(),
                     );
-                    let Ok(file_content) = fs::read_to_string(entry.clone()) else {
-                        panic!(
-                            "can not read the file({})",
-                            entry.to_string_lossy().to_string()
-                        );
+                    let Ok(file_content) = fs::read_to_string(&entry) else {
+                        panic!("can not read the file({})", entry.to_string_lossy());
                     };
 
-                    if re.is_match(&file_content) {
-                        let caps = re.captures(&file_content).unwrap();
+                    if let Some(caps) = re.captures(&file_content) {
                         let Some(s1) = caps.name("arg1") else {
                             panic!(
                                 "can not find the arg(1) in register_struct macro in the file({})",
-                                entry.to_string_lossy().to_string()
+                                entry.to_string_lossy()
                             );
                         };
                         let Some(s2) = caps.name("arg2") else {
                             panic!(
                                 "can not find the arg(2) in register_struct macro in the file({})",
-                                entry.to_string_lossy().to_string()
+                                entry.to_string_lossy()
                             );
                         };
                         let struct_name = (s1.as_str().to_string(), s2.as_str().to_string());
@@ -204,7 +179,7 @@ pub fn expand_struct_selector(
                     } else {
                         panic!(
                             "can not find register_struct macro in the file({})",
-                            entry.to_string_lossy().to_string()
+                            entry.to_string_lossy()
                         );
                     }
                 }
@@ -227,25 +202,25 @@ pub fn expand_struct_selector(
         });
     }
 
-    // what should I do to use name in function arguments?
     let match_wrap = quote! {
-        match name.as_str() {
+        match __selector_name {
             #(#match_list)*
             _ => {}
         }
     };
 
     let return_wrap = quote! {
-        return Err(Box::new(std::io::Error::new(std::io::ErrorKind::Other, "The name is not match any word")));
+        Err(Box::new(std::io::Error::other("The name is not match any word")))
     };
 
     ast.block.stmts.clear();
     ast.block.stmts.push(syn::parse_quote! {
-        #match_wrap
+        let __selector_name: &str = name.as_ref();
     });
     ast.block.stmts.push(syn::parse_quote! {
-        #return_wrap
+        #match_wrap
     });
+    ast.block.stmts.push(syn::Stmt::Expr(syn::parse_quote! { #return_wrap }, None));
 
     let expanded = quote! {
         #ast

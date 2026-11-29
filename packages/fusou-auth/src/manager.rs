@@ -21,7 +21,7 @@ fn masked_error_payload(input: &str) -> String {
         return input.to_string();
     }
     if input.trim().is_empty() {
-        "".to_string()
+        String::new()
     } else {
         "********".to_string()
     }
@@ -38,7 +38,7 @@ pub struct AuthConfig {
 }
 
 pub struct AuthManager<S: Storage + 'static> {
-    config: AuthConfig,
+    config: Arc<AuthConfig>,
     storage: Arc<S>,
     client: Client,
     // mutex to ensure single-flight refresh
@@ -54,13 +54,13 @@ pub struct AuthManager<S: Storage + 'static> {
 impl<S: Storage> Clone for AuthManager<S> {
     fn clone(&self) -> Self {
         Self {
-            config: self.config.clone(),
-            storage: self.storage.clone(),
+            config: Arc::clone(&self.config),
+            storage: Arc::clone(&self.storage),
             client: self.client.clone(),
-            refresh_lock: self.refresh_lock.clone(),
-            dataset_token_cache: self.dataset_token_cache.clone(),
-            dataset_token_path: self.dataset_token_path.clone(),
-            active_api_member_id: self.active_api_member_id.clone(),
+            refresh_lock: Arc::clone(&self.refresh_lock),
+            dataset_token_cache: Arc::clone(&self.dataset_token_cache),
+            dataset_token_path: Arc::clone(&self.dataset_token_path),
+            active_api_member_id: Arc::clone(&self.active_api_member_id),
         }
     }
 }
@@ -68,7 +68,7 @@ impl<S: Storage> Clone for AuthManager<S> {
 impl<S: Storage> AuthManager<S> {
     pub fn new(config: AuthConfig, storage: Arc<S>) -> Self {
         Self {
-            config,
+            config: Arc::new(config),
             storage,
             client: Client::new(),
             refresh_lock: Arc::new(Mutex::new(())),
@@ -85,7 +85,7 @@ impl<S: Storage> AuthManager<S> {
         dataset_token_path: Option<std::path::PathBuf>,
     ) -> Self {
         Self {
-            config,
+            config: Arc::new(config),
             storage,
             client: Client::new(),
             refresh_lock: Arc::new(Mutex::new(())),
@@ -96,7 +96,7 @@ impl<S: Storage> AuthManager<S> {
     }
 
     /// Set or update the dataset_token persistent storage path.
-    pub fn set_dataset_token_path(&mut self, path: Option<std::path::PathBuf>) {
+    pub fn set_dataset_token_path(&self, path: Option<std::path::PathBuf>) {
         if let Ok(mut guard) = self.dataset_token_path.lock() {
             *guard = path;
         }
@@ -225,10 +225,8 @@ impl<S: Storage> AuthManager<S> {
     /// Return a valid access token, refreshing if needed.
     pub async fn get_access_token(&self) -> Result<String, AuthError> {
         // load session
-        let s = self.storage.load_session().await?;
-        let session = match s {
-            Some(s) => s,
-            None => return Err(AuthError::NoSession),
+        let Some(session) = self.storage.load_session().await? else {
+            return Err(AuthError::NoSession);
         };
 
         // if expires_at is present and token is still valid -> return
@@ -243,12 +241,11 @@ impl<S: Storage> AuthManager<S> {
                     seconds_until_expiry
                 );
                 return Ok(session.access_token);
-            } else {
-                tracing::debug!(
-                    "get_access_token: token expiring soon (within {} seconds), will refresh",
-                    self.config.refresh_margin_secs
-                );
             }
+            tracing::debug!(
+                "get_access_token: token expiring soon (within {} seconds), will refresh",
+                self.config.refresh_margin_secs
+            );
         } else {
             tracing::debug!("get_access_token: no expires_at in session, will refresh");
         }
@@ -256,10 +253,8 @@ impl<S: Storage> AuthManager<S> {
         // otherwise refresh
         let _guard = self.refresh_lock.lock().await;
         // double-check after acquiring lock
-        let s2 = self.storage.load_session().await?;
-        let session2 = match s2 {
-            Some(s) => s,
-            None => return Err(AuthError::NoSession),
+        let Some(session2) = self.storage.load_session().await? else {
+            return Err(AuthError::NoSession);
         };
 
         // if another task refreshed while we were waiting
@@ -342,7 +337,7 @@ impl<S: Storage> AuthManager<S> {
                 ));
             }
 
-            return Err(AuthError::RefreshFailed(format!("status {}", status)));
+            return Err(AuthError::RefreshFailed(format!("status {status}")));
         }
 
         let body: serde_json::Value = resp.json().await?;
@@ -355,7 +350,7 @@ impl<S: Storage> AuthManager<S> {
         let refresh_token = body
             .get("refresh_token")
             .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+            .map(std::string::ToString::to_string);
 
         // Supabase should always return a new refresh token on refresh. If missing, stop to avoid
         // reusing the old one (which may already be invalid) and force re-auth.
@@ -370,7 +365,7 @@ impl<S: Storage> AuthManager<S> {
             }
         };
 
-        let expires_in = body.get("expires_in").and_then(|v| v.as_i64());
+        let expires_in = body.get("expires_in").and_then(serde_json::Value::as_i64);
 
         // If expires_in is missing, fall back to a conservative default to avoid hammering refresh.
         let expires_at: Option<DateTime<Utc>> = Some(
@@ -381,7 +376,7 @@ impl<S: Storage> AuthManager<S> {
             access_token: access_token.clone(),
             refresh_token: refresh_token.clone(),
             expires_at,
-            token_type: body["token_type"].as_str().map(|s| s.to_string()),
+            token_type: body["token_type"].as_str().map(std::string::ToString::to_string),
         };
 
         // persist
@@ -438,43 +433,42 @@ impl<S: Storage> AuthManager<S> {
         &self,
         provider_name: &str,
     ) -> Result<Option<String>, AuthError> {
-        let access_token = self.get_access_token().await?;
-
-        let url = format!("{}/rest/v1/provider_tokens", self.config.supabase_url);
-
         #[derive(Deserialize)]
         struct ProviderTokenRow {
             refresh_token: Option<String>,
         }
 
+        let access_token = self.get_access_token().await?;
+
+        let url = format!("{}/rest/v1/provider_tokens", self.config.supabase_url);
+
         let response = self
             .client
             .get(&url)
             .header("apikey", &self.config.api_key)
-            .header("Authorization", format!("Bearer {}", access_token))
+            .header("Authorization", format!("Bearer {access_token}"))
             .query(&[
                 // PostgREST requires the "eq." operator for filtering
-                ("provider_name", format!("eq.{}", provider_name)),
+                ("provider_name", format!("eq.{provider_name}")),
                 ("select", "refresh_token".to_string()),
                 ("limit", "1".to_string()),
             ])
             .send()
             .await
-            .map_err(|e| AuthError::Other(format!("Failed to query provider tokens: {}", e)))?;
+            .map_err(|e| AuthError::Other(format!("Failed to query provider tokens: {e}")))?;
 
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
             return Err(AuthError::Other(format!(
-                "Supabase query failed {}: {}",
-                status, body
+                "Supabase query failed {status}: {body}"
             )));
         }
 
         let rows: Vec<ProviderTokenRow> = response
             .json()
             .await
-            .map_err(|e| AuthError::Other(format!("Failed to parse provider tokens: {}", e)))?;
+            .map_err(|e| AuthError::Other(format!("Failed to parse provider tokens: {e}")))?;
 
         if let Some(row) = rows.into_iter().find_map(|r| r.refresh_token) {
             if row.trim().is_empty() {
@@ -529,11 +523,16 @@ impl<S: Storage> AuthManager<S> {
             }
         }
 
-        let mut cache = self.dataset_token_cache.lock().await;
-        self.ensure_dataset_token_cache_loaded(&mut cache).await;
-        cache.tokens.insert(dataset_id, token.clone());
+        let persist_result = {
+            let mut cache = self.dataset_token_cache.lock().await;
+            self.ensure_dataset_token_cache_loaded(&mut cache).await;
+            cache.tokens.insert(dataset_id, token.clone());
+            let res = self.persist_dataset_token_store(&cache).await;
+            drop(cache);
+            res
+        };
 
-        if let Err(e) = self.persist_dataset_token_store(&cache).await {
+        if let Err(e) = persist_result {
             tracing::warn!("Failed to persist dataset_token store: {}", e);
         }
 
@@ -544,11 +543,16 @@ impl<S: Storage> AuthManager<S> {
     ///
     /// member_id 切替時など、旧 dataset_id のトークンを再利用したくない場面で使う。
     pub async fn clear_dataset_tokens(&self) -> Result<(), AuthError> {
-        let mut cache = self.dataset_token_cache.lock().await;
-        cache.tokens.clear();
-        cache.loaded = true;
+        let persist_result = {
+            let mut cache = self.dataset_token_cache.lock().await;
+            cache.tokens.clear();
+            cache.loaded = true;
+            let res = self.persist_dataset_token_store(&cache).await;
+            drop(cache);
+            res
+        };
 
-        if let Err(e) = self.persist_dataset_token_store(&cache).await {
+        if let Err(e) = persist_result {
             tracing::warn!("Failed to persist cleared dataset_token store: {}", e);
         }
 
@@ -562,16 +566,21 @@ impl<S: Storage> AuthManager<S> {
         api_member_id: &str,
     ) -> Result<(), AuthError> {
         let api_member_id = api_member_id.trim();
-        let mut cache = self.dataset_token_cache.lock().await;
-        self.ensure_dataset_token_cache_loaded(&mut cache).await;
-        cache.tokens.retain(|_, token| {
-            token
-                .api_member_id
-                .as_deref()
-                .is_some_and(|owner| owner != api_member_id)
-        });
+        let persist_result = {
+            let mut cache = self.dataset_token_cache.lock().await;
+            self.ensure_dataset_token_cache_loaded(&mut cache).await;
+            cache.tokens.retain(|_, token| {
+                token
+                    .api_member_id
+                    .as_deref()
+                    .is_some_and(|owner| owner != api_member_id)
+            });
+            let res = self.persist_dataset_token_store(&cache).await;
+            drop(cache);
+            res
+        };
 
-        if let Err(e) = self.persist_dataset_token_store(&cache).await {
+        if let Err(e) = persist_result {
             tracing::warn!("Failed to persist member-scoped dataset_token cleanup: {}", e);
         }
 
@@ -621,7 +630,6 @@ impl<S: Storage> AuthManager<S> {
             .ok()
             .and_then(|guard| guard.clone());
 
-        let mut cache = self.dataset_token_cache.lock().await;
         let find_best = |store: &DatasetTokenStore| {
             store
                 .tokens
@@ -629,7 +637,7 @@ impl<S: Storage> AuthManager<S> {
                 .filter(|(dataset_id, token)| {
                     is_valid_public_id(dataset_id)
                         && token.dataset_id.as_deref() == Some(dataset_id.as_str())
-                        && active_api_member_id.as_deref().map_or(true, |member_id| {
+                        && active_api_member_id.as_deref().is_none_or(|member_id| {
                             token.api_member_id.as_deref() == Some(member_id)
                         })
                         && token.expires_at > now
@@ -638,20 +646,24 @@ impl<S: Storage> AuthManager<S> {
                 .map(|(dataset_id, _)| dataset_id.clone())
         };
 
+        let mut cache = self.dataset_token_cache.lock().await;
         if let Some(dataset_id) = find_best(&cache) {
             return Some(dataset_id);
         }
 
-        if let Ok((mut store, dirty)) = self.read_dataset_token_store_from_disk().await {
+        let result = if let Ok((mut store, dirty)) = self.read_dataset_token_store_from_disk().await
+        {
             if dirty {
                 self.persist_dataset_token_store(&store).await.ok();
             }
             store.loaded = true;
             *cache = store;
-            return find_best(&cache);
-        }
-
-        None
+            find_best(&cache)
+        } else {
+            None
+        };
+        drop(cache);
+        result
     }
 }
 
@@ -870,8 +882,7 @@ impl<S: Storage> AuthManager<S> {
                 return Err(error);
             }
             return Err(AuthError::RefreshFailed(format!(
-                "anonymous-sync v2 register failed: status {}",
-                status
+                "anonymous-sync v2 register failed: status {status}"
             )));
         }
 
@@ -944,8 +955,7 @@ impl<S: Storage> AuthManager<S> {
                 return Err(error);
             }
             return Err(AuthError::RefreshFailed(format!(
-                "anonymous-sync v2 challenge failed: status {}",
-                status
+                "anonymous-sync v2 challenge failed: status {status}"
             )));
         }
 
@@ -1008,8 +1018,7 @@ impl<S: Storage> AuthManager<S> {
                 return Err(error);
             }
             return Err(AuthError::RefreshFailed(format!(
-                "anonymous-sync v2 refresh failed: status {}",
-                status
+                "anonymous-sync v2 refresh failed: status {status}"
             )));
         }
 
@@ -1221,10 +1230,17 @@ mod tests {
             .await
             .unwrap();
 
-        let cache = manager.dataset_token_cache.lock().await;
-        assert!(!cache.tokens.contains_key(&member_a_dataset));
-        assert!(cache.tokens.contains_key(&member_b_dataset));
-        assert!(!cache.tokens.contains_key(&unowned_dataset));
+        let (has_a, has_b, has_unowned) = {
+            let cache = manager.dataset_token_cache.lock().await;
+            (
+                cache.tokens.contains_key(&member_a_dataset),
+                cache.tokens.contains_key(&member_b_dataset),
+                cache.tokens.contains_key(&unowned_dataset),
+            )
+        };
+        assert!(!has_a);
+        assert!(has_b);
+        assert!(!has_unowned);
     }
 
     async fn read_http_request(stream: &mut tokio::net::TcpStream) -> (String, String, String) {
@@ -1334,7 +1350,7 @@ mod tests {
             .await
             .unwrap();
 
-        let base_url = format!("http://{}", addr);
+        let base_url = format!("http://{addr}");
         let manager = AuthManager::new(
             AuthConfig {
                 supabase_url: base_url.clone(),
@@ -1342,10 +1358,10 @@ mod tests {
                 refresh_path: "/auth/v1/token".to_string(),
                 refresh_margin_secs: 30,
             },
-            storage.clone(),
+            Arc::clone(&storage),
         );
 
-        let protected_url = format!("{}/protected", base_url);
+        let protected_url = format!("{base_url}/protected");
         let resp = manager
             .request_with_refresh(|client| client.get(&protected_url))
             .await
@@ -1396,12 +1412,12 @@ mod tests {
 
         let manager = AuthManager::new(
             AuthConfig {
-                supabase_url: format!("http://{}", addr),
+                supabase_url: format!("http://{addr}"),
                 api_key: "test-publishable-key".to_string(),
                 refresh_path: "/auth/v1/token".to_string(),
                 refresh_margin_secs: 30,
             },
-            storage.clone(),
+            Arc::clone(&storage),
         );
 
         let err = manager
@@ -1436,7 +1452,7 @@ mod tests {
 
         let manager_a = AuthManager::new_with_dataset_token_path(
             config.clone(),
-            storage.clone(),
+            Arc::clone(&storage),
             Some(token_path.clone()),
         );
         manager_a
@@ -1451,8 +1467,11 @@ mod tests {
             .unwrap();
 
         // New manager instance with empty in-memory cache saving another dataset token
-        let manager_b =
-            AuthManager::new_with_dataset_token_path(config.clone(), storage.clone(), Some(token_path.clone()));
+        let manager_b = AuthManager::new_with_dataset_token_path(
+            config.clone(),
+            Arc::clone(&storage),
+            Some(token_path.clone()),
+        );
         manager_b
             .save_dataset_token(&DatasetToken {
                 token: "tok-b".to_string(),
@@ -1466,7 +1485,7 @@ mod tests {
 
         let verifier = AuthManager::new_with_dataset_token_path(
             config.clone(),
-            storage.clone(),
+            Arc::clone(&storage),
             Some(token_path.clone()),
         );
         assert!(verifier

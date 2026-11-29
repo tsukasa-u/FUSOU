@@ -1,11 +1,11 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use ts_rs::TS;
 
 use serde::{Deserialize, Serialize};
 
-pub static KCS_AIR_BASE: Lazy<Mutex<AirBases>> = Lazy::new(|| {
+pub static KCS_AIR_BASE: LazyLock<Mutex<AirBases>> = LazyLock::new(|| {
     Mutex::new(AirBases {
         bases: HashMap::new(),
     })

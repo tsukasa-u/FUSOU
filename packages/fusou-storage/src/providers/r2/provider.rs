@@ -1,4 +1,4 @@
-use kc_api::database::table::{GetDataTableEncode, PortTableEncode};
+use kc_api::database::table::{GetDataTableEncode, GetDataTableEnum, PortTableEncode};
 use kc_api::database::DATABASE_TABLE_VERSION;
 use std::sync::Arc;
 
@@ -11,7 +11,6 @@ use fusou_upload::{
     UploadRetryService, Uploader,
 };
 use sha2::{Digest, Sha256};
-// use std::path::PathBuf;
 
 const R2_STORAGE_PROVIDER_NAME: &str = "r2";
 
@@ -19,11 +18,46 @@ const R2_STORAGE_PROVIDER_NAME: &str = "r2";
 // This must match the number of tables in upload_master_data_tables()
 const EXPECTED_MASTER_TABLE_COUNT: usize = 14;
 
+#[derive(serde::Serialize)]
+struct MasterTableOffset {
+    table_name: &'static str,
+    start: usize,
+    end: usize,
+}
+
+#[derive(serde::Serialize)]
+struct PortTableMeta {
+    table_name: &'static str,
+    start_byte: usize,
+    byte_length: usize,
+    format: &'static str,
+}
+
+const fn master_server_table_name(variant: GetDataTableEnum) -> &'static str {
+    match variant {
+        GetDataTableEnum::MstShip => "mst_ship",
+        GetDataTableEnum::MstShipGraph => "mst_shipgraph",
+        GetDataTableEnum::MstSlotItem => "mst_slotitem",
+        GetDataTableEnum::MstSlotItemEquipType => "mst_slotitem_equiptype",
+        GetDataTableEnum::MstUseItem => "mst_payitem",
+        GetDataTableEnum::MstEquipExslot => "mst_equip_exslot",
+        GetDataTableEnum::MstEquipExslotShip => "mst_equip_exslot_ship",
+        GetDataTableEnum::MstEquipLimitExslot => "mst_equip_limit_exslot",
+        GetDataTableEnum::MstEquipShip => "mst_equip_ship",
+        GetDataTableEnum::MstStype => "mst_stype",
+        GetDataTableEnum::MstMapArea => "mst_map_area",
+        GetDataTableEnum::MstMapInfo => "mst_map_info",
+        GetDataTableEnum::MstShipUpgrade => "mst_ship_upgrade",
+        GetDataTableEnum::MstMission => "mst_mission",
+    }
+}
+
 #[derive(Clone)]
 pub struct R2StorageProvider {
     pending_store: Arc<PendingStore>,
-    _retry_service: Arc<UploadRetryService>,
+    retry_service: Arc<UploadRetryService>,
     auth_manager: Arc<AuthManager<FileStorage>>,
+    client: reqwest::Client,
 }
 
 impl R2StorageProvider {
@@ -32,23 +66,22 @@ impl R2StorageProvider {
             return input.to_string();
         }
         let trimmed = input.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || trimmed.chars().nth(6).is_none() {
             return "********".to_string();
         }
-        let chars: Vec<char> = trimmed.chars().collect();
-        if chars.len() <= 6 {
-            return "********".to_string();
+        let mut masked = String::with_capacity(12);
+        for ch in trimmed.chars().take(3) {
+            masked.push(ch);
         }
-        let head: String = chars.iter().take(3).collect();
-        let tail: String = chars
-            .iter()
-            .rev()
-            .take(2)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("{}****{}", head, tail)
+        masked.push_str("****");
+        let mut tail = ['\0'; 2];
+        for (slot, ch) in tail.iter_mut().rev().zip(trimmed.chars().rev()) {
+            *slot = ch;
+        }
+        for ch in tail {
+            masked.push(ch);
+        }
+        masked
     }
 
     pub fn new(pending_store: Arc<PendingStore>, retry_service: Arc<UploadRetryService>) -> Self {
@@ -60,13 +93,15 @@ impl R2StorageProvider {
 
         Self {
             pending_store,
-            _retry_service: retry_service,
+            retry_service,
             auth_manager,
+            client: reqwest::Client::new(),
         }
     }
 
     /// Get the integration batch size for R2
     /// R2 integration is handled server-side, so batch size is not applicable
+    #[allow(clippy::unused_self)]
     pub fn get_integration_batch_size(&self) -> i32 {
         100 // Default, not used for R2
     }
@@ -149,10 +184,8 @@ impl R2StorageProvider {
             })),
         };
 
-        let client = reqwest::Client::new();
-
         match Uploader::upload(
-            &client,
+            &self.client,
             &self.auth_manager,
             request,
             Some(&self.pending_store),
@@ -174,11 +207,11 @@ impl R2StorageProvider {
             Err(e) => {
                 tracing::debug!("R2 upload failed: tag={}", path_tag);
                 // Trigger retry processing for pending items saved by Uploader
-                let retry = self._retry_service.clone();
+                let retry = Arc::clone(&self.retry_service);
                 tokio::spawn(async move {
                     retry.trigger_retry().await;
                 });
-                Err(StorageError::Operation(format!("Upload failed: {}", e)))
+                Err(StorageError::Operation(format!("Upload failed: {e}")))
             }
         }
     }
@@ -219,8 +252,7 @@ impl R2StorageProvider {
         }));
         let context_json = serde_json::to_string(&context).map_err(|e| {
             StorageError::Operation(format!(
-                "Failed to serialize pending master data context: {}",
-                e
+                "Failed to serialize pending master data context: {e}"
             ))
         })?;
 
@@ -233,7 +265,7 @@ impl R2StorageProvider {
                         "Master data dataset_id not ready; saved upload to pending store"
                     );
                     // Kick retry immediately to avoid waiting for the next periodic tick.
-                    let retry = self._retry_service.clone();
+                    let retry = Arc::clone(&self.retry_service);
                     tokio::spawn(async move {
                         retry.trigger_retry().await;
                     });
@@ -246,7 +278,7 @@ impl R2StorageProvider {
                 }
             })
             .map_err(|e| {
-                StorageError::Operation(format!("Failed to save pending master data upload: {}", e))
+                StorageError::Operation(format!("Failed to save pending master data upload: {e}"))
             })
     }
 
@@ -272,7 +304,7 @@ impl R2StorageProvider {
             "table_version": DATABASE_TABLE_VERSION,
         }));
         let context_json = serde_json::to_string(&context).map_err(|e| {
-            StorageError::Operation(format!("Failed to serialize pending R2 context: {}", e))
+            StorageError::Operation(format!("Failed to serialize pending R2 context: {e}"))
         })?;
 
         self.pending_store
@@ -294,7 +326,7 @@ impl R2StorageProvider {
                 }
             })
             .map_err(|e| {
-                StorageError::Operation(format!("Failed to save pending R2 upload: {}", e))
+                StorageError::Operation(format!("Failed to save pending R2 upload: {e}"))
             })
     }
 }
@@ -363,34 +395,10 @@ impl StorageProvider for R2StorageProvider {
             // than a silent count drift. The iteration source is
             // `GetDataTableEnum::variants()` which automatically reflects
             // `#[cfg(feature = "...")]` gating.
-            use kc_api::database::table::GetDataTableEnum;
-            fn server_table_name(variant: GetDataTableEnum) -> &'static str {
-                match variant {
-                    GetDataTableEnum::MstShip => "mst_ship",
-                    GetDataTableEnum::MstShipGraph => "mst_shipgraph",
-                    GetDataTableEnum::MstSlotItem => "mst_slotitem",
-                    GetDataTableEnum::MstSlotItemEquipType => "mst_slotitem_equiptype",
-                    GetDataTableEnum::MstUseItem => "mst_payitem",
-                    GetDataTableEnum::MstEquipExslot => "mst_equip_exslot",
-                    GetDataTableEnum::MstEquipExslotShip => "mst_equip_exslot_ship",
-                    GetDataTableEnum::MstEquipLimitExslot => "mst_equip_limit_exslot",
-                    GetDataTableEnum::MstEquipShip => "mst_equip_ship",
-                    GetDataTableEnum::MstStype => "mst_stype",
-                    GetDataTableEnum::MstMapArea => "mst_map_area",
-                    GetDataTableEnum::MstMapInfo => "mst_map_info",
-                    GetDataTableEnum::MstShipUpgrade => "mst_ship_upgrade",
-                    GetDataTableEnum::MstMission => "mst_mission",
-                }
-            }
-            let master_tables: Vec<(&str, Vec<u8>)> = GetDataTableEnum::variants()
+            let master_tables: Vec<(&'static str, &[u8])> = GetDataTableEnum::variants()
                 .iter()
                 .copied()
-                .map(|variant| {
-                    (
-                        server_table_name(variant),
-                        table.get_or_empty(variant).to_vec(),
-                    )
-                })
+                .map(|variant| (master_server_table_name(variant), table.get_or_empty(variant)))
                 .collect();
 
             // Compile-time check: Ensure we always have exactly 14 tables
@@ -399,48 +407,40 @@ impl StorageProvider for R2StorageProvider {
             assert_eq!(
                 master_tables.len(),
                 EXPECTED_MASTER_TABLE_COUNT,
-                "Master data tables count mismatch: expected {}, got {}. \
+                "Master data tables count mismatch: expected {EXPECTED_MASTER_TABLE_COUNT}, got {}. \
                  All 14 tables must be present in the correct order for server validation.",
-                EXPECTED_MASTER_TABLE_COUNT,
                 master_tables.len()
             );
 
             // All 14 tables are always present (even if empty), so never skip
             tracing::debug!(
-                "Uploading {} master data tables for period={}",
+                "Uploading {} master data tables for period={period_tag}",
                 master_tables.len(),
-                period_tag
             );
 
             // Concatenate all tables (including empty ones) and build table_offsets
             // [CRITICAL] Empty tables create zero-length slices (start == end)
-            let mut concatenated = Vec::new();
-            let mut table_offsets = Vec::new();
+            let total_master_bytes: usize = master_tables.iter().map(|(_, data)| data.len()).sum();
+            let mut concatenated = Vec::with_capacity(total_master_bytes);
+            let mut table_offsets = Vec::with_capacity(master_tables.len());
 
-            for (table_name, avro_data) in &master_tables {
+            for &(table_name, avro_data) in &master_tables {
                 let start = concatenated.len();
                 let end = start + avro_data.len();
 
                 concatenated.extend_from_slice(avro_data);
 
-                #[derive(serde::Serialize)]
-                struct TableOffset {
-                    table_name: String,
-                    start: usize,
-                    end: usize,
-                }
-
-                table_offsets.push(TableOffset {
-                    table_name: table_name.to_string(),
+                table_offsets.push(MasterTableOffset {
+                    table_name,
                     start,
                     end,
                 });
 
-                tracing::debug!("Added table {}: offset={}-{}", table_name, start, end);
+                tracing::debug!("Added table {table_name}: offset={start}-{end}");
             }
 
             let table_offsets_json = serde_json::to_string(&table_offsets).map_err(|e| {
-                StorageError::Operation(format!("Failed to serialize table_offsets: {}", e))
+                StorageError::Operation(format!("Failed to serialize table_offsets: {e}"))
             })?;
 
             tracing::debug!(
@@ -476,7 +476,7 @@ impl StorageProvider for R2StorageProvider {
                 )
                 .await
             {
-                Ok(_) => {
+                Ok(()) => {
                     tracing::info!(
                         "Master data uploaded successfully for period={}",
                         period_tag
@@ -509,47 +509,39 @@ impl StorageProvider for R2StorageProvider {
                 "port table upload event started"
             );
 
-            // Collect all non-empty Avro tables into HashMap
-            let mut tables = std::collections::HashMap::new();
-            let mut empty_tables = Vec::new();
+            // Collect all non-empty Avro table slices without copying byte buffers
+            let mut tables: Vec<(&'static str, &[u8])> = Vec::new();
+            let mut empty_tables: Vec<&'static str> = Vec::new();
             let mut total_avro_bytes = 0;
 
             for (table_name, bytes) in get_all_port_tables(table) {
-                tracing::debug!("Processing table {}: {} bytes", table_name, bytes.len());
+                tracing::debug!("Processing table {table_name}: {} bytes", bytes.len());
                 if bytes.is_empty() {
                     tracing::warn!(
-                        "EMPTY TABLE FOUND: {} has 0 bytes for map {}-{}",
-                        table_name,
-                        maparea_id,
-                        mapinfo_no
+                        "EMPTY TABLE FOUND: {table_name} has 0 bytes for map {maparea_id}-{mapinfo_no}",
                     );
-                    empty_tables.push(table_name.to_string());
+                    empty_tables.push(table_name);
                     continue;
                 }
                 total_avro_bytes += bytes.len();
-                tables.insert(table_name.to_string(), bytes.to_vec());
+                tables.push((table_name, bytes));
             }
 
             if !empty_tables.is_empty() {
-                tracing::info!("Empty tables: {:?}", empty_tables);
+                tracing::info!("Empty tables: {empty_tables:?}");
             }
             tracing::info!(
-                "Collected {} non-empty tables, {} total Avro bytes for map {}-{}",
+                "Collected {} non-empty tables, {total_avro_bytes} total Avro bytes for map {maparea_id}-{mapinfo_no}",
                 tables.len(),
-                total_avro_bytes,
-                maparea_id,
-                mapinfo_no
             );
 
             if tables.is_empty() {
                 tracing::warn!(
-                    "No port_table data to upload for map {}-{} - ALL tables are empty!",
-                    maparea_id,
-                    mapinfo_no
+                    "No port_table data to upload for map {maparea_id}-{mapinfo_no} - ALL tables are empty!",
                 );
                 tracing::info!(
                     period = period_tag,
-                    map = format!("{}-{}", maparea_id, mapinfo_no),
+                    map = format!("{maparea_id}-{mapinfo_no}"),
                     "port table upload event completed (empty payload)"
                 );
                 return Ok(());
@@ -560,42 +552,25 @@ impl StorageProvider for R2StorageProvider {
                 tables.len()
             );
 
-            // NEW: Concatenate Avro files directly without Parquet conversion
-            let mut concatenated = Vec::new();
-            let mut metadata = Vec::new();
+            // Concatenate Avro files directly into a single preallocated buffer
+            let mut concatenated = Vec::with_capacity(total_avro_bytes);
+            let mut metadata = Vec::with_capacity(tables.len());
 
             for (table_name, avro_data) in tables {
-                if avro_data.is_empty() {
-                    tracing::warn!("Skipping empty table '{}'", table_name);
-                    continue;
-                }
-
                 let start_byte = concatenated.len();
                 let byte_length = avro_data.len();
 
-                concatenated.extend_from_slice(&avro_data);
+                concatenated.extend_from_slice(avro_data);
 
-                // Metadata struct matching server-side expectations
-                #[derive(serde::Serialize)]
-                struct TableMeta {
-                    table_name: String,
-                    start_byte: usize,
-                    byte_length: usize,
-                    format: String,
-                }
-
-                metadata.push(TableMeta {
-                    table_name: table_name.clone(),
+                metadata.push(PortTableMeta {
+                    table_name,
                     start_byte,
                     byte_length,
-                    format: "avro".to_string(),
+                    format: "avro",
                 });
 
                 tracing::debug!(
-                    "Added '{}' to batch: offset={}, length={}",
-                    table_name,
-                    start_byte,
-                    byte_length
+                    "Added '{table_name}' to batch: offset={start_byte}, length={byte_length}",
                 );
             }
 
@@ -608,13 +583,13 @@ impl StorageProvider for R2StorageProvider {
 
             // Serialize table offset metadata to JSON
             let table_offsets = serde_json::to_string(&metadata).map_err(|e| {
-                StorageError::Operation(format!("Failed to serialize metadata: {}", e))
+                StorageError::Operation(format!("Failed to serialize metadata: {e}"))
             })?;
             tracing::debug!("table_offsets JSON: {}", table_offsets);
             tracing::debug!("Total metadata entries: {}", metadata.len());
 
             // Upload concatenated Avro data as single .bin file
-            let tag = format!("{}-port-{}-{}", period_tag, maparea_id, mapinfo_no);
+            let tag = format!("{period_tag}-port-{maparea_id}-{mapinfo_no}");
             let size = concatenated.len();
             let endpoint = configs::get_user_configs_for_app()
                 .database
@@ -744,9 +719,8 @@ impl R2StorageProvider {
             })),
         };
 
-        let client = reqwest::Client::new();
         match Uploader::upload(
-            &client,
+            &self.client,
             &self.auth_manager,
             request,
             Some(&self.pending_store),
@@ -769,13 +743,12 @@ impl R2StorageProvider {
             }
             Err(e) => {
                 // Trigger retry processing for pending items saved by Uploader.
-                let retry = self._retry_service.clone();
+                let retry = Arc::clone(&self.retry_service);
                 tokio::spawn(async move {
                     retry.trigger_retry().await;
                 });
                 Err(StorageError::Operation(format!(
-                    "Master data upload failed: {}",
-                    e
+                    "Master data upload failed: {e}"
                 )))
             }
         }
@@ -804,7 +777,7 @@ mod tests {
                 assert_eq!(val.get("provider").and_then(|v| v.as_str()), Some("r2"));
                 assert_eq!(val.get("tag").and_then(|v| v.as_str()), Some("tag-1"));
             }
-            other => panic!("expected UploadContext::Custom, got {:?}", other),
+            other => panic!("expected UploadContext::Custom, got {other:?}"),
         }
 
         let master_ctx = UploadContext::Custom(serde_json::json!({

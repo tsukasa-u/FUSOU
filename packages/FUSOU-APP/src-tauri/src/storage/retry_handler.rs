@@ -53,13 +53,12 @@ impl AppUploadRetryHandler {
         Uploader::upload(&client, &self.auth_manager, request, None)
             .await
             .map(|_| ())
-            .map_err(|e| e.into())
+            .map_err(std::convert::Into::into)
     }
 
-    fn endpoint_from_context<'a>(
-        &self,
-        context: &'a serde_json::Value,
-    ) -> Result<&'a str, Box<dyn std::error::Error>> {
+    fn endpoint_from_context(
+        context: &serde_json::Value,
+    ) -> Result<&str, Box<dyn std::error::Error>> {
         context
             .get("endpoint")
             .and_then(|v| v.as_str())
@@ -67,7 +66,6 @@ impl AppUploadRetryHandler {
     }
 
     fn upload_request_with_custom_context<'a>(
-        &self,
         endpoint: &'a str,
         handshake_body: serde_json::Value,
         data: &'a [u8],
@@ -168,7 +166,7 @@ impl AppUploadRetryHandler {
             "application/octet-stream".to_string(),
         );
 
-        let request = self.upload_request_with_custom_context(
+        let request = Self::upload_request_with_custom_context(
             &endpoint,
             handshake_body,
             data,
@@ -183,7 +181,7 @@ impl AppUploadRetryHandler {
         context: &serde_json::Value,
         data: &[u8],
     ) -> RetryResult {
-        let endpoint = self.endpoint_from_context(context)?;
+        let endpoint = Self::endpoint_from_context(context)?;
         let period_tag = context
             .get("period_tag")
             .and_then(|v| v.as_str())
@@ -212,7 +210,7 @@ impl AppUploadRetryHandler {
             "application/octet-stream".to_string(),
         );
 
-        let request = self.upload_request_with_custom_context(
+        let request = Self::upload_request_with_custom_context(
             endpoint,
             handshake_body,
             data,
@@ -233,12 +231,12 @@ impl AppUploadRetryHandler {
             .trim()
             .to_string();
 
-        let dataset_id = if !from_context.is_empty() {
-            from_context
-        } else {
+        let dataset_id = if from_context.is_empty() {
             crate::util::resolve_dataset_id_for_current_member(&self.auth_manager)
                 .await
                 .ok_or("dataset_id not ready for master_data_bulk retry (auth unresolved)")?
+        } else {
+            from_context
         };
 
         if dataset_id.trim().is_empty() {
@@ -268,16 +266,16 @@ impl AppUploadRetryHandler {
                 let retry_service = self
                     .retry_service
                     .get()
-                    .and_then(|weak| weak.upgrade())
+                    .and_then(std::sync::Weak::upgrade)
                     .ok_or("retry_service not attached for deferred_port_table")?;
                 submit_data::retry_deferred_port_table(
-                    self.pending_store.clone(),
+                    Arc::clone(&self.pending_store),
                     retry_service,
                     data,
                     &self.auth_manager,
                 )
                 .await
-                .map_err(|err| err.into())
+                .map_err(std::convert::Into::into)
             }
             #[cfg(feature = "gdrive")]
             "upload" => self.handle_cloud_retry(context, data).await,
@@ -317,7 +315,7 @@ impl AppUploadRetryHandler {
         data: &[u8],
         hash_mode: PayloadHashMode,
     ) -> RetryResult {
-        let endpoint = self.endpoint_from_context(context)?;
+        let endpoint = Self::endpoint_from_context(context)?;
         let mut handshake_body: serde_json::Value = serde_json::from_slice(data)?;
 
         if let Some(obj) = handshake_body.as_object_mut() {
@@ -327,8 +325,8 @@ impl AppUploadRetryHandler {
             );
         }
 
-        let headers = self.headers_for_payload_retry(context, data, hash_mode);
-        let request = self.upload_request_with_custom_context(
+        let headers = Self::headers_for_payload_retry(context, data, hash_mode);
+        let request = Self::upload_request_with_custom_context(
             endpoint,
             handshake_body,
             data,
@@ -339,7 +337,6 @@ impl AppUploadRetryHandler {
     }
 
     fn headers_for_payload_retry(
-        &self,
         context: &serde_json::Value,
         data: &[u8],
         hash_mode: PayloadHashMode,
@@ -353,14 +350,14 @@ impl AppUploadRetryHandler {
                 }
             }
             PayloadHashMode::ComputedContentHash => {
-                headers.insert("content-hash".to_string(), self.compute_content_hash(data));
+                headers.insert("content-hash".to_string(), Self::compute_content_hash(data));
             }
         }
 
         headers
     }
 
-    fn compute_content_hash(&self, data: &[u8]) -> String {
+    fn compute_content_hash(data: &[u8]) -> String {
         use sha2::{Digest, Sha256};
 
         let mut hasher = Sha256::new();

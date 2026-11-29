@@ -75,8 +75,8 @@ impl WindowLayoutState {
         let dock_position = DockPosition::from_config_str(&kc_window.get_dock_position());
         let effective_dock_position = resolve_dock_position(
             dock_position,
-            kc_window.get_default_inner_width() as f64,
-            kc_window.get_default_inner_height() as f64,
+            f64::from(kc_window.get_default_inner_width()),
+            f64::from(kc_window.get_default_inner_height()),
         );
         let panel_ratio_percent = clamp_panel_ratio(kc_window.get_dock_panel_ratio_percent());
 
@@ -94,7 +94,7 @@ impl WindowLayoutState {
     }
 
     pub fn snapshot(&self) -> WindowLayoutStatePayload {
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let panel_edges = if guard.effective_mode == WindowMode::Combined {
             DockEdgeFlags::panel_edges(guard.effective_dock_position, guard.game_visible)
         } else {
@@ -122,42 +122,42 @@ impl WindowLayoutState {
     pub fn is_combined(&self) -> bool {
         self.inner
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .effective_mode
             == WindowMode::Combined
     }
 
     pub fn set_dock_position(&self, dock: DockPosition) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.dock_position = dock;
     }
 
     pub fn set_panel_ratio_percent(&self, ratio: u32) -> u32 {
         let clamped = clamp_panel_ratio(ratio);
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.panel_ratio_percent = clamped;
         clamped
     }
 
     pub fn set_game_visible(&self, visible: bool) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.game_visible = visible;
     }
 
     pub fn set_dragging_splitter(&self, dragging: bool) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.is_dragging_splitter = dragging;
     }
 
     pub fn is_dragging_splitter(&self) -> bool {
         self.inner
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_dragging_splitter
     }
 
     pub fn compute_layout_for_size(&self, total_width: f64, total_height: f64) -> CombinedLayoutOutput {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let caps = PlatformCapabilities::current();
         let titlebar_height = if caps.supports_custom_titlebar {
             COMBINED_TITLEBAR_HEIGHT
@@ -194,9 +194,8 @@ pub fn get_layout_state(app: &AppHandle) -> WindowLayoutStatePayload {
 }
 
 pub fn is_combined_mode(app: &AppHandle) -> bool {
-    app.try_state::<WindowLayoutState>()
-        .map(|state| state.is_combined())
-        .unwrap_or_else(|| {
+    app.try_state::<WindowLayoutState>().map_or_else(
+        || {
             let caps = PlatformCapabilities::current();
             let configured = WindowMode::from_config_str(
                 &configs::get_user_configs_for_app()
@@ -204,7 +203,9 @@ pub fn is_combined_mode(app: &AppHandle) -> bool {
                     .get_window_mode(),
             );
             resolve_effective_window_mode(configured, caps.is_mobile) == WindowMode::Combined
-        })
+        },
+        |state| state.is_combined(),
+    )
 }
 
 pub fn primary_window_label(app: &AppHandle) -> &'static str {

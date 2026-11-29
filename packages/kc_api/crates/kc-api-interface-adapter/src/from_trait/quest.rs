@@ -5,7 +5,7 @@ use crate::InterfaceWrapper;
 use kc_api_dto::endpoints::api_get_member::questlist as dto_questlist;
 use kc_api_interface::quest::{Quest, QuestCompletion, Quests};
 
-fn normalize_quest_detail(raw: String) -> String {
+fn normalize_quest_detail(raw: &str) -> String {
     raw.replace("<br />", "\n")
         .replace("<br/>", "\n")
         .replace("<br>", "\n")
@@ -13,7 +13,7 @@ fn normalize_quest_detail(raw: String) -> String {
 
 impl From<dto_questlist::ApiList> for InterfaceWrapper<Quest> {
     fn from(data: dto_questlist::ApiList) -> Self {
-        let detail = normalize_quest_detail(data.api_detail);
+        let detail = normalize_quest_detail(&data.api_detail);
         Self(Quest {
             no: data.api_no,
             category: data.api_category,

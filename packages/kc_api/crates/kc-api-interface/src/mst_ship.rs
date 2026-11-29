@@ -1,4 +1,4 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -9,7 +9,7 @@ use ts_rs::TS;
 use register_trait::{FieldSizeChecker, TraitForEncode};
 
 // Is it better to use onecell::sync::Lazy or std::sync::Lazy?
-pub(crate) static KCS_MST_SHIPS: Lazy<Mutex<MstShips>> = Lazy::new(|| {
+pub(crate) static KCS_MST_SHIPS: LazyLock<Mutex<MstShips>> = LazyLock::new(|| {
     Mutex::new(MstShips {
         mst_ships: HashMap::new(),
     })

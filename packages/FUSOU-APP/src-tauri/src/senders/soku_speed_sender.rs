@@ -6,7 +6,6 @@ use fusou_upload::{
 };
 use kc_api::database::models::soku_speed_observed::SokuSpeedObservedSnapshot as UploadSnapshot;
 use kc_api::interface::soku_speed_observed::SokuSpeedObservedSnapshot;
-use once_cell::sync::OnceCell;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-static SOKU_SPEED_SENDER: OnceCell<Arc<SokuSpeedSender>> = OnceCell::new();
+static SOKU_SPEED_SENDER: std::sync::OnceLock<Arc<SokuSpeedSender>> = std::sync::OnceLock::new();
 
 pub struct SokuSpeedSender {
     ingest_endpoint: Option<String>,
@@ -38,7 +37,7 @@ impl SokuSpeedSender {
         auth_manager: Arc<AuthManager<FileStorage>>,
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-        cache_root_dir: PathBuf,
+        cache_root_dir: &std::path::Path,
     ) -> Self {
         Self::new_with_local_root(
             ingest_endpoint,
@@ -58,9 +57,9 @@ impl SokuSpeedSender {
         auth_manager: Arc<AuthManager<FileStorage>>,
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-        cache_root_dir: PathBuf,
+        cache_root_dir: &std::path::Path,
     ) -> Self {
-        let (cache_file, local_cache_file) = cache_file_paths(&cache_root_dir);
+        let (cache_file, local_cache_file) = cache_file_paths(cache_root_dir);
         let local_sink = if allow_data_to_local {
             Some(LocalJsonlSink::new(
                 custom_local_root,
@@ -114,7 +113,7 @@ impl SokuSpeedSender {
                     .map(|s| serde_json::json!([s.slotitem_id, s.locked, s.level, s.alv,]))
                     .collect();
                 // Keep deterministic order even if upstream slot ordering changes.
-                slots.sort_unstable_by_key(|v| v.to_string());
+                slots.sort_unstable_by_key(std::string::ToString::to_string);
 
                 let exslot = e
                     .exslot
@@ -124,7 +123,7 @@ impl SokuSpeedSender {
                 serde_json::json!([e.master_id, e.lv, e.soku_observed, slots, exslot,])
             })
             .collect();
-        canonical_entries.sort_unstable_by_key(|v| v.to_string());
+        canonical_entries.sort_unstable_by_key(std::string::ToString::to_string);
 
         let payload = serde_json::to_vec(&canonical_entries).unwrap_or_default();
         let mut hasher = Sha256::new();
@@ -361,7 +360,7 @@ pub fn start(
     auth_manager: Arc<AuthManager<FileStorage>>,
     pending_store: Arc<PendingStore>,
     retry_service: Arc<UploadRetryService>,
-    cache_root_dir: PathBuf,
+    cache_root_dir: &std::path::Path,
 ) {
     if ingest_endpoint.is_none() && !allow_data_to_local {
         return;
@@ -392,7 +391,7 @@ pub fn enqueue_snapshot(snapshot: SokuSpeedObservedSnapshot) {
             entries = snapshot.entries.len(),
             "soku_speed_sender: enqueue_snapshot called"
         );
-        let sender = sender.clone();
+        let sender = Arc::clone(sender);
         let seq = sender.allocate_seq();
         tokio::spawn(async move {
             sender.submit(seq, snapshot).await;
@@ -423,8 +422,8 @@ mod tests {
             Arc::new(FileStorage::new(temp_dir.join("session.json"))),
         ));
         let retry_service = Arc::new(UploadRetryService::new(
-            pending_store.clone(),
-            auth_manager.clone(),
+            Arc::clone(&pending_store),
+            Arc::clone(&auth_manager),
             None,
         ));
 
@@ -435,7 +434,7 @@ mod tests {
             auth_manager,
             pending_store,
             retry_service,
-            temp_dir.join("cache"),
+            &temp_dir.join("cache"),
         ))
     }
 
@@ -463,9 +462,9 @@ mod tests {
         let sender = make_test_sender(&temp_dir, true);
 
         let snap1 = sample_snapshot(10, 33);
-        sender.clone().submit(0, snap1.clone()).await;
-        sender.clone().submit(1, snap1).await;
-        sender.clone().submit(2, sample_snapshot(15, 34)).await;
+        Arc::clone(&sender).submit(0, snap1.clone()).await;
+        Arc::clone(&sender).submit(1, snap1).await;
+        sender.submit(2, sample_snapshot(15, 34)).await;
 
         let jsonl_path = temp_dir
             .join("local_storage")
@@ -497,7 +496,7 @@ mod tests {
             Uuid::new_v4()
         ));
         let sender = make_test_sender(&temp_dir, false);
-        sender.clone().submit(0, sample_snapshot(10, 33)).await;
+        sender.submit(0, sample_snapshot(10, 33)).await;
 
         assert!(!temp_dir
             .join("local_storage")

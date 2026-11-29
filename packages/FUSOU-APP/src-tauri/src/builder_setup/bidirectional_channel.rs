@@ -1,19 +1,19 @@
-use once_cell::sync::OnceCell;
+use std::sync::OnceLock;
 use proxy_https::bidirectional_channel::{BidirectionalChannel, StatusInfo};
 use proxy_https::bidirectional_channel::{Master, Slave};
 
-static PROXY_BIDIRECTIONAL_CHANNEL: OnceCell<BidirectionalChannel<StatusInfo>> = OnceCell::new();
+static PROXY_BIDIRECTIONAL_CHANNEL: OnceLock<BidirectionalChannel<StatusInfo>> = OnceLock::new();
 
-static PAC_BIDIRECTIONAL_CHANNEL: OnceCell<BidirectionalChannel<StatusInfo>> = OnceCell::new();
+static PAC_BIDIRECTIONAL_CHANNEL: OnceLock<BidirectionalChannel<StatusInfo>> = OnceLock::new();
 
-static PROXY_LOG_BIDIRECTIONAL_CHANNEL: OnceCell<BidirectionalChannel<StatusInfo>> =
-    OnceCell::new();
+static PROXY_LOG_BIDIRECTIONAL_CHANNEL: OnceLock<BidirectionalChannel<StatusInfo>> =
+    OnceLock::new();
 
-static RESPONSE_PARSE_BIDIRECTIONAL_CHANNEL: OnceCell<BidirectionalChannel<StatusInfo>> =
-    OnceCell::new();
+static RESPONSE_PARSE_BIDIRECTIONAL_CHANNEL: OnceLock<BidirectionalChannel<StatusInfo>> =
+    OnceLock::new();
 
-static SCHEDULER_INTEGRATE_BIDIRECTIONAL_CHANNEL: OnceCell<BidirectionalChannel<StatusInfo>> =
-    OnceCell::new();
+static SCHEDULER_INTEGRATE_BIDIRECTIONAL_CHANNEL: OnceLock<BidirectionalChannel<StatusInfo>> =
+    OnceLock::new();
 
 pub fn get_proxy_bidirectional_channel() -> &'static BidirectionalChannel<StatusInfo> {
     PROXY_BIDIRECTIONAL_CHANNEL.get_or_init(|| BidirectionalChannel::<StatusInfo>::new(1))

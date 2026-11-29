@@ -20,3 +20,6 @@ kc-api-build-config = { path = "../kc-api-build-config" }
 default = [ "genesis" ]
 genesis = []
 epoch_20250627 = []
+
+[lints]
+workspace = true

@@ -35,7 +35,11 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
             Add::Battle(data) => {
                 let cell_id = data.cell_id;
                 data.add_or();
-                let merged_battle = Cells::load().battles.get(&cell_id).cloned().unwrap_or(data);
+                let merged_battle = Cells::load()
+                    .battles
+                    .get(&cell_id)
+                    .cloned()
+                    .unwrap_or(*data);
                 let _ = handle.emit_to("main", events::ADD_KCS_BATTLE, merged_battle);
             }
             Add::Cell(data) => {
@@ -46,7 +50,7 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
                 crate::senders::quest_tree_sender::enqueue(data.clone());
                 let _ = handle.emit_to("main", events::ADD_KCS_QUEST_EVENT, data);
             }
-            Add::Dammy(_) => {
+            Add::Dammy(()) => {
                 let _ = handle.emit_to("main", events::ADD_KCS_DAMMY, ());
             }
         },
@@ -128,8 +132,7 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
                 data.restore();
                 let _ = handle.emit_to("main", events::SET_KCS_MST_SLOT_ITEM_EQUIP_TYPES, data);
             }
-            Set::Cells(data) => {
-                let mut data = data;
+            Set::Cells(mut data) => {
                 crate::map_cell_labels::apply_to_cells(&mut data);
                 data.restore();
                 let _ = handle.emit_to("main", events::SET_KCS_CELLS, data);
@@ -173,20 +176,20 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
             Set::RemodelDetail(data) => {
                 crate::senders::remodel_sender::enqueue_detail(data);
             }
-            Set::Dammy(_) => {
+            Set::Dammy(()) => {
                 let _ = handle.emit_to("main", events::SET_KCS_DAMMY, ());
             }
         },
         EmitData::Identifier(data) => match data {
-            Identifier::Port(_) => {
+            Identifier::Port(()) => {
                 submit_data::submit_port_table();
             }
-            Identifier::RequireInfo(_) => {}
-            Identifier::GetData(_) => {
+            Identifier::RequireInfo(()) => {}
+            Identifier::GetData(()) => {
                 submit_data::submit_get_data_table();
                 Cells::reset();
             }
-            Identifier::MapStart(_) => {
+            Identifier::MapStart(()) => {
                 let _ = handle.emit_to("main", events::SET_KCS_AIR_BASES_BATTLES, AirBases::load());
                 let _ = handle.emit_to("main", events::SET_KCS_DECK_BATTLES, DeckPorts::load());
                 Ships::cashe_restore();
@@ -196,49 +199,75 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
     }
 }
 
+fn strip_bom_and_svdata(data: &str, strip_svdata: bool) -> std::borrow::Cow<'_, str> {
+    let mut slice = data;
+    if let Some(rest) = slice.strip_prefix('\u{feff}') {
+        slice = rest;
+    }
+    if strip_svdata {
+        if let Some(rest) = slice.strip_prefix("svdata=") {
+            slice = rest;
+        }
+    }
+
+    let has_inner_bom = slice.contains('\u{feff}');
+    let has_inner_svdata = strip_svdata && slice.contains("svdata=");
+    if !has_inner_bom && !has_inner_svdata {
+        return std::borrow::Cow::Borrowed(slice);
+    }
+
+    let mut owned = if has_inner_bom {
+        slice.replace('\u{feff}', "")
+    } else {
+        slice.to_owned()
+    };
+    if has_inner_svdata {
+        owned = owned.replace("svdata=", "");
+    }
+    std::borrow::Cow::Owned(owned)
+}
+
 pub fn struct_selector_response(
-    name: String,
-    data: String,
+    name: &str,
+    data: &str,
 ) -> Result<Vec<EmitData>, Box<dyn Error>> {
-    let data_removed_bom: String = data.replace("\u{feff}", "");
-    let data_removed_svdata: String = data_removed_bom.replace("svdata=", "");
+    let data_removed_svdata = strip_bom_and_svdata(data, true);
 
     #[cfg(dev)]
     {
-        let data_removed_metadata: String =
-            RE_METADATA.replace(&data_removed_svdata, "").to_string();
-        response_parser(name, data_removed_metadata)
+        let data_removed_metadata = RE_METADATA.replace(&data_removed_svdata, "");
+        response_parser(name, &data_removed_metadata)
     }
 
     #[cfg(any(not(dev), check_release))]
-    return response_parser(name, data_removed_svdata);
+    response_parser(name, &data_removed_svdata)
 }
 
 pub fn struct_selector_resquest(
-    name: String,
-    data: String,
+    name: &str,
+    data: &str,
 ) -> Result<Vec<EmitData>, Box<dyn Error>> {
-    let data_removed_bom: String = data.replace("\u{feff}", "");
-
     #[cfg(dev)]
     {
-        let data_removed_svdata: String = data_removed_bom.replace("svdata=", "");
-        let data_removed_metadata: String =
-            RE_METADATA.replace(&data_removed_svdata, "").to_string();
-        let repalced_data = data_removed_metadata
+        let data_removed_svdata = strip_bom_and_svdata(data, true);
+        let data_removed_metadata = RE_METADATA.replace(&data_removed_svdata, "");
+        let replaced_data = data_removed_metadata
             .replace("%5B", "[")
             .replace("%5D", "]");
-        request_parser(name, repalced_data)
+        request_parser(name, &replaced_data)
     }
 
     #[cfg(any(not(dev), check_release))]
-    return request_parser(name, data_removed_bom);
+    {
+        let data_removed_bom = strip_bom_and_svdata(data, false);
+        request_parser(name, &data_removed_bom)
+    }
 }
 
 async fn parser_server(
     handle: &tauri::AppHandle,
-    mut slave: bidirectional_channel::Slave<bidirectional_channel::StatusInfo>,
-    mut proxy_log_slave: bidirectional_channel::Slave<bidirectional_channel::StatusInfo>,
+    slave: bidirectional_channel::Slave<bidirectional_channel::StatusInfo>,
+    proxy_log_slave: bidirectional_channel::Slave<bidirectional_channel::StatusInfo>,
 ) {
     loop {
         tokio::select! {
@@ -252,18 +281,18 @@ async fn parser_server(
                             continue;
                         }
 
-                        if let Ok(emit_data_list) = struct_selector_response(path, content) {
+                        if let Ok(emit_data_list) = struct_selector_response(&path, &content) {
                             for emit_data_element in emit_data_list {
                                 emit_data(handle, emit_data_element);
                             }
-                        };
+                        }
                     },
                     Some(bidirectional_channel::StatusInfo::REQUEST { path, content_type: _, content }) => {
-                        if let Ok(emit_data_list) = struct_selector_resquest(path, content) {
+                        if let Ok(emit_data_list) = struct_selector_resquest(&path, &content) {
                             for emit_data_element in emit_data_list {
                                 emit_data(handle, emit_data_element);
                             }
-                        };
+                        }
                     },
                     _ => {}
                 }

@@ -32,8 +32,8 @@ impl TraitForConvert for goback_port::Res {
             .lock()
             .ok()
             .and_then(|cells| cells.last().copied())?;
-        Some(vec![EmitData::Add(Add::Battle(Battle::escape_accepted(
-            cell_no,
+        Some(vec![EmitData::Add(Add::Battle(Box::new(
+            Battle::escape_accepted(cell_no),
         )))])
     }
 }
@@ -50,7 +50,7 @@ impl TraitForConvert for battleresult::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -59,7 +59,7 @@ impl TraitForConvert for ld_airbattle::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -68,7 +68,7 @@ impl TraitForConvert for midnight_battle::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -77,17 +77,16 @@ impl TraitForConvert for sp_midnight::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
-
 
 impl TraitForConvert for each_battle_water::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -96,7 +95,7 @@ impl TraitForConvert for each_battle::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -105,7 +104,7 @@ impl TraitForConvert for battle_water::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -114,9 +113,7 @@ impl TraitForConvert for battle::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![
-            EmitData::Add(Add::Battle(battle)),
-        ])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -125,7 +122,7 @@ impl TraitForConvert for ec_battle::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -134,6 +131,6 @@ impl TraitForConvert for ec_midnight_battle::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![EmitData::Add(Add::Battle(battle))])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }

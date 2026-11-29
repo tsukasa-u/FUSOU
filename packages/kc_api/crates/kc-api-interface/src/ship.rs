@@ -1,17 +1,16 @@
-use once_cell::sync::Lazy;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub static KCS_SHIPS: Lazy<Mutex<Ships>> = Lazy::new(|| {
+pub static KCS_SHIPS: LazyLock<Mutex<Ships>> = LazyLock::new(|| {
     Mutex::new(Ships {
         ships: HashMap::new(),
     })
 });
 
-pub static KCS_SHIPS_RESTORE: Lazy<Mutex<Ships>> = Lazy::new(|| {
+pub static KCS_SHIPS_RESTORE: LazyLock<Mutex<Ships>> = LazyLock::new(|| {
     Mutex::new(Ships {
         ships: HashMap::new(),
     })
@@ -85,56 +84,63 @@ impl Ships {
 
     pub fn restore(&self) {
         let mut ship_map = KCS_SHIPS.lock().unwrap();
-        *ship_map = self.clone();
+        ship_map.clone_from(self);
     }
 
     pub fn cashe_restore() {
         let mut restore_map = KCS_SHIPS_RESTORE.lock().unwrap();
         let ship_map = KCS_SHIPS.lock().unwrap();
-        *restore_map = ship_map.clone();
+        restore_map.clone_from(&ship_map);
     }
 
     pub fn add_or(&self) {
-        let mut ship_map = KCS_SHIPS.lock().unwrap();
-        for (key, ship) in self.ships.iter() {
-            match ship_map.ships.get(key) {
-                Some(v) => {
-                    let ship_or = Ship {
-                        id: ship.id,
-                        ship_id: ship.ship_id.or(v.ship_id),
-                        lv: ship.lv.or(v.lv),
-                        exp: ship.exp.clone().or(v.exp.clone()),
-                        nowhp: ship.nowhp.or(v.nowhp),
-                        maxhp: ship.maxhp.or(v.maxhp),
-                        soku: ship.soku.or(v.soku),
-                        leng: ship.leng.or(v.leng),
-                        slot: ship.slot.clone().or(v.slot.clone()),
-                        onslot: ship.onslot.clone().or(v.onslot.clone()),
-                        slot_ex: ship.slot_ex.or(v.slot_ex),
-                        fuel: ship.fuel.or(v.fuel),
-                        bull: ship.bull.or(v.bull),
-                        slotnum: ship.slotnum.or(v.slotnum),
-                        cond: ship.cond.or(v.cond),
-                        cond_state: ship.cond_state.or(v.cond_state),
-                        karyoku: ship.karyoku.clone().or(v.karyoku.clone()),
-                        raisou: ship.raisou.clone().or(v.raisou.clone()),
-                        taiku: ship.taiku.clone().or(v.taiku.clone()),
-                        soukou: ship.soukou.clone().or(v.soukou.clone()),
-                        kaihi: ship.kaihi.clone().or(v.kaihi.clone()),
-                        taisen: ship.taisen.clone().or(v.taisen.clone()),
-                        sakuteki: ship.sakuteki.clone().or(v.sakuteki.clone()),
-                        lucky: ship.lucky.clone().or(v.lucky.clone()),
-                        sally_area: ship.sally_area.or(v.sally_area),
-                        sortie_tag_id: ship.sortie_tag_id.or(v.sortie_tag_id),
-                        sp_effect_items: ship.sp_effect_items.clone().or(v.sp_effect_items.clone()),
-                    };
-                    ship_map.ships.insert(*key, ship_or);
-                }
-                None => {
-                    ship_map.ships.insert(*key, ship.clone());
+        #[inline]
+        fn replace_if_some<T: Clone>(dst: &mut Option<T>, src: Option<&T>) {
+            if let Some(value) = src {
+                if let Some(existing) = dst.as_mut() {
+                    existing.clone_from(value);
+                } else {
+                    *dst = Some(value.clone());
                 }
             }
-            // ship_map.ships.insert(*key, value.clone());
+        }
+
+        let mut ship_map = KCS_SHIPS.lock().unwrap();
+        for (key, ship) in &self.ships {
+            if let Some(existing) = ship_map.ships.get_mut(key) {
+                existing.id = ship.id;
+                existing.ship_id = ship.ship_id.or(existing.ship_id);
+                existing.lv = ship.lv.or(existing.lv);
+                replace_if_some(&mut existing.exp, ship.exp.as_ref());
+                existing.nowhp = ship.nowhp.or(existing.nowhp);
+                existing.maxhp = ship.maxhp.or(existing.maxhp);
+                existing.soku = ship.soku.or(existing.soku);
+                existing.leng = ship.leng.or(existing.leng);
+                replace_if_some(&mut existing.slot, ship.slot.as_ref());
+                replace_if_some(&mut existing.onslot, ship.onslot.as_ref());
+                existing.slot_ex = ship.slot_ex.or(existing.slot_ex);
+                existing.fuel = ship.fuel.or(existing.fuel);
+                existing.bull = ship.bull.or(existing.bull);
+                existing.slotnum = ship.slotnum.or(existing.slotnum);
+                existing.cond = ship.cond.or(existing.cond);
+                existing.cond_state = ship.cond_state.or(existing.cond_state);
+                replace_if_some(&mut existing.karyoku, ship.karyoku.as_ref());
+                replace_if_some(&mut existing.raisou, ship.raisou.as_ref());
+                replace_if_some(&mut existing.taiku, ship.taiku.as_ref());
+                replace_if_some(&mut existing.soukou, ship.soukou.as_ref());
+                replace_if_some(&mut existing.kaihi, ship.kaihi.as_ref());
+                replace_if_some(&mut existing.taisen, ship.taisen.as_ref());
+                replace_if_some(&mut existing.sakuteki, ship.sakuteki.as_ref());
+                replace_if_some(&mut existing.lucky, ship.lucky.as_ref());
+                existing.sally_area = ship.sally_area.or(existing.sally_area);
+                existing.sortie_tag_id = ship.sortie_tag_id.or(existing.sortie_tag_id);
+                replace_if_some(
+                    &mut existing.sp_effect_items,
+                    ship.sp_effect_items.as_ref(),
+                );
+            } else {
+                ship_map.ships.insert(*key, ship.clone());
+            }
         }
     }
 }

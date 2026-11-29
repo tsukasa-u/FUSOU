@@ -22,9 +22,9 @@ pub enum StorageError {
 impl std::fmt::Display for StorageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StorageError::Io(err) => write!(f, "io error: {err}"),
-            StorageError::Operation(reason) => write!(f, "{reason}"),
-            StorageError::Authentication => write!(f, "authentication failed"),
+            Self::Io(err) => write!(f, "io error: {err}"),
+            Self::Operation(reason) => write!(f, "{reason}"),
+            Self::Authentication => write!(f, "authentication failed"),
         }
     }
 }
@@ -33,7 +33,7 @@ impl std::error::Error for StorageError {}
 
 impl From<std::io::Error> for StorageError {
     fn from(value: std::io::Error) -> Self {
-        StorageError::Io(value)
+        Self::Io(value)
     }
 }
 
@@ -79,7 +79,7 @@ pub async fn acquire_port_table_guard() -> tokio::sync::MutexGuard<'static, ()> 
 
 #[derive(Clone)]
 pub struct StorageService {
-    providers: Arc<Vec<Arc<dyn StorageProvider>>>,
+    providers: Arc<[Arc<dyn StorageProvider>]>,
 }
 
 impl StorageService {
@@ -88,7 +88,7 @@ impl StorageService {
     pub async fn get_instance(
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-    ) -> Option<&'static StorageService> {
+    ) -> Option<&'static Self> {
         if let Some(instance) = STORAGE_SERVICE_INSTANCE.get() {
             return Some(instance);
         }
@@ -104,17 +104,15 @@ impl StorageService {
         }
 
         let service = Self::initialize(pending_store, retry_service)?;
-        match STORAGE_SERVICE_INSTANCE.set(service) {
-            Ok(()) => STORAGE_SERVICE_INSTANCE.get(),
-            Err(_) => STORAGE_SERVICE_INSTANCE.get(),
-        }
+        let _ = STORAGE_SERVICE_INSTANCE.set(service);
+        STORAGE_SERVICE_INSTANCE.get()
     }
 
     /// Internal initialization - called only once by get_instance
     fn initialize(
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-    ) -> Option<StorageService> {
+    ) -> Option<Self> {
         let app_configs = configs::get_user_configs_for_app();
         let allow_auth = app_configs.auth.get_allow_auth();
         let database_config = app_configs.database;
@@ -131,8 +129,8 @@ impl StorageService {
             tracing::debug!("Attempting to initialize local filesystem storage provider");
             match LocalFileSystemProvider::try_new(
                 database_config.local.get_output_directory(),
-                pending_store.clone(),
-                retry_service.clone(),
+                Arc::clone(&pending_store),
+                Arc::clone(&retry_service),
             ) {
                 Ok(provider) => {
                     tracing::info!("Local filesystem storage provider initialized");
@@ -166,8 +164,8 @@ impl StorageService {
                 "Storage service initialized with {} provider(s)",
                 providers.len()
             );
-            Some(StorageService {
-                providers: Arc::new(providers),
+            Some(Self {
+                providers: Arc::from(providers),
             })
         }
     }
@@ -179,7 +177,7 @@ impl StorageService {
     pub fn resolve(
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-    ) -> Option<StorageService> {
+    ) -> Option<Self> {
         Self::initialize(pending_store, retry_service)
     }
 
@@ -189,20 +187,21 @@ impl StorageService {
     }
 
     pub async fn write_get_data_table(&self, period_tag: &str, table: GetDataTableEncode) {
-        let mut handles = Vec::new();
-        for provider in self.providers.iter().cloned() {
-            let table_clone = table.clone();
-            let period_clone = period_tag.to_string();
-            let provider_name = provider.name().to_string();
+        let table = Arc::new(table);
+        let period: Arc<str> = Arc::from(period_tag);
+        let mut handles = Vec::with_capacity(self.providers.len());
+        for provider in self.providers.iter() {
+            let provider = Arc::clone(provider);
+            let table_ref = Arc::clone(&table);
+            let period_ref = Arc::clone(&period);
+            let provider_name = provider.name();
             let handle = tokio::spawn(async move {
                 if let Err(err) = provider
-                    .write_get_data_table(&period_clone, &table_clone)
+                    .write_get_data_table(&period_ref, &table_ref)
                     .await
                 {
                     tracing::warn!(
-                        "{} storage failed to write get_data_table: {}",
-                        provider_name,
-                        err
+                        "{provider_name} storage failed to write get_data_table: {err}"
                     );
                 }
             });
@@ -228,36 +227,31 @@ impl StorageService {
             self.providers.len()
         );
 
-        let mut handles = Vec::new();
-        for provider in self.providers.iter().cloned() {
-            let table_clone = table.clone();
-            let period_clone = period_tag.to_string();
-            let provider_name = provider.name().to_string();
+        let table = Arc::new(table);
+        let period: Arc<str> = Arc::from(period_tag);
+        let mut handles = Vec::with_capacity(self.providers.len());
+        for provider in self.providers.iter() {
+            let provider = Arc::clone(provider);
+            let table_ref = Arc::clone(&table);
+            let period_ref = Arc::clone(&period);
+            let provider_name = provider.name();
 
             tracing::info!(
-                "Dispatching write_port_table to provider: {} for map {}-{}",
-                provider_name,
-                maparea_id,
-                mapinfo_no
+                "Dispatching write_port_table to provider: {provider_name} for map {maparea_id}-{mapinfo_no}"
             );
 
             let handle = tokio::spawn(async move {
                 if let Err(err) = provider
-                    .write_port_table(&period_clone, &table_clone, maparea_id, mapinfo_no)
+                    .write_port_table(&period_ref, &table_ref, maparea_id, mapinfo_no)
                     .await
                 {
                     tracing::warn!(
-                        "{} storage failed to write port_table: {}",
-                        provider_name,
-                        err
+                        "{provider_name} storage failed to write port_table: {err}"
                     );
                     false
                 } else {
                     tracing::info!(
-                        "{} storage successfully wrote port_table for map {}-{}",
-                        provider_name,
-                        maparea_id,
-                        mapinfo_no
+                        "{provider_name} storage successfully wrote port_table for map {maparea_id}-{mapinfo_no}"
                     );
                     true
                 }
@@ -271,43 +265,39 @@ impl StorageService {
                     any_success |= success;
                 }
                 Err(e) => {
-                    tracing::error!("write_port_table task join error: {}", e);
+                    tracing::error!("write_port_table task join error: {e}");
                 }
             }
         }
         if !any_success {
             tracing::error!(
-                "StorageService::write_port_table failed for all providers: period={}, map={}-{}",
-                period_tag,
-                maparea_id,
-                mapinfo_no
+                "StorageService::write_port_table failed for all providers: period={period_tag}, map={maparea_id}-{mapinfo_no}"
             );
         }
         any_success
     }
 
     pub async fn integrate_port_table(&self, period_tag: &str) {
-        let mut handles = Vec::new();
-        for provider in self.providers.iter().cloned() {
-            let period_clone = period_tag.to_string();
-            let provider_name = provider.name().to_string();
+        let period: Arc<str> = Arc::from(period_tag);
+        let mut handles = Vec::with_capacity(self.providers.len());
+        for provider in self.providers.iter() {
+            let provider_name = provider.name();
 
             // Enable integration only when the provider indicates support
             // (provider internally considers feature flags and config gates).
             if !provider.supports_integration() {
                 tracing::debug!(
-                    "Skipping integration for provider {} (supports_integration=false)",
-                    provider_name,
+                    "Skipping integration for provider {provider_name} (supports_integration=false)",
                 );
                 continue;
             }
 
+            let provider = Arc::clone(provider);
+            let period_ref = Arc::clone(&period);
             let handle = tokio::spawn(async move {
-                if let Err(err) = provider.integrate_port_table(&period_clone).await {
+                if let Err(err) = provider.integrate_port_table(&period_ref).await {
                     tracing::warn!(
-                        "{} storage failed to integrate port_table: {}",
-                        provider_name,
-                        err
+                        "{provider_name} storage failed to integrate port_table: {err}"
                     );
                 }
             });

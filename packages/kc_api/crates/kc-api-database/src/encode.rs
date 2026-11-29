@@ -15,7 +15,9 @@ use sha2::{Digest, Sha256};
 /// from the schema JSON (SHA-256 of schema → first 16 bytes).  The
 /// replacement is binary-safe because the file format guarantees that the
 /// sync marker only appears after data-block payloads.
-pub fn encode<T>(datas: Vec<T>) -> Result<Vec<u8>, Error>
+type HeaderMetadataEntry = (String, Vec<u8>);
+
+pub fn encode<T>(datas: &[T]) -> Result<Vec<u8>, Error>
 where
     T: TraitForEncode + AvroSchema + Serialize,
 {
@@ -37,34 +39,29 @@ where
 }
 
 fn normalize_header_metadata_order(data: &mut Vec<u8>) {
-    let Some((entries, marker_pos)) = parse_header_metadata_entries(data) else {
+    let Some((mut sorted_entries, marker_pos)) = parse_header_metadata_entries(data) else {
         return;
     };
     if marker_pos + 16 > data.len() {
         return;
     }
 
-    let mut sorted_entries = entries;
     sorted_entries.sort_by(|(ka, _), (kb, _)| ka.cmp(kb));
-
-    let marker = data[marker_pos..marker_pos + 16].to_vec();
-    let body = data[marker_pos + 16..].to_vec();
 
     let mut out = Vec::with_capacity(data.len());
     out.extend_from_slice(b"Obj\x01");
-    out.extend_from_slice(&encode_zigzag_long(sorted_entries.len() as i64));
-    for (key, value) in sorted_entries {
+    write_zigzag_long(&mut out, sorted_entries.len() as i64);
+    for (key, value) in &sorted_entries {
         write_avro_bytes(&mut out, key.as_bytes());
-        write_avro_bytes(&mut out, &value);
+        write_avro_bytes(&mut out, value);
     }
-    out.extend_from_slice(&encode_zigzag_long(0));
-    out.extend_from_slice(&marker);
-    out.extend_from_slice(&body);
+    write_zigzag_long(&mut out, 0);
+    out.extend_from_slice(&data[marker_pos..]);
 
     *data = out;
 }
 
-fn parse_header_metadata_entries(data: &[u8]) -> Option<(Vec<(String, Vec<u8>)>, usize)> {
+fn parse_header_metadata_entries(data: &[u8]) -> Option<(Vec<HeaderMetadataEntry>, usize)> {
     if data.len() < 5 || &data[..4] != b"Obj\x01" {
         return None;
     }
@@ -118,13 +115,12 @@ fn parse_header_metadata_entries(data: &[u8]) -> Option<(Vec<(String, Vec<u8>)>,
 }
 
 fn write_avro_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
-    out.extend_from_slice(&encode_zigzag_long(bytes.len() as i64));
+    write_zigzag_long(out, bytes.len() as i64);
     out.extend_from_slice(bytes);
 }
 
-fn encode_zigzag_long(value: i64) -> Vec<u8> {
+fn write_zigzag_long(out: &mut Vec<u8>, value: i64) {
     let mut n = ((value << 1) ^ (value >> 63)) as u64;
-    let mut out = Vec::new();
     loop {
         let mut byte = (n & 0x7F) as u8;
         n >>= 7;
@@ -136,7 +132,6 @@ fn encode_zigzag_long(value: i64) -> Vec<u8> {
             break;
         }
     }
-    out
 }
 
 /// Derive a 16-byte deterministic sync marker from the schema JSON.
@@ -157,7 +152,7 @@ fn deterministic_marker(schema: &Schema) -> [u8; 16] {
 ///   ([block count] [block size] [records] [sync marker: 16 bytes])*
 ///
 /// All occurrences of the 16-byte random marker are replaced in-place.
-fn fix_sync_marker(data: &mut Vec<u8>, schema: &Schema) {
+fn fix_sync_marker(data: &mut [u8], schema: &Schema) {
     let Some(marker_pos) = find_sync_marker_pos(data) else {
         // Not a valid Avro OCF file – leave untouched.
         return;
@@ -247,7 +242,7 @@ fn decode_zigzag_long(buf: &[u8]) -> Option<(i64, usize)> {
         if i >= buf.len() {
             return None; // Unexpected EOF
         }
-        let byte = buf[i] as u64;
+        let byte = u64::from(buf[i]);
         i += 1;
         acc |= (byte & 0x7F) << shift;
         if byte & 0x80 == 0 {

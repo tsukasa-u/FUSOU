@@ -1,4 +1,4 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -8,7 +8,7 @@ use ts_rs::TS;
 
 use register_trait::{FieldSizeChecker, TraitForEncode};
 
-pub(crate) static KCS_MST_EQUIP_LIMIT_EXSLOT: Lazy<Mutex<MstEquipLimitExslots>> = Lazy::new(|| {
+pub(crate) static KCS_MST_EQUIP_LIMIT_EXSLOT: LazyLock<Mutex<MstEquipLimitExslots>> = LazyLock::new(|| {
     Mutex::new(MstEquipLimitExslots {
         mst_equip_limit_exslots: HashMap::new(),
     })

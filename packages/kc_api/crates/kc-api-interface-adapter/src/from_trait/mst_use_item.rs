@@ -3,7 +3,7 @@ use kc_api_dto::endpoints as kcapi_main;
 use kc_api_interface::mst_use_item::{MstUseItem, MstUseItemMeta, MstUseItemMetas, MstUseItems};
 use std::collections::HashMap;
 
-fn normalize_useitem_description(raw: String) -> String {
+fn normalize_useitem_description(raw: &str) -> String {
     raw.replace("<br />", "\n")
         .replace("<br/>", "\n")
         .replace("<br>", "\n")
@@ -59,8 +59,8 @@ impl From<kcapi_main::api_start2::get_data::ApiMstUseitem> for InterfaceWrapper<
             name: use_item.api_name,
             description: use_item
                 .api_description
-                .into_iter()
-                .map(normalize_useitem_description)
+                .iter()
+                .map(|raw| normalize_useitem_description(raw))
                 .collect(),
             price: use_item.api_price,
         })

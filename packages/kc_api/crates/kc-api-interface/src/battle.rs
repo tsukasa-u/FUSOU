@@ -5,7 +5,7 @@ use super::cells::KCS_CELLS;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "battle.ts")]
 pub enum BattleType {
     AirBaseAssult(()),
@@ -29,16 +29,14 @@ pub enum BattlePhaseKind {
 }
 
 impl BattleType {
-    pub const fn phase_kind_is_night(&self) -> bool {
+    pub const fn phase_kind_is_night(self) -> bool {
         matches!(
             self,
-            BattleType::FriendlyForceAttack(())
-                | BattleType::NightSupportAttack(())
-                | BattleType::MidnightHougeki(())
+            Self::FriendlyForceAttack(()) | Self::NightSupportAttack(()) | Self::MidnightHougeki(())
         )
     }
 
-    pub fn phase_kind(&self) -> BattlePhaseKind {
+    pub const fn phase_kind(self) -> BattlePhaseKind {
         if self.phase_kind_is_night() {
             BattlePhaseKind::Night
         } else {
@@ -46,22 +44,22 @@ impl BattleType {
         }
     }
 
-    pub const fn phase_key(&self) -> i64 {
-        match *self {
-            BattleType::AirBaseAssult(()) => 1 << 3,
-            BattleType::CarrierBaseAssault(()) => 2 << 3,
-            BattleType::AirBaseAirAttack(()) => 3 << 3,
-            BattleType::OpeningAirAttack(x) if x >= 0 && x <= 7 => (4 << 3) | x,
-            BattleType::OpeningAirAttack(_) => (4 << 3) | 0x111,
-            BattleType::SupportAttack(()) => 5 << 3,
-            BattleType::OpeningTaisen(()) => 6 << 3,
-            BattleType::OpeningRaigeki(()) => 7 << 3,
-            BattleType::Hougeki(x) if x >= 0 && x <= 7 => (8 << 3) | x,
-            BattleType::Hougeki(_) => (8 << 3) | 0x111,
-            BattleType::ClosingRaigeki(()) => 9 << 3,
-            BattleType::FriendlyForceAttack(()) => 10 << 3,
-            BattleType::NightSupportAttack(()) => 12 << 3,
-            BattleType::MidnightHougeki(()) => 11 << 3,
+    pub const fn phase_key(self) -> i64 {
+        match self {
+            Self::AirBaseAssult(()) => 1 << 3,
+            Self::CarrierBaseAssault(()) => 2 << 3,
+            Self::AirBaseAirAttack(()) => 3 << 3,
+            Self::OpeningAirAttack(x) if x >= 0 && x <= 7 => (4 << 3) | x,
+            Self::OpeningAirAttack(_) => (4 << 3) | 0x111,
+            Self::SupportAttack(()) => 5 << 3,
+            Self::OpeningTaisen(()) => 6 << 3,
+            Self::OpeningRaigeki(()) => 7 << 3,
+            Self::Hougeki(x) if x >= 0 && x <= 7 => (8 << 3) | x,
+            Self::Hougeki(_) => (8 << 3) | 0x111,
+            Self::ClosingRaigeki(()) => 9 << 3,
+            Self::FriendlyForceAttack(()) => 10 << 3,
+            Self::NightSupportAttack(()) => 12 << 3,
+            Self::MidnightHougeki(()) => 11 << 3,
         }
     }
 }
@@ -117,11 +115,11 @@ macro_rules! battle_order_checked {
 
 fn has_duplicate_phase_key(order: &[BattleType]) -> bool {
     for (i, left) in order.iter().enumerate() {
-        let left_key = i64::from(left.clone());
+        let left_key = left.phase_key();
         if order
             .iter()
             .skip(i + 1)
-            .any(|right| i64::from(right.clone()) == left_key)
+            .any(|right| right.phase_key() == left_key)
         {
             return true;
         }
@@ -135,33 +133,34 @@ pub fn merge_battle_order(
 ) -> Option<Vec<BattleType>> {
     match (existing, incoming) {
         (Some(mut merged), Some(incoming)) => {
-            if has_duplicate_phase_key(&merged) {
-                panic!("duplicate phase keys in existing battle_order");
-            }
-            if has_duplicate_phase_key(&incoming) {
-                panic!("duplicate phase keys in incoming battle_order");
-            }
+            assert!(
+                !has_duplicate_phase_key(&merged),
+                "duplicate phase keys in existing battle_order"
+            );
+            assert!(
+                !has_duplicate_phase_key(&incoming),
+                "duplicate phase keys in incoming battle_order"
+            );
             for phase in incoming {
-                let key = i64::from(phase.clone());
-                if !merged
-                    .iter()
-                    .any(|current| i64::from(current.clone()) == key)
-                {
+                let key = phase.phase_key();
+                if !merged.iter().any(|current| current.phase_key() == key) {
                     merged.push(phase);
                 }
             }
             Some(merged)
         }
         (Some(existing), None) => {
-            if has_duplicate_phase_key(&existing) {
-                panic!("duplicate phase keys in existing battle_order");
-            }
+            assert!(
+                !has_duplicate_phase_key(&existing),
+                "duplicate phase keys in existing battle_order"
+            );
             Some(existing)
         }
         (None, Some(incoming)) => {
-            if has_duplicate_phase_key(&incoming) {
-                panic!("duplicate phase keys in incoming battle_order");
-            }
+            assert!(
+                !has_duplicate_phase_key(&incoming),
+                "duplicate phase keys in incoming battle_order"
+            );
             Some(incoming)
         }
         (None, None) => None,
@@ -289,159 +288,121 @@ impl Battle {
     }
 
     pub fn add_or(&self) {
+        #[inline]
+        fn fill_if_none<T: Clone>(dst: &mut Option<T>, src: Option<&T>) {
+            if dst.is_none() {
+                if let Some(value) = src {
+                    *dst = Some(value.clone());
+                }
+            }
+        }
+
         let mut battles = KCS_CELLS.lock().unwrap();
-        match battles.battles.get(&self.cell_id) {
-            Some(battle) => {
-                let battle_or = Battle {
-                    battle_order: merge_battle_order(
-                        battle.battle_order.clone(),
-                        self.battle_order.clone(),
-                    ),
-                    timestamp: battle.timestamp.or(self.timestamp),
-                    midnight_timestamp: battle
-                        .clone()
-                        .midnight_timestamp
-                        .or(self.midnight_timestamp),
-                    cell_id: battle.cell_id,
-                    deck_id: battle.deck_id.or(self.deck_id),
-                    formation: battle.formation.clone().or(self.formation.clone()),
-                    enemy_ship_id: battle.enemy_ship_id.clone().or(self.enemy_ship_id.clone()),
-                    e_lv: battle.e_lv.clone().or(self.e_lv.clone()),
-                    e_params: battle.e_params.clone().or(self.e_params.clone()),
-                    f_params: battle.f_params.clone().or(self.f_params.clone()),
-                    e_slot: battle.e_slot.clone().or(self.e_slot.clone()),
-                    e_hp_max: battle.e_hp_max.clone().or(self.e_hp_max.clone()),
-                    e_combined_flag: battle.e_combined_flag.or(self.e_combined_flag),
-                    f_total_damages: battle
-                        .f_total_damages
-                        .clone()
-                        .or(self.f_total_damages.clone()),
-                    e_total_damages: battle
-                        .e_total_damages
-                        .clone()
-                        .or(self.e_total_damages.clone()),
-                    friend_total_damages: battle
-                        .friend_total_damages
-                        .clone()
-                        .or(self.friend_total_damages.clone()),
-                    midnight_f_total_damages: battle
-                        .midnight_f_total_damages
-                        .clone()
-                        .or(self.midnight_f_total_damages.clone()),
-                    midnight_e_total_damages: battle
-                        .midnight_e_total_damages
-                        .clone()
-                        .or(self.midnight_e_total_damages.clone()),
-                    reconnaissance: battle
-                        .reconnaissance
-                        .clone()
-                        .or(self.reconnaissance.clone()),
-                    escape_idx: battle.escape_idx.clone().or(self.escape_idx.clone()),
-                    smoke_type: battle.smoke_type.or(self.smoke_type),
-                    combat_ration: battle.combat_ration.clone().or(self.combat_ration.clone()),
-                    balloon_flag: battle.balloon_flag.or(self.balloon_flag),
-                    air_base_assault: battle
-                        .air_base_assault
-                        .clone()
-                        .or(self.air_base_assault.clone()),
-                    carrier_base_assault: battle
-                        .carrier_base_assault
-                        .clone()
-                        .or(self.carrier_base_assault.clone()),
-                    air_base_air_attacks: battle
-                        .air_base_air_attacks
-                        .clone()
-                        .or(self.air_base_air_attacks.clone()),
-                    opening_air_attack: battle
-                        .opening_air_attack
-                        .clone()
-                        .or(self.opening_air_attack.clone()),
-                    support_attack: battle
-                        .support_attack
-                        .clone()
-                        .or(self.support_attack.clone()),
-                    night_support_attack: battle
-                        .night_support_attack
-                        .clone()
-                        .or(self.night_support_attack.clone()),
-                    opening_taisen: battle
-                        .opening_taisen
-                        .clone()
-                        .or(self.opening_taisen.clone()),
-                    opening_raigeki: battle
-                        .opening_raigeki
-                        .clone()
-                        .or(self.opening_raigeki.clone()),
-                    hougeki: battle.hougeki.clone().or(self.hougeki.clone()),
-                    closing_raigeki: battle
-                        .closing_raigeki
-                        .clone()
-                        .or(self.closing_raigeki.clone()),
-                    friendly_force_attack: battle
-                        .friendly_force_attack
-                        .clone()
-                        .or(self.friendly_force_attack.clone()),
-                    midnight_flare_pos: battle
-                        .midnight_flare_pos
-                        .clone()
-                        .or(self.midnight_flare_pos.clone()),
-                    midnight_touchplane: battle
-                        .midnight_touchplane
-                        .clone()
-                        .or(self.midnight_touchplane.clone()),
-                    midnight_hougeki: battle
-                        .midnight_hougeki
-                        .clone()
-                        .or(self.midnight_hougeki.clone()),
-                    f_nowhps: battle.f_nowhps.clone().or(self.f_nowhps.clone()),
-                    e_nowhps: battle.e_nowhps.clone().or(self.e_nowhps.clone()),
-                    midnight_f_nowhps: battle
-                        .midnight_f_nowhps
-                        .clone()
-                        .or(self.midnight_f_nowhps.clone()),
-                    midnight_e_nowhps: battle
-                        .midnight_e_nowhps
-                        .clone()
-                        .or(self.midnight_e_nowhps.clone()),
-                    battle_result: match (&battle.battle_result, &self.battle_result) {
-                        (Some(existing), Some(incoming)) => Some(BattleResult {
-                            win_rank: if existing.win_rank.is_empty() {
-                                incoming.win_rank.clone()
-                            } else {
-                                existing.win_rank.clone()
-                            },
-                            drop_ship_id: existing.drop_ship_id.or(incoming.drop_ship_id),
-                            mvp_ship_indexes: existing
-                                .mvp_ship_indexes
-                                .clone()
-                                .or(incoming.mvp_ship_indexes.clone()),
-                            landing_hp_now: existing.landing_hp_now.or(incoming.landing_hp_now),
-                            landing_hp_max: existing.landing_hp_max.or(incoming.landing_hp_max),
-                            landing_sub_value: existing
-                                .landing_sub_value
-                                .or(incoming.landing_sub_value),
-                            escape_flag: existing.escape_flag.or(incoming.escape_flag),
-                            escape_idx: existing
-                                .escape_idx
-                                .clone()
-                                .or(incoming.escape_idx.clone()),
-                            tow_idx: existing.tow_idx.clone().or(incoming.tow_idx.clone()),
-                            escape_accepted: incoming
-                                .escape_accepted
-                                .or(existing.escape_accepted),
-                        }),
-                        (Some(existing), None) => Some(existing.clone()),
-                        (None, Some(incoming)) => Some(incoming.clone()),
-                        (None, None) => None,
-                    },
-                };
-                battles.battles.insert(self.cell_id, battle_or);
+        if let Some(battle) = battles.battles.get_mut(&self.cell_id) {
+            battle.battle_order =
+                merge_battle_order(battle.battle_order.take(), self.battle_order.clone());
+            battle.timestamp = battle.timestamp.or(self.timestamp);
+            battle.midnight_timestamp = battle.midnight_timestamp.or(self.midnight_timestamp);
+            battle.deck_id = battle.deck_id.or(self.deck_id);
+            fill_if_none(&mut battle.formation, self.formation.as_ref());
+            fill_if_none(&mut battle.enemy_ship_id, self.enemy_ship_id.as_ref());
+            fill_if_none(&mut battle.e_lv, self.e_lv.as_ref());
+            fill_if_none(&mut battle.e_params, self.e_params.as_ref());
+            fill_if_none(&mut battle.f_params, self.f_params.as_ref());
+            fill_if_none(&mut battle.e_slot, self.e_slot.as_ref());
+            fill_if_none(&mut battle.e_hp_max, self.e_hp_max.as_ref());
+            battle.e_combined_flag = battle.e_combined_flag.or(self.e_combined_flag);
+            fill_if_none(&mut battle.f_total_damages, self.f_total_damages.as_ref());
+            fill_if_none(&mut battle.e_total_damages, self.e_total_damages.as_ref());
+            fill_if_none(
+                &mut battle.friend_total_damages,
+                self.friend_total_damages.as_ref(),
+            );
+            fill_if_none(
+                &mut battle.midnight_f_total_damages,
+                self.midnight_f_total_damages.as_ref(),
+            );
+            fill_if_none(
+                &mut battle.midnight_e_total_damages,
+                self.midnight_e_total_damages.as_ref(),
+            );
+            fill_if_none(&mut battle.reconnaissance, self.reconnaissance.as_ref());
+            fill_if_none(&mut battle.escape_idx, self.escape_idx.as_ref());
+            battle.smoke_type = battle.smoke_type.or(self.smoke_type);
+            fill_if_none(&mut battle.combat_ration, self.combat_ration.as_ref());
+            battle.balloon_flag = battle.balloon_flag.or(self.balloon_flag);
+            fill_if_none(
+                &mut battle.air_base_assault,
+                self.air_base_assault.as_ref(),
+            );
+            fill_if_none(
+                &mut battle.carrier_base_assault,
+                self.carrier_base_assault.as_ref(),
+            );
+            fill_if_none(
+                &mut battle.air_base_air_attacks,
+                self.air_base_air_attacks.as_ref(),
+            );
+            fill_if_none(
+                &mut battle.opening_air_attack,
+                self.opening_air_attack.as_ref(),
+            );
+            fill_if_none(&mut battle.support_attack, self.support_attack.as_ref());
+            fill_if_none(
+                &mut battle.night_support_attack,
+                self.night_support_attack.as_ref(),
+            );
+            fill_if_none(&mut battle.opening_taisen, self.opening_taisen.as_ref());
+            fill_if_none(&mut battle.opening_raigeki, self.opening_raigeki.as_ref());
+            fill_if_none(&mut battle.hougeki, self.hougeki.as_ref());
+            fill_if_none(&mut battle.closing_raigeki, self.closing_raigeki.as_ref());
+            fill_if_none(
+                &mut battle.friendly_force_attack,
+                self.friendly_force_attack.as_ref(),
+            );
+            fill_if_none(
+                &mut battle.midnight_flare_pos,
+                self.midnight_flare_pos.as_ref(),
+            );
+            fill_if_none(
+                &mut battle.midnight_touchplane,
+                self.midnight_touchplane.as_ref(),
+            );
+            fill_if_none(&mut battle.midnight_hougeki, self.midnight_hougeki.as_ref());
+            fill_if_none(&mut battle.f_nowhps, self.f_nowhps.as_ref());
+            fill_if_none(&mut battle.e_nowhps, self.e_nowhps.as_ref());
+            fill_if_none(&mut battle.midnight_f_nowhps, self.midnight_f_nowhps.as_ref());
+            fill_if_none(&mut battle.midnight_e_nowhps, self.midnight_e_nowhps.as_ref());
+
+            match (&mut battle.battle_result, &self.battle_result) {
+                (Some(existing), Some(incoming)) => {
+                    if existing.win_rank.is_empty() {
+                        existing.win_rank.clone_from(&incoming.win_rank);
+                    }
+                    existing.drop_ship_id = existing.drop_ship_id.or(incoming.drop_ship_id);
+                    fill_if_none(
+                        &mut existing.mvp_ship_indexes,
+                        incoming.mvp_ship_indexes.as_ref(),
+                    );
+                    existing.landing_hp_now = existing.landing_hp_now.or(incoming.landing_hp_now);
+                    existing.landing_hp_max = existing.landing_hp_max.or(incoming.landing_hp_max);
+                    existing.landing_sub_value =
+                        existing.landing_sub_value.or(incoming.landing_sub_value);
+                    existing.escape_flag = existing.escape_flag.or(incoming.escape_flag);
+                    fill_if_none(&mut existing.escape_idx, incoming.escape_idx.as_ref());
+                    fill_if_none(&mut existing.tow_idx, incoming.tow_idx.as_ref());
+                    existing.escape_accepted =
+                        incoming.escape_accepted.or(existing.escape_accepted);
+                }
+                (None, Some(incoming)) => {
+                    battle.battle_result = Some(incoming.clone());
+                }
+                (_, None) => {}
             }
-            None => {
-                let mut normalized = self.clone();
-                normalized.battle_order = merge_battle_order(None, normalized.battle_order.clone());
-                battles.battles.insert(self.cell_id, normalized);
-            }
+        } else {
+            let mut normalized = self.clone();
+            normalized.battle_order = merge_battle_order(None, normalized.battle_order.take());
+            battles.battles.insert(self.cell_id, normalized);
         }
     }
 }
@@ -475,11 +436,9 @@ mod tests {
         for (i, left) in types.iter().enumerate() {
             for right in types.iter().skip(i + 1) {
                 assert_ne!(
-                    i64::from(left.clone()),
-                    i64::from(right.clone()),
-                    "BattleType key collision: {:?} and {:?}",
-                    left,
-                    right
+                    i64::from(*left),
+                    i64::from(*right),
+                    "BattleType key collision: {left:?} and {right:?}"
                 );
             }
         }

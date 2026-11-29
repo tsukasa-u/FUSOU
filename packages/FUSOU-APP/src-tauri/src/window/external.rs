@@ -39,7 +39,7 @@ use webview2_com::{
 
 static DEFAULT_GAME_URL: &str = "http://www.dmm.com/netgame/social/-/gadgets/=/app_id=854854/";
 
-static GAME_URL: once_cell::sync::OnceCell<String> = once_cell::sync::OnceCell::new();
+static GAME_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Authoritative runtime volume state `(volume: 0.0..=1.0, muted: bool)` shared between
 /// the combined chrome titlebar and the external game webview across attach, hide/show, and reload.
@@ -49,7 +49,7 @@ static EXTERNAL_VOLUME_STATE: LazyLock<Mutex<(f64, bool)>> =
 pub fn get_external_volume_state() -> (f64, bool) {
     *EXTERNAL_VOLUME_STATE
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn remember_external_volume_state(volume: f64, muted: bool) -> (f64, bool) {
@@ -58,10 +58,9 @@ fn remember_external_volume_state(volume: f64, muted: bool) -> (f64, bool) {
     } else {
         1.0
     };
-    let mut guard = EXTERNAL_VOLUME_STATE
+    *EXTERNAL_VOLUME_STATE
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    *guard = (clamped, muted);
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = (clamped, muted);
     (clamped, muted)
 }
 
@@ -222,8 +221,7 @@ fn get_visible_external_webview(app: &AppHandle) -> Option<tauri::Webview> {
     if crate::window::host::is_combined_mode(app) {
         let game_visible = app
             .try_state::<crate::window::host::WindowLayoutState>()
-            .map(|state| state.snapshot().game_visible)
-            .unwrap_or(false);
+            .is_some_and(|state| state.snapshot().game_visible);
         if !game_visible {
             return None;
         }
@@ -259,36 +257,28 @@ fn eval_external_script_with_callback(
     script: &'static str,
     action_name: &'static str,
 ) {
-    let callback_action_name = action_name.to_string();
-
-    let eval_result =
-        external.with_webview(move |webview| {
-            let webview = webview.inner();
-            #[allow(deprecated)]
-            webview.run_javascript(script, None::<&gio::Cancellable>, move |run_result| {
-                match run_result {
-                    Ok(_) => {
-                        tracing::warn!(
-                            "external {} callback received (run_javascript: ok)",
-                            callback_action_name
-                        );
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            "external {} callback received (run_javascript: error): {}",
-                            callback_action_name,
-                            error
-                        );
-                    }
+    let eval_result = external.with_webview(move |webview| {
+        let webview = webview.inner();
+        #[allow(deprecated)]
+        webview.run_javascript(script, None::<&gio::Cancellable>, move |run_result| {
+            match run_result {
+                Ok(_) => {
+                    tracing::warn!(
+                        "external {action_name} callback received (run_javascript: ok)"
+                    );
                 }
-            });
+                Err(error) => {
+                    tracing::warn!(
+                        "external {action_name} callback received (run_javascript: error): {error}"
+                    );
+                }
+            }
         });
+    });
 
     if let Err(error) = eval_result {
         tracing::warn!(
-            "failed to schedule external {} run_javascript callback: {}",
-            action_name,
-            error
+            "failed to schedule external {action_name} run_javascript callback: {error}"
         );
     }
 }
@@ -306,7 +296,6 @@ fn install_linux_webview_key_fallback(external: &tauri::Webview) {
 
     let app_handle = external.app_handle().clone();
     let install_result = external.with_webview(move |webview| {
-        let app_handle = app_handle.clone();
 
         webview
             .inner()
@@ -452,8 +441,6 @@ fn install_windows_webview_key_fallback(external: &tauri::Webview) {
     let app_handle = external.app_handle().clone();
     let callback_window_label = window_label.clone();
     let install_result = external.with_webview(move |webview| {
-        let app_handle = app_handle.clone();
-        let callback_window_label = callback_window_label.clone();
         let mut ctrl_down = false;
         let mut win_down = false;
         let mut shift_down = false;
@@ -468,12 +455,12 @@ fn install_windows_webview_key_fallback(external: &tauri::Webview) {
 
             // WebView2 key event accessors are COM calls.
             unsafe {
-                if let Err(error) = args.KeyEventKind(&mut key_kind) {
+                if let Err(error) = args.KeyEventKind(&raw mut key_kind) {
                     tracing::warn!("failed to read windows key event kind: {}", error);
                     return Ok(());
                 }
 
-                if let Err(error) = args.VirtualKey(&mut virtual_key) {
+                if let Err(error) = args.VirtualKey(&raw mut virtual_key) {
                     tracing::warn!("failed to read windows virtual key: {}", error);
                     return Ok(());
                 }
@@ -530,7 +517,7 @@ fn install_windows_webview_key_fallback(external: &tauri::Webview) {
 
         // Registering an accelerator callback is also a COM call.
         let register_result = unsafe {
-            controller.add_AcceleratorKeyPressed(&handler, &mut event_token)
+            controller.add_AcceleratorKeyPressed(&handler, &raw mut event_token)
         };
 
         if let Err(error) = register_result {
@@ -633,8 +620,7 @@ pub fn reload_focused_external_window(app: &AppHandle) -> bool {
 
     if current_url
         .as_ref()
-        .map(|u| u.as_str() == "about:blank" || u.as_str().is_empty())
-        .unwrap_or(true)
+        .is_none_or(|u| u.as_str() == "about:blank" || u.as_str().is_empty())
     {
         if let Some(game_url) = parse_game_url() {
             tracing::warn!(target_url = %game_url, "external webview was on blank URL; navigating to game URL");
@@ -684,14 +670,14 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), Strin
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
         .read_info()
-        .map_err(|error| format!("failed to decode screenshot for clipboard: {}", error))?;
+        .map_err(|error| format!("failed to decode screenshot for clipboard: {error}"))?;
     let buffer_size = reader
         .output_buffer_size()
         .ok_or_else(|| "screenshot is too large to copy to clipboard".to_string())?;
     let mut buffer = vec![0; buffer_size];
     let info = reader
         .next_frame(&mut buffer)
-        .map_err(|error| format!("failed to decode screenshot for clipboard: {}", error))?;
+        .map_err(|error| format!("failed to decode screenshot for clipboard: {error}"))?;
 
     if info.bit_depth != png::BitDepth::Eight || info.width == 0 || info.height == 0 {
         return Err("screenshot has an unsupported size or color depth".to_string());
@@ -751,25 +737,27 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), Strin
 #[cfg(any(windows, target_os = "linux"))]
 fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<(), String> {
     let (width, height, rgba) = decode_png_to_rgba(png_bytes)?;
-    let mut clipboard = SCREENSHOT_CLIPBOARD
-        .lock()
-        .map_err(|error| format!("failed to access screenshot clipboard: {}", error))?;
-    if clipboard.is_none() {
-        *clipboard =
-            Some(arboard::Clipboard::new().map_err(|error| {
-                format!("failed to initialize screenshot clipboard: {}", error)
+    let set_result = {
+        let mut guard = SCREENSHOT_CLIPBOARD
+            .lock()
+            .map_err(|error| format!("failed to access screenshot clipboard: {error}"))?;
+        if guard.is_none() {
+            *guard = Some(arboard::Clipboard::new().map_err(|error| {
+                format!("failed to initialize screenshot clipboard: {error}")
             })?);
-    }
-    let clipboard = clipboard
-        .as_mut()
-        .ok_or_else(|| "screenshot clipboard is not available".to_string())?;
-    clipboard
-        .set_image(arboard::ImageData {
-            width,
-            height,
-            bytes: std::borrow::Cow::Owned(rgba),
-        })
-        .map_err(|error| format!("failed to copy screenshot to clipboard: {}", error))
+        }
+        let res = guard
+            .as_mut()
+            .ok_or_else(|| "screenshot clipboard is not available".to_string())?
+            .set_image(arboard::ImageData {
+                width,
+                height,
+                bytes: std::borrow::Cow::Owned(rgba),
+            });
+        drop(guard);
+        res
+    };
+    set_result.map_err(|error| format!("failed to copy screenshot to clipboard: {error}"))
 }
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
@@ -893,16 +881,16 @@ fn save_screenshot_and_copy(
 fn finish_screenshot_delivery(
     app: &AppHandle,
     external: &tauri::Webview,
-    output_path: &PathBuf,
-    save_result: Result<(), String>,
-    copy_result: Result<(), String>,
+    output_path: &std::path::Path,
+    save_result: &Result<(), String>,
+    copy_result: &Result<(), String>,
 ) {
-    if let Err(error) = &save_result {
+    if let Err(error) = save_result {
         tracing::warn!("{}", error);
     } else {
         tracing::info!("saved external screenshot: {}", output_path.display());
     }
-    if let Err(error) = &copy_result {
+    if let Err(error) = copy_result {
         tracing::warn!("{}", error);
     } else {
         tracing::info!("copied external screenshot to clipboard");
@@ -953,8 +941,8 @@ fn compute_centered_aspect_crop(
         return (0, 0, img_width.max(1), img_height.max(1));
     }
 
-    let w = img_width as f64;
-    let h = img_height as f64;
+    let w = f64::from(img_width);
+    let h = f64::from(img_height);
     let scale = (w / aspect_width).min(h / aspect_height);
     let exact_w = aspect_width * scale;
     let exact_h = aspect_height * scale;
@@ -990,9 +978,8 @@ fn crop_png_rect(
     let bytes_per_pixel = match info.color_type {
         png::ColorType::Rgb => 3,
         png::ColorType::Rgba => 4,
-        png::ColorType::Grayscale => 1,
+        png::ColorType::Grayscale | png::ColorType::Indexed => 1,
         png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Indexed => 1,
     } * (info.bit_depth as usize / 8).max(1);
 
     let x0 = crop_x.min(info.width.saturating_sub(1)) as usize;
@@ -1059,13 +1046,12 @@ fn crop_top_from_png(
     let bytes_per_pixel = match info.color_type {
         png::ColorType::Rgb => 3,
         png::ColorType::Rgba => 4,
-        png::ColorType::Grayscale => 1,
+        png::ColorType::Grayscale | png::ColorType::Indexed => 1,
         png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Indexed => 1,
     } * (info.bit_depth as usize / 8).max(1);
 
     let crop_ratio = (titlebar_logical_height / window_logical_height.max(1.0)).clamp(0.0, 1.0);
-    let crop_rows = ((info.height as f64) * crop_ratio).round() as usize;
+    let crop_rows = (f64::from(info.height) * crop_ratio).round() as usize;
     let crop_rows = crop_rows.min(info.height as usize);
 
     let row_bytes = info.width as usize * bytes_per_pixel;
@@ -1098,7 +1084,7 @@ fn process_windows_screenshot(
 ) -> Result<Vec<u8>, (String, &'static str)> {
     let value = serde_json::from_str::<serde_json::Value>(result_json).map_err(|error| {
         (
-            format!("failed to parse windows screenshot response: {}", error),
+            format!("failed to parse windows screenshot response: {error}"),
             "Failed to process screenshot data.",
         )
     })?;
@@ -1117,8 +1103,7 @@ fn process_windows_screenshot(
         .map_err(|error| {
             (
                 format!(
-                    "failed to decode windows screenshot base64 payload: {}",
-                    error
+                    "failed to decode windows screenshot base64 payload: {error}"
                 ),
                 "Failed to decode screenshot data.",
             )
@@ -1231,7 +1216,7 @@ fn capture_focused_external_window_screenshot_with_prepare(
     {
         let titlebar_height: f64 = if docked { 0.0 } else { 32.0 };
         let scale_factor = external.window().scale_factor().unwrap_or(1.0);
-        let titlebar_height_px = (titlebar_height * scale_factor).round() as f64;
+        let titlebar_height_px = (titlebar_height * scale_factor).round();
 
         let (capture_width, capture_height) = external
             .bounds()
@@ -1346,8 +1331,8 @@ fn capture_focused_external_window_screenshot_with_prepare(
                                                     &app_handle_for_delivery,
                                                     &external_cleanup_for_delivery,
                                                     &output_path_for_save,
-                                                    save_result,
-                                                    copy_result,
+                                                    &save_result,
+                                                    &copy_result,
                                                 );
                                             }
                                             Err(error) => {
@@ -1490,8 +1475,8 @@ fn capture_focused_external_window_screenshot_with_prepare(
                                     &app_handle_for_save,
                                     &external_cleanup_for_save,
                                     &output_path_for_save,
-                                    save_result,
-                                    copy_result,
+                                    &save_result,
+                                    &copy_result,
                                 );
                             }
                             Ok(Err((error, message))) => {
@@ -1755,6 +1740,7 @@ fn parse_resize_direction(raw: &str) -> Option<tauri_runtime::ResizeDirection> {
 }
 
 #[tauri::command]
+#[allow(clippy::needless_pass_by_value)] // Tauri commands require owned Webview/String arguments
 pub fn external_window_shortcut(
     webview: tauri::Webview,
     action: String,
@@ -1817,11 +1803,11 @@ pub fn external_window_shortcut(
         return Ok(());
     }
 
-    if action.starts_with("volume:") {
-        let parts: Vec<&str> = action.split(':').collect();
-        if parts.len() >= 3 {
-            let raw_vol = parts[1].parse::<f64>().unwrap_or(1.0);
-            let raw_muted = parts[2] == "true";
+    if let Some(rest) = action.strip_prefix("volume:") {
+        let mut parts = rest.split(':');
+        if let (Some(raw_vol_str), Some(raw_muted_str)) = (parts.next(), parts.next()) {
+            let raw_vol = raw_vol_str.parse::<f64>().unwrap_or(1.0);
+            let raw_muted = raw_muted_str == "true";
             let (vol, muted) = remember_external_volume_state(raw_vol, raw_muted);
             let is_muted = muted || vol <= 0.0001;
 
@@ -1831,9 +1817,8 @@ pub fn external_window_shortcut(
                 use windows_core::Interface;
                 let _ = webview.with_webview(move |platform_webview| {
                     let controller = platform_webview.controller();
-                    let webview = match unsafe { controller.CoreWebView2() } {
-                        Ok(wv) => wv,
-                        Err(_) => return,
+                    let Ok(webview) = (unsafe { controller.CoreWebView2() }) else {
+                        return;
                     };
                     if let Ok(wv8) = webview.cast::<ICoreWebView2_8>() {
                         let _ = unsafe { wv8.SetIsMuted(is_muted) };
@@ -1889,9 +1874,8 @@ pub fn set_external_window_volume(app: &AppHandle, volume: f64, muted: bool) {
         use windows_core::Interface;
         if let Err(err) = external.with_webview(move |platform_webview| {
             let controller = platform_webview.controller();
-            let webview = match unsafe { controller.CoreWebView2() } {
-                Ok(wv) => wv,
-                Err(_) => return,
+            let Ok(webview) = (unsafe { controller.CoreWebView2() }) else {
+                return;
             };
             if let Ok(wv8) = webview.cast::<ICoreWebView2_8>() {
                 if let Err(err) = unsafe { wv8.SetIsMuted(is_muted) } {
@@ -1914,8 +1898,7 @@ pub fn set_external_window_volume(app: &AppHandle, volume: f64, muted: bool) {
     }
 
     let script = format!(
-        "if (typeof window.__fusouSetVolume === 'function') {{ window.__fusouSetVolume({}, {}, true); }}",
-        volume, muted
+        "if (typeof window.__fusouSetVolume === 'function') {{ window.__fusouSetVolume({volume}, {muted}, true); }}"
     );
     if let Err(e) = external.eval(&script) {
         tracing::warn!("failed to eval volume script: {}", e);
@@ -1950,6 +1933,8 @@ pub async fn set_external_volume(app: AppHandle, volume: f64, muted: bool) {
 }
 
 pub fn create_external_window(app: &AppHandle) {
+    const TITLEBAR_HEIGHT: f64 = 32.0;
+
     if crate::window::host::is_combined_mode(app) {
         crate::window::combined::attach_external_child_webview(app);
         return;
@@ -1973,9 +1958,8 @@ pub fn create_external_window(app: &AppHandle) {
             }
         }
         return;
-    } else {
-        tracing::error!("can not get webview windows \"external\"");
     }
+    tracing::error!("can not get webview windows \"external\"");
 
     let init_script = build_external_init_script(false);
 
@@ -1989,12 +1973,11 @@ pub fn create_external_window(app: &AppHandle) {
 
     let app_configs = configs::get_user_configs_for_app();
     let kc_window = &app_configs.kc_window;
-    let inner_winow_size_width = app_configs.kc_window.get_default_inner_width() as f64;
-    let inner_winow_size_height = kc_window.get_default_inner_height() as f64;
-    let max_window_size_width = kc_window.get_max_inner_width() as f64;
-    let max_window_size_height = kc_window.get_max_inner_height() as f64;
+    let inner_winow_size_width = f64::from(app_configs.kc_window.get_default_inner_width());
+    let inner_winow_size_height = f64::from(kc_window.get_default_inner_height());
+    let max_window_size_width = f64::from(kc_window.get_max_inner_width());
+    let max_window_size_height = f64::from(kc_window.get_max_inner_height());
 
-    const TITLEBAR_HEIGHT: f64 = 32.0;
     let external = external
         .fullscreen(false)
         .title("fusou-viewer")

@@ -31,15 +31,16 @@ pub struct OwnSlotItem {
 }
 
 impl OwnSlotItem {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::slot_item::SlotItem,
+        data: &kc_api_interface::slot_item::SlotItem,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
-        let new_data: OwnSlotItem = OwnSlotItem {
+        let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
@@ -72,6 +73,7 @@ pub struct EnemySlotItem {
 }
 
 impl EnemySlotItem {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
@@ -80,7 +82,7 @@ impl EnemySlotItem {
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
-        let new_data: EnemySlotItem = EnemySlotItem {
+        let new_data = Self {
             env_uuid,
             uuid,
             mst_slotitem_id: data,
@@ -111,6 +113,7 @@ pub struct FriendSlotItem {
 }
 
 impl FriendSlotItem {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
@@ -119,7 +122,7 @@ impl FriendSlotItem {
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
-        let new_data: FriendSlotItem = FriendSlotItem {
+        let new_data = Self {
             env_uuid,
             uuid,
             mst_slotitem_id: data,

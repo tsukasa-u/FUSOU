@@ -18,7 +18,7 @@ pub(super) fn migrate(
             } else {
                 let deny_auth = deny_auth
                     .as_value()
-                    .and_then(|value| value.as_bool())
+                    .and_then(toml_edit::Value::as_bool)
                     .ok_or_else(|| {
                         io::Error::new(
                             io::ErrorKind::InvalidData,

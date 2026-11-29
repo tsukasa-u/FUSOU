@@ -5,7 +5,7 @@ use hudsucker::{
     hyper::{Request, Response},
     rcgen::{CertificateParams, KeyPair},
     rustls::crypto::aws_lc_rs,
-    *,
+    hyper, HttpHandler, HttpContext, Body, RequestOrResponse, rcgen, rustls, hyper_util, Proxy,
 };
 use std::{
     fs,
@@ -29,8 +29,7 @@ use configs;
 
 use fusou_auth::{AuthManager, FileStorage};
 use fusou_storage::asset_sync;
-use once_cell::sync::Lazy;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use tracing_unwrap::ResultExt;
 
 pub static CA_CERT_NAME: &str = "fusou_ca_cert";
@@ -42,8 +41,9 @@ static CA_KEY_NAME_PEM: &str = "fusou_ca_key.pem";
 static ORGANIZATION_NAME: &str = "FUSOU";
 static COUNTRY_NAME: &str = "JP";
 
-static RE_KANCOLLE_SERVER_URI: Lazy<regex::Regex> =
-    Lazy::new(|| regex::Regex::new(r"https+://.*\.kancolle-server\.com").expect("valid regex"));
+static RE_KANCOLLE_SERVER_URI: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"https+://.*\.kancolle-server\.com").expect("valid regex")
+});
 
 fn normalize_content_type(content_type: &str) -> String {
     content_type
@@ -54,7 +54,7 @@ fn normalize_content_type(content_type: &str) -> String {
 }
 
 fn sanitize_log_path(path: &str) -> Option<PathBuf> {
-    let relative_path = path.trim_start_matches(|ch| ch == '/' || ch == '\\');
+    let relative_path = path.trim_start_matches(['/', '\\']);
     let mut sanitized = PathBuf::new();
 
     for component in Path::new(relative_path).components() {
@@ -138,9 +138,22 @@ fn decode_body_with_encoding(body: &[u8], encoding: &str) -> Result<Vec<u8>, Str
     }
 }
 
+fn needs_decompression(body: &[u8], encodings: &[String], try_gzip_sniff: bool) -> bool {
+    if encodings
+        .iter()
+        .any(|enc| !enc.is_empty() && enc != "identity")
+    {
+        return true;
+    }
+    try_gzip_sniff && body.len() >= 2 && body[0] == 0x1f && body[1] == 0x8b
+}
+
 fn decode_response_body(mut body: Vec<u8>, encodings: &[String], try_gzip_sniff: bool) -> Vec<u8> {
     if !encodings.is_empty() {
         for encoding in encodings.iter().rev() {
+            if encoding.is_empty() || encoding == "identity" {
+                continue;
+            }
             match decode_body_with_encoding(&body, encoding) {
                 Ok(decoded) => {
                     body = decoded;
@@ -163,91 +176,97 @@ fn decode_response_body(mut body: Vec<u8>, encodings: &[String], try_gzip_sniff:
     body
 }
 
-fn log_response(
-    parts: response::Parts,
-    body: Vec<u8>,
-    uri: Uri,
-    tx_proxy_log: bidirectional_channel::Master<bidirectional_channel::StatusInfo>,
-    save_path: String,
-    file_prefix: String,
+async fn decode_bytes_if_needed(
+    body: hyper::body::Bytes,
+    encodings: Vec<String>,
+    try_gzip_sniff: bool,
+    label: &'static str,
+) -> Vec<u8> {
+    if !needs_decompression(&body, &encodings, try_gzip_sniff) {
+        return body.to_vec();
+    }
+    let body_for_blocking = body.clone();
+    match tokio::task::spawn_blocking(move || {
+        decode_response_body(body_for_blocking.to_vec(), &encodings, try_gzip_sniff)
+    })
+    .await
+    {
+        Ok(buf) => buf,
+        Err(e) => {
+            tracing::error!("spawn_blocking {label} decompression failed: {e}");
+            body.to_vec()
+        }
+    }
+}
+
+struct ResponseLogOptions {
+    save_path: Arc<str>,
+    file_prefix: Arc<str>,
     allow_save_api_responses: bool,
     allow_save_resources: bool,
     allow_save_main_js_local: bool,
+}
+
+fn log_response(
+    parts: &response::Parts,
+    body: hyper::body::Bytes,
+    uri: &Uri,
+    tx_proxy_log: bidirectional_channel::Master<bidirectional_channel::StatusInfo>,
+    opts: ResponseLogOptions,
 ) {
+    const HEADER_NAME_CONTENT_TYPE: HeaderName = HeaderName::from_static("content-type");
+    const HEADER_NAME_CONTENT_ENCODING: HeaderName = HeaderName::from_static("content-encoding");
+
     let mut raw_content_type = String::new();
     let mut content_type = String::new();
     let mut content_encoding = String::new();
-    let mut _content_length: i64 = -1;
 
-    const HEADER_NAME_CONTENT_TYPE: HeaderName = HeaderName::from_static("content-type");
-    const HEADER_NAME_CONTENT_ENCODING: HeaderName = HeaderName::from_static("content-encoding");
-    const HEADER_NAME_CONTENT_LENGTH: HeaderName = HeaderName::from_static("content-length");
+    if let Some(v) = parts
+        .headers
+        .get(&HEADER_NAME_CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
     {
-        for (key, value) in parts.headers {
-            match key {
-                Some(HEADER_NAME_CONTENT_TYPE) => {
-                    if let Ok(v) = value.to_str() {
-                        raw_content_type = v.to_string();
-                        content_type = normalize_content_type(v);
-                    }
-                }
-                Some(HEADER_NAME_CONTENT_ENCODING) => {
-                    if let Ok(v) = value.to_str() {
-                        content_encoding = v.to_string();
-                    }
-                }
-                Some(HEADER_NAME_CONTENT_LENGTH) => {
-                    if let Ok(v) = value.to_str() {
-                        if let Ok(parsed) = v.parse::<i64>() {
-                            _content_length = parsed;
-                        }
-                    }
-                }
-                _ => {}
-            };
-        }
+        raw_content_type = v.to_string();
+        content_type = normalize_content_type(v);
+    }
+    if let Some(v) = parts
+        .headers
+        .get(&HEADER_NAME_CONTENT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+    {
+        content_encoding = v.to_string();
     }
 
     let content_encodings = parse_content_encodings(&content_encoding);
 
-    let uri_path = RE_KANCOLLE_SERVER_URI.replace(uri.path(), "").to_string();
+    let uri_path = RE_KANCOLLE_SERVER_URI.replace(uri.path(), "").into_owned();
     let is_success = parts.status.is_success();
     let status = parts.status.to_string();
 
-    let pass: bool = match content_type.as_str() {
-        "text/plain" => false,
-        "application/json" => true,
-        "image/png" => true,
-        "video/mp4" => true,
-        "audio/mpeg" => true,
-        "text/html" => true,
-        "text/css" => true,
-        "text/javascript" => true,
-        _ => true,
-    };
+    let is_text_plain = content_type == "text/plain";
+    let pass = !is_text_plain;
 
-    let is_json_by_path = uri_path.ends_with(".json");
-    let is_js_by_path = uri_path.ends_with(".js");
+    let is_json_by_path = Path::new(&uri_path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+    let is_js_by_path = Path::new(&uri_path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("js"));
     let is_main_js = uri_path.ends_with("/main.js");
     let is_map_info_json =
         is_success && content_type == "application/json" && is_kcs2_map_info_path(&uri_path);
 
     let save: bool = if is_js_by_path {
         // JS is not persisted by default. Only allow main.js when explicitly enabled.
-        is_main_js && allow_save_main_js_local
+        is_main_js && opts.allow_save_main_js_local
     } else {
         match content_type.as_str() {
-            "text/plain" => allow_save_api_responses,
-            "application/json" => allow_save_resources,
-            "image/png" => allow_save_resources,
-            "video/mp4" => allow_save_resources,
-            "audio/mpeg" => allow_save_resources,
-            "text/html" => false,
-            "text/css" => false,
+            "text/plain" => opts.allow_save_api_responses,
+            "text/html" | "text/css" => false,
             "text/javascript" | "application/javascript" | "application/x-javascript" => {
-                is_main_js && allow_save_main_js_local
+                is_main_js && opts.allow_save_main_js_local
             }
-            _ => allow_save_resources,
+            _ => opts.allow_save_resources,
         }
     };
 
@@ -261,65 +280,88 @@ fn log_response(
             return;
         }
 
+        let need_text = !pass && is_text_plain;
+        let need_json = is_map_info_json
+            || (save && (content_type == "application/json" || is_json_by_path));
+        let save_kcsapi_text = save && is_text_plain && uri_path.starts_with("/kcsapi");
+
         tokio::spawn(async move {
-            // Phase 4: Decompress CPU-bound operations using spawn_blocking
-            let buffer_for_text = if !pass && content_type.eq("text/plain") {
-                let body_clone = body.clone();
-                let content_encodings_clone = content_encodings.clone();
-                match tokio::task::spawn_blocking(move || {
-                    decode_response_body(body_clone, &content_encodings_clone, true)
-                })
-                .await
-                {
-                    Ok(buf) => buf,
-                    Err(e) => {
-                        tracing::error!("spawn_blocking decompression failed: {}", e);
-                        body.clone()
-                    }
-                }
-            } else {
-                Vec::new()
-            };
+            if need_text {
+                let buffer_for_text =
+                    decode_bytes_if_needed(body, content_encodings, true, "text").await;
 
-            let buffer_for_json = if is_map_info_json
-                || (save && (content_type.eq("application/json") || is_json_by_path))
-            {
-                let body_clone = body.clone();
-                let content_encodings_clone = content_encodings.clone();
-                match tokio::task::spawn_blocking(move || {
-                    decode_response_body(body_clone, &content_encodings_clone, true)
-                })
-                .await
-                {
-                    Ok(buf) => buf,
-                    Err(e) => {
-                        tracing::error!("spawn_blocking JSON decompression failed: {}", e);
-                        body.clone()
-                    }
-                }
-            } else {
-                Vec::new()
-            };
+                // Pre-build combined file payload only if we also persist to disk.
+                let kcsapi_file_payload = if save_kcsapi_text {
+                    let metadata_string = format!(
+                        "---\nProxyApp: {}\nTimestamp: {}\nEnvId: {}\n---\n",
+                        "FUSOU",
+                        jst.timestamp(),
+                        opts.file_prefix
+                    );
+                    let mut combined =
+                        Vec::with_capacity(metadata_string.len() + buffer_for_text.len());
+                    combined.extend_from_slice(metadata_string.as_bytes());
+                    combined.extend_from_slice(&buffer_for_text);
+                    Some(combined)
+                } else {
+                    None
+                };
 
-            if !pass && content_type.eq("text/plain") {
-                if let Ok(buffer_string) = String::from_utf8(buffer_for_text.clone()) {
+                if let Ok(buffer_string) = String::from_utf8(buffer_for_text) {
                     let mes = bidirectional_channel::StatusInfo::RESPONSE {
                         path: uri_path.clone(),
-                        content_type: raw_content_type.clone(),
+                        content_type: raw_content_type,
                         content: buffer_string,
                     };
                     let _ = tx_proxy_log.send(mes).await;
                 } else {
                     tracing::warn!("Failed to convert buffer to string");
                 }
+
+                if let Some(combined_buffer) = kcsapi_file_payload {
+                    let path_log = Path::new(opts.save_path.as_ref());
+                    let path_parent = path_log.join("kcsapi");
+                    if !path_parent.exists() {
+                        if let Err(e) = tokio::fs::create_dir_all(&path_parent).await {
+                            tracing::error!("Failed to create kcsapi directory: {e}");
+                            return;
+                        }
+                    }
+
+                    let time_formated = format!(
+                        "kcsapi/{}S{}",
+                        jst.format("%Y%m%d_%H%M%S%3f"),
+                        uri_path.replace("/kcsapi", "").replace('/', "@")
+                    );
+                    if let Err(e) =
+                        tokio::fs::write(path_log.join(&time_formated), combined_buffer).await
+                    {
+                        tracing::error!("Failed to write kcsapi file: {e}");
+                    }
+                }
+                return;
             }
 
+            let mut json_to_save = if need_json {
+                Some(
+                    decode_bytes_if_needed(body.clone(), content_encodings.clone(), true, "JSON")
+                        .await,
+                )
+            } else {
+                None
+            };
+
             if is_map_info_json {
-                match String::from_utf8(buffer_for_json.clone()) {
+                let json_bytes = if save {
+                    json_to_save.clone().unwrap_or_default()
+                } else {
+                    json_to_save.take().unwrap_or_default()
+                };
+                match String::from_utf8(json_bytes) {
                     Ok(content) => {
                         let mes = bidirectional_channel::StatusInfo::RESPONSE {
                             path: uri_path.clone(),
-                            content_type: raw_content_type.clone(),
+                            content_type: raw_content_type,
                             content,
                         };
                         if let Err(error) = tx_proxy_log.send(mes).await {
@@ -341,147 +383,74 @@ fn log_response(
             }
 
             if save {
-                let path_log = Path::new(save_path.as_str());
-
-                if content_type.eq("text/plain") && uri_path.as_str().starts_with("/kcsapi") {
-                    let parent = Path::new("kcsapi");
+                let path_log = Path::new(opts.save_path.as_ref());
+                let path_removed = uri_path.strip_prefix('/').unwrap_or(&uri_path);
+                let Some(relative_path) = sanitize_log_path(path_removed) else {
+                    tracing::warn!(path = %path_removed, "Refusing unsafe proxy request log path");
+                    return;
+                };
+                if let Some(parent) = relative_path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
                     let path_parent = path_log.join(parent);
                     if !path_parent.exists() {
-                        // Phase 3: Use async directory creation
-                        if let Err(e) = tokio::fs::create_dir_all(&path_parent).await {
-                            tracing::error!("Failed to create kcsapi directory: {}", e);
+                        if let Err(e) = tokio::fs::create_dir_all(path_parent).await {
+                            tracing::error!("Failed to create directory: {e}");
                             return;
                         }
                     }
-
-                    let time_formated = format!(
-                        "kcsapi/{}S{}",
-                        jst.format("%Y%m%d_%H%M%S%3f"),
-                        uri_path.as_str().replace("/kcsapi", "").replace("/", "@")
-                    );
-                    let metadata_string = format!(
-                        "---\nProxyApp: {}\nTimestamp: {}\nEnvId: {}\n---\n",
-                        "FUSOU",
-                        jst.timestamp(),
-                        file_prefix
-                    );
-                    let metadata_buffer = metadata_string.as_bytes();
-                    let combined_buffer = [metadata_buffer, buffer_for_text.as_slice()].concat();
-                    // Phase 3: Use async file I/O (non-blocking)
-                    if let Err(e) =
-                        tokio::fs::write(path_log.join(Path::new(&time_formated)), combined_buffer)
-                            .await
-                    {
-                        tracing::error!("Failed to write kcsapi file: {}", e);
-                    }
-                } else {
-                    let path_removed = uri_path.as_str().replacen("/", "", 1);
-                    let Some(relative_path) = sanitize_log_path(&path_removed) else {
-                        tracing::warn!(path = %path_removed, "Refusing unsafe proxy request log path");
-                        return;
-                    };
-                    if let Some(parent) = relative_path
-                        .parent()
-                        .filter(|parent| !parent.as_os_str().is_empty())
-                    {
-                        let path_parent = path_log.join(parent);
-                        if !path_parent.exists() {
-                            // Phase 3: Use async directory creation (non-blocking)
-                            if let Err(e) = tokio::fs::create_dir_all(path_parent).await {
-                                tracing::error!("Failed to create directory: {}", e);
-                                return;
-                            }
-                        }
-                    }
-
-                    let file_log_path = path_log.join(&relative_path);
-                    let file_log_path_for_sync = file_log_path.clone();
-
-                    if content_type.eq("application/json") || is_json_by_path {
-                        // Phase 3: Use async file I/O (non-blocking)
-                        if let Err(e) = tokio::fs::write(&file_log_path, buffer_for_json).await {
-                            tracing::error!("Failed to write json file: {}", e);
-                        }
-                    } else if is_main_js && allow_save_main_js_local {
-                        let body_clone = body.clone();
-                        let content_encodings_clone = content_encodings.clone();
-                        let js_buffer = match tokio::task::spawn_blocking(move || {
-                            decode_response_body(body_clone, &content_encodings_clone, true)
-                        })
-                        .await
-                        {
-                            Ok(buf) => buf,
-                            Err(e) => {
-                                tracing::error!(
-                                    "spawn_blocking main.js decompression failed: {}",
-                                    e
-                                );
-                                body.clone()
-                            }
-                        };
-
-                        if let Err(e) = tokio::fs::write(&file_log_path, js_buffer).await {
-                            tracing::error!("Failed to write main.js file: {}", e);
-                        }
-                    } else {
-                        // Phase 3: Use async file I/O (non-blocking)
-                        if let Err(e) = tokio::fs::write(&file_log_path, body.clone()).await {
-                            tracing::error!("Failed to write file: {}", e);
-                        }
-                    }
-
-                    // Phase 2: Non-blocking asset sync notification with backpressure handling
-                    asset_sync::notify_new_asset(file_log_path_for_sync);
                 }
+
+                let file_log_path = path_log.join(&relative_path);
+
+                if let Some(json_bytes) = json_to_save {
+                    if let Err(e) = tokio::fs::write(&file_log_path, json_bytes).await {
+                        tracing::error!("Failed to write json file: {e}");
+                    }
+                } else if is_main_js && opts.allow_save_main_js_local {
+                    let js_buffer =
+                        decode_bytes_if_needed(body, content_encodings, true, "main.js").await;
+                    if let Err(e) = tokio::fs::write(&file_log_path, js_buffer).await {
+                        tracing::error!("Failed to write main.js file: {e}");
+                    }
+                } else if let Err(e) = tokio::fs::write(&file_log_path, &body).await {
+                    tracing::error!("Failed to write file: {e}");
+                }
+
+                // Phase 2: Non-blocking asset sync notification with backpressure handling
+                asset_sync::notify_new_asset(file_log_path);
             }
         });
     }
 }
 
 fn log_request(
-    parts: request::Parts,
-    body: Vec<u8>,
-    uri: Uri,
+    parts: &request::Parts,
+    body: hyper::body::Bytes,
+    uri: &Uri,
     tx_proxy_log: bidirectional_channel::Master<bidirectional_channel::StatusInfo>,
-    save_path: String,
-    file_prefix: String,
+    save_path: Arc<str>,
+    file_prefix: Arc<str>,
     allow_save_api_requests: bool,
 ) {
-    let mut content_type: String = String::new();
-    let mut _content_length: i64 = -1;
-
     const HEADER_NAME_CONTENT_TYPE: HeaderName = HeaderName::from_static("content-type");
-    const HEADER_NAME_CONTENT_LENGTH: HeaderName = HeaderName::from_static("content-length");
-    {
-        for (key, value) in parts.headers {
-            match key {
-                Some(HEADER_NAME_CONTENT_TYPE) => {
-                    content_type = value.to_str().unwrap_or_default().to_string();
-                }
-                Some(HEADER_NAME_CONTENT_LENGTH) => {
-                    _content_length = value
-                        .to_str()
-                        .ok()
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .unwrap_or(-1);
-                }
-                _ => {}
-            };
-        }
-    }
 
-    let pass: bool = !matches!(content_type.as_str(), "application/x-www-form-urlencoded");
+    let content_type = parts
+        .headers
+        .get(&HEADER_NAME_CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
 
-    let save: bool = match content_type.as_str() {
-        "application/x-www-form-urlencoded" => allow_save_api_requests,
-        _ => false,
-    };
+    let is_form_urlencoded = content_type == "application/x-www-form-urlencoded";
+    let pass = !is_form_urlencoded;
+    let save = is_form_urlencoded && allow_save_api_requests;
 
     let utc = Utc::now().naive_utc();
     let jst = Tokyo.from_utc_datetime(&utc);
 
-    let re_uri = regex::Regex::new(r"https+://.*\.kancolle-server\.com").unwrap();
-    let uri_path = re_uri.replace(uri.path(), "").to_string();
+    let uri_path = RE_KANCOLLE_SERVER_URI.replace(uri.path(), "").into_owned();
 
     tracing::info!(method = %parts.method, uri = %uri_path, content_type = %content_type);
 
@@ -491,16 +460,12 @@ fn log_request(
         }
 
         tokio::spawn(async move {
-            let mut buffer: Vec<u8> = Vec::new();
-            if !pass && content_type.eq("application/x-www-form-urlencoded") {
-                //     // this code is for the response not decoded in hudsucker!!
-                buffer = body.clone();
-
-                if let Ok(buffer_string) = String::from_utf8(buffer.clone()) {
+            if !pass && is_form_urlencoded {
+                if let Ok(buffer_string) = std::str::from_utf8(&body) {
                     let mes = bidirectional_channel::StatusInfo::REQUEST {
                         path: uri_path.clone(),
-                        content_type: content_type.to_string(),
-                        content: buffer_string,
+                        content_type: content_type.clone(),
+                        content: buffer_string.to_owned(),
                     };
                     let _ = tx_proxy_log.send(mes).await;
                 } else {
@@ -508,28 +473,18 @@ fn log_request(
                 }
             }
             if save {
-                let path_log = Path::new(save_path.as_str());
+                let path_log = Path::new(save_path.as_ref());
 
-                if content_type.eq("application/x-www-form-urlencoded")
-                    && uri_path.as_str().starts_with("/kcsapi")
-                {
-                    let parent = Path::new("kcsapi");
-                    let path_parent = path_log.join(parent);
+                if is_form_urlencoded && uri_path.starts_with("/kcsapi") {
+                    let path_parent = path_log.join("kcsapi");
                     if !path_parent.exists() {
                         fs::create_dir_all(path_parent).expect_or_log("Failed to create directory");
                     }
 
-                    // let time_stamped = format!(
-                    //     "kcsapi/{}_{}Q{}",
-                    //     file_prefix,
-                    //     jst.timestamp(),
-                    //     uri_path.as_str().replace("/kcsapi", "").replace("/", "@")
-                    // );
-
                     let time_formated = format!(
                         "kcsapi/{}Q{}",
                         jst.format("%Y%m%d_%H%M%S%3f"),
-                        uri_path.as_str().replace("/kcsapi", "").replace("/", "@")
+                        uri_path.replace("/kcsapi", "").replace('/', "@")
                     );
                     let metadata_string = format!(
                         "---\nProxyApp: {}\nTimestamp: {}\nEnvId: {}\n---\n",
@@ -537,13 +492,15 @@ fn log_request(
                         jst.timestamp(),
                         file_prefix
                     );
-                    let metadata_buffer = metadata_string.as_bytes();
-                    let combined_buffer = [metadata_buffer, buffer.as_slice()].concat();
-                    fs::write(path_log.join(Path::new(&time_formated)), combined_buffer)
+                    let mut combined_buffer =
+                        Vec::with_capacity(metadata_string.len() + body.len());
+                    combined_buffer.extend_from_slice(metadata_string.as_bytes());
+                    combined_buffer.extend_from_slice(&body);
+                    fs::write(path_log.join(&time_formated), combined_buffer)
                         .expect_or_log("Failed to write file");
                 } else {
-                    let path_removed = uri_path.as_str().replacen("/", "", 1);
-                    let Some(relative_path) = sanitize_log_path(&path_removed) else {
+                    let path_removed = uri_path.strip_prefix('/').unwrap_or(&uri_path);
+                    let Some(relative_path) = sanitize_log_path(path_removed) else {
                         tracing::warn!(path = %path_removed, "Refusing unsafe proxy response log path");
                         return;
                     };
@@ -560,22 +517,19 @@ fn log_request(
 
                     let file_log_path = path_log.join(&relative_path);
 
-                    if !file_log_path.exists() {
-                        fs::write(file_log_path, body.clone().clone())
-                            .expect_or_log("Failed to write file");
-                    } else {
-                        let file_log_metadata = fs::metadata(file_log_path.clone())
+                    if file_log_path.exists() {
+                        let file_log_metadata = fs::metadata(&file_log_path)
                             .expect_or_log("Failed to get metadata");
                         #[cfg(target_os = "linux")]
                         if file_log_metadata.len() == 0 {
-                            fs::write(file_log_path, body.clone().clone())
-                                .expect_or_log("Failed to write file");
+                            fs::write(&file_log_path, &body).expect_or_log("Failed to write file");
                         }
                         #[cfg(target_os = "windows")]
                         if file_log_metadata.file_size() == 0 {
-                            fs::write(file_log_path, body.clone().clone())
-                                .expect_or_log("Failed to write file");
+                            fs::write(&file_log_path, &body).expect_or_log("Failed to write file");
                         }
+                    } else {
+                        fs::write(&file_log_path, &body).expect_or_log("Failed to write file");
                     }
                 }
             }
@@ -587,8 +541,8 @@ fn log_request(
 struct LogHandler {
     request_uri: Uri,
     tx_proxy_log: bidirectional_channel::Master<bidirectional_channel::StatusInfo>,
-    save_path: String,
-    file_prefix: String,
+    save_path: Arc<str>,
+    file_prefix: Arc<str>,
     allow_save_api_requests: bool,
     allow_save_api_responses: bool,
     allow_save_resources: bool,
@@ -605,68 +559,64 @@ impl HttpHandler for LogHandler {
 
         let (part, body) = req.into_parts();
 
-        let body_vec = match body.collect().await {
-            Ok(collected) => collected.to_bytes().to_vec(),
+        let body_bytes = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
             Err(e) => {
-                tracing::warn!("failed to collect request body for logging: {}", e);
-                Vec::new()
+                tracing::warn!("failed to collect request body for logging: {e}");
+                hyper::body::Bytes::new()
             }
         };
-        let body = hyper::body::Bytes::from(body_vec);
-        let full_body = http_body_util::Full::from(body.clone());
+        let full_body = http_body_util::Full::from(body_bytes.clone());
 
-        let body_vec = body.to_vec();
         log_request(
-            part.clone(),
-            body_vec,
-            self.request_uri.clone(),
+            &part,
+            body_bytes,
+            &self.request_uri,
             self.tx_proxy_log.clone(),
-            self.save_path.clone(),
-            self.file_prefix.clone(),
+            Arc::clone(&self.save_path),
+            Arc::clone(&self.file_prefix),
             self.allow_save_api_requests,
         );
 
         let reconstructed_body = hudsucker::Body::from(full_body);
         let reconstructed_resquest = Request::from_parts(part, reconstructed_body);
 
-        return hudsucker::RequestOrResponse::Request(reconstructed_resquest);
+        hudsucker::RequestOrResponse::Request(reconstructed_resquest)
     }
 
     async fn handle_response(&mut self, _ctx: &HttpContext, res: Response<Body>) -> Response<Body> {
         let (part, body) = res.into_parts();
 
-        let body_vec = match body.collect().await {
-            Ok(collected) => collected.to_bytes().to_vec(),
+        let body_bytes = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
             Err(e) => {
-                tracing::warn!("failed to collect response body for logging: {}", e);
-                Vec::new()
+                tracing::warn!("failed to collect response body for logging: {e}");
+                hyper::body::Bytes::new()
             }
         };
-        let body = hyper::body::Bytes::from(body_vec);
-        let full_body = http_body_util::Full::from(body.clone());
+        let full_body = http_body_util::Full::from(body_bytes.clone());
 
-        let body_vec = body.to_vec();
         log_response(
-            part.clone(),
-            body_vec,
-            self.request_uri.clone(),
+            &part,
+            body_bytes,
+            &self.request_uri,
             self.tx_proxy_log.clone(),
-            self.save_path.clone(),
-            self.file_prefix.clone(),
-            self.allow_save_api_responses,
-            self.allow_save_resources,
-            self.allow_save_main_js_local,
+            ResponseLogOptions {
+                save_path: Arc::clone(&self.save_path),
+                file_prefix: Arc::clone(&self.file_prefix),
+                allow_save_api_responses: self.allow_save_api_responses,
+                allow_save_resources: self.allow_save_resources,
+                allow_save_main_js_local: self.allow_save_main_js_local,
+            },
         );
 
         let reconstructed_body = hudsucker::Body::from(full_body);
-        let reconstructed_response = Response::from_parts(part, reconstructed_body);
-
-        return reconstructed_response;
+        Response::from_parts(part, reconstructed_body)
     }
 }
 
-pub fn create_ca(ca_save_path: String) {
-    let ca_dir = Path::new(ca_save_path.as_str());
+pub fn create_ca(ca_save_path: impl AsRef<Path>) {
+    let ca_dir = ca_save_path.as_ref();
     let ca_key_pair = rcgen::KeyPair::generate().unwrap();
 
     let mut ca_param = rcgen::CertificateParams::default();
@@ -696,8 +646,8 @@ pub fn create_ca(ca_save_path: String) {
     let _ = fs::write(ca_dir.join(CA_KEY_NAME_PEM), ca_key_pair.serialize_pem());
 }
 
-pub fn check_ca(ca_save_path: String) -> bool {
-    let ca_dir = Path::new(ca_save_path.as_str());
+pub fn check_ca(ca_save_path: impl AsRef<Path>) -> bool {
+    let ca_dir = ca_save_path.as_ref();
     let ca_cert_pem = ca_dir.join(CA_CERT_NAME_PEM);
     let ca_cert_crt = ca_dir.join(CA_CERT_NAME_CRT);
     let ca_cert_der = ca_dir.join(CA_CERT_NAME_DER);
@@ -708,18 +658,15 @@ pub fn check_ca(ca_save_path: String) -> bool {
         return false;
     }
 
-    let key_pair_pem = match fs::read_to_string(&ca_key) {
-        Ok(value) => value,
-        Err(_) => return false,
+    let Ok(key_pair_pem) = fs::read_to_string(&ca_key) else {
+        return false;
     };
-    let key_pair = match KeyPair::from_pem(&key_pair_pem) {
-        Ok(value) => value,
-        Err(_) => return false,
+    let Ok(key_pair) = KeyPair::from_pem(&key_pair_pem) else {
+        return false;
     };
 
-    let cert_pem_text = match fs::read_to_string(&ca_cert_pem) {
-        Ok(value) => value,
-        Err(_) => return false,
+    let Ok(cert_pem_text) = fs::read_to_string(&ca_cert_pem) else {
+        return false;
     };
     if CertificateParams::from_ca_cert_pem(&cert_pem_text)
         .and_then(|params| params.self_signed(&key_pair))
@@ -728,9 +675,8 @@ pub fn check_ca(ca_save_path: String) -> bool {
         return false;
     }
 
-    let cert_crt_text = match fs::read_to_string(&ca_cert_crt) {
-        Ok(value) => value,
-        Err(_) => return false,
+    let Ok(cert_crt_text) = fs::read_to_string(&ca_cert_crt) else {
+        return false;
     };
     if CertificateParams::from_ca_cert_pem(&cert_crt_text)
         .and_then(|params| params.self_signed(&key_pair))
@@ -739,9 +685,8 @@ pub fn check_ca(ca_save_path: String) -> bool {
         return false;
     }
 
-    let cert_der_bytes = match fs::read(&ca_cert_der) {
-        Ok(value) => value,
-        Err(_) => return false,
+    let Ok(cert_der_bytes) = fs::read(&ca_cert_der) else {
+        return false;
     };
     if cert_der_bytes.len() < 4 || cert_der_bytes[0] != 0x30 {
         return false;
@@ -793,26 +738,27 @@ pub fn serve_proxy(
     .map(|(addr, _handle)| addr)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn serve_proxy_with_handle(
     port: u16,
-    mut slave: bidirectional_channel::Slave<bidirectional_channel::StatusInfo>,
+    slave: bidirectional_channel::Slave<bidirectional_channel::StatusInfo>,
     tx_proxy_log: bidirectional_channel::Master<bidirectional_channel::StatusInfo>,
     log_save_path: String,
     asset_sync_save_path: String,
-    ca_save_path: String,
+    ca_save_path: impl AsRef<Path>,
     file_prefix: String,
-    _auth_manager: Arc<AuthManager<FileStorage>>,
+    auth_manager: Arc<AuthManager<FileStorage>>,
 ) -> Result<(SocketAddr, tokio::task::JoinHandle<()>), Box<dyn std::error::Error>> {
     setup_default_crypto_provider();
 
     let configs = configs::get_user_configs_for_proxy();
-    let _app_configs = configs::get_user_configs_for_app();
+    let app_configs = configs::get_user_configs_for_app();
     let allow_save_api_requests = configs.get_allow_save_api_requests();
     let allow_save_api_responses = configs.get_allow_save_api_responses();
     let allow_save_resources = configs.get_allow_save_resources();
     let allow_save_main_js_local = configs.get_allow_save_main_js_local();
 
-    let ca_dir = Path::new(ca_save_path.as_str());
+    let ca_dir = ca_save_path.as_ref();
     let use_generated_certs = configs.certificates.get_use_generated_certs();
 
     let custom_cert_file_path = configs.certificates.get_cert_file();
@@ -906,29 +852,21 @@ pub fn serve_proxy_with_handle(
         .build(https);
     let addr = match (port, configs.network.get_proxy_server_port()) {
         (0, 0) => SocketAddr::from(([127, 0, 0, 1], available_port().unwrap())),
-        (0, port) => SocketAddr::from(([127, 0, 0, 1], port)),
-        (port, _) => SocketAddr::from(([127, 0, 0, 1], port)),
+        (0, port) | (port, _) => SocketAddr::from(([127, 0, 0, 1], port)),
     };
-    let save_path = if let Some(save_path) = configs.get_save_file_location() {
-        save_path
-    } else {
-        log_save_path.clone()
-    };
+    let save_path = configs.get_save_file_location().unwrap_or(log_save_path);
 
     // Phase 1: Launch asset_sync in independent tokio task (non-blocking)
     // This prevents asset_sync initialization from blocking the proxy's main handler
-    if _app_configs.auth.get_allow_auth() && _app_configs.asset_sync.get_enable() {
-        let auth_manager_clone = _auth_manager.clone();
+    if app_configs.auth.get_allow_auth() && app_configs.asset_sync.get_enable() {
         let save_path_clone = save_path.clone();
-        let asset_sync_save_path_clone = asset_sync_save_path.clone();
         let file_prefix_clone = file_prefix.clone();
-        let app_configs_clone = _app_configs.clone();
 
         tokio::spawn(async move {
             match asset_sync::AssetSyncInit::from_configs(
-                &app_configs_clone.asset_sync,
+                &app_configs.asset_sync,
                 save_path_clone,
-                asset_sync_save_path_clone,
+                asset_sync_save_path,
                 if file_prefix_clone.trim().is_empty() {
                     None
                 } else {
@@ -937,12 +875,12 @@ pub fn serve_proxy_with_handle(
             ) {
                 Ok(init) => {
                     tracing::info!("Starting asset sync worker in background task");
-                    if let Err(err) = asset_sync::start(init, auth_manager_clone) {
-                        tracing::warn!("failed to start asset sync: {}", err);
+                    if let Err(err) = asset_sync::start(init, auth_manager) {
+                        tracing::warn!("failed to start asset sync: {err}");
                     }
                 }
                 Err(err) => {
-                    tracing::warn!("asset sync disabled due to invalid configuration: {}", err);
+                    tracing::warn!("asset sync disabled due to invalid configuration: {err}");
                 }
             }
         });
@@ -956,10 +894,10 @@ pub fn serve_proxy_with_handle(
         .with_client(client)
         // .with_rustls_client(aws_lc_rs::default_provider())
         .with_http_handler(LogHandler {
-            tx_proxy_log: tx_proxy_log.clone(),
+            tx_proxy_log,
             request_uri: Uri::default(),
-            save_path,
-            file_prefix: file_prefix.clone(),
+            save_path: Arc::from(save_path),
+            file_prefix: Arc::from(file_prefix),
             allow_save_api_requests,
             allow_save_api_responses,
             allow_save_resources,

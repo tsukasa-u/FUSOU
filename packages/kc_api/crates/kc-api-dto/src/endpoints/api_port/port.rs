@@ -406,16 +406,16 @@ mod tests {
         let log_path = "./src/endpoints/api_port/port@S.log";
         simple_root_test::<Res>(
             target_path.clone(),
-            pattern_str.to_string(),
-            log_path.to_string(),
+            pattern_str,
+            log_path,
         );
 
         let pattern_str = "Q@api_port@port";
         let log_path = "./src/endpoints/api_port/port@Q.log";
         simple_root_test::<Req>(
-            target_path.clone(),
-            pattern_str.to_string(),
-            log_path.to_string(),
+            target_path,
+            pattern_str,
+            log_path,
         );
     }
     #[test]
@@ -426,7 +426,7 @@ mod tests {
 
         let req_and_res_pattern_str = "@api_port@port";
         let snap_path = format!("{snap_file_path}/kcsapi");
-        let mask_patterns = vec![
+        let mask_patterns: &[&str] = &[
             r"req\.api_port",
             r"res\.api_data\.api_basic\.api_comment",
             r"res\.api_data\.api_basic\.api_comment_id",
@@ -442,20 +442,20 @@ mod tests {
         let log_path = "./src/endpoints/api_port/port@snap_data@S.log";
         glob_match_normalize::<Req, Res>(
             target_path.clone(),
-            req_and_res_pattern_str.to_string(),
-            snap_path.to_string(),
+            req_and_res_pattern_str,
+            &snap_path,
             FormatType::Json,
-            log_path.to_string(),
-            Some(mask_patterns.clone()),
+            log_path,
+            Some(mask_patterns),
         );
 
         let log_path = "./src/endpoints/api_port/port@snap_data@Q.log";
         glob_match_normalize::<Req, Res>(
-            target_path.clone(),
-            req_and_res_pattern_str.to_string(),
-            snap_path.to_string(),
+            target_path,
+            req_and_res_pattern_str,
+            &snap_path,
             FormatType::QueryString,
-            log_path.to_string(),
+            log_path,
             Some(mask_patterns),
         );
     }

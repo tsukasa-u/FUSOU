@@ -50,10 +50,10 @@ fn logical_rect_to_tauri_rect(rect: LogicalRect, scale_factor: f64) -> Rect {
 
 fn default_combined_window_size() -> (f64, f64) {
     let kc_window = &configs::get_user_configs_for_app().kc_window;
-    let game_w = kc_window.get_default_inner_width() as f64;
-    let game_h = kc_window.get_default_inner_height() as f64;
+    let game_w = f64::from(kc_window.get_default_inner_width());
+    let game_h = f64::from(kc_window.get_default_inner_height());
     let dock = DockPosition::from_config_str(&kc_window.get_dock_position());
-    let ratio = clamp_panel_ratio(kc_window.get_dock_panel_ratio_percent()) as f64 / 100.0;
+    let ratio = f64::from(clamp_panel_ratio(kc_window.get_dock_panel_ratio_percent())) / 100.0;
 
     match dock {
         DockPosition::Bottom | DockPosition::Top => {
@@ -99,9 +99,9 @@ fn install_external_diagnostics(webview: &tauri::Webview) {
         let _ = webview.with_webview(move |platform_wv| {
             let controller = platform_wv.controller();
             let mut is_visible = BOOL::default();
-            let vis_res = unsafe { controller.IsVisible(&mut is_visible) };
+            let vis_res = unsafe { controller.IsVisible(&raw mut is_visible) };
             tracing::debug!(
-                controller_is_visible = ?vis_res.map(|_| is_visible.as_bool()),
+                controller_is_visible = ?vis_res.map(|()| is_visible.as_bool()),
                 "[combined:external] native controller state"
             );
 
@@ -116,14 +116,14 @@ fn install_external_diagnostics(webview: &tauri::Webview) {
                 let mut web_err = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                 if let Some(args) = args {
                     unsafe {
-                        let _ = args.IsSuccess(&mut is_success);
-                        let _ = args.WebErrorStatus(&mut web_err);
+                        let _ = args.IsSuccess(&raw mut is_success);
+                        let _ = args.WebErrorStatus(&raw mut web_err);
                     }
                 }
                 let src = wv
                     .and_then(|w| unsafe {
                         let mut pwstr = PWSTR::null();
-                        w.Source(&mut pwstr).ok()?;
+                        w.Source(&raw mut pwstr).ok()?;
                         Some(take_pwstr(pwstr))
                     })
                     .unwrap_or_default();
@@ -146,7 +146,7 @@ fn install_external_diagnostics(webview: &tauri::Webview) {
                 }
                 Ok(())
             }));
-            if let Err(err) = unsafe { core.add_NavigationCompleted(&nav_handler, &mut nav_token) }
+            if let Err(err) = unsafe { core.add_NavigationCompleted(&nav_handler, &raw mut nav_token) }
             {
                 tracing::warn!("[combined:external] add_NavigationCompleted failed: {}", err);
             }
@@ -156,7 +156,7 @@ fn install_external_diagnostics(webview: &tauri::Webview) {
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                 if let Some(args) = args {
                     unsafe {
-                        let _ = args.ProcessFailedKind(&mut kind);
+                        let _ = args.ProcessFailedKind(&raw mut kind);
                     }
                 }
                 tracing::error!(
@@ -165,7 +165,7 @@ fn install_external_diagnostics(webview: &tauri::Webview) {
                 );
                 Ok(())
             }));
-            if let Err(err) = unsafe { core.add_ProcessFailed(&proc_handler, &mut proc_token) } {
+            if let Err(err) = unsafe { core.add_ProcessFailed(&proc_handler, &raw mut proc_token) } {
                 tracing::warn!("[combined:external] add_ProcessFailed failed: {}", err);
             }
         });
@@ -262,12 +262,10 @@ pub fn create_combined_window(app: &AppHandle, show_immediately: bool) {
     let (win_w, win_h) =
         current_window_logical_size(&window).unwrap_or((init_w, init_h));
 
-    let layout = app
-        .try_state::<WindowLayoutState>()
-        .map(|state| state.compute_layout_for_size(win_w, win_h))
-        .unwrap_or_else(|| {
-            WindowLayoutState::from_user_configs().compute_layout_for_size(win_w, win_h)
-        });
+    let layout = app.try_state::<WindowLayoutState>().map_or_else(
+        || WindowLayoutState::from_user_configs().compute_layout_for_size(win_w, win_h),
+        |state| state.compute_layout_for_size(win_w, win_h),
+    );
 
     let chrome_builder = tauri::webview::WebviewBuilder::new(
         CHROME_WEBVIEW_LABEL,
@@ -364,12 +362,10 @@ pub fn attach_external_child_webview(app: &AppHandle) {
     let scale_factor = window.scale_factor().unwrap_or(1.0).max(0.5);
     let (win_w, win_h) =
         current_window_logical_size(&window).unwrap_or_else(default_combined_window_size);
-    let layout = app
-        .try_state::<WindowLayoutState>()
-        .map(|state| state.compute_layout_for_size(win_w, win_h))
-        .unwrap_or_else(|| {
-            WindowLayoutState::from_user_configs().compute_layout_for_size(win_w, win_h)
-        });
+    let layout = app.try_state::<WindowLayoutState>().map_or_else(
+        || WindowLayoutState::from_user_configs().compute_layout_for_size(win_w, win_h),
+        |state| state.compute_layout_for_size(win_w, win_h),
+    );
 
     // Shrink the main panel BEFORE adding the game child webview so their HWNDs never overlap.
     if let Some(main_wv) = get_app_webview(app) {
@@ -380,7 +376,7 @@ pub fn attach_external_child_webview(app: &AppHandle) {
         }
     }
 
-    let game_rect = layout.game.unwrap_or(LogicalRect {
+    let game_rect = layout.game.unwrap_or_else(|| LogicalRect {
         x: 0.0,
         y: COMBINED_TITLEBAR_HEIGHT,
         width: (win_w * 0.7).max(240.0),
@@ -551,7 +547,7 @@ pub fn set_dock_panel_ratio(
         let mut updates = BTreeMap::new();
         updates.insert(
             "app.kc_window.dock_panel_ratio_percent".to_string(),
-            ConfigPatchValue::Integer(clamped as i64),
+            ConfigPatchValue::Integer(i64::from(clamped)),
         );
         configs::update_user_config_values(&updates)
             .map_err(|err| format!("Failed to persist dock_panel_ratio_percent: {err}"))?;
@@ -574,8 +570,7 @@ pub fn begin_splitter_drag(app: &AppHandle) {
     };
     if let Some(game_wv) = get_game_webview(app) {
         let script = format!(
-            "if (typeof window.__fusouSetSplitterDragging === 'function') {{ window.__fusouSetSplitterDragging(true, '{}'); }}",
-            axis
+            "if (typeof window.__fusouSetSplitterDragging === 'function') {{ window.__fusouSetSplitterDragging(true, '{axis}'); }}"
         );
         let _ = game_wv.eval(&script);
     }
@@ -648,7 +643,7 @@ pub fn end_splitter_drag(app: &AppHandle) {
     let mut updates = BTreeMap::new();
     updates.insert(
         "app.kc_window.dock_panel_ratio_percent".to_string(),
-        ConfigPatchValue::Integer(ratio as i64),
+        ConfigPatchValue::Integer(i64::from(ratio)),
     );
     if let Err(err) = configs::update_user_config_values(&updates) {
         tracing::warn!("failed to persist splitter ratio after drag: {}", err);

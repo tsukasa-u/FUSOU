@@ -58,7 +58,6 @@ pub fn show<R: tauri::Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
                 );
             }
         });
-        return;
     }
 
     #[cfg(not(target_os = "linux"))]

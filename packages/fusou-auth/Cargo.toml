@@ -28,3 +28,6 @@ flate2 = "1.1"
 
 [features]
 default = []
+
+[lints]
+workspace = true

@@ -102,16 +102,16 @@ mod tests {
         let log_path = "./src/endpoints/api_req_ranking/ranking@S.log";
         let binding = file_list.clone();
         let res_file_list = binding.iter()
-            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(|file_path| file_path.to_owned());
+            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(std::borrow::ToOwned::to_owned);
         println!("{}",res_file_list.clone().count());
-        custom_root_test::<Res>(res_file_list, log_path.to_string());
+        custom_root_test::<Res>(res_file_list, log_path);
 
         let pattern_str = Regex::new(r".*Q@api_req_ranking@[a-z]*").unwrap();
         let log_path = "./src/endpoints/api_req_ranking/ranking@Q.log";
-        let binding = file_list.clone();
+        let binding = file_list;
         let req_file_list = binding.iter()
-            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(|file_path| file_path.to_owned());
-        custom_root_test::<Req>(req_file_list, log_path.to_string());
+            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(std::borrow::ToOwned::to_owned);
+        custom_root_test::<Req>(req_file_list, log_path);
     }
 
     #[test]
@@ -143,44 +143,47 @@ mod tests {
         let res_log_path = "./src/endpoints/api_req_ranking/ranking@snap_data@S.log";
         let binding = file_list.clone();
         let res_file_list = binding.iter()
-            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(|file_path| file_path.to_owned());
+            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(std::borrow::ToOwned::to_owned);
         let snap_res_file_list = snap_file_list.iter()
-            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(|file_path| file_path.to_owned());
+            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(std::borrow::ToOwned::to_owned);
 
 
         let pattern_str = Regex::new(r".*Q@api_req_ranking@[a-z]*").unwrap();
         let req_log_path = "./src/endpoints/api_req_ranking/ranking@snap_data@Q.log";
-        let binding = file_list.clone();
-        let req_file_list = binding.iter()
-            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(|file_path| file_path.to_owned());
-        let snap_req_file_list = snap_file_list.iter()
-            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap())).map(|file_path| file_path.to_owned());
+        let req_file_list = file_list
+            .iter()
+            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap()))
+            .cloned();
+        let snap_req_file_list = snap_file_list
+            .iter()
+            .filter(|file_path| pattern_str.is_match(file_path.to_str().unwrap()))
+            .cloned();
 
-        let mask_patterns = Some(vec![
+        let mask_patterns = [
             r"req\.api_ranking",
             r"res\.api_data\.api_list\.api_mtjmdcwtvhdr",
             r"res\.api_data\.api_list\.api_itbrdpdbkynm",
             r"res\.api_data\.api_list\.api_itslcqtmrxtf",
             r"res\.api_data\.api_list\.api_wuhnhojjxmke",
-        ]);
+        ];
         custom_match_normalize::<Req, Res>(
-            res_file_list.clone().into_iter(),
-            req_file_list.clone().into_iter(),
-            snap_res_file_list.into_iter(),
-            snap_file_path.clone(),
+            res_file_list.clone(),
+            req_file_list.clone(),
+            snap_res_file_list,
+            &snap_file_path,
             FormatType::Json,
-            res_log_path.to_string(),
-            mask_patterns.clone().unwrap_or_default(),
+            res_log_path,
+            &mask_patterns,
         );
 
         custom_match_normalize::<Req, Res>(
-            req_file_list.into_iter(),
-            res_file_list.into_iter(),
-            snap_req_file_list.into_iter(),
-            snap_file_path,
+            req_file_list,
+            res_file_list,
+            snap_req_file_list,
+            &snap_file_path,
             FormatType::QueryString,
-            req_log_path.to_string(),
-            mask_patterns.unwrap_or_default(),
+            req_log_path,
+            &mask_patterns,
         );
     }
 }

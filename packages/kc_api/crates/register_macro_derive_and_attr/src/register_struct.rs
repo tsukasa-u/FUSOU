@@ -24,31 +24,17 @@ struct MacroArgs4RegisterStruct {
 
 pub fn register_struct(
     attr: TokenStream,
-    ast: &mut DeriveInput,
+    ast: &DeriveInput,
 ) -> Result<TokenStream, syn::Error> {
-    let attr_args = match NestedMeta::parse_meta_list(attr.into()) {
-        Ok(v) => v,
-        Err(e) => {
-            return Err(e);
-        }
-    };
+    let attr_args = NestedMeta::parse_meta_list(attr.into())?;
 
-    let args = match MacroArgs4RegisterStruct::from_list(&attr_args) {
-        Ok(v) => v,
-        Err(e) => {
-            return Err(e.into());
-        }
-    };
+    let args = MacroArgs4RegisterStruct::from_list(&attr_args)?;
 
     match ast.data {
         syn::Data::Struct(_) => {
-            let struct_name = ast.ident.clone();
-            let name: String = match args.name {
-                Some(v) => v,
-                None => struct_name.to_string(),
-            };
+            let name: String = args.name.unwrap_or_else(|| ast.ident.to_string());
 
-            STRUCT_NAMES.lock().unwrap().insert(name.to_owned());
+            STRUCT_NAMES.lock().unwrap().insert(name);
         }
         _ => {
             return Err(syn::Error::new_spanned(

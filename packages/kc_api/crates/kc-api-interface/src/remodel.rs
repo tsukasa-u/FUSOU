@@ -1,4 +1,4 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -7,8 +7,8 @@ use std::sync::Mutex;
 
 /// remodel_slotlist_detail の Req コンテキスト: (slotitem_master_id, remodel_id)
 /// Req と Res は別 tokio::spawn で処理されるため、VecDeque で順序を保証する。
-pub static PENDING_DETAIL_REQ: Lazy<Mutex<VecDeque<(i64, i64)>>> =
-    Lazy::new(|| Mutex::new(VecDeque::new()));
+pub static PENDING_DETAIL_REQ: LazyLock<Mutex<VecDeque<(i64, i64)>>> =
+    LazyLock::new(|| Mutex::new(VecDeque::new()));
 
 /// PENDING_DETAIL_REQ の最大長。超過時は古いエントリを破棄する。
 pub const PENDING_DETAIL_REQ_CAP: usize = 64;

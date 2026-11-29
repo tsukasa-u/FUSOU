@@ -1,0 +1,23 @@
+# Clippy configuration
+# Reference: https://doc.rust-lang.org/clippy/configuration.html
+
+# Align suggestions with workspace MSRV (packages/FUSOU-APP/src-tauri rust-version = "1.81")
+msrv = "1.82"
+
+# Enforce API efficiency lints (ptr_arg, needless_pass_by_value, trivially_copy_pass_by_ref, etc.)
+# on public items across internal workspace crates.
+avoid-breaking-exported-api = false
+
+# Value vs. reference passing thresholds (bytes)
+trivial-copy-size-limit = 16
+pass-by-value-size-limit = 128
+
+# Stack allocation / type size thresholds (bytes)
+too-large-for-stack = 200
+enum-variant-size-threshold = 200
+array-size-threshold = 16384
+future-size-threshold = 16384
+
+# Allow expect/unwrap inside #[cfg(test)] when strict panic lints are opted into
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true

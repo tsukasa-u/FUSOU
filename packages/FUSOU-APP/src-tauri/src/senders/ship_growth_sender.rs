@@ -6,7 +6,6 @@ use fusou_upload::{
 };
 use kc_api::database::models::ship_growth::ShipGrowthSnapshot as UploadShipGrowthSnapshot;
 use kc_api::interface::ship_growth::ShipGrowthSnapshot;
-use once_cell::sync::OnceCell;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,7 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-static SHIP_GROWTH_SENDER: OnceCell<Arc<ShipGrowthSender>> = OnceCell::new();
+static SHIP_GROWTH_SENDER: std::sync::OnceLock<Arc<ShipGrowthSender>> = std::sync::OnceLock::new();
 const SHIP_GROWTH_INGEST_SCHEMA_VERSION: i32 = 1;
 
 enum ShipGrowthSendOutcome {
@@ -49,7 +48,7 @@ impl ShipGrowthSender {
         auth_manager: Arc<AuthManager<FileStorage>>,
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-        cache_root_dir: PathBuf,
+        cache_root_dir: &std::path::Path,
     ) -> Self {
         Self::new_with_local_root(
             ingest_endpoint,
@@ -69,10 +68,10 @@ impl ShipGrowthSender {
         auth_manager: Arc<AuthManager<FileStorage>>,
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-        cache_root_dir: PathBuf,
+        cache_root_dir: &std::path::Path,
     ) -> Self {
         let (bounds_cache_file, version_cache_file, local_cache_file) =
-            cache_file_paths(&cache_root_dir);
+            cache_file_paths(cache_root_dir);
         let local_sink = if allow_data_to_local {
             Some(LocalJsonlSink::new(
                 custom_local_root,
@@ -624,7 +623,7 @@ pub fn start(
     auth_manager: Arc<AuthManager<FileStorage>>,
     pending_store: Arc<PendingStore>,
     retry_service: Arc<UploadRetryService>,
-    cache_root_dir: PathBuf,
+    cache_root_dir: &std::path::Path,
 ) {
     if ingest_endpoint.is_none() && !allow_data_to_local {
         return;
@@ -655,7 +654,7 @@ pub fn enqueue_snapshot(snapshot: ShipGrowthSnapshot) {
             entries = snapshot.entries.len(),
             "ship_growth_sender: enqueue_snapshot called"
         );
-        let sender = sender.clone();
+        let sender = Arc::clone(sender);
         let seq = sender.allocate_seq();
         tokio::spawn(async move {
             sender.submit(seq, snapshot).await;
@@ -704,8 +703,8 @@ mod tests {
             Arc::new(FileStorage::new(temp_dir.join("session.json"))),
         ));
         let retry_service = Arc::new(UploadRetryService::new(
-            pending_store.clone(),
-            auth_manager.clone(),
+            Arc::clone(&pending_store),
+            Arc::clone(&auth_manager),
             None,
         ));
 
@@ -716,7 +715,7 @@ mod tests {
             auth_manager,
             pending_store,
             retry_service,
-            temp_dir.join("cache"),
+            &temp_dir.join("cache"),
         ))
     }
 
@@ -758,19 +757,19 @@ mod tests {
         let snap1 = ShipGrowthSnapshot {
             entries: vec![sample_entry(10, 4_500, Some(1_000), 0)],
         };
-        sender.clone().submit(0, snap1.clone()).await;
+        Arc::clone(&sender).submit(0, snap1.clone()).await;
         // Identical snapshot must be suppressed locally.
-        sender.clone().submit(1, snap1).await;
+        Arc::clone(&sender).submit(1, snap1).await;
         // Same level with updated EXP must still be recorded locally.
         let snap2 = ShipGrowthSnapshot {
             entries: vec![sample_entry(10, 4_800, Some(700), 0)],
         };
-        sender.clone().submit(2, snap2).await;
+        Arc::clone(&sender).submit(2, snap2).await;
         // Same level/EXP with kyouka change and None exp_to_next (normalized to 0) must save.
         let snap3 = ShipGrowthSnapshot {
             entries: vec![sample_entry(10, 4_800, None, 2)],
         };
-        sender.clone().submit(3, snap3).await;
+        sender.submit(3, snap3).await;
 
         let jsonl_path = temp_dir
             .join("local_storage")
@@ -804,7 +803,6 @@ mod tests {
         ));
         let disabled_sender = make_test_sender(&disabled_dir, false);
         disabled_sender
-            .clone()
             .submit(
                 0,
                 ShipGrowthSnapshot {
@@ -824,7 +822,6 @@ mod tests {
         ));
         let enabled_sender = make_test_sender(&invalid_dir, true);
         enabled_sender
-            .clone()
             .submit(
                 0,
                 ShipGrowthSnapshot {

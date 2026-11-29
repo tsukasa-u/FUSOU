@@ -95,12 +95,6 @@ impl CloudTableStorageProvider {
             }
         }
 
-        // Create a hash of the data to detect duplicates
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(&bytes);
-        let data_hash = hex::encode(hasher.finalize());
-
         let result = self
             .cloud
             .upload_file(temp_path.as_path(), remote_path)
@@ -110,13 +104,14 @@ impl CloudTableStorageProvider {
                 let retryable = Self::is_retryable_upload_error(e.as_ref());
                 let msg = format!("{e}");
                 if retryable {
-                    let pending_save = self.pending_store.clone();
-                    let retry = self.retry_service.clone();
+                    use sha2::{Digest, Sha256};
+                    let pending_save = Arc::clone(&self.pending_store);
+                    let retry = Arc::clone(&self.retry_service);
                     let provider = self.provider_name.to_string();
                     let provider_key = self.provider_key.to_string();
                     let path = remote_path.to_string();
                     let data = bytes.to_vec();
-                    let hash = data_hash.clone();
+                    let hash = hex::encode(Sha256::digest(bytes));
                     tokio::spawn(async move {
                         let mut headers = HashMap::new();
                         headers.insert("remote-path".to_string(), path.clone());
@@ -260,7 +255,7 @@ impl CloudTableStorageProvider {
         // Build upload tasks for parallel execution.
         let mut join_set = tokio::task::JoinSet::new();
         for (table_name, avro_data) in tables {
-            let file_path = format!("{}/{}.avro", base_path, table_name);
+            let file_path = format!("{base_path}/{table_name}.avro");
             let self_clone = self.clone();
             let table_name_clone = table_name.clone();
             join_set.spawn(async move {
@@ -277,7 +272,7 @@ impl CloudTableStorageProvider {
 
                 // File doesn't exist or we can't check, attempt upload
                 match self_clone.upload_bytes(&file_path, &avro_data).await {
-                    Ok(_) => {
+                    Ok(()) => {
                         tracing::info!(
                             "Saved {} table to {}: {} ({} bytes)",
                             table_name_clone,
@@ -390,7 +385,7 @@ impl StorageProvider for CloudTableStorageProvider {
             let txn_root = transaction_root(period_tag);
             self.ensure_folder(&txn_root).await?;
 
-            let map_folder = format!("{}/{}-{}", txn_root, maparea_id, mapinfo_no);
+            let map_folder = format!("{txn_root}/{maparea_id}-{mapinfo_no}");
             self.ensure_folder(&map_folder).await?;
 
             // Mirror Local FS layout for cloud storage
@@ -407,12 +402,12 @@ impl StorageProvider for CloudTableStorageProvider {
                     continue;
                 }
 
-                let table_dir = format!("{}/{}", map_folder, table_name);
+                let table_dir = format!("{map_folder}/{table_name}");
                 self.ensure_folder(&table_dir).await?;
                 let file_name = generate_port_table_filename();
-                let file_path = format!("{}/{}", table_dir, file_name);
+                let file_path = format!("{table_dir}/{file_name}");
 
-                self.upload_bytes(&file_path, &bytes).await?;
+                self.upload_bytes(&file_path, bytes).await?;
                 tracing::info!(
                     "Saved {} table to {}: {} ({} bytes)",
                     table_name,
@@ -462,21 +457,18 @@ impl StorageProvider for CloudTableStorageProvider {
             };
 
             for map_folder in map_folders {
-                let map_path = format!("{}/{}", txn_root, map_folder);
+                let map_path = format!("{txn_root}/{map_folder}");
                 let (maparea_id, mapinfo_no) =
                     crate::common::parse_map_ids(&map_folder).unwrap_or((0, 0));
 
                 // Process each table type
                 for table_name in PORT_TABLE_NAMES.iter() {
-                    let table_path = format!("{}/{}", map_path, table_name);
+                    let table_path = format!("{map_path}/{table_name}");
 
                     // List all .avro files in this table directory
-                    let files = match self.cloud.list_files(&table_path).await {
-                        Ok(files) => files,
-                        Err(_) => {
-                            // Table directory might not exist, skip
-                            continue;
-                        }
+                    let Ok(files) = self.cloud.list_files(&table_path).await else {
+                        // Table directory might not exist, skip
+                        continue;
                     };
                     tracing::debug!(
                         "Scanning table {} in map {}-{} (dir: {})",
@@ -486,19 +478,18 @@ impl StorageProvider for CloudTableStorageProvider {
                         table_path
                     );
 
-                    // Filter .avro files
-                    let avro_files: Vec<_> =
-                        files.into_iter().filter(|f| f.ends_with(".avro")).collect();
+                    // Filter .avro files and limit per integration batch in a single allocation
+                    let files_to_process: Vec<_> = files
+                        .into_iter()
+                        .filter(|f| {
+                            std::path::Path::new(f)
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("avro"))
+                        })
+                        .take(batch_size as usize)
+                        .collect();
 
                     // Need at least 2 files to integrate
-                    if avro_files.len() < 2 {
-                        continue;
-                    }
-
-                    // Limit files per integration batch
-                    let files_to_process: Vec<_> =
-                        avro_files.into_iter().take(batch_size as usize).collect();
-
                     if files_to_process.len() < 2 {
                         continue;
                     }
@@ -514,7 +505,7 @@ impl StorageProvider for CloudTableStorageProvider {
                     let mut file_contents = Vec::new();
                     let mut downloaded_files = Vec::new();
                     for file_name in &files_to_process {
-                        let file_path = format!("{}/{}", table_path, file_name);
+                        let file_path = format!("{table_path}/{file_name}");
                         match self.download_bytes(&file_path).await {
                             Ok(content) => {
                                 file_contents.push(content);
@@ -540,18 +531,18 @@ impl StorageProvider for CloudTableStorageProvider {
                     }
 
                     // Integrate files
-                    match integrate_by_table_name(table_name, file_contents) {
+                    match integrate_by_table_name(table_name, &file_contents) {
                         Ok(integrated_content) if !integrated_content.is_empty() => {
                             // Generate new filename
                             let integrated_filename = generate_port_table_filename();
-                            let integrated_path = format!("{}/{}", table_path, integrated_filename);
+                            let integrated_path = format!("{table_path}/{integrated_filename}");
 
                             // Upload integrated file
                             match self
                                 .upload_bytes(&integrated_path, &integrated_content)
                                 .await
                             {
-                                Ok(_) => {
+                                Ok(()) => {
                                     tracing::info!(
                                         "Uploaded integrated file: {} ({} bytes)",
                                         integrated_path,
@@ -560,7 +551,7 @@ impl StorageProvider for CloudTableStorageProvider {
 
                                     // Delete original files
                                     for file_name in &downloaded_files {
-                                        let file_path = format!("{}/{}", table_path, file_name);
+                                        let file_path = format!("{table_path}/{file_name}");
                                         self.delete_file(&file_path).await;
                                     }
                                 }

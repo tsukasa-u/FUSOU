@@ -264,7 +264,7 @@ pub fn compute_combined_layout(input: CombinedLayoutInput) -> CombinedLayoutOutp
         };
     }
 
-    let ratio = clamp_panel_ratio(input.panel_ratio_percent) as f64 / 100.0;
+    let ratio = f64::from(clamp_panel_ratio(input.panel_ratio_percent)) / 100.0;
     let axis = if effective_dock.is_horizontal() {
         ws_w
     } else {
@@ -380,6 +380,7 @@ pub fn compute_ratio_from_pointer(
 }
 
 #[cfg(test)]
+#[allow(clippy::float_cmp)]
 mod tests {
     use super::*;
 

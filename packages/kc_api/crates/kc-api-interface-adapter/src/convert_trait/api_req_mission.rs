@@ -60,7 +60,7 @@ impl TraitForConvert for return_instruction::Res {
         let api_data = self.api_data.as_ref()?;
         let mut deck_ports = DeckPorts::load();
         if let Some(deck_port) = deck_ports.deck_ports.get_mut(&deck_id) {
-            deck_port.mission = api_data.api_mission.clone();
+            deck_port.mission.clone_from(&api_data.api_mission);
             return Some(vec![EmitData::Set(Set::DeckPorts(deck_ports))]);
         }
         None

@@ -127,7 +127,7 @@ impl DeviceKey {
             created_at: Utc::now(),
         };
 
-        let mut device_key = Self {
+        let device_key = Self {
             signing_key,
             record,
             storage_path,
@@ -136,7 +136,7 @@ impl DeviceKey {
         Ok(device_key)
     }
 
-    async fn persist(&mut self) -> Result<(), AuthError> {
+    async fn persist(&self) -> Result<(), AuthError> {
         let json = serde_json::to_string(&self.record)?;
         if let Some(parent) = self.storage_path.parent() {
             tokio::fs::create_dir_all(parent)
@@ -273,9 +273,14 @@ mod tests {
 
     fn uuid_like_suffix() -> String {
         use rand::RngCore;
+        use std::fmt::Write as _;
         let mut bytes = [0u8; 8];
         rand::rngs::OsRng.fill_bytes(&mut bytes);
-        bytes.iter().map(|b| format!("{:02x}", b)).collect()
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            let _ = write!(out, "{b:02x}");
+        }
+        out
     }
 
     #[tokio::test]

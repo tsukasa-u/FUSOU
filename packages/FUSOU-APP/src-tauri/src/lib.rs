@@ -1,9 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // Prevents additional console window on Windows in release
                                                                    // #![recursion_limit = "256"]
 
-use once_cell::sync::OnceCell;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use kc_api::interface;
 use tauri::Manager;
@@ -34,9 +33,9 @@ use fusou_upload::UploadRetryService;
 
 use tauri_plugin_autostart::MacosLauncher;
 
-static RESOURCES_DIR: OnceCell<Mutex<PathBuf>> = OnceCell::new();
+static RESOURCES_DIR: OnceLock<Mutex<PathBuf>> = OnceLock::new();
 
-static ROAMING_DIR: OnceCell<Mutex<PathBuf>> = OnceCell::new();
+static ROAMING_DIR: OnceLock<Mutex<PathBuf>> = OnceLock::new();
 
 async fn bootstrap_tokens_on_startup(
     _app_handle: AppHandle,
@@ -80,7 +79,7 @@ async fn bootstrap_tokens_on_startup(
                     "startup: fetching provider refresh tokens"
                 );
 
-                for provider in supported_providers {
+                for &provider in supported_providers {
                     tracing::info!(provider, "startup: begin fetch provider token");
                     match auth_manager.fetch_provider_token(provider).await {
                         Ok(Some(token)) => {
@@ -91,7 +90,7 @@ async fn bootstrap_tokens_on_startup(
                             match storage::CloudProviderFactory::create(provider) {
                                 Ok(mut p) => {
                                     tracing::info!(provider, "startup: created provider instance");
-                                    if let Err(e) = p.initialize(token.to_string()).await {
+                                    if let Err(e) = p.initialize(token).await {
                                         tracing::warn!(provider, error = ?e, "startup: provider initialize failed");
                                     } else {
                                         tracing::info!(
@@ -101,13 +100,13 @@ async fn bootstrap_tokens_on_startup(
                                     }
                                 }
                                 Err(e) => {
-                                    tracing::warn!(provider, error = %e, "startup: provider factory create failed")
+                                    tracing::warn!(provider, error = %e, "startup: provider factory create failed");
                                 }
                             }
                         }
                         Ok(None) => tracing::info!(provider, "startup: no provider token for user"),
                         Err(e) => {
-                            tracing::warn!(provider, error = %e, "startup: failed to fetch provider token")
+                            tracing::warn!(provider, error = %e, "startup: failed to fetch provider token");
                         }
                     }
                 }
@@ -164,7 +163,7 @@ pub async fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_single_instance::init(
             move |app: &tauri::AppHandle, argv: Vec<String>, _cwd| {
-                builder_setup::single_instance::single_instance_init(app, argv)
+                builder_setup::single_instance::single_instance_init(app, &argv);
             },
         ));
 
@@ -247,10 +246,10 @@ pub async fn run() {
             // Initialize AuthManager
             let session_path = util::get_ROAMING_DIR().join("fusou-auth-session.json");
             let dataset_token_path = util::get_ROAMING_DIR().join("fusou-auth-dataset-token.json");
-            let storage = Arc::new(FileStorage::new(session_path.clone()));
+            let storage = Arc::new(FileStorage::new(session_path));
 
-            let mut auth_manager =
-                AuthManager::from_env(storage.clone()).expect("failed to create auth manager");
+            let auth_manager =
+                AuthManager::from_env(Arc::clone(&storage)).expect("failed to create auth manager");
 
             // Set dataset_token persistent storage path
             auth_manager.set_dataset_token_path(Some(dataset_token_path));
@@ -259,15 +258,12 @@ pub async fn run() {
             // Keep dataset_id semantics aligned with pre-extraction behavior by
             // resolving through AuthManager.
             let auth_manager_for_storage_hooks = Arc::new(auth_manager.clone());
-            if let Err(err) = crate::storage::set_dataset_id_resolver({
-                let auth_manager = auth_manager_for_storage_hooks.clone();
-                move || {
-                    let auth_manager = auth_manager.clone();
-                    async move {
-                        crate::util::resolve_dataset_id_for_current_member(&auth_manager)
-                            .await
-                            .unwrap_or_default()
-                    }
+            if let Err(err) = crate::storage::set_dataset_id_resolver(move || {
+                let auth_manager = Arc::clone(&auth_manager_for_storage_hooks);
+                async move {
+                    crate::util::resolve_dataset_id_for_current_member(&auth_manager)
+                        .await
+                        .unwrap_or_default()
                 }
             }) {
                 tracing::debug!(%err, "storage dataset_id resolver hook already initialized");
@@ -275,7 +271,7 @@ pub async fn run() {
 
             let auth_manager_for_retry = Arc::new(auth_manager.clone());
             let auth_manager_state = Arc::new(Mutex::new(auth_manager.clone()));
-            app.manage(auth_manager_state.clone());
+            app.manage(auth_manager_state);
 
             // Initialize PendingStore and UploadRetryService
             let pending_dir = util::get_ROAMING_DIR().join("pending_uploads");
@@ -284,21 +280,22 @@ pub async fn run() {
             // Register app-level custom retry handler so pending items are retried and deleted on success
             let retry_handler =
                 Arc::new(crate::storage::retry_handler::AppUploadRetryHandler::new(
-                    auth_manager_for_retry.clone(),
-                    pending_store.clone(),
+                    Arc::clone(&auth_manager_for_retry),
+                    Arc::clone(&pending_store),
                 ));
+            let retry_handler_for_service = Arc::clone(&retry_handler);
             let retry_service = Arc::new(UploadRetryService::new(
-                pending_store.clone(),
+                Arc::clone(&pending_store),
                 auth_manager_for_retry,
-                Some(retry_handler.clone()),
+                Some(retry_handler_for_service),
             ));
             retry_handler.attach_retry_service(&retry_service);
 
-            app.manage(pending_store.clone());
-            app.manage(retry_service.clone());
+            app.manage(Arc::clone(&pending_store));
+            app.manage(Arc::clone(&retry_service));
             if let Err(err) = fusou_storage::set_shared_pending_retry(
-                pending_store.clone(),
-                retry_service.clone(),
+                Arc::clone(&pending_store),
+                Arc::clone(&retry_service),
             ) {
                 tracing::debug!(%err, "shared asset sync retry dependencies already initialized");
             }
@@ -308,7 +305,7 @@ pub async fn run() {
             window::host::init_primary_window(app.handle());
 
             // Kick retry on startup and keep retrying on configured interval.
-            let retry_service_for_background = retry_service.clone();
+            let retry_service_for_background = Arc::clone(&retry_service);
             let retry_interval_seconds = configs::get_user_configs_for_app()
                 .asset_sync
                 .retry
@@ -333,8 +330,8 @@ pub async fn run() {
             });
 
             // Initialize storage dependencies for submit_data
-            let pending_store_clone = pending_store.clone();
-            let retry_service_clone = retry_service.clone();
+            let pending_store_clone = Arc::clone(&pending_store);
+            let retry_service_clone = Arc::clone(&retry_service);
             tokio::spawn(async move {
                 storage::submit_data::initialize_storage_deps(
                     pending_store_clone,
@@ -357,7 +354,6 @@ pub async fn run() {
             // Fetch tokens and emit to frontend (after logger is initialized inside setup_init)
             let app_handle = app.handle().clone();
             let app_handle_for_notification = app.handle().clone();
-            let storage_for_bootstrap = storage.clone();
             let auth_manager_for_bootstrap = auth_manager.clone();
             let map_labels_bundle_url = configs::get_user_configs_for_app()
                 .map_cell_labels
@@ -377,7 +373,7 @@ pub async fn run() {
                 bootstrap_tokens_on_startup(
                     app_handle,
                     app_handle_for_notification,
-                    storage_for_bootstrap,
+                    storage,
                     auth_manager_for_bootstrap,
                 )
                 .await;
@@ -385,6 +381,15 @@ pub async fn run() {
 
             // Initialize JSONL/ingest senders if remote or local saving is enabled
             {
+                type SenderStartFn = fn(
+                    Option<String>,
+                    bool,
+                    Arc<AuthManager<FileStorage>>,
+                    Arc<PendingStore>,
+                    Arc<UploadRetryService>,
+                    &std::path::Path,
+                );
+
                 let app_configs = configs::get_user_configs_for_app();
                 let allow_auth = app_configs.auth.get_allow_auth();
                 let resolve_remote_endpoint =
@@ -408,15 +413,6 @@ pub async fn run() {
                 let suppression_root = util::get_ROAMING_DIR()
                     .join("cache")
                     .join("request_suppression");
-
-                type SenderStartFn = fn(
-                    Option<String>,
-                    bool,
-                    Arc<AuthManager<FileStorage>>,
-                    Arc<PendingStore>,
-                    Arc<UploadRetryService>,
-                    std::path::PathBuf,
-                );
 
                 let sender_entries: [(&str, bool, bool, Option<String>, SenderStartFn); 4] = [
                     (
@@ -463,9 +459,9 @@ pub async fn run() {
                             ingest_endpoint,
                             local_enable,
                             Arc::new(auth_manager.clone()),
-                            pending_store.clone(),
-                            retry_service.clone(),
-                            suppression_root.join(name),
+                            Arc::clone(&pending_store),
+                            Arc::clone(&retry_service),
+                            &suppression_root.join(name),
                         );
                     }
                 }
@@ -474,7 +470,7 @@ pub async fn run() {
             Ok(())
         })
         .on_window_event(move |window: &tauri::Window, event: &tauri::WindowEvent| {
-            builder_setup::window_event::window_event_handler(window, event)
+            builder_setup::window_event::window_event_handler(window, event);
         });
 
     if let Err(e) = builder.run(ctx) {

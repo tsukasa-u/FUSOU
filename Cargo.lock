@@ -207,7 +207,6 @@ dependencies = [
  "gtk",
  "hex",
  "kc-api",
- "once_cell",
  "png",
  "proxy-https",
  "regex",
@@ -1126,7 +1125,6 @@ dependencies = [
 name = "configs"
 version = "0.5.1"
 dependencies = [
- "once_cell",
  "semver",
  "serde",
  "toml 0.9.12+spec-1.1.0",
@@ -2098,7 +2096,6 @@ dependencies = [
  "hex",
  "http-body-util",
  "kc-api",
- "once_cell",
  "rand 0.8.6",
  "reqwest 0.12.28",
  "rustls",
@@ -3309,7 +3306,6 @@ dependencies = [
  "apache-avro",
  "chrono",
  "kc-api-build-config",
- "once_cell",
  "register_trait",
  "serde",
  "ts-rs",
@@ -4520,7 +4516,6 @@ dependencies = [
  "hudsucker",
  "hyper",
  "hyper-rustls",
- "once_cell",
  "regex",
  "rustls-native-certs",
  "tokio",

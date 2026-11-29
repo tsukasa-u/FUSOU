@@ -3,14 +3,11 @@ use crate::{
     storage::service::{acquire_port_table_guard, StorageService},
 };
 use fusou_upload::{PendingStore, UploadRetryService};
-use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio;
 
 // Prevent concurrent integration jobs from running
-static INTEGRATION_IN_PROGRESS: Lazy<Arc<AtomicBool>> =
-    Lazy::new(|| Arc::new(AtomicBool::new(false)));
+static INTEGRATION_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 pub fn integrate_port_table(
     pending_store: Arc<PendingStore>,
@@ -48,7 +45,7 @@ pub fn integrate_port_table(
         )
         .await
         {
-            Ok(_) => {
+            Ok(()) => {
                 tracing::info!("Finished integrate port table tasks");
             }
             Err(_) => {

@@ -1,4 +1,4 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -9,7 +9,7 @@ use ts_rs::TS;
 
 use register_trait::{FieldSizeChecker, TraitForEncode};
 
-pub(crate) static KCS_MST_EQUIP_EXSLOT_SHIP: Lazy<Mutex<MstEquipExslotShips>> = Lazy::new(|| {
+pub(crate) static KCS_MST_EQUIP_EXSLOT_SHIP: LazyLock<Mutex<MstEquipExslotShips>> = LazyLock::new(|| {
     Mutex::new(MstEquipExslotShips {
         mst_equip_ships: HashMap::new(),
     })
@@ -34,9 +34,9 @@ pub struct MstEquipExslotShip {
 }
 
 fn sorted_optional_string_i32_map(
-    value: &Option<HashMap<String, i32>>,
+    value: Option<&HashMap<String, i32>>,
 ) -> Option<std::collections::BTreeMap<&str, i32>> {
-    value.as_ref().map(|map| {
+    value.map(|map| {
         map.iter()
             .map(|(k, v)| (k.as_str(), *v))
             .collect::<std::collections::BTreeMap<&str, i32>>()
@@ -50,9 +50,18 @@ impl Serialize for MstEquipExslotShip {
     {
         let mut state = serializer.serialize_struct("MstEquipExslotShip", 5)?;
         state.serialize_field("slotitem_id", &self.slotitem_id)?;
-        state.serialize_field("ship_ids", &sorted_optional_string_i32_map(&self.ship_ids))?;
-        state.serialize_field("stypes", &sorted_optional_string_i32_map(&self.stypes))?;
-        state.serialize_field("ctypes", &sorted_optional_string_i32_map(&self.ctypes))?;
+        state.serialize_field(
+            "ship_ids",
+            &sorted_optional_string_i32_map(self.ship_ids.as_ref()),
+        )?;
+        state.serialize_field(
+            "stypes",
+            &sorted_optional_string_i32_map(self.stypes.as_ref()),
+        )?;
+        state.serialize_field(
+            "ctypes",
+            &sorted_optional_string_i32_map(self.ctypes.as_ref()),
+        )?;
         state.serialize_field("req_level", &self.req_level)?;
         state.end()
     }

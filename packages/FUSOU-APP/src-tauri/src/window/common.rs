@@ -1,9 +1,9 @@
 use tauri::{Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
 /// Configure standard frameless, transparent, undecorated window properties
-pub fn configure_frameless_window<'a, R: Runtime, M: Manager<R>>(
-    builder: WebviewWindowBuilder<'a, R, M>,
-) -> WebviewWindowBuilder<'a, R, M> {
+pub fn configure_frameless_window<R: Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'_, R, M>,
+) -> WebviewWindowBuilder<'_, R, M> {
     builder
         .decorations(false)
         .transparent(true)
@@ -15,7 +15,7 @@ pub fn configure_frameless_window<'a, R: Runtime, M: Manager<R>>(
 pub fn setup_frameless_window(window: &WebviewWindow) {
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
-        let hwnd_ptr = hwnd.0 as *mut std::ffi::c_void;
+        let hwnd_ptr = hwnd.0.cast::<std::ffi::c_void>();
         apply_windows_rounded_corners_hwnd(hwnd_ptr, window.label());
         apply_windows_taskbar_icon_hwnd(hwnd_ptr, window.label());
     }
@@ -28,7 +28,7 @@ pub fn setup_frameless_window(window: &WebviewWindow) {
 pub fn setup_combined_parent_window(window: &tauri::Window) {
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
-        let hwnd_ptr = hwnd.0 as *mut std::ffi::c_void;
+        let hwnd_ptr = hwnd.0.cast::<std::ffi::c_void>();
         apply_windows_rounded_corners_hwnd(hwnd_ptr, window.label());
         apply_windows_clip_children_hwnd(hwnd_ptr, window.label());
         apply_windows_taskbar_icon_hwnd(hwnd_ptr, window.label());
@@ -45,7 +45,7 @@ pub fn setup_combined_parent_window(window: &tauri::Window) {
 pub fn refresh_window_taskbar_icon(window: &tauri::Window) {
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
-        apply_windows_taskbar_icon_hwnd(hwnd.0 as *mut std::ffi::c_void, window.label());
+        apply_windows_taskbar_icon_hwnd(hwnd.0.cast::<std::ffi::c_void>(), window.label());
     }
     #[cfg(not(windows))]
     {
@@ -73,7 +73,7 @@ fn select_ico_entry(ico_bytes: &[u8], desired_size: u32) -> Option<&[u8]> {
         if entry_offset + 16 > ico_bytes.len() {
             break;
         }
-        let raw_w = ico_bytes[entry_offset] as u32;
+        let raw_w = u32::from(ico_bytes[entry_offset]);
         let width = if raw_w == 0 { 256 } else { raw_w };
         let bytes_in_res = u32::from_le_bytes([
             ico_bytes[entry_offset + 8],
@@ -99,7 +99,7 @@ fn select_ico_entry(ico_bytes: &[u8], desired_size: u32) -> Option<&[u8]> {
         } else {
             10_000 + (desired_size - width)
         };
-        if best.map(|(best_score, _)| score < best_score).unwrap_or(true) {
+        if best.is_none_or(|(best_score, _)| score < best_score) {
             best = Some((score, slice));
         }
     }
@@ -308,36 +308,37 @@ fn apply_windows_rounded_corners_hwnd(hwnd_ptr: *mut std::ffi::c_void, label: &s
         ) -> i32;
     }
 
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+
     unsafe {
         // 1. Force dark mode frame so DWM compositing uses black/dark fallback instead of white
-        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
         let dark_mode = 1i32;
         let res_dark = DwmSetWindowAttribute(
             hwnd_ptr,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark_mode as *const _ as *const std::ffi::c_void,
+            (&raw const dark_mode).cast::<std::ffi::c_void>(),
             std::mem::size_of_val(&dark_mode) as u32,
         );
 
         // 2. Prevent DWM from drawing opaque white corner buffers behind our transparent CSS corners
-        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-        const DWMWCP_DONOTROUND: u32 = 1;
         let preference = DWMWCP_DONOTROUND;
         let res_corner = DwmSetWindowAttribute(
             hwnd_ptr,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            &preference as *const _ as *const std::ffi::c_void,
+            (&raw const preference).cast::<std::ffi::c_void>(),
             std::mem::size_of_val(&preference) as u32,
         );
 
         // 3. Remove DWM default white border outline
-        const DWMWA_BORDER_COLOR: u32 = 34;
-        const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
         let border_color = DWMWA_COLOR_NONE;
         let res_border = DwmSetWindowAttribute(
             hwnd_ptr,
             DWMWA_BORDER_COLOR,
-            &border_color as *const _ as *const std::ffi::c_void,
+            (&raw const border_color).cast::<std::ffi::c_void>(),
             std::mem::size_of_val(&border_color) as u32,
         );
 

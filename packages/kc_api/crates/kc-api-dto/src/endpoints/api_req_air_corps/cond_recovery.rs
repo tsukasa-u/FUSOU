@@ -95,16 +95,16 @@ mod tests {
         let log_path = "./src/endpoints/api_req_air_corps/cond_recovery@S.log";
         simple_root_test::<Res>(
             target_path.clone(),
-            pattern_str.to_string(),
-            log_path.to_string(),
+            pattern_str,
+            log_path,
         );
 
         let pattern_str = "Q@api_req_air_corps@cond_recovery";
         let log_path = "./src/endpoints/api_req_air_corps/cond_recovery@Q.log";
         simple_root_test::<Req>(
-            target_path.clone(),
-            pattern_str.to_string(),
-            log_path.to_string(),
+            target_path,
+            pattern_str,
+            log_path,
         );
     }
     #[test]
@@ -118,20 +118,20 @@ mod tests {
         let log_path = "./src/endpoints/api_req_air_corps/cond_recovery@snap_data@S.log";
         glob_match_normalize::<Req, Res>(
             target_path.clone(),
-            req_and_res_pattern_str.to_string(),
-            snap_path.to_string(),
+            req_and_res_pattern_str,
+            &snap_path,
             FormatType::Json,
-            log_path.to_string(),
+            log_path,
             None,
         );
 
         let log_path = "./src/endpoints/api_req_air_corps/cond_recovery@snap_data@Q.log";
         glob_match_normalize::<Req, Res>(
-            target_path.clone(),
-            req_and_res_pattern_str.to_string(),
-            snap_path.to_string(),
+            target_path,
+            req_and_res_pattern_str,
+            &snap_path,
             FormatType::QueryString,
-            log_path.to_string(),
+            log_path,
             None,
         );
     }

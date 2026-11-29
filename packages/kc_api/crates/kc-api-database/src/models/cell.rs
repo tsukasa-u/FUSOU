@@ -1,5 +1,6 @@
 use apache_avro::AvroSchema;
 use serde::{Deserialize, Serialize};
+#[cfg(any(schema_since = "0.5.1", test))]
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -45,7 +46,7 @@ fn resolve_airbase_uuid_from_base_no(
     base_no: i64,
 ) -> Option<AirBaseId> {
     let air_bases = AirBases::load();
-    let air_base = air_bases.bases.get(&base_no.to_string())?.clone();
+    let air_base = air_bases.bases.get(&base_no.to_string())?;
     dedup.new_ret_uuid("airbase", base_no, ts, |new_uuid| {
         AirBase::new_ret_option(ts, new_uuid, air_base, table, env_uuid, Some(base_no))
     })
@@ -109,47 +110,82 @@ impl Cells {
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::cells::Cells,
+        #[cfg_attr(not(schema_since = "0.5.1"), allow(unused_mut))]
+        mut data: kc_api_interface::cells::Cells,
         table: &mut PortTable,
         dedup: &mut DedupCache,
         env_uuid: EnvInfoId,
     ) {
         let new_battle = Uuid::new_v7(ts);
-        let battles = data.battles.values().cloned().collect::<Vec<_>>();
-        battles
-            .iter()
-            .enumerate()
-            .for_each(|(battle_index, battle)| {
-                Battle::new_ret_option(
-                    ts,
-                    new_battle,
-                    battle.clone(),
-                    table,
-                    dedup,
-                    env_uuid,
-                    battle_index,
-                )
+
+        #[cfg(schema_since = "0.5.0")]
+        let deck_id = data.battles.values().find_map(|battle| battle.deck_id);
+
+        #[cfg(schema_since = "0.6.0")]
+        let new_airbase_id = {
+            let mut battle_indexes = data.battles.keys().copied().collect::<Vec<_>>();
+            battle_indexes.sort_unstable();
+
+            let base_no_from_battle = battle_indexes.into_iter().find_map(|battle_index| {
+                let battle = data.battles.get(&battle_index)?;
+                battle
+                    .air_base_air_attacks
+                    .as_ref()
+                    .and_then(|attacks| attacks.attacks.first().map(|attack| attack.base_id))
+                    .or_else(|| {
+                        battle.air_base_assault.as_ref().and_then(|assault| {
+                            (!assault.squadron_count.is_empty()).then_some(1_i64)
+                        })
+                    })
             });
+
+            #[cfg(schema_since = "0.5.1")]
+            let base_no_from_destruction = data.cell_index.iter().find_map(|cell_no| {
+                let cell = data.cells.get(cell_no)?;
+                let destruction_battle = cell.destruction_battle.as_ref()?;
+                let map_squadron_plane =
+                    destruction_battle.air_base_attack.map_squadron_plane.as_ref()?;
+                map_squadron_plane
+                    .keys()
+                    .filter_map(|base_no| base_no.parse::<i64>().ok())
+                    .min()
+            });
+
+            #[cfg(schema_until = "0.5.0")]
+            let base_no_from_destruction = None;
+
+            base_no_from_battle
+                .or(base_no_from_destruction)
+                .and_then(|base_no| {
+                    resolve_airbase_uuid_from_base_no(ts, table, dedup, env_uuid, base_no)
+                })
+        };
+
+        let mut battle_index = Vec::with_capacity(data.battles.len());
+        #[cfg(schema_since = "0.5.1")]
+        let mut battle_index_by_cell_no: HashMap<i64, usize> =
+            HashMap::with_capacity(data.battles.len());
+
+        for (idx, (battle_key, battle)) in data.battles.into_iter().enumerate() {
+            battle_index.push(battle_key as i32);
+            #[cfg(schema_since = "0.5.1")]
+            battle_index_by_cell_no.insert(battle.cell_id, idx);
+            Battle::new_ret_option(ts, new_battle, battle, table, dedup, env_uuid, idx);
+        }
 
         #[cfg(schema_since = "0.5.1")]
         let new_destruction_battles = {
             let destruction_battle_uuid = Uuid::new_v7(ts);
             let mut has_destruction_battle = false;
-            let battle_index_by_cell_no: HashMap<i64, usize> = battles
-                .iter()
-                .enumerate()
-                .map(|(battle_index, battle)| (battle.cell_id, battle_index))
-                .collect();
 
             for cell_no in &data.cell_index {
-                let Some(cell) = data.cells.get(cell_no) else {
+                let Some(cell) = data.cells.get_mut(cell_no) else {
                     continue;
                 };
-                let Some(destruction_battle) = cell.destruction_battle.clone() else {
+                let Some(destruction_battle) = cell.destruction_battle.take() else {
                     continue;
                 };
-                let Some(&destruction_battle_index) = battle_index_by_cell_no.get(cell_no)
-                else {
+                let Some(&destruction_battle_index) = battle_index_by_cell_no.get(cell_no) else {
                     continue;
                 };
 
@@ -171,9 +207,7 @@ impl Cells {
 
             has_destruction_battle.then_some(destruction_battle_uuid)
         };
-        
-        #[cfg(schema_since = "0.5.0")]
-        let deck_id = data.clone().battles.values().find_map(|battle| battle.deck_id);
+
         #[cfg(schema_since = "0.5.0")]
         let new_f_deck_before_id = {
             let cashe = true;
@@ -267,47 +301,6 @@ impl Cells {
             .and_then(|x| x.selected_rank)
             .map(|x| x as i32);
 
-        #[cfg(schema_since = "0.6.0")]
-        let new_airbase_id = {
-            let mut battle_indexes = data.battles.keys().copied().collect::<Vec<_>>();
-            battle_indexes.sort_unstable();
-
-            let base_no_from_battle = battle_indexes.into_iter().find_map(|battle_index| {
-                let battle = data.battles.get(&battle_index)?;
-                battle
-                    .air_base_air_attacks
-                    .as_ref()
-                    .and_then(|attacks| attacks.attacks.first().map(|attack| attack.base_id))
-                    .or_else(|| {
-                        battle.air_base_assault.as_ref().and_then(|assault| {
-                            (!assault.squadron_count.is_empty()).then_some(1_i64)
-                        })
-                    })
-            });
-
-            #[cfg(schema_since = "0.5.1")]
-            let base_no_from_destruction = data.cell_index.iter().find_map(|cell_no| {
-                let cell = data.cells.get(cell_no)?;
-                let destruction_battle = cell.destruction_battle.as_ref()?;
-                let map_squadron_plane = destruction_battle.air_base_attack.map_squadron_plane.as_ref()?;
-                let mut base_nos = map_squadron_plane
-                    .keys()
-                    .filter_map(|base_no| base_no.parse::<i64>().ok())
-                    .collect::<Vec<_>>();
-                base_nos.sort_unstable();
-                base_nos.into_iter().next()
-            });
-
-            #[cfg(schema_until = "0.5.0")]
-            let base_no_from_destruction = None;
-
-            base_no_from_battle
-                .or(base_no_from_destruction)
-                .and_then(|base_no| {
-                    resolve_airbase_uuid_from_base_no(ts, table, dedup, env_uuid, base_no)
-                })
-        };
-
         #[cfg(schema_since = "0.6.1")]
         let new_support_deck_ids = {
             let decks = {
@@ -351,8 +344,7 @@ impl Cells {
             (!support_ids.is_empty()).then_some(support_ids)
         };
 
-
-        let new_data = Cells {
+        let new_data = Self {
             env_uuid,
             uuid,
             maparea_id: data.maparea_id as i32,
@@ -362,11 +354,7 @@ impl Cells {
                 .iter()
                 .map(|&index| index as i32)
                 .collect(),
-            battle_index: data
-                .battles
-                .keys()
-                .map(|&battle_idx| battle_idx as i32)
-                .collect(),
+            battle_index,
             battles: new_battle,
             #[cfg(schema_since = "0.6.0")]
             airbase_id: new_airbase_id,
@@ -512,7 +500,9 @@ mod support_deck_tests {
 
     #[test]
     fn registers_dispatched_support_decks_without_duplicating_battle_support_decks() {
-        let _guard = GLOBAL_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = GLOBAL_STATE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         MstMissions {
             mst_missions: HashMap::from([

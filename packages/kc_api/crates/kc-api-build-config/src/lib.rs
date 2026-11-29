@@ -11,8 +11,8 @@ struct EpochBoundary {
 /// - build.rs's since/until cfg! evaluation
 /// - Any call to date_to_unix(), feature_to_unix(), get_epoch_unix()
 const EPOCH_BOUNDARIES: &[EpochBoundary] = &[EpochBoundary {
-    date: 20250627,
-    unix: 1750993200, // 2025-06-27T03:00:00Z
+    date: 20_250_627,
+    unix: 1_750_993_200, // 2025-06-27T03:00:00Z
 }];
 
 const SCHEMA_FEATURES: &[(&str, &str)] = &[
@@ -164,7 +164,7 @@ fn emit_check_cfg() {
 fn emit_schema_check_cfg() {
     let values = SCHEMA_FEATURES
         .iter()
-        .map(|(_, version)| format!("\"{}\"", version))
+        .map(|(_, version)| format!("\"{version}\""))
         .collect::<Vec<_>>()
         .join(", ");
 
@@ -204,21 +204,24 @@ fn parse_selected_epoch() -> SelectedEpoch {
                     .parse::<u32>()
                     .unwrap_or_else(|_| panic!("Invalid epoch date in feature name: {suffix}"));
 
-                if !EPOCH_BOUNDARIES.iter().any(|boundary| boundary.date == date) {
-                    panic!("Unknown epoch date in feature name: {date}");
-                }
+                assert!(
+                    EPOCH_BOUNDARIES.iter().any(|boundary| boundary.date == date),
+                    "Unknown epoch date in feature name: {date}"
+                );
 
                 selected.push(SelectedEpoch::Epoch(date));
             }
         }
     }
 
-    if selected.is_empty() {
-        panic!("Exactly one epoch feature must be selected (genesis or epoch_YYYYMMDD)");
-    }
-    if selected.len() > 1 {
-        panic!("Multiple epoch features are not allowed");
-    }
+    assert!(
+        !selected.is_empty(),
+        "Exactly one epoch feature must be selected (genesis or epoch_YYYYMMDD)"
+    );
+    assert!(
+        selected.len() <= 1,
+        "Multiple epoch features are not allowed"
+    );
 
     selected.pop().expect("selected epoch must exist")
 }

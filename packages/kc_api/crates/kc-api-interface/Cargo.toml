@@ -7,7 +7,6 @@ build = "build.rs"
 
 [dependencies]
 chrono = { workspace = true }
-once_cell = { workspace = true }
 register_trait = { workspace = true }
 serde = { workspace = true }
 ts-rs = { workspace = true }
@@ -27,3 +26,6 @@ zstandard = ["apache-avro/zstandard"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

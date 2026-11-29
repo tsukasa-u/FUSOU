@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{Manager, Url};
 use uuid::{Uuid, Variant};
 
-pub fn single_instance_init(app: &tauri::AppHandle, argv: Vec<String>) {
+pub fn single_instance_init(app: &tauri::AppHandle, argv: &[String]) {
     // Initialization code for single instance
     if let Some(path) = argv.get(1) {
         let url = match Url::parse(path) {
@@ -59,16 +59,13 @@ fn handle_public_id_sync(url: &Url, app: &tauri::AppHandle) {
     }
 
     // 1. Extract token
-    let token = match url
+    let Some(token) = url
         .query_pairs()
         .find(|(key, _)| key == "token")
-        .map(|(_, value)| value.to_string())
-    {
-        Some(t) => t,
-        None => {
-            tracing::warn!("[Public ID Sync] fusou://sync called without token parameter");
-            return;
-        }
+        .map(|(_, value)| value.into_owned())
+    else {
+        tracing::warn!("[Public ID Sync] fusou://sync called without token parameter");
+        return;
     };
     let token = match Uuid::parse_str(&token) {
         Ok(parsed) if parsed.get_version_num() == 4 && parsed.get_variant() == Variant::RFC4122 => {
@@ -89,7 +86,7 @@ fn handle_public_id_sync(url: &Url, app: &tauri::AppHandle) {
     // 3. Execute Supabase update in async task
     tauri::async_runtime::spawn(async move {
         match handle_public_id_sync_async(&token, &app_instance_id, &app_handle).await {
-            Ok(_) => {
+            Ok(()) => {
                 tracing::info!("[Public ID Sync] Successfully synced");
             }
             Err(e) => {
@@ -124,7 +121,7 @@ async fn handle_public_id_sync_async(
 
     for attempt in 0..max_retries {
         match send_supabase_update(app_instance_id, &complete_endpoint, &dataset_token).await {
-            Ok(_) => {
+            Ok(()) => {
                 tracing::info!("[Public ID Sync] Sync handoff completed successfully");
                 return Ok(());
             }
@@ -178,7 +175,7 @@ async fn resolve_dataset_token_for_sync(
                     let dataset_token = auth_manager_clone
                         .load_dataset_token_for_dataset(&normalized)
                         .await
-                        .map_err(|e| format!("failed to load dataset token: {}", e))?
+                        .map_err(|e| format!("failed to load dataset token: {e}"))?
                         .ok_or_else(|| "dataset_token is not available".to_string())?;
                     if dataset_token.dataset_id.as_deref() != Some(normalized.as_str()) {
                         return Err("dataset_token dataset_id does not match public_id".to_string());
@@ -216,7 +213,7 @@ async fn send_supabase_update(
         .json(&update_body)
         .send()
         .await
-        .map_err(|e| format!("Network error: {}", e))?;
+        .map_err(|e| format!("Network error: {e}"))?;
 
     let status = response.status();
 
@@ -233,8 +230,8 @@ async fn send_supabase_update(
         404 => "Record not found (sync token may have expired)".to_string(),
         409 => "Conflict (sync record already completed or expired)".to_string(),
         429 => "Rate limited (too many requests)".to_string(),
-        500..=599 => format!("Sync server error ({})", status),
-        _ => format!("Unexpected sync response ({})", status),
+        500..=599 => format!("Sync server error ({status})"),
+        _ => format!("Unexpected sync response ({status})"),
     };
 
     tracing::error!("[Public ID Sync] {}", error_msg);

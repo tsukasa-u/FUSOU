@@ -22,7 +22,7 @@ where
     pub async fn send(&self, message: T) -> Result<(), mpsc::error::SendError<T>> {
         self.tx.send(message).await
     }
-    pub async fn recv(&mut self) -> Option<T> {
+    pub async fn recv(&self) -> Option<T> {
         let mut rx = self.rx.lock().await;
 
         rx.recv().await
@@ -54,7 +54,7 @@ where
     pub async fn send(&self, message: T) -> Result<(), mpsc::error::SendError<T>> {
         self.tx.send(message).await
     }
-    pub async fn recv(&mut self) -> Option<T> {
+    pub async fn recv(&self) -> Option<T> {
         let mut rx = self.rx.lock().await;
 
         rx.recv().await
@@ -90,31 +90,31 @@ where
             tx: slave_tx,
             rx: Arc::new(Mutex::new(slave_rx)),
         };
-        BidirectionalChannel { master, slave }
+        Self { master, slave }
     }
     pub fn clone_master(&self) -> Master<T> {
         Master {
             tx: self.master.tx.clone(),
-            rx: self.master.rx.clone(),
+            rx: Arc::clone(&self.master.rx),
         }
     }
     pub fn clone_slave(&self) -> Slave<T> {
         Slave {
             tx: self.slave.tx.clone(),
-            rx: self.slave.rx.clone(),
+            rx: Arc::clone(&self.slave.rx),
         }
     }
-    pub async fn clean_buffer(&mut self) {
+    pub async fn clean_buffer(&self) {
         loop {
             tokio::select! {
                 _ = self.slave.recv() => {},
-                _ = tokio::time::sleep(tokio::time::Duration::from_secs(200)) => {
+                () = tokio::time::sleep(tokio::time::Duration::from_secs(200)) => {
                     break;
                 },
             }
             tokio::select! {
                 _ = self.master.recv() => {},
-                _ = tokio::time::sleep(tokio::time::Duration::from_secs(200)) => {
+                () = tokio::time::sleep(tokio::time::Duration::from_secs(200)) => {
                     break;
                 },
             }
@@ -123,75 +123,71 @@ where
 }
 
 pub async fn check_health(
-    mut master: Master<StatusInfo>,
+    master: Master<StatusInfo>,
 ) -> Result<(), SendTimeoutError<StatusInfo>> {
     match master
         .send_timeout(
             StatusInfo::HEALTH {
                 status: "RUNNING".to_string(),
-                message: "".to_string(),
+                message: String::new(),
             },
             2000,
         )
         .await
     {
-        Ok(_) => {
+        Ok(()) => {
             tracing::info!("Sent health message");
             tokio::select! {
-                _ = tokio::time::sleep(tokio::time::Duration::from_millis(2000)) => {
-                    return Err(
+                () = tokio::time::sleep(tokio::time::Duration::from_millis(2000)) => {
+                    Err(
                         SendTimeoutError::<StatusInfo>::Timeout(
                             StatusInfo::HEALTH {
                                 status: "ERROR".to_string(),
                                 message: "Health check failed with timeout".to_string(),
                             }
                         )
-                    );
+                    )
                 },
-                _ = master.recv() => {
-                    return Ok(());
-                },
+                _ = master.recv() => Ok(()),
             }
         }
         Err(e) => {
-            tracing::error!("Error sending health message: {}", e);
-            return Err(e);
+            tracing::error!("Error sending health message: {e}");
+            Err(e)
         }
     }
 }
 
 pub async fn request_shutdown(
-    mut master: Master<StatusInfo>,
+    master: Master<StatusInfo>,
 ) -> Result<(), SendTimeoutError<StatusInfo>> {
     match master
         .send_timeout(
             StatusInfo::SHUTDOWN {
                 status: "SHUTTING DOWN".to_string(),
-                message: "".to_string(),
+                message: String::new(),
             },
             2000,
         )
         .await
     {
-        Ok(_) => {
+        Ok(()) => {
             tracing::info!("Sent shutdown message");
             tokio::select! {
-                _ = tokio::time::sleep(tokio::time::Duration::from_millis(2000)) => {
-                    return Err(SendTimeoutError::<StatusInfo>::Timeout(
+                () = tokio::time::sleep(tokio::time::Duration::from_millis(2000)) => {
+                    Err(SendTimeoutError::<StatusInfo>::Timeout(
                         StatusInfo::SHUTDOWN {
                             status: "ERROR".to_string(),
                             message: "Shutdown failed with timeout".to_string(),
                         }
-                    ));
+                    ))
                 },
-                _ = master.recv() => {
-                    return Ok(());
-                },
+                _ = master.recv() => Ok(()),
             }
         }
         Err(e) => {
-            tracing::error!("Error sending shutdown message: {}", e);
-            return Err(e);
+            tracing::error!("Error sending shutdown message: {e}");
+            Err(e)
         }
     }
 }

@@ -12,6 +12,7 @@ on:
       - "**/*.rs"
       - "**/Cargo.toml"
       - "**/Cargo.lock"
+      - "**/clippy.toml"
       - "packages/FUSOU-APP/**"
       - "packages/configs/**"
       - "packages/kc_api/**"
@@ -67,6 +68,32 @@ jobs:
         run: |
           cd ./packages/configs
           cargo test --lib configs::tests:: -- --nocapture
+
+  clippy:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: "true"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install Rust stable with clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run sccache-cache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Clippy (root workspace)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Clippy (kc_api workspace)
+        run: cargo clippy --manifest-path packages/kc_api/Cargo.toml --workspace --all-targets --locked -- -D warnings
 
   build:
     defaults:

@@ -31,25 +31,20 @@ struct MapLikeInfo {
 pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let struct_ident = input.ident;
     let generics = input.generics;
-    let data = match input.data {
-        Data::Struct(data) => data,
-        _ => {
-            return Err(syn::Error::new_spanned(
-                struct_ident,
-                "QueryWithExtra only supports structs",
-            ))
-        }
+    let Data::Struct(data) = input.data else {
+        return Err(syn::Error::new_spanned(
+            struct_ident,
+            "QueryWithExtra only supports structs",
+        ));
     };
 
-    let fields = match data.fields {
-        Fields::Named(fields) => fields.named,
-        _ => {
-            return Err(syn::Error::new_spanned(
-                struct_ident,
-                "QueryWithExtra only supports structs with named fields",
-            ))
-        }
+    let Fields::Named(fields) = data.fields else {
+        return Err(syn::Error::new_spanned(
+            struct_ident,
+            "QueryWithExtra only supports structs with named fields",
+        ));
     };
+    let fields = fields.named;
 
     let mut infos = Vec::<FieldInfo>::new();
     let mut extra_field: Option<FieldInfo> = None;
@@ -311,7 +306,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                         ))
                     })?;
                     let raw: ::serde_json::Value = map.next_value()?;
-                    let parsed_value: #value_ty = match ::serde_json::from_value::<#value_ty>(raw.clone()) {
+                    let parsed_value: #value_ty = match <#value_ty as ::serde::Deserialize>::deserialize(&raw) {
                         ::core::result::Result::Ok(v) => v,
                         ::core::result::Result::Err(_) => {
                             if let ::serde_json::Value::String(ref s) = raw {
@@ -355,7 +350,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                                         #key, err
                                     ))
                                 })?;
-                                let parsed_value: #value_ty = match ::serde_json::from_value::<#value_ty>(entry_value.clone()) {
+                                let parsed_value: #value_ty = match <#value_ty as ::serde::Deserialize>::deserialize(&entry_value) {
                                     ::core::result::Result::Ok(val) => val,
                                     ::core::result::Result::Err(_) => {
                                         if let ::serde_json::Value::String(ref s) = entry_value {
@@ -381,9 +376,12 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                                     format!("failed to decode field `{}`: expected key/value pair array", #key)
                                 ));
                             }
-                            let key_fragment = match &inner[0] {
-                                ::serde_json::Value::String(s) => s.clone(),
-                                other => ::serde_json::to_string(other).map_err(|err| {
+                            let mut inner_iter = inner.into_iter();
+                            let first = inner_iter.next().unwrap();
+                            let second = inner_iter.next().unwrap();
+                            let key_fragment = match first {
+                                ::serde_json::Value::String(s) => s,
+                                other => ::serde_json::to_string(&other).map_err(|err| {
                                     ::serde::de::Error::custom(format!(
                                         "failed to decode map key `{}`: {}",
                                         #key, err
@@ -396,10 +394,10 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                                     #key, err
                                 ))
                             })?;
-                            let parsed_value: #value_ty = match ::serde_json::from_value::<#value_ty>(inner[1].clone()) {
+                            let parsed_value: #value_ty = match <#value_ty as ::serde::Deserialize>::deserialize(&second) {
                                 ::core::result::Result::Ok(val) => val,
                                 ::core::result::Result::Err(_) => {
-                                    if let ::serde_json::Value::String(ref s) = inner[1] {
+                                    if let ::serde_json::Value::String(ref s) = second {
                                         ::serde_json::from_str::<#value_ty>(s).map_err(|err| {
                                             ::serde::de::Error::custom(format!(
                                                 "failed to decode map value `{}`: {}",
@@ -408,7 +406,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                                         })?
                                     } else {
                                         return ::core::result::Result::Err(::serde::de::Error::custom(
-                                            format!("failed to decode map value `{}`: {:?}", #key, inner[1])
+                                            format!("failed to decode map value `{}`: {:?}", #key, second)
                                         ));
                                     }
                                 }
@@ -488,13 +486,13 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         } else if info.vec_like.is_some() {
             quote! {
                 let normalized = arr
-                    .iter()
+                    .into_iter()
                     .map(|item| match item {
                         ::serde_json::Value::String(inner) => {
-                            ::serde_json::from_str::<::serde_json::Value>(inner)
-                                .unwrap_or_else(|_| ::serde_json::Value::String(inner.clone()))
+                            ::serde_json::from_str::<::serde_json::Value>(&inner)
+                                .unwrap_or(::serde_json::Value::String(inner))
                         }
-                        other => other.clone(),
+                        other => other,
                     })
                     .collect::<::std::vec::Vec<_>>();
 
@@ -518,19 +516,22 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                     return ::core::result::Result::Err(::serde::de::Error::duplicate_field(#key));
                 }
                 let raw: ::serde_json::Value = map.next_value()?;
-                let value: #ty = match ::serde_json::from_value::<#ty>(raw.clone()) {
+                let value: #ty = match <#ty as ::serde::Deserialize>::deserialize(&raw) {
                     ::core::result::Result::Ok(v) => v,
-                    ::core::result::Result::Err(_) => {
-                        if let ::serde_json::Value::String(ref s) = raw {
+                    ::core::result::Result::Err(_) => match raw {
+                        ::serde_json::Value::String(s) => {
+                            let s = s.as_str();
                             #string_fallback
-                        } else if let ::serde_json::Value::Array(ref arr) = raw {
+                        }
+                        ::serde_json::Value::Array(arr) => {
                             #array_fallback
-                        } else {
+                        }
+                        other => {
                             return ::core::result::Result::Err(::serde::de::Error::custom(
-                                format!("failed to decode field `{}`: {:?}", #key, raw)
+                                format!("failed to decode field `{}`: {:?}", #key, other)
                             ));
                         }
-                    }
+                    },
                 };
                 #var = ::core::option::Option::Some(value);
                 continue;
@@ -555,7 +556,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 quote! {
                     if let ::core::option::Option::Some(entries) = &self.#ident {
                         for (entry_key, entry_value) in entries {
-                            let serialized_key = ::std::format!("{}[{}]", #key, ::std::format!("{}", entry_key));
+                            let serialized_key = ::std::format!("{}[{}]", #key, entry_key);
                             map.serialize_entry(&serialized_key, entry_value)?;
                         }
                     }
@@ -563,7 +564,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             } else {
                 quote! {
                     for (entry_key, entry_value) in &self.#ident {
-                        let serialized_key = ::std::format!("{}[{}]", #key, ::std::format!("{}", entry_key));
+                        let serialized_key = ::std::format!("{}[{}]", #key, entry_key);
                         map.serialize_entry(&serialized_key, entry_value)?;
                     }
                 }
@@ -572,21 +573,25 @@ pub fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             if vec_like.wraps_option {
                 quote! {
                     if let ::core::option::Option::Some(vec) = &self.#ident {
-                        let serialized = vec
-                            .iter()
-                            .map(|item| ::std::format!("{}", item))
-                            .collect::<::std::vec::Vec<_>>()
-                            .join(",");
+                        let mut serialized = ::std::string::String::new();
+                        for (idx, item) in vec.iter().enumerate() {
+                            if idx > 0 {
+                                serialized.push(',');
+                            }
+                            let _ = ::core::fmt::Write::write_fmt(&mut serialized, ::core::format_args!("{}", item));
+                        }
                         map.serialize_entry(#key, &serialized)?;
                     }
                 }
             } else {
                 quote! {
-                    let serialized = self.#ident
-                        .iter()
-                        .map(|item| ::std::format!("{}", item))
-                        .collect::<::std::vec::Vec<_>>()
-                        .join(",");
+                    let mut serialized = ::std::string::String::new();
+                    for (idx, item) in self.#ident.iter().enumerate() {
+                        if idx > 0 {
+                            serialized.push(',');
+                        }
+                        let _ = ::core::fmt::Write::write_fmt(&mut serialized, ::core::format_args!("{}", item));
+                    }
                     map.serialize_entry(#key, &serialized)?;
                 }
             }
@@ -698,7 +703,7 @@ fn parse_qs_attr(attr: &Attribute, rename: &mut String, is_extra: &mut bool) -> 
 
 fn empty_where() -> WhereClause {
     WhereClause {
-        where_token: Default::default(),
+        where_token: syn::token::Where::default(),
         predicates: Predicates::new(),
     }
 }

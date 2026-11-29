@@ -40,7 +40,7 @@ impl FleetSnapshot {
             deck_ports.into_iter().map(DeckPortSnapshot::from).collect();
         deck_ports.sort_by_key(|deck| deck.id);
 
-        FleetSnapshot {
+        Self {
             ships: Some(ships),
             use_items: Some(use_items),
             slot_items: Some(slot_items),
@@ -106,7 +106,7 @@ pub struct Ship {
 
 impl From<InterfaceShip> for Ship {
     fn from(ship: InterfaceShip) -> Self {
-        Ship {
+        Self {
             id: ship.id,
             // sortno: ship.sortno,
             ship_id: ship.ship_id.unwrap_or(0),
@@ -134,8 +134,8 @@ impl From<InterfaceShip> for Ship {
             sp_effect_items: ship.sp_effect_items.map(|items| {
                 let mut sp_items: Vec<SpEffectItem> = items
                     .items
-                    .into_iter()
-                    .map(|(_, item)| SpEffectItem::from(item))
+                    .into_values()
+                    .map(SpEffectItem::from)
                     .collect();
                 sp_items.sort_by_key(|item| (item.kind, item.raig, item.souk, item.houg, item.kaih));
                 sp_items
@@ -160,7 +160,7 @@ pub struct SpEffectItem {
 
 impl From<InterfaceSpEffectItem> for SpEffectItem {
     fn from(item: InterfaceSpEffectItem) -> Self {
-        SpEffectItem {
+        Self {
             kind: item.kind,
             raig: item.raig,
             souk: item.souk,
@@ -180,7 +180,7 @@ pub struct UseItem {
 
 impl From<InterfaceUseItem> for UseItem {
     fn from(use_item: InterfaceUseItem) -> Self {
-        UseItem {
+        Self {
             id: use_item.id,
             count: use_item.count,
         }
@@ -203,7 +203,7 @@ pub struct SlotItem {
 
 impl From<InterfaceSlotItem> for SlotItem {
     fn from(slot_item: InterfaceSlotItem) -> Self {
-        SlotItem {
+        Self {
             id: slot_item.id,
             slotitem_id: slot_item.slotitem_id,
             // locked: slot_item.locked,
@@ -225,7 +225,7 @@ pub struct DeckPortSnapshot {
 
 impl From<InterfaceDeckPort> for DeckPortSnapshot {
     fn from(dp: InterfaceDeckPort) -> Self {
-        DeckPortSnapshot {
+        Self {
             id: dp.id,
             name: dp.name,
             ships: dp.ship.unwrap_or_default(),

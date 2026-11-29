@@ -38,9 +38,8 @@ pub fn expand_struct_selector(attr: TokenStream, item: TokenStream) -> TokenStre
 
 #[proc_macro_attribute]
 pub fn register_struct(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let mut ast = syn::parse_macro_input!(item as DeriveInput);
-    let result = register_struct::register_struct(attr, &mut ast);
-    match result {
+    let ast = syn::parse_macro_input!(item as DeriveInput);
+    match register_struct::register_struct(attr, &ast) {
         Ok(generated) => generated,
         Err(err) => err.to_compile_error().into(),
     }
@@ -58,9 +57,8 @@ pub fn add_field(attr: TokenStream, item: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(FieldSizeChecker)]
 pub fn generate_field_size_checker(item: TokenStream) -> TokenStream {
-    let mut ast = syn::parse_macro_input!(item as DeriveInput);
-    let result = generate_field_size_checker::generate_field_size_checker(&mut ast);
-    match result {
+    let ast = syn::parse_macro_input!(item as DeriveInput);
+    match generate_field_size_checker::generate_field_size_checker(&ast) {
         Ok(generated) => generated,
         Err(err) => err.to_compile_error().into(),
     }
@@ -68,9 +66,8 @@ pub fn generate_field_size_checker(item: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(TraitForTest, attributes(struct_test_case))]
 pub fn generate_test_struct(item: TokenStream) -> TokenStream {
-    let mut ast = syn::parse_macro_input!(item as DeriveInput);
-    let result = generate_test_struct::generate_test_struct(&mut ast);
-    match result {
+    let ast = syn::parse_macro_input!(item as DeriveInput);
+    match generate_test_struct::generate_test_struct(&ast) {
         Ok(generated) => generated,
         Err(err) => err.to_compile_error().into(),
     }
@@ -78,9 +75,8 @@ pub fn generate_test_struct(item: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(TraitForRoot)]
 pub fn generate_test_root(item: TokenStream) -> TokenStream {
-    let mut ast = syn::parse_macro_input!(item as DeriveInput);
-    let result = generate_test_root::generate_test_root(&mut ast);
-    match result {
+    let ast = syn::parse_macro_input!(item as DeriveInput);
+    match generate_test_root::generate_test_root(&ast) {
         Ok(generated) => generated,
         Err(err) => err.to_compile_error().into(),
     }
@@ -88,9 +84,8 @@ pub fn generate_test_root(item: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(TraitForEmitData)]
 pub fn generate_emitdata(item: TokenStream) -> TokenStream {
-    let mut ast = syn::parse_macro_input!(item as DeriveInput);
-    let result = generate_emitdata::generate_emitdata(&mut ast);
-    match result {
+    let ast = syn::parse_macro_input!(item as DeriveInput);
+    match generate_emitdata::generate_emitdata(&ast) {
         Ok(generated) => generated,
         Err(err) => err.to_compile_error().into(),
     }
@@ -98,9 +93,8 @@ pub fn generate_emitdata(item: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(TraitForEncode)]
 pub fn generate_encode(item: TokenStream) -> TokenStream {
-    let mut ast = syn::parse_macro_input!(item as DeriveInput);
-    let result = generate_encode::generate_encode(&mut ast);
-    match result {
+    let ast = syn::parse_macro_input!(item as DeriveInput);
+    match generate_encode::generate_encode(&ast) {
         Ok(generated) => generated,
         Err(err) => err.to_compile_error().into(),
     }
@@ -108,9 +102,8 @@ pub fn generate_encode(item: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(TraitForDecode)]
 pub fn generate_decode(item: TokenStream) -> TokenStream {
-    let mut ast = syn::parse_macro_input!(item as DeriveInput);
-    let result = generate_decode::generate_decode(&mut ast);
-    match result {
+    let ast = syn::parse_macro_input!(item as DeriveInput);
+    match generate_decode::generate_decode(&ast) {
         Ok(generated) => generated,
         Err(err) => err.to_compile_error().into(),
     }

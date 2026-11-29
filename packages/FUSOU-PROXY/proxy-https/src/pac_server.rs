@@ -16,7 +16,7 @@ pub fn serve_pac_file(
 pub fn serve_pac_file_with_handle(
     path: String,
     port: u16,
-    mut slave: bidirectional_channel::Slave<bidirectional_channel::StatusInfo>,
+    slave: bidirectional_channel::Slave<bidirectional_channel::StatusInfo>,
 ) -> Result<(SocketAddr, tokio::task::JoinHandle<()>), Box<dyn std::error::Error>> {
     let configs = get_user_configs_for_proxy();
     let use_custom_pac = configs.pac.get_use_custom_pac();
@@ -27,8 +27,7 @@ pub fn serve_pac_file_with_handle(
     };
     let pac_port = match (port, configs.pac.get_pac_server_port()) {
         (0, 0) => 0,
-        (0, port) => port,
-        (port, _) => port,
+        (0, port) | (port, _) => port,
     };
 
     let bind_addr = SocketAddr::from(([127, 0, 0, 1], pac_port));

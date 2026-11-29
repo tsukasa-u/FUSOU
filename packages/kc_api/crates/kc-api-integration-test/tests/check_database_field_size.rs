@@ -15,14 +15,13 @@ use register_trait::{check::write_log_check_field_size, FieldSizeChecker};
 use dotenvy::dotenv;
 
 enum ReturnType {
-    PortTable(PortTable),
-    GetDataTable(GetDataTable),
+    PortTable(Box<PortTable>),
+    GetDataTable(Box<GetDataTable>),
 }
 
 fn emit_data(emit_data: EmitData) -> Option<ReturnType> {
     match emit_data {
         EmitData::Add(data) => match data {
-            Add::Materials(_) => {}
             Add::Ships(data) => {
                 data.add_or();
             }
@@ -32,8 +31,7 @@ fn emit_data(emit_data: EmitData) -> Option<ReturnType> {
             Add::Cell(data) => {
                 data.add_or();
             }
-            Add::QuestEvent(_) => {}
-            Add::Dammy(_) => {}
+            Add::Materials(_) | Add::QuestEvent(_) | Add::Dammy(()) => {}
         },
         EmitData::Set(data) => match data {
             Set::DeckPorts(data) => {
@@ -42,7 +40,6 @@ fn emit_data(emit_data: EmitData) -> Option<ReturnType> {
             Set::Basic(data) => {
                 data.restore();
             }
-            Set::Materials(_) => {}
             Set::UseItems(data) => {
                 data.restore();
             }
@@ -58,7 +55,6 @@ fn emit_data(emit_data: EmitData) -> Option<ReturnType> {
             Set::NDocks(data) => {
                 data.restore();
             }
-            Set::Logs(_) => {}
             Set::AirBases(data) => {
                 data.restore();
             }
@@ -113,18 +109,20 @@ fn emit_data(emit_data: EmitData) -> Option<ReturnType> {
             Set::Quests(data) => {
                 data.restore();
             }
-            Set::ShipGrowthSnapshot(_) => {}
-            Set::SokuSpeedObservedSnapshot(_) => {}
-            Set::RemodelSlotList(_) => {}
-            Set::RemodelDetail(_) => {}
-            Set::Dammy(_) => {}
+            Set::Materials(_)
+            | Set::Logs(_)
+            | Set::ShipGrowthSnapshot(_)
+            | Set::SokuSpeedObservedSnapshot(_)
+            | Set::RemodelSlotList(_)
+            | Set::RemodelDetail(_)
+            | Set::Dammy(()) => {}
         },
         EmitData::Identifier(data) => match data {
-            Identifier::Port(_) => {
+            Identifier::Port(()) => {
                 let cells = Cells::load();
                 // 123e4567-e89b-12d3-a456-42661417400
                 let user_env = Uuid::from_fields(
-                    0x123e4567_u32,
+                    0x123e_4567_u32,
                     0xe89b_u16,
                     0x12d3_u16,
                     &[
@@ -136,14 +134,14 @@ fn emit_data(emit_data: EmitData) -> Option<ReturnType> {
                     .expect("failed to parse rfc3339")
                     .timestamp();
                 let port_table = PortTable::new(cells, user_env, timestamp);
-                return Some(ReturnType::PortTable(port_table));
+                return Some(ReturnType::PortTable(Box::new(port_table)));
             }
-            Identifier::RequireInfo(_) => {}
-            Identifier::GetData(_) => {
+            Identifier::RequireInfo(()) => {}
+            Identifier::GetData(()) => {
                 let get_data_table = GetDataTable::new();
-                return Some(ReturnType::GetDataTable(get_data_table));
+                return Some(ReturnType::GetDataTable(Box::new(get_data_table)));
             }
-            Identifier::MapStart(_) => {
+            Identifier::MapStart(()) => {
                 Ships::cashe_restore();
                 DeckPorts::cashe_restore();
             }
@@ -153,7 +151,7 @@ fn emit_data(emit_data: EmitData) -> Option<ReturnType> {
 }
 
 
-fn get_timestamp_from_file_content(file_path: PathBuf) -> String {
+fn get_timestamp_from_file_content(file_path: &std::path::Path) -> String {
     register_trait::test::get_timestamp_from_file_content(file_path)
 }
 
@@ -176,8 +174,6 @@ pub fn check_database_field_size() {
             file_api_seq_vec.push(vec![file_path.clone()]);
         } else if !file_api_seq_vec.is_empty() {
             file_api_seq_vec.last_mut().unwrap().push(file_path.clone());
-        } else {
-            continue;
         }
     }
 
@@ -199,16 +195,18 @@ pub fn check_database_field_size() {
                 file_name.contains("@api_start2@getData")
             })
             .any(|file_path| {
-                let ts_int = get_timestamp_from_file_content(file_path.clone()).parse::<i64>() .expect("failed to get timestamp from file_ contnet");
+                let ts_int = get_timestamp_from_file_content(file_path)
+                    .parse::<i64>()
+                    .expect("failed to get timestamp from file_ contnet");
                 let epoch_unix = kc_api_build_config::first_epoch_unix()
                     .expect("epoch transition unix is not defined in build-config");
                 #[cfg(since = "20250627")]
                 {
-                    !(ts_int >= epoch_unix)
+                    ts_int < epoch_unix
                 }
                 #[cfg(until = "20250627")]
                 {
-                    !(ts_int < epoch_unix)
+                    ts_int >= epoch_unix
                 }
                 #[cfg(not(any(since = "20250627", until = "20250627")))]
                 {
@@ -218,57 +216,55 @@ pub fn check_database_field_size() {
         if skip_flag {
             continue;
         }
-            
+
         for file_path in file_api_seq {
-            let file_content = fs::read_to_string(file_path.clone())
+            let file_content = fs::read_to_string(&file_path)
                 .unwrap_or_else(|_| panic!("can not read the file({})", file_path.display()));
 
-            let data_removed_bom: String = file_content.replace("\u{feff}", "");
+            let data_removed_bom: String = file_content.replace('\u{feff}', "");
             let data_removed_svdata: String = data_removed_bom.replace("svdata=", "");
-            let data_removed_metadata: String =
-                re_metadata.replace(&data_removed_svdata, "").to_string();
+            let data_removed_metadata = re_metadata.replace(&data_removed_svdata, "");
 
             let parse_path = file_path
                 .file_name()
                 .expect("failed to get file name")
                 .to_str()
                 .expect("failed to convert to str")
-                .split("@")
+                .split('@')
                 .collect::<Vec<&str>>();
-            if parse_path.len() < 3 {
-                panic!(
-                    "file name format is invalid({}): {:?}",
-                    file_path.display(),
-                    parse_path
-                );
-            }
+            assert!(
+                parse_path.len() >= 3,
+                "file name format is invalid({}): {:?}",
+                file_path.display(),
+                parse_path
+            );
             let path_name = format!("/kcsapi/{}/{}", parse_path[1], parse_path[2]);
 
             let emit_data_list = match parse_path[0] {
-                s if s.ends_with("S") => {
-                    let emit_data_list: Vec<EmitData> =
-                        match parser::response_parser(path_name, data_removed_metadata.clone()) {
-                            Ok(list) => list,
-                            Err(e) => {
-                                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&data_removed_metadata) {
-                                    if val.get("api_result").and_then(|v| v.as_i64()) != Some(1) {
-                                        continue;
-                                    }
+                s if s.ends_with('S') => {
+                    match parser::response_parser(&path_name, &data_removed_metadata) {
+                        Ok(list) => list,
+                        Err(e) => {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(
+                                &data_removed_metadata,
+                            ) {
+                                if val.get("api_result").and_then(serde_json::Value::as_i64)
+                                    != Some(1)
+                                {
+                                    continue;
                                 }
-                                panic!("failed to parse the file({}), e: {e}", file_path.display());
                             }
-                        };
-                    emit_data_list
+                            panic!("failed to parse the file({}), e: {e}", file_path.display());
+                        }
+                    }
                 }
-                s if s.ends_with("Q") => {
+                s if s.ends_with('Q') => {
                     let encoded_data = data_removed_metadata
                         .replace("%5B", "[")
                         .replace("%5D", "]");
-                    let emit_data_list: Vec<EmitData> =
-                        parser::request_parser(path_name, encoded_data).unwrap_or_else(
-                            |e| panic!("failed to parse the file({}), e: {e}", file_path.display()),
-                        );
-                    emit_data_list
+                    parser::request_parser(&path_name, &encoded_data).unwrap_or_else(|e| {
+                        panic!("failed to parse the file({}), e: {e}", file_path.display())
+                    })
                 }
                 _ => {
                     panic!("file name format is invalid({})", file_path.display());
@@ -290,11 +286,11 @@ pub fn check_database_field_size() {
     }
 
     write_log_check_field_size(
-        "./tests/check_database_field_size@port_table.log".to_string(),
+        "./tests/check_database_field_size@port_table.log",
         &log_map_port_table,
     );
     write_log_check_field_size(
-        "./tests/check_database_field_size@get_data_table.log".to_string(),
+        "./tests/check_database_field_size@get_data_table.log",
         &log_map_get_data_table,
     );
 }

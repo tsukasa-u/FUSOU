@@ -7,9 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, RwLock};
-
-use once_cell::sync::OnceCell;
+use std::sync::{OnceLock, RwLock};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ConfigsProxyCertificates {
@@ -56,14 +54,10 @@ impl ConfigsProxyPac {
     }
 
     pub fn get_pac_server_port(&self) -> u16 {
-        self.pac_server_port
-            .map(|v| match v {
-                port if port < 0 => 0,
-                port if port > 65535 => 65535,
-                _ => v,
-            })
-            .unwrap_or_else(|| get_default_configs().proxy.pac.pac_server_port.unwrap())
-            as u16
+        self.pac_server_port.map_or_else(
+            || get_default_configs().proxy.pac.pac_server_port.unwrap(),
+            |v| v.clamp(0, 65535),
+        ) as u16
     }
 }
 
@@ -122,19 +116,16 @@ impl ConfigsProxyNetwork {
     }
 
     pub fn get_proxy_server_port(&self) -> u16 {
-        self.proxy_server_port
-            .map(|v| match v {
-                port if port < 0 => 0,
-                port if port > 65535 => 65535,
-                _ => v,
-            })
-            .unwrap_or_else(|| {
+        self.proxy_server_port.map_or_else(
+            || {
                 get_default_configs()
                     .proxy
                     .network
                     .proxy_server_port
                     .unwrap()
-            }) as u16
+            },
+            |v| v.clamp(0, 65535),
+        ) as u16
     }
 }
 
@@ -176,11 +167,11 @@ impl ConfigsAppConnectKcServer {
             map.get(&server_index).cloned()
         } else {
             // Return default server list if not configured
-            self.get_default_server_address(server_index)
+            Self::get_default_server_address(server_index)
         }
     }
 
-    fn get_default_server_address(&self, server_index: i32) -> Option<String> {
+    fn get_default_server_address(server_index: i32) -> Option<String> {
         get_default_configs()
             .app
             .connect_kc_server
@@ -193,11 +184,11 @@ impl ConfigsAppConnectKcServer {
         if let Some(map) = &self.server_list {
             map.clone()
         } else {
-            self.get_default_servers()
+            Self::get_default_servers()
         }
     }
 
-    fn get_default_servers(&self) -> std::collections::HashMap<i32, String> {
+    fn get_default_servers() -> std::collections::HashMap<i32, String> {
         get_default_configs()
             .app
             .connect_kc_server
@@ -223,19 +214,19 @@ impl ConfigsAppBrowser {
 
     pub fn get_external_screenshot_directory(&self) -> Option<String> {
         self.external_screenshot_directory
-            .as_ref()
-            .map(|v| v.trim())
+            .as_deref()
+            .map(str::trim)
             .filter(|v| !v.is_empty())
-            .map(|v| v.to_string())
+            .map(ToString::to_string)
             .or_else(|| {
                 get_default_configs()
                     .app
                     .browser
                     .external_screenshot_directory
-                    .as_ref()
-                    .map(|v| v.trim())
+                    .as_deref()
+                    .map(str::trim)
                     .filter(|v| !v.is_empty())
-                    .map(|v| v.to_string())
+                    .map(ToString::to_string)
             })
     }
 }
@@ -312,14 +303,14 @@ impl ConfigsAppDiscord {
     pub fn get_custom_message(&self) -> String {
         match self.custom_message {
             Some(ref v) if !v.is_empty() => v.clone(),
-            _ => "".to_string(),
+            _ => String::new(),
         }
     }
 
     pub fn get_custom_details(&self) -> String {
         match self.custom_details {
             Some(ref v) if !v.is_empty() => v.clone(),
-            _ => "".to_string(),
+            _ => String::new(),
         }
     }
 
@@ -331,7 +322,7 @@ impl ConfigsAppDiscord {
     pub fn get_custom_image_url(&self) -> String {
         match self.custom_image_url {
             Some(ref v) => v.clone(),
-            None => "".to_string(),
+            None => String::new(),
         }
     }
 }
@@ -527,17 +518,12 @@ impl ConfigsAppAssetSync {
 
     pub fn get_scan_interval_seconds(&self) -> u64 {
         match self.scan_interval_seconds {
-            Some(v) if v == 0 => get_default_configs()
+            Some(0) | None => get_default_configs()
                 .app
                 .asset_sync
                 .scan_interval_seconds
                 .unwrap(),
             Some(v) => v,
-            None => get_default_configs()
-                .app
-                .asset_sync
-                .scan_interval_seconds
-                .unwrap(),
         }
     }
 
@@ -606,40 +592,25 @@ impl ConfigsAppAssetSync {
     }
 
     pub fn get_asset_skip_extensions(&self) -> Vec<String> {
-        self.asset_skip_extensions
-            .as_ref()
-            .map(|vec| {
-                vec.iter()
-                    .filter_map(|value| {
-                        let trimmed = value.trim().trim_start_matches('.');
-                        if trimmed.is_empty() {
-                            None
-                        } else {
-                            Some(trimmed.to_ascii_lowercase())
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_else(|| {
-                get_default_configs()
-                    .app
-                    .asset_sync
-                    .asset_skip_extensions
-                    .as_ref()
-                    .map(|vec| {
-                        vec.iter()
-                            .filter_map(|value| {
-                                let trimmed = value.trim().trim_start_matches('.');
-                                if trimmed.is_empty() {
-                                    None
-                                } else {
-                                    Some(trimmed.to_ascii_lowercase())
-                                }
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            })
+        let source = self.asset_skip_extensions.as_ref().or_else(|| {
+            get_default_configs()
+                .app
+                .asset_sync
+                .asset_skip_extensions
+                .as_ref()
+        });
+        source.map_or_else(Vec::new, |vec| {
+            vec.iter()
+                .filter_map(|value| {
+                    let trimmed = value.trim().trim_start_matches('.');
+                    if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_ascii_lowercase())
+                    }
+                })
+                .collect()
+        })
     }
 
     pub fn get_existing_keys_endpoint(&self) -> Option<String> {
@@ -1497,7 +1468,7 @@ impl ConfigsProxy {
 }
 
 #[cfg(target_os = "linux")]
-static XDG_SESSION_TYPE: OnceCell<Option<WindowsSystem>> = OnceCell::new();
+static XDG_SESSION_TYPE: OnceLock<Option<WindowsSystem>> = OnceLock::new();
 
 #[cfg(target_os = "linux")]
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -1548,9 +1519,9 @@ pub enum ConfigPatchValue {
     StringArray(Vec<String>),
 }
 
-static USER_CONFIGS: LazyLock<RwLock<Option<Configs>>> = LazyLock::new(|| RwLock::new(None));
-static USER_CONFIG_PATH: LazyLock<RwLock<Option<PathBuf>>> = LazyLock::new(|| RwLock::new(None));
-static DEFAULT_USER_CONFIGS: OnceCell<Configs> = OnceCell::new();
+static USER_CONFIGS: RwLock<Option<Configs>> = RwLock::new(None);
+static USER_CONFIG_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
+static DEFAULT_USER_CONFIGS: OnceLock<Configs> = OnceLock::new();
 
 const DEFAULT_TOML_FILE: &str = include_str!("../configs.toml");
 
@@ -1564,18 +1535,22 @@ fn get_default_configs() -> &'static Configs {
 pub fn get_user_config_path() -> Option<PathBuf> {
     USER_CONFIG_PATH
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
 }
 
 pub fn set_user_config(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let config = get_configs(path)?;
     {
-        let mut guard = USER_CONFIGS.write().unwrap_or_else(|e| e.into_inner());
+        let mut guard = USER_CONFIGS
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = Some(config);
     }
     {
-        let mut path_guard = USER_CONFIG_PATH.write().unwrap_or_else(|e| e.into_inner());
+        let mut path_guard = USER_CONFIG_PATH
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *path_guard = Some(PathBuf::from(path));
     }
     Ok(())
@@ -1595,7 +1570,7 @@ pub fn get_configs(config_path: &str) -> Result<Configs, Box<dyn std::error::Err
             format!("Default config version must match configs crate version {current_version}"),
         )));
     }
-    DEFAULT_USER_CONFIGS.get_or_init(|| default_configs.clone());
+    let _ = DEFAULT_USER_CONFIGS.set(default_configs);
 
     let original_config = match fs::read_to_string(config_path) {
         Ok(contents) => Some(contents),
@@ -1644,7 +1619,7 @@ pub fn get_configs(config_path: &str) -> Result<Configs, Box<dyn std::error::Err
 pub fn get_user_configs() -> Configs {
     if let Some(configs) = USER_CONFIGS
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
     {
         return configs.clone();
@@ -1664,7 +1639,7 @@ fn toml_value_to_patch(value: &toml_edit::Value) -> Option<ConfigPatchValue> {
         toml_edit::Value::String(s) => Some(ConfigPatchValue::String(s.value().clone())),
         toml_edit::Value::Array(arr) => {
             let mut items = Vec::with_capacity(arr.len());
-            for elem in arr.iter() {
+            for elem in arr {
                 match elem {
                     toml_edit::Value::String(s) => items.push(s.value().clone()),
                     _ => return None,
@@ -1681,7 +1656,7 @@ fn collect_flat_table_values(
     table: &toml_edit::Table,
     out: &mut BTreeMap<String, ConfigPatchValue>,
 ) {
-    for (key, item) in table.iter() {
+    for (key, item) in table {
         let full_key = if prefix.is_empty() {
             key.to_string()
         } else {
@@ -1798,7 +1773,7 @@ fn apply_patch_to_document(
         )
     })?;
 
-    let new_value = match (existing_value as &toml_edit::Value, patch) {
+    let new_value = match (&*existing_value, patch) {
         (toml_edit::Value::Boolean(_), ConfigPatchValue::Bool(b)) => toml_edit::Value::from(*b),
         (toml_edit::Value::Integer(_), ConfigPatchValue::Integer(n)) => toml_edit::Value::from(*n),
         (toml_edit::Value::String(_), ConfigPatchValue::String(s)) => {
@@ -1863,7 +1838,9 @@ pub fn update_user_config_values(
 
     let (parsed_configs, flat_values) = update_config_file(&config_path, updates)?;
     {
-        let mut guard = USER_CONFIGS.write().unwrap_or_else(|e| e.into_inner());
+        let mut guard = USER_CONFIGS
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = Some(parsed_configs.clone());
     }
 
@@ -1905,7 +1882,7 @@ fn merge_toml_values(default_doc: &mut toml_edit::DocumentMut, user_doc: &toml_e
 
 /// Merge table values recursively
 fn merge_table_values(default_table: &mut toml_edit::Table, user_table: &toml_edit::Table) {
-    for (key, user_item) in user_table.iter() {
+    for (key, user_item) in user_table {
         if let Some(default_item) = default_table.get_mut(key) {
             merge_toml_item(default_item, user_item);
         }
@@ -1938,8 +1915,7 @@ mod tests {
             }
             Err(e) => {
                 panic!(
-                    "config.toml failed to deserialize into Configs struct: {}",
-                    e
+                    "config.toml failed to deserialize into Configs struct: {e}"
                 );
             }
         }
@@ -2405,8 +2381,7 @@ mod tests {
 
             assert_eq!(
                 result, expected,
-                "Server address for index {} should come from configs.toml",
-                index
+                "Server address for index {index} should come from configs.toml"
             );
         }
 
@@ -2443,7 +2418,7 @@ recv_buffer_size = 1234567
 
         let loaded = get_configs(path.to_str().unwrap()).unwrap();
         assert!(loaded.proxy.get_allow_save_api_responses());
-        assert_eq!(loaded.proxy.network.get_recv_buffer_size(), Some(1234567));
+        assert_eq!(loaded.proxy.network.get_recv_buffer_size(), Some(1_234_567));
         // Type mismatch falls back cleanly to default template without dropping valid user values
         let default_cfg = get_default_configs();
         assert_eq!(
@@ -2467,7 +2442,7 @@ recv_buffer_size = 1234567
         ));
         std::fs::write(
             &path,
-            r#"
+            r"
 [app.auth]
 deny_auth = true
 
@@ -2480,7 +2455,7 @@ enable = true
 
 [app.kc_window]
 window_title_bar_height = 68
-"#,
+",
         )
         .unwrap();
 
@@ -2520,11 +2495,11 @@ window_title_bar_height = 68
         ));
         std::fs::write(
             &path,
-            r#"
+            r"
 [app.auth]
 deny_auth = true
 allow_auth = true
-"#,
+",
         )
         .unwrap();
 
@@ -2660,7 +2635,7 @@ allow_auth = true
                 .unwrap()
                 .as_nanos()
         ));
-        let user_toml = r#"
+        let user_toml = r"
 [app.quest_tree_sender]
 allow_data_to_local = true
 
@@ -2674,7 +2649,7 @@ allow_data_to_local = true
 [app.remodel_sender]
 enable = true
 allow_data_to_local = true
-"#;
+";
         std::fs::write(&path, user_toml).unwrap();
         let merged = get_configs(path.to_str().unwrap()).unwrap();
         assert!(!merged.app.quest_tree_sender.get_enable());

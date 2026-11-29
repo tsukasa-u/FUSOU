@@ -1,5 +1,6 @@
 // Migrate the configs 0.5.0 schema to the 0.5.1 schema.
 
+#[allow(clippy::unnecessary_wraps)] // Uniform MigrationFn signature
 pub(super) fn migrate(
     document: &mut toml_edit::DocumentMut,
     changes: &mut Vec<&'static str>,

@@ -29,16 +29,23 @@ pub async fn get_period_tag() -> Option<String> {
     }
 
     // Slow path: acquire write lock and fetch
-    let mut guard = CACHED_PERIOD_TAG.write().await;
-    if let Some(tag) = guard.as_ref() {
-        return Some(tag.clone());
-    }
+    let fetched = {
+        let mut guard = CACHED_PERIOD_TAG.write().await;
+        if let Some(tag) = guard.as_ref() {
+            return Some(tag.clone());
+        }
 
-    tracing::info!("get_period_tag: fetching kc-period tag");
-    match fetch_period_tag_with_retry().await {
+        tracing::info!("get_period_tag: fetching kc-period tag");
+        let res = fetch_period_tag_with_retry().await;
+        if let Ok(ref tag) = res {
+            *guard = Some(tag.clone());
+        }
+        res
+    };
+
+    match fetched {
         Ok(tag) => {
             tracing::info!(period_tag = %tag, "kc-period tag fetched successfully");
-            *guard = Some(tag.clone());
             Some(tag)
         }
         Err(err) => {
@@ -63,15 +70,13 @@ pub async fn get_cached_period_tag() -> Option<String> {
 pub async fn refresh_period_tag() -> Option<String> {
     match fetch_period_tag_with_retry().await {
         Ok(tag) => {
-            let mut guard = CACHED_PERIOD_TAG.write().await;
+            *CACHED_PERIOD_TAG.write().await = Some(tag.clone());
             tracing::info!(period_tag = %tag, "kc-period tag refreshed successfully");
-            *guard = Some(tag.clone());
             Some(tag)
         }
         Err(err) => {
             tracing::warn!(error = %err, "failed to refresh kc-period tag");
-            let guard = CACHED_PERIOD_TAG.read().await;
-            if guard.is_none() {
+            if CACHED_PERIOD_TAG.read().await.is_none() {
                 notify_period_tag_failure();
             }
             None
@@ -217,7 +222,7 @@ mod tests {
     #[tokio::test]
     async fn test_fetch_period_tag() {
         let res = fetch_period_tag_via_api().await;
-        println!("test_fetch_period_tag result: {:?}", res);
-        assert!(res.is_ok(), "Expected Ok, got: {:?}", res);
+        println!("test_fetch_period_tag result: {res:?}");
+        assert!(res.is_ok(), "Expected Ok, got: {res:?}");
     }
 }
