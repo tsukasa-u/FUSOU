@@ -345,8 +345,8 @@ export function DeckComponent(props: DeckPortProps) {
                   <li class="h-auto ">
                     <a class="justify-start gap-x-0 gap-y-1 flex flex-wrap">
                       <div class="justify-start gap-0 flex">
-                        <div class="pl-2 pr-0.5 truncate flex-1 min-w-12 content-center">
-                          <div class="w-[106px] h-max">
+                        <div class="pl-2 pr-1 flex items-center gap-1.5 flex-none w-[180px]">
+                          <div class="min-w-0 flex-1 h-max">
                             <ComponentShipModal
                               size="xs"
                               color=""
@@ -360,6 +360,17 @@ export function DeckComponent(props: DeckPortProps) {
                             />
                             {/* <ShipNameComponent ship_id={shipId} /> */}
                           </div>
+                          <span
+                            class="h-6 content-center text-xs font-mono tabular-nums shrink-0 w-9 text-right select-none"
+                            title={`Lv.${ship_list()[ship_index()]?.lv ?? "-"}`}
+                          >
+                            <span class="text-[9px] text-base-content/40 mr-0.5">
+                              Lv
+                            </span>
+                            <span class="text-[10px] text-base-content/65">
+                              {ship_list()[ship_index()]?.lv ?? "-"}
+                            </span>
+                          </span>
                         </div>
                         <div class="divider divider-horizontal mr-0 ml-0 flex-none" />
                         <div class=" flex-none">

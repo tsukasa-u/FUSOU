@@ -842,6 +842,16 @@ impl From<kcapi_main::api_req_sortie::battleresult::ApiData> for InterfaceWrappe
             .clone()
             .api_landing_hp
             .and_then(|landing_hp| parse_landing_hp(landing_hp.api_sub_value));
+        let escape_flag = if battle_result.api_escape_flag != 0 {
+            Some(battle_result.api_escape_flag)
+        } else {
+            None
+        };
+        let escape_idx = battle_result
+            .api_escape
+            .as_ref()
+            .map(|e| e.api_escape_idx.iter().map(|v| *v - 1).collect::<Vec<i64>>())
+            .filter(|v| !v.is_empty());
         Self(BattleResult {
             win_rank: battle_result.api_win_rank,
             drop_ship_id: battle_result.api_get_ship.map(|ship| ship.api_ship_id),
@@ -853,6 +863,10 @@ impl From<kcapi_main::api_req_sortie::battleresult::ApiData> for InterfaceWrappe
             landing_hp_now,
             landing_hp_max,
             landing_sub_value,
+            escape_flag,
+            escape_idx,
+            tow_idx: None,
+            escape_accepted: None,
         })
     }
 }

@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2085,7 +2085,7 @@ dependencies = [
 
 [[package]]
 name = "fusou-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cap-std",
  "chrono",
@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "kc-api"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "kc-api-build-config",
  "kc-api-database",
@@ -3272,11 +3272,11 @@ dependencies = [
 
 [[package]]
 name = "kc-api-build-config"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "kc-api-database"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "apache-avro",
  "kc-api-build-config",
@@ -3292,7 +3292,7 @@ dependencies = [
 
 [[package]]
 name = "kc-api-dto"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "kc-api-build-config",
  "regex",
@@ -3304,7 +3304,7 @@ dependencies = [
 
 [[package]]
 name = "kc-api-interface"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "apache-avro",
  "chrono",
@@ -3317,7 +3317,7 @@ dependencies = [
 
 [[package]]
 name = "kc-api-interface-adapter"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "apache-avro",
  "chrono",
@@ -3335,7 +3335,7 @@ dependencies = [
 
 [[package]]
 name = "kc-api-parser"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "kc-api-dto",
  "kc-api-interface",
@@ -3348,7 +3348,7 @@ dependencies = [
 
 [[package]]
 name = "kc-fleet-snapshot"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "kc-api-interface",
  "serde",
@@ -4506,7 +4506,7 @@ dependencies = [
 
 [[package]]
 name = "proxy-https"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "brotli 3.5.0",
  "chrono",
@@ -4871,7 +4871,7 @@ checksum = "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
 
 [[package]]
 name = "register_macro_derive_and_attr"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "confy",
  "darling 0.20.11",
@@ -4886,7 +4886,7 @@ dependencies = [
 
 [[package]]
 name = "register_trait"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "kc-api-build-config",

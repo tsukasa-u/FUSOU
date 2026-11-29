@@ -10,10 +10,9 @@ register_trait!(Req, (battle, sp_midnight));
 impl TraitForConvert for battle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        // let ships: Ships = self.api_data.clone().into();
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![
-            // EmitData::Add(Add::Ships(ships)),
             EmitData::Add(Add::Battle(battle)),
         ])
     }
@@ -22,10 +21,9 @@ impl TraitForConvert for battle::Res {
 impl TraitForConvert for sp_midnight::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        // let ships: Ships = self.api_data.clone().into();
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![
-            // EmitData::Add(Add::Ships(ships)),
             EmitData::Add(Add::Battle(battle)),
         ])
     }

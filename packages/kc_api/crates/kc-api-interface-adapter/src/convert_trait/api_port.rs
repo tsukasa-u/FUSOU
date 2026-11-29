@@ -80,20 +80,20 @@ register_trait!(Res, (air_corps_cond_recovery_with_timer));
 impl TraitForConvert for port::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
+        let api_data = self.api_data.as_ref()?;
         let mut materials =
-            InterfaceWrapper::<Materials>::from(self.api_data.api_material.clone()).unwrap();
-        materials.furniture_coin = Some(self.api_data.api_basic.api_fcoin);
-        let ships = InterfaceWrapper::<Ships>::from(self.api_data.api_ship.clone()).unwrap();
-        let ndocks = InterfaceWrapper::<NDocks>::from(self.api_data.api_ndock.clone()).unwrap();
-        let logs = InterfaceWrapper::<Logs>::from(self.api_data.api_log.clone()).unwrap();
-        // let deck_ports = InterfaceWrapper::<DeckPorts>::from(self.api_data.api_deck_port.clone()).unwrap();
-        let deck_ports = InterfaceWrapper::<DeckPorts>::from(self.api_data.clone()).unwrap();
+            InterfaceWrapper::<Materials>::from(api_data.api_material.clone()).unwrap();
+        materials.furniture_coin = Some(api_data.api_basic.api_fcoin);
+        let ships = InterfaceWrapper::<Ships>::from(api_data.api_ship.clone()).unwrap();
+        let ndocks = InterfaceWrapper::<NDocks>::from(api_data.api_ndock.clone()).unwrap();
+        let logs = InterfaceWrapper::<Logs>::from(api_data.api_log.clone()).unwrap();
+        // let deck_ports = InterfaceWrapper::<DeckPorts>::from(api_data.api_deck_port.clone()).unwrap();
+        let deck_ports = InterfaceWrapper::<DeckPorts>::from(api_data.clone()).unwrap();
 
-        let basic = InterfaceWrapper::<Basic>::from(self.api_data.api_basic.clone()).unwrap();
+        let basic = InterfaceWrapper::<Basic>::from(api_data.api_basic.clone()).unwrap();
 
         let slot_items = SlotItems::load();
-        let growth_entries = self
-            .api_data
+        let growth_entries = api_data
             .api_ship
             .iter()
             .filter_map(|s| {
@@ -135,8 +135,7 @@ impl TraitForConvert for port::Res {
         };
 
         let mst_ships = MstShips::load();
-        let soku_speed_entries = self
-            .api_data
+        let soku_speed_entries = api_data
             .api_ship
             .iter()
             .filter_map(|s| {

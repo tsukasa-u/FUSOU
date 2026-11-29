@@ -40,6 +40,7 @@ import { FriendlyForceAttackComponent } from "./battle/friendly_force_attack";
 import { AirBaseAssaultComponent } from "./battle/air_base_assault";
 import { CarrierBaseAssaultComponent } from "./battle/carrier_base_assault";
 import { BattleSummaryComponent } from "./battle/battle_summary";
+import { BattlePreviewComponent } from "./battle/battle_preview";
 import { DestructionBattleComponent } from "./cell_events/destruction_battle";
 import { DestructionBattleSummaryComponent } from "./cell_events/destruction_battle_summary";
 import { FormationComponent } from "./shared/formation.tsx";
@@ -75,6 +76,25 @@ export function BattlesComponent() {
 
   const battle_selected = createMemo<Battle | undefined>(() => {
     return cells.battles[cells.cell_index[cell_index_selected()]];
+  });
+
+  const previous_battle = createMemo<Battle | undefined>(() => {
+    for (let i = cell_index_selected() - 1; i >= 0; i--) {
+      const prev = cells.battles[cells.cell_index[i]];
+      if (prev) return prev;
+    }
+    return undefined;
+  });
+
+  const sortie_deck_id = createMemo<number | null | undefined>(() => {
+    if (cells.deck_id != null) return cells.deck_id;
+    const prev = previous_battle();
+    if (prev?.deck_id != null) return prev.deck_id;
+    for (const cellNo of cells.cell_index) {
+      const b = cells.battles[cellNo];
+      if (b?.deck_id != null) return b.deck_id;
+    }
+    return undefined;
   });
 
   const cell = createMemo(() => {
@@ -512,11 +532,19 @@ export function BattlesComponent() {
                 </div>
               </Show>
             </ul>
-            <Show
-              when={show_battle()}
-              fallback={<div class="text-xs pl-4 py-1">No Battle Data ...</div>}
-            >
-              <ul class="pl-0">
+            <ul class="pl-0">
+              <Show
+                when={show_battle()}
+                fallback={
+                  <BattlePreviewComponent
+                    deck_ship_id={deck_ship_id}
+                    cell={cell}
+                    previous_battle={previous_battle}
+                    sortie_deck_id={sortie_deck_id}
+                    store_data_set_deck_ship={store_data_set_deck_ship}
+                  />
+                }
+              >
                 <BattleSummaryComponent
                   deck_ship_id={deck_ship_id}
                   battle_selected={battle_selected}
@@ -525,8 +553,8 @@ export function BattlesComponent() {
                 />
                 <For each={battle_history()}>{(battle) => <>{battle}</>}</For>
                 <BattleResultComponent battle_selected={battle_selected} />
-              </ul>
-            </Show>
+              </Show>
+            </ul>
           </Show>
         </details>
       </li>

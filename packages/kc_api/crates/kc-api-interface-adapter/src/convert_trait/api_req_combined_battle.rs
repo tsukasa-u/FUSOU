@@ -1,4 +1,5 @@
 use kc_api_interface::battle::Battle;
+use kc_api_interface::cells::KCS_CELLS_INDEX;
 use kc_api_interface::interface::{Add, EmitData};
 
 use kc_api_dto::endpoints::api_req_combined_battle::*;
@@ -20,7 +21,22 @@ register_trait!(
         sp_midnight
     )
 );
-register_trait!(Res, (goback_port));
+
+impl TraitForConvert for goback_port::Res {
+    type Output = EmitData;
+    fn convert(&self) -> Option<Vec<EmitData>> {
+        if self.api_result != 1 {
+            return Some(vec![]);
+        }
+        let cell_no = KCS_CELLS_INDEX
+            .lock()
+            .ok()
+            .and_then(|cells| cells.last().copied())?;
+        Some(vec![EmitData::Add(Add::Battle(Battle::escape_accepted(
+            cell_no,
+        )))])
+    }
+}
 
 impl TraitForConvert for battleresult::Req {
     type Output = EmitData;
@@ -32,7 +48,8 @@ impl TraitForConvert for battleresult::Req {
 impl TraitForConvert for battleresult::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -40,7 +57,8 @@ impl TraitForConvert for battleresult::Res {
 impl TraitForConvert for ld_airbattle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -48,7 +66,8 @@ impl TraitForConvert for ld_airbattle::Res {
 impl TraitForConvert for midnight_battle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -56,7 +75,8 @@ impl TraitForConvert for midnight_battle::Res {
 impl TraitForConvert for sp_midnight::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -65,7 +85,8 @@ impl TraitForConvert for sp_midnight::Res {
 impl TraitForConvert for each_battle_water::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -73,7 +94,8 @@ impl TraitForConvert for each_battle_water::Res {
 impl TraitForConvert for each_battle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -81,7 +103,8 @@ impl TraitForConvert for each_battle::Res {
 impl TraitForConvert for battle_water::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -89,7 +112,8 @@ impl TraitForConvert for battle_water::Res {
 impl TraitForConvert for battle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![
             EmitData::Add(Add::Battle(battle)),
         ])
@@ -99,7 +123,8 @@ impl TraitForConvert for battle::Res {
 impl TraitForConvert for ec_battle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }
@@ -107,7 +132,8 @@ impl TraitForConvert for ec_battle::Res {
 impl TraitForConvert for ec_midnight_battle::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
-        let battle = InterfaceWrapper::<Battle>::from(self.api_data.clone()).unwrap();
+        let api_data = self.api_data.as_ref()?;
+        let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
         Some(vec![EmitData::Add(Add::Battle(battle))])
     }
 }

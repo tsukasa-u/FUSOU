@@ -54,7 +54,7 @@
   },
   "productName": "fusou",
   "mainBinaryName": "fusou",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "identifier": "fusou",
   "plugins": {
     "deep-link": {

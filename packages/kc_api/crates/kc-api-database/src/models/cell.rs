@@ -645,6 +645,7 @@ mod support_deck_tests {
             mapinfo_no: 3,
             bosscell_no: 10,
             bosscomp: 0,
+            deck_id: None,
             cells: HashMap::new(),
             cell_index: vec![1, 2],
             cell_labels: None,

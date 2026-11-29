@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 pub static KCS_CELLS_INDEX: Lazy<Mutex<Vec<i64>>> = Lazy::new(|| Mutex::new(Vec::new()));
+pub static KCS_SORTIE_DECK_ID: Lazy<Mutex<Option<i64>>> = Lazy::new(|| Mutex::new(None));
 pub static KCS_CELLS: Lazy<Mutex<Cells>> = Lazy::new(|| {
     Mutex::new(Cells {
         maparea_id: 0,
         mapinfo_no: 0,
         bosscell_no: 0,
         bosscomp: 0,
+        deck_id: None,
         cells: HashMap::new(),
         cell_index: Vec::new(),
         cell_labels: Some(HashMap::new()),
@@ -30,6 +32,9 @@ pub struct Cells {
     pub mapinfo_no: i64,
     pub bosscell_no: i64,
     pub bosscomp: i64,
+    #[serde(default)]
+    #[ts(optional)]
+    pub deck_id: Option<i64>,
     pub cells: HashMap<i64, Cell>,
     pub cell_index: Vec<i64>,
     #[serde(default)]

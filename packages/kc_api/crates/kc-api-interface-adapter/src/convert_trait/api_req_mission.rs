@@ -30,9 +30,10 @@ impl TraitForConvert for start::Res {
         if self.api_result != 1 || deck_id <= 0 || mission_id <= 0 {
             return None;
         }
+        let api_data = self.api_data.as_ref()?;
         let mut deck_ports = DeckPorts::load();
         if let Some(deck_port) = deck_ports.deck_ports.get_mut(&deck_id) {
-            deck_port.mission = vec![1, mission_id, self.api_data.api_complatetime, 0];
+            deck_port.mission = vec![1, mission_id, api_data.api_complatetime, 0];
             return Some(vec![EmitData::Set(Set::DeckPorts(deck_ports))]);
         }
         None
@@ -56,9 +57,10 @@ impl TraitForConvert for return_instruction::Res {
         if self.api_result != 1 || deck_id <= 0 {
             return None;
         }
+        let api_data = self.api_data.as_ref()?;
         let mut deck_ports = DeckPorts::load();
         if let Some(deck_port) = deck_ports.deck_ports.get_mut(&deck_id) {
-            deck_port.mission = self.api_data.api_mission.clone();
+            deck_port.mission = api_data.api_mission.clone();
             return Some(vec![EmitData::Set(Set::DeckPorts(deck_ports))]);
         }
         None
