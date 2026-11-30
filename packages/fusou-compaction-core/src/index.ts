@@ -18,14 +18,42 @@ export interface MergeAvroOptions {
 export * from "./avro.js";
 
 function readZigzagVarInt(data: Uint8Array, offset: number): { value: number; bytesRead: number } {
-  if (offset >= data.byteLength) {
+  const len = data.byteLength;
+  if (offset >= len) {
     throw new Error("Cannot read varint: offset exceeds buffer");
   }
 
-  let raw = 0n;
-  let shift = 0n;
-  let bytesRead = 0;
-  while (offset + bytesRead < data.byteLength && bytesRead < 10) {
+  let b = data[offset]!;
+  if ((b & 0x80) === 0) {
+    return { value: (b >>> 1) ^ -(b & 1), bytesRead: 1 };
+  }
+
+  let acc = b & 0x7f;
+  if (offset + 1 >= len) throw new Error("Malformed varint");
+  b = data[offset + 1]!;
+  acc |= (b & 0x7f) << 7;
+  if ((b & 0x80) === 0) {
+    return { value: (acc >>> 1) ^ -(acc & 1), bytesRead: 2 };
+  }
+
+  if (offset + 2 >= len) throw new Error("Malformed varint");
+  b = data[offset + 2]!;
+  acc |= (b & 0x7f) << 14;
+  if ((b & 0x80) === 0) {
+    return { value: (acc >>> 1) ^ -(acc & 1), bytesRead: 3 };
+  }
+
+  if (offset + 3 >= len) throw new Error("Malformed varint");
+  b = data[offset + 3]!;
+  acc |= (b & 0x7f) << 21;
+  if ((b & 0x80) === 0) {
+    return { value: (acc >>> 1) ^ -(acc & 1), bytesRead: 4 };
+  }
+
+  let raw = BigInt(acc);
+  let shift = 28n;
+  let bytesRead = 4;
+  while (offset + bytesRead < len && bytesRead < 10) {
     const byte = data[offset + bytesRead];
     if (byte === undefined) {
       throw new Error("Cannot read varint: byte is missing");
@@ -33,7 +61,7 @@ function readZigzagVarInt(data: Uint8Array, offset: number): { value: number; by
     bytesRead += 1;
     raw |= BigInt(byte & 0x7f) << shift;
     if ((byte & 0x80) === 0) {
-      const decoded = raw % 2n === 0n ? raw / 2n : -(raw + 1n) / 2n;
+      const decoded = (raw & 1n) === 0n ? raw >> 1n : -((raw + 1n) >> 1n);
       const value = Number(decoded);
       if (!Number.isSafeInteger(value)) {
         throw new Error("Varint exceeds safe integer range");
@@ -50,6 +78,16 @@ function encodeZigzagVarInt(value: number): Uint8Array {
   if (!Number.isSafeInteger(value)) {
     throw new Error(`Cannot encode unsafe integer as varint: ${value}`);
   }
+  if (value >= 0 && value <= 0x3fffffff) {
+    let zigzag = value * 2;
+    const bytes: number[] = [];
+    while (zigzag > 0x7f) {
+      bytes.push((zigzag & 0x7f) | 0x80);
+      zigzag >>>= 7;
+    }
+    bytes.push(zigzag & 0x7f);
+    return new Uint8Array(bytes);
+  }
   const v = BigInt(value);
   let zigzag = v >= 0n ? v * 2n : -v * 2n - 1n;
   const bytes: number[] = [];
@@ -64,7 +102,73 @@ function encodeZigzagVarInt(value: number): Uint8Array {
 function extractDataBlocksRaw(ocfData: Uint8Array, header: OcfHeader): Uint8Array {
   const dataStart = header.bodyOffset;
   if (dataStart >= ocfData.byteLength) return new Uint8Array(0);
-  return new Uint8Array(ocfData.slice(dataStart));
+  return ocfData.subarray(dataStart);
+}
+
+function markersEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function collectNullPayloadSlices(
+  dataBlocks: Uint8Array,
+  originalMarker: Uint8Array,
+  outSlices: Uint8Array[],
+): { count: number; payloadSize: number; blockCount: number; lastSyncPos: number } {
+  let totalCount = 0;
+  let totalPayloadSize = 0;
+  let blocks = 0;
+  let lastSyncPos = -1;
+  let pos = 0;
+
+  while (pos < dataBlocks.byteLength) {
+    const { value: blockCount, bytesRead: countBytes } = readZigzagVarInt(dataBlocks, pos);
+    pos += countBytes;
+
+    if (blockCount === 0) {
+      break;
+    }
+    if (blockCount < 0) {
+      throw new Error("Invalid OCF block record count");
+    }
+
+    const { value: blockSize, bytesRead: sizeBytes } = readZigzagVarInt(dataBlocks, pos);
+    pos += sizeBytes;
+
+    if (!Number.isFinite(blockSize) || blockSize < 0) {
+      throw new Error("Invalid OCF block size");
+    }
+
+    const syncPos = pos + blockSize;
+    if (syncPos + 16 > dataBlocks.byteLength) {
+      throw new Error("OCF block exceeds available bytes");
+    }
+
+    for (let i = 0; i < 16; i += 1) {
+      const outputByte = dataBlocks[syncPos + i];
+      const originalByte = originalMarker[i];
+      if (outputByte === undefined || originalByte === undefined || outputByte !== originalByte) {
+        throw new Error("Unexpected sync marker at OCF block boundary");
+      }
+    }
+
+    outSlices.push(dataBlocks.subarray(pos, syncPos));
+    totalCount += blockCount;
+    totalPayloadSize += blockSize;
+    blocks += 1;
+    lastSyncPos = syncPos;
+    pos = syncPos + 16;
+  }
+
+  return {
+    count: totalCount,
+    payloadSize: totalPayloadSize,
+    blockCount: blocks,
+    lastSyncPos,
+  };
 }
 
 function rewriteSyncMarkers(
@@ -133,53 +237,23 @@ function consolidateNullDataBlocks(
   if (dataBlocks.byteLength === 0) return dataBlocks;
 
   const payloadSlices: Uint8Array[] = [];
-  let totalCount = 0;
-  let totalPayloadSize = 0;
-  let pos = 0;
+  const { count: totalCount, payloadSize: totalPayloadSize, blockCount, lastSyncPos } =
+    collectNullPayloadSlices(dataBlocks, originalMarker, payloadSlices);
 
-  while (pos < dataBlocks.byteLength) {
-    const { value: blockCount, bytesRead: countBytes } = readZigzagVarInt(dataBlocks, pos);
-    pos += countBytes;
-
-    if (blockCount === 0) {
-      break;
-    }
-    if (blockCount < 0) {
-      throw new Error("Invalid OCF block record count");
-    }
-
-    const { value: blockSize, bytesRead: sizeBytes } = readZigzagVarInt(dataBlocks, pos);
-    pos += sizeBytes;
-
-    if (!Number.isFinite(blockSize) || blockSize < 0) {
-      throw new Error("Invalid OCF block size");
-    }
-
-    const syncPos = pos + blockSize;
-    if (syncPos + 16 > dataBlocks.byteLength) {
-      throw new Error("OCF block exceeds available bytes");
-    }
-
-    for (let i = 0; i < 16; i += 1) {
-      const outputByte = dataBlocks[syncPos + i];
-      const originalByte = originalMarker[i];
-      if (outputByte === undefined || originalByte === undefined || outputByte !== originalByte) {
-        throw new Error("Unexpected sync marker at OCF block boundary");
-      }
-    }
-
-    payloadSlices.push(dataBlocks.subarray(pos, syncPos));
-    totalCount += blockCount;
-    totalPayloadSize += blockSize;
-    pos = syncPos + 16;
-  }
-
-  if (payloadSlices.length === 0 || totalCount === 0) {
+  if (blockCount === 0 || totalCount === 0) {
     return new Uint8Array(0);
   }
 
-  if (payloadSlices.length === 1) {
-    return rewriteSyncMarkers(dataBlocks, originalMarker, newMarker);
+  if (blockCount === 1) {
+    if (markersEqual(originalMarker, newMarker)) {
+      return dataBlocks;
+    }
+    if (newMarker.byteLength < 16) {
+      throw new Error("Replacement sync marker is incomplete");
+    }
+    const out = new Uint8Array(dataBlocks);
+    out.set(newMarker.subarray(0, 16), lastSyncPos);
+    return out;
   }
 
   const encodedCount = encodeZigzagVarInt(totalCount);
@@ -227,7 +301,14 @@ function mergeAvroOCFWithBoundariesInternal(
   if (first === undefined) throw new Error("Cannot merge empty OCF array");
   const unifiedHeader = parseOcfHeader(first);
   const unifiedCodec = unifiedHeader.codec ?? "null";
-  const schemaEncoding = schemaComparisonEncoding(unifiedHeader.schema);
+  const unifiedSchemaRaw = unifiedHeader.metadata["avro.schema"];
+  let schemaEncoding: string | undefined;
+  const getUnifiedSchemaEncoding = () => {
+    if (schemaEncoding === undefined) {
+      schemaEncoding = schemaComparisonEncoding(unifiedHeader.schema);
+    }
+    return schemaEncoding;
+  };
   const headerSize = unifiedHeader.bodyOffset;
   const shouldReblock = (options?.reblock ?? true) && unifiedCodec === "null";
 
@@ -243,7 +324,11 @@ function mergeAvroOCFWithBoundariesInternal(
     if (sourceCodec !== unifiedCodec) {
       throw new Error("Cannot merge incompatible Avro codecs");
     }
-    if (schemaComparisonEncoding(sourceHeader.schema) !== schemaEncoding) {
+    if (
+      i > 0 &&
+      sourceHeader.metadata["avro.schema"] !== unifiedSchemaRaw &&
+      schemaComparisonEncoding(sourceHeader.schema) !== getUnifiedSchemaEncoding()
+    ) {
       throw new Error("Cannot merge incompatible Avro schemas");
     }
     const rawBlocks = extractDataBlocksRaw(source, sourceHeader);
@@ -286,25 +371,75 @@ export function mergeAvroOCF(
   ocfDataArray: Uint8Array[],
   options?: MergeAvroOptions,
 ): Uint8Array {
-  const { result, codec, syncMarker } = mergeAvroOCFWithBoundariesInternal(
-    ocfDataArray,
-    options,
-  );
-  if (ocfDataArray.length <= 1 || options?.reblock === false) {
-    return result.merged;
+  if (ocfDataArray.length === 0) throw new Error("Cannot merge empty OCF array");
+  const first = ocfDataArray[0];
+  if (first === undefined) throw new Error("Cannot merge empty OCF array");
+
+  const unifiedHeader = parseOcfHeader(first);
+  const unifiedCodec = unifiedHeader.codec ?? "null";
+  const shouldReblock = (options?.reblock ?? true) && unifiedCodec === "null";
+
+  if (!shouldReblock) {
+    return mergeAvroOCFWithBoundariesInternal(ocfDataArray, options).result.merged;
   }
-  if (codec !== "null") {
-    return result.merged;
+
+  const unifiedSchemaRaw = unifiedHeader.metadata["avro.schema"];
+  let schemaEncoding: string | undefined;
+  const getUnifiedSchemaEncoding = () => {
+    if (schemaEncoding === undefined) {
+      schemaEncoding = schemaComparisonEncoding(unifiedHeader.schema);
+    }
+    return schemaEncoding;
+  };
+  const headerSize = unifiedHeader.bodyOffset;
+  const payloadSlices: Uint8Array[] = [];
+  let totalCount = 0;
+  let totalPayloadSize = 0;
+
+  for (let i = 0; i < ocfDataArray.length; i += 1) {
+    const source = ocfDataArray[i];
+    if (source === undefined) throw new Error("OCF source is missing");
+    const sourceHeader = i === 0 ? unifiedHeader : parseOcfHeader(source);
+    const sourceCodec = sourceHeader.codec ?? "null";
+    if (sourceCodec !== unifiedCodec) {
+      throw new Error("Cannot merge incompatible Avro codecs");
+    }
+    if (
+      i > 0 &&
+      sourceHeader.metadata["avro.schema"] !== unifiedSchemaRaw &&
+      schemaComparisonEncoding(sourceHeader.schema) !== getUnifiedSchemaEncoding()
+    ) {
+      throw new Error("Cannot merge incompatible Avro schemas");
+    }
+    const rawBlocks = extractDataBlocksRaw(source, sourceHeader);
+    if (rawBlocks.byteLength === 0) continue;
+    const collected = collectNullPayloadSlices(rawBlocks, sourceHeader.syncMarker, payloadSlices);
+    totalCount += collected.count;
+    totalPayloadSize += collected.payloadSize;
   }
-  const consolidatedBody = consolidateNullDataBlocks(
-    result.merged.subarray(result.headerSize),
-    syncMarker,
-    syncMarker,
+
+  if (payloadSlices.length === 0 || totalCount === 0) {
+    return first.slice(0, headerSize);
+  }
+
+  const encodedCount = encodeZigzagVarInt(totalCount);
+  const encodedSize = encodeZigzagVarInt(totalPayloadSize);
+  const out = new Uint8Array(
+    headerSize + encodedCount.byteLength + encodedSize.byteLength + totalPayloadSize + 16,
   );
-  const consolidated = new Uint8Array(result.headerSize + consolidatedBody.byteLength);
-  consolidated.set(result.merged.subarray(0, result.headerSize), 0);
-  consolidated.set(consolidatedBody, result.headerSize);
-  return consolidated;
+  let writeOffset = 0;
+  out.set(first.subarray(0, headerSize), writeOffset);
+  writeOffset += headerSize;
+  out.set(encodedCount, writeOffset);
+  writeOffset += encodedCount.byteLength;
+  out.set(encodedSize, writeOffset);
+  writeOffset += encodedSize.byteLength;
+  for (const slice of payloadSlices) {
+    out.set(slice, writeOffset);
+    writeOffset += slice.byteLength;
+  }
+  out.set(unifiedHeader.syncMarker, writeOffset);
+  return out;
 }
 
 export function mergeAvroOCFBuffers(bufferArray: ArrayBuffer[]): ArrayBuffer {
@@ -314,6 +449,9 @@ export function mergeAvroOCFBuffers(bufferArray: ArrayBuffer[]): ArrayBuffer {
     const ab = new ArrayBuffer(uint8Array.byteLength);
     new Uint8Array(ab).set(uint8Array);
     return ab;
+  }
+  if (uint8Array.byteOffset === 0 && uint8Array.byteLength === buffer.byteLength) {
+    return buffer;
   }
   return buffer.slice(uint8Array.byteOffset, uint8Array.byteOffset + uint8Array.byteLength);
 }

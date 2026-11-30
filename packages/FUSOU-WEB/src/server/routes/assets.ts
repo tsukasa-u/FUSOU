@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { R2ObjectBody } from "@cloudflare/workers-types";
 import { promisify } from "node:util";
 import { brotliDecompress } from "node:zlib";
 const brotliDecompressAsync = promisify(brotliDecompress);
@@ -48,6 +49,76 @@ const TRANSPARENT_PNG_1X1 = new Uint8Array([
   156, 99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69, 78, 68,
   174, 66, 96, 130,
 ]);
+
+const UTF8_DECODER = new TextDecoder();
+
+function isLikelyPlainJsonBytes(bytes: Uint8Array): boolean {
+  for (let i = 0; i < bytes.byteLength; i++) {
+    const b = bytes[i];
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+    return b === 0x7b || b === 0x5b;
+  }
+  return false;
+}
+
+function matchesIfNoneMatch(
+  ifNoneMatch: string | undefined,
+  etag: string | undefined,
+): boolean {
+  if (!ifNoneMatch || !etag) return false;
+  const tags = ifNoneMatch
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  return tags.includes("*") || tags.includes(etag) || tags.includes(`W/${etag}`);
+}
+
+async function decodeAtlasJson(raw: Uint8Array): Promise<{ text: string; parsed: unknown }> {
+  if (isLikelyPlainJsonBytes(raw)) {
+    const text = UTF8_DECODER.decode(raw);
+    try {
+      return { text, parsed: JSON.parse(text) };
+    } catch {
+      // Fall through to Brotli decompression
+    }
+  }
+  const decompressed = await brotliDecompressAsync(raw);
+  const text = decompressed.toString("utf8");
+  return { text, parsed: JSON.parse(text) };
+}
+
+async function streamR2ImageResponse(
+  r2Object: R2ObjectBody,
+  cacheControl: string,
+  etag: string,
+): Promise<Response> {
+  if (r2Object.body) {
+    const headers: Record<string, string> = {
+      "Content-Type": "image/png",
+      "Cache-Control": cacheControl,
+      ETag: etag,
+      ...CORS_HEADERS,
+    };
+    if (typeof r2Object.size === "number" && r2Object.size >= 0) {
+      headers["Content-Length"] = String(r2Object.size);
+    }
+    return new Response(r2Object.body as unknown as BodyInit, {
+      status: 200,
+      headers,
+    });
+  }
+  const body = await r2Object.arrayBuffer();
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "image/png",
+      "Content-Length": String(body.byteLength),
+      "Cache-Control": cacheControl,
+      ETag: etag,
+      ...CORS_HEADERS,
+    },
+  });
+}
 
 async function listAllAssetKeys(
   bucket: R2BucketBinding,
@@ -892,24 +963,21 @@ app.get("/ship-banner/:shipId", async (c) => {
     }
 
     const etag = r2Object.httpEtag;
-    if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === `W/${etag}`)) {
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+      if (r2Object.body && typeof r2Object.body.cancel === "function") {
+        await r2Object.body.cancel().catch(() => {});
+      }
       return new Response(null, {
         status: 304,
         headers: { ETag: etag, ...CORS_HEADERS },
       });
     }
 
-    const body = await r2Object.arrayBuffer();
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "Content-Type": "image/png",
-        "Content-Length": String(body.byteLength),
-        "Cache-Control": "public, max-age=2592000, stale-while-revalidate=2592000",
-        ETag: etag,
-        ...CORS_HEADERS,
-      },
-    });
+    return await streamR2ImageResponse(
+      r2Object,
+      "public, max-age=2592000, stale-while-revalidate=2592000",
+      etag,
+    );
   } catch (err) {
     console.error(`[asset-sync] ship-banner error for ${shipId}:`, err);
     return c.json({ error: "Failed to fetch banner" }, 500);
@@ -951,25 +1019,21 @@ app.get("/weapon-icons", async (c) => {
     }
 
     const etag = r2Object.httpEtag;
-    if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === `W/${etag}`)) {
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+      if (r2Object.body && typeof r2Object.body.cancel === "function") {
+        await r2Object.body.cancel().catch(() => {});
+      }
       return new Response(null, {
         status: 304,
         headers: { ETag: etag, ...CORS_HEADERS },
       });
     }
 
-    const body = await r2Object.arrayBuffer();
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "Content-Type": "image/png",
-        "Content-Length": String(body.byteLength),
-        "Cache-Control":
-          "public, max-age=604800, stale-while-revalidate=604800",
-        ETag: etag,
-        ...CORS_HEADERS,
-      },
-    });
+    return await streamR2ImageResponse(
+      r2Object,
+      "public, max-age=604800, stale-while-revalidate=604800",
+      etag,
+    );
   } catch (err) {
     console.error("[asset-sync] weapon-icons error:", err);
     return c.json({ error: "Failed to fetch weapon icons" }, 500);
@@ -1016,25 +1080,21 @@ app.get("/ship-type-icons", async (c) => {
     }
 
     const etag = r2Object.httpEtag;
-    if (ifNoneMatch && (ifNoneMatch === etag || ifNoneMatch === `W/${etag}`)) {
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+      if (r2Object.body && typeof r2Object.body.cancel === "function") {
+        await r2Object.body.cancel().catch(() => {});
+      }
       return new Response(null, {
         status: 304,
         headers: { ETag: etag, ...CORS_HEADERS },
       });
     }
 
-    const body = await r2Object.arrayBuffer();
-    return new Response(body, {
-      status: 200,
-      headers: {
-        "Content-Type": "image/png",
-        "Content-Length": String(body.byteLength),
-        "Cache-Control":
-          "public, max-age=604800, stale-while-revalidate=604800",
-        ETag: etag,
-        ...CORS_HEADERS,
-      },
-    });
+    return await streamR2ImageResponse(
+      r2Object,
+      "public, max-age=604800, stale-while-revalidate=604800",
+      etag,
+    );
   } catch (err) {
     console.error("[asset-sync] ship-type-icons error:", err);
     return c.json({ error: "Failed to fetch ship type icons" }, 500);
@@ -1069,34 +1129,42 @@ app.get("/weapon-icon-frames", async (c) => {
       }
       return c.json({ error: "Sprite atlas not found" }, 404);
     }
-    const atlasRaw = new Uint8Array(await r2Object.arrayBuffer());
-
+    const etag = r2Object.httpEtag;
+    const ifNoneMatch = c.req.header("If-None-Match");
     const cacheControl = envCtx.isDev
       ? "public, max-age=600, stale-while-revalidate=3600"
       : "public, max-age=2592000, stale-while-revalidate=2592000";
 
-    // Always return plain JSON. Some clients do not transparently decode
-    // ad-hoc Content-Encoding from this endpoint, which breaks JSON parsing.
-    // Fall back to async Brotli decompression if the object was stored compressed.
-    let atlasCandidate: unknown;
-    try {
-      atlasCandidate = JSON.parse(new TextDecoder().decode(atlasRaw));
-    } catch {
-      const decompressed = await brotliDecompressAsync(atlasRaw);
-      atlasCandidate = JSON.parse(decompressed.toString("utf8"));
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+      if (r2Object.body && typeof r2Object.body.cancel === "function") {
+        await r2Object.body.cancel().catch(() => {});
+      }
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": cacheControl,
+          ...CORS_HEADERS,
+        },
+      });
     }
+
+    const atlasRaw = new Uint8Array(await r2Object.arrayBuffer());
+    const { parsed: atlasCandidate } = await decodeAtlasJson(atlasRaw);
     const parsedAtlas = SpriteAtlasSchema.safeParse(atlasCandidate);
     if (!parsedAtlas.success) {
       throw new Error("Invalid weapon sprite atlas shape");
     }
 
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "Cache-Control": cacheControl,
+      ...CORS_HEADERS,
+    };
+    if (etag) headers["ETag"] = etag;
     return new Response(JSON.stringify(parsedAtlas.data), {
       status: 200,
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": cacheControl,
-        ...CORS_HEADERS,
-      },
+      headers,
     });
   } catch (err) {
     console.error(
@@ -1140,29 +1208,42 @@ app.get("/ship-type-icon-frames", async (c) => {
       return c.json({ error: "Sprite atlas not found" }, 404);
     }
 
-    const atlasRaw = new Uint8Array(await r2Object.arrayBuffer());
-    let decodedJson = new TextDecoder().decode(atlasRaw);
-    let atlasCandidate: unknown;
-    try {
-      atlasCandidate = JSON.parse(decodedJson);
-    } catch {
-      const decompressed = await brotliDecompressAsync(atlasRaw);
-      decodedJson = decompressed.toString("utf8");
-      atlasCandidate = JSON.parse(decodedJson);
+    const etag = r2Object.httpEtag;
+    const ifNoneMatch = c.req.header("If-None-Match");
+    const cacheControl =
+      "public, max-age=604800, stale-while-revalidate=604800";
+
+    if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+      if (r2Object.body && typeof r2Object.body.cancel === "function") {
+        await r2Object.body.cancel().catch(() => {});
+      }
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": cacheControl,
+          ...CORS_HEADERS,
+        },
+      });
     }
+
+    const atlasRaw = new Uint8Array(await r2Object.arrayBuffer());
+    const { text: decodedJson, parsed: atlasCandidate } =
+      await decodeAtlasJson(atlasRaw);
     const parsedAtlas = SpriteAtlasSchema.safeParse(atlasCandidate);
     if (!parsedAtlas.success) {
       throw new Error("Invalid ship type sprite atlas shape");
     }
 
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": cacheControl,
+      ...CORS_HEADERS,
+    };
+    if (etag) headers["ETag"] = etag;
     return new Response(decodedJson, {
       status: 200,
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control":
-          "public, max-age=604800, stale-while-revalidate=604800",
-        ...CORS_HEADERS,
-      },
+      headers,
     });
   } catch (err) {
     console.error("[asset-sync] ship-type-icon-frames error:", err);

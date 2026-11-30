@@ -28,6 +28,7 @@ import {
   VerificationCodeRowsSchema,
 } from "../schemas/data-loader";
 import { checkAndDeductRU, RU_COSTS } from "../utils/ru";
+import { fetchR2AvroBlockStream } from "../utils/r2-avro-block";
 
 import {
   createEnvContext,
@@ -1149,37 +1150,26 @@ app.get("/download", async (c) => {
       }
 
       const blockInfo = parsedBlockInfo.data;
-      const headerObject = await bucket.get(blockInfo.file_path, {
-        range: { offset: 0, length: blockInfo.start_byte },
-      });
-      if (!headerObject?.body) {
+      const blockResult = await fetchR2AvroBlockStream(
+        bucket,
+        blockInfo.file_path,
+        blockInfo.start_byte,
+        blockInfo.length,
+      );
+      if (!blockResult.ok) {
         return jsonResponse(
-          { error: "FILE_NOT_FOUND", message: "File not found in storage" },
+          blockResult.reason === "header_not_found"
+            ? { error: "FILE_NOT_FOUND", message: "File not found in storage" }
+            : { error: "DATA_NOT_FOUND", message: "Data block not found in storage" },
           404,
         );
       }
-
-      const dataObject = await bucket.get(blockInfo.file_path, {
-        range: { offset: blockInfo.start_byte, length: blockInfo.length },
-      });
-      if (!dataObject?.body) {
-        return jsonResponse(
-          { error: "DATA_NOT_FOUND", message: "Data block not found in storage" },
-          404,
-        );
-      }
-
-      const headerBytes = await headerObject.arrayBuffer();
-      const dataBytes = await dataObject.arrayBuffer();
-      const combined = new Uint8Array(headerBytes.byteLength + dataBytes.byteLength);
-      combined.set(new Uint8Array(headerBytes), 0);
-      combined.set(new Uint8Array(dataBytes), headerBytes.byteLength);
 
       const fileName = blockInfo.file_path.split("/").pop() || "data.avro";
-      return new Response(combined, {
+      return new Response(blockResult.stream, {
         headers: {
           "Content-Type": "application/avro",
-          "Content-Length": String(combined.byteLength),
+          "Content-Length": String(blockResult.contentLength),
           "Content-Disposition": `attachment; filename="${fileName}"`,
         },
       });
