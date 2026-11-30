@@ -178,15 +178,11 @@ async function normalizeMessage(msg: QueueMessage): Promise<BufferLogRecord[]> {
 }
 
 /**
- * Decode base64 string to Uint8Array
+ * Decode base64 string to Uint8Array using native Buffer (nodejs_compat)
  */
 function decodeBase64ToBytes(base64: string): Uint8Array {
-  const binaryString = atob(base64);
-  const bytes = new Uint8Array(binaryString.length);
-  for (let i = 0; i < binaryString.length; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
-  return bytes;
+  const buf = Buffer.from(base64, "base64");
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
 /**

@@ -8,6 +8,10 @@ Dataset loading, Avro parsing, and partition downloading.
 import sys
 import json
 import time
+import hashlib
+import threading
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 from pathlib import Path
 from typing import Optional, List, Dict, Any
@@ -19,8 +23,16 @@ import fastavro
 from tqdm import tqdm
 
 from ._config import _config, _get_api_key, _get_client_id, DEFAULT_API_URL
-from ._client import _request, _handle_403, _raise_api_error, _mask_url_tokens, DOWNLOAD_TIMEOUT
+from ._client import (
+    _get_session,
+    _request,
+    _handle_403,
+    _raise_api_error,
+    _mask_url_tokens,
+    DOWNLOAD_TIMEOUT,
+)
 from ._cache import (
+    _compute_file_signatures,
     _compute_files_hash,
     _get_latest_table_version,
     _filter_files_by_version,
@@ -29,6 +41,8 @@ from ._cache import (
 )
 from ._exceptions import FusouDatasetsError, DatasetNotFoundError
 from .schema import TableInput, SplitLiteral, resolve_table_name
+
+MAX_DOWNLOAD_WORKERS = 8
 
 
 def _normalize_dataframe(df: pd.DataFrame) -> pd.DataFrame:
@@ -54,9 +68,10 @@ def _download_avro(url: str, expected_hash: Optional[str] = None, _retry: bool =
         url = urljoin(base_url + "/", url.lstrip("/"))
     
     max_retries = 3
+    session = _get_session()
     for attempt in range(max_retries + 1):
         try:
-            resp = requests.get(
+            resp = session.get(
                 url,
                 headers={"X-API-KEY": api_key, "X-CLIENT-ID": client_id},
                 timeout=DOWNLOAD_TIMEOUT,
@@ -83,7 +98,6 @@ def _download_avro(url: str, expected_hash: Optional[str] = None, _retry: bool =
             content_bytes = resp.content
             
             if expected_hash:
-                import hashlib
                 actual_hash = hashlib.sha256(content_bytes).hexdigest()
                 if not actual_hash.lower().startswith(expected_hash.lower()):
                     raise FusouDatasetsError(
@@ -103,34 +117,76 @@ def _download_avro(url: str, expected_hash: Optional[str] = None, _retry: bool =
     raise FusouDatasetsError("Download failed after retries")
 
 
+def _sort_combined_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    sort_cols = [c for c in ["timestamp", "index", "uuid", "id"] if c in df.columns]
+    if sort_cols:
+        return df.sort_values(by=sort_cols).reset_index(drop=True)
+    return df
+
+
 def _download_files(files: list, table: str, show_progress: bool = True) -> pd.DataFrame:
-    """Download files and return combined DataFrame with fail-fast validation."""
+    """Download files in parallel and return combined DataFrame with fail-fast validation."""
     if not files:
         raise DatasetNotFoundError(f"No files to download for table '{table}'")
     
-    dfs = []
     api_url = _config.get("api_url", DEFAULT_API_URL)
-    import urllib.parse
     parsed = urllib.parse.urlparse(api_url)
     base_url = f"{parsed.scheme}://{parsed.netloc}"
 
-    file_iter = tqdm(files, desc=f"Loading {table}", unit="file", disable=not show_progress)
-    for f in file_iter:
+    tasks: List[tuple[int, Dict[str, Any], str, Optional[str]]] = []
+    for idx, f in enumerate(files):
         url = f.get("download_url")
         if url and url.startswith("/"):
             url = f"{base_url}{url}"
-            
         if url:
+            expected_hash = f.get("content_hash") or f.get("sha256") or f.get("sp_effect_sha256")
+            tasks.append((idx, f, url, expected_hash))
+
+    if not tasks:
+        raise FusouDatasetsError(
+            f"No files downloaded (out of {len(files)} files).\n"
+            "This usually indicates a network issue, permission problem, or server-side error."
+        )
+
+    cancel_event = threading.Event()
+
+    def _fetch_one(task: tuple[int, Dict[str, Any], str, Optional[str]]) -> tuple[int, Optional[pd.DataFrame]]:
+        idx, f_meta, url, expected_hash = task
+        if cancel_event.is_set():
+            return idx, None
+        try:
+            # _download_avro already calls _normalize_dataframe once; avoid redundant normalization.
+            return idx, _download_avro(url, expected_hash=expected_hash)
+        except Exception as e:
+            cancel_event.set()
+            raise FusouDatasetsError(
+                f"Failed to download partition file '{f_meta.get('file_path')}': {e}\n"
+                "Aborting load to prevent partial/corrupted dataset from being returned."
+            ) from e
+
+    ordered_dfs: List[Optional[pd.DataFrame]] = [None] * len(files)
+    max_workers = min(MAX_DOWNLOAD_WORKERS, len(tasks))
+
+    if max_workers <= 1:
+        for task in tqdm(tasks, desc=f"Loading {table}", unit="file", disable=not show_progress):
+            idx, df_part = _fetch_one(task)
+            ordered_dfs[idx] = df_part
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(_fetch_one, task) for task in tasks]
             try:
-                expected_hash = f.get("content_hash") or f.get("sha256") or f.get("sp_effect_sha256")
-                df_part = _download_avro(url, expected_hash=expected_hash)
-                dfs.append(_normalize_dataframe(df_part))
-            except Exception as e:
-                raise FusouDatasetsError(
-                    f"Failed to download partition file '{f.get('file_path')}': {e}\n"
-                    "Aborting load to prevent partial/corrupted dataset from being returned."
-                ) from e
-    
+                with tqdm(total=len(futures), desc=f"Loading {table}", unit="file", disable=not show_progress) as pbar:
+                    for fut in as_completed(futures):
+                        idx, df_part = fut.result()
+                        ordered_dfs[idx] = df_part
+                        pbar.update(1)
+            except BaseException:
+                cancel_event.set()
+                for pending in futures:
+                    pending.cancel()
+                raise
+
+    dfs = [df for df in ordered_dfs if df is not None]
     if not dfs:
         raise FusouDatasetsError(
             f"No files downloaded (out of {len(files)} files).\n"
@@ -138,10 +194,7 @@ def _download_files(files: list, table: str, show_progress: bool = True) -> pd.D
         )
     
     combined_df = pd.concat(dfs, ignore_index=True)
-    sort_cols = [c for c in ["timestamp", "index", "uuid", "id"] if c in combined_df.columns]
-    if sort_cols:
-        combined_df = combined_df.sort_values(by=sort_cols).reset_index(drop=True)
-    return combined_df
+    return _sort_combined_dataframe(combined_df)
 
 
 def list_tables(_retry: bool = True) -> List[str]:
@@ -254,9 +307,40 @@ def load(
                         print(f"[Cache] Loading {table} from cache (valid)", file=sys.stderr)
                         return pd.read_parquet(data_path)
                     else:
+                        prev_sigs = manifest.get("file_signatures")
+                        curr_sigs = _compute_file_signatures(files)
+                        target_version = detected_version or table_version or resolved_cache_version or "unknown"
+                        # Incremental fast path: only when every file has a unique id, all prior
+                        # partitions are intact (verified via exact SHA-256 hash match against the
+                        # cached manifest), and strictly new partitions were appended.
+                        if (
+                            isinstance(prev_sigs, dict)
+                            and prev_sigs
+                            and len(curr_sigs) == len(files)
+                            and len(prev_sigs) < len(curr_sigs)
+                            and all(curr_sigs.get(k) == v for k, v in prev_sigs.items())
+                        ):
+                            existing_files = [f for f in files if str(f.get("id")) in prev_sigs]
+                            delta_files = [f for f in files if str(f.get("id")) not in prev_sigs]
+                            if delta_files and _compute_files_hash(existing_files) == manifest.get("hash"):
+                                print(
+                                    f"[Cache] Incremental update for {table}: downloading {len(delta_files)}/{len(files)} new file(s)",
+                                    file=sys.stderr,
+                                )
+                                cached_df = pd.read_parquet(data_path)
+                                delta_df = _download_files(delta_files, table, show_progress)
+                                if cached_df.empty:
+                                    df = delta_df
+                                elif delta_df.empty:
+                                    df = cached_df
+                                else:
+                                    df = _sort_combined_dataframe(pd.concat([cached_df, delta_df], ignore_index=True))
+                                _save_to_cache(table, period_tag, target_version, df, files, split=split)
+                                return df
+
                         print(f"[Cache] Data updated, re-downloading {table}", file=sys.stderr)
                         df = _download_files(files, table, show_progress)
-                        _save_to_cache(table, period_tag, detected_version or table_version or "unknown", df, files, split=split)
+                        _save_to_cache(table, period_tag, target_version, df, files, split=split)
                         return df
             except Exception as e:
                 print(f"[Cache] Validation failed, re-downloading: {e}", file=sys.stderr)

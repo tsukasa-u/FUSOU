@@ -1,6 +1,7 @@
 import * as node_util from 'node:util';
 import * as node_zlib from 'node:zlib';
 import {
+  decodeAvroOcfToJson,
   decodeAvroOcfToJsonAsync,
   compressBrotli,
   buildOverviewSnapshot,
@@ -11,10 +12,21 @@ import {
 import { toUint8Array } from './utils/binary';
 import { z } from "zod";
 import { normalizeTableVersion } from "./version";
-import { inspectAvroFrames } from "./avro-integrity";
+import { inspectAvroFramesWithHeader } from "./avro-integrity";
 
 const brotliDecompressAsync = node_util.promisify(node_zlib.brotliDecompress);
 export const MAX_SNAPSHOT_JSON_BYTES = 16 * 1024 * 1024;
+const SORTIE_SNAPSHOT_CONCURRENCY = 4;
+
+function isLikelyPlainJsonBytes(buf: Uint8Array): boolean {
+  for (let i = 0; i < buf.byteLength; i += 1) {
+    const b = buf[i];
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+    return b === 0x7b || b === 0x5b;
+  }
+  return false;
+}
+
 const SnapshotSchema = z.object({
   success: z.literal(true),
   battles: z.array(z.record(z.string(), z.unknown())),
@@ -32,19 +44,26 @@ const DetailSchema = z.object({
 async function readSnapshot(object: R2ObjectBody): Promise<unknown> {
   if (object.size > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Compressed snapshot exceeds 16 MiB");
   const raw = Buffer.from(await object.arrayBuffer());
+  if (raw.byteLength === 0) throw new SyntaxError("Empty snapshot payload");
   if (raw.byteLength > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Snapshot input exceeds 16 MiB");
-  try {
-    return JSON.parse(raw.toString("utf8")) as unknown;
-  } catch {
-    const expanded = await brotliDecompressAsync(raw, { maxOutputLength: MAX_SNAPSHOT_JSON_BYTES });
-    return JSON.parse(expanded.toString("utf8")) as unknown;
+  if (isLikelyPlainJsonBytes(raw)) {
+    try {
+      return JSON.parse(raw.toString("utf8")) as unknown;
+    } catch {
+      // Fall through to Brotli decompression
+    }
   }
+  const expanded = await brotliDecompressAsync(raw, { maxOutputLength: MAX_SNAPSHOT_JSON_BYTES });
+  return JSON.parse(expanded.toString("utf8")) as unknown;
+}
+
+async function compressSnapshotJson(json: string): Promise<Uint8Array> {
+  if (Buffer.byteLength(json) > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Snapshot JSON exceeds 16 MiB");
+  return compressBrotli(json);
 }
 
 async function compressSnapshot(value: unknown): Promise<Uint8Array> {
-  const json = JSON.stringify(value);
-  if (Buffer.byteLength(json) > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Snapshot JSON exceeds 16 MiB");
-  return compressBrotli(json);
+  return compressSnapshotJson(JSON.stringify(value));
 }
 
 interface Env {
@@ -66,7 +85,10 @@ interface BufferRow {
 
 async function parseAvroRecordsFromBuffer(data: ArrayBuffer): Promise<JsonRecord[]> {
   const bytes = toUint8Array(data);
-  inspectAvroFrames(bytes);
+  const frame = inspectAvroFramesWithHeader(bytes);
+  if (frame.codec === "null") {
+    return decodeAvroOcfToJson(bytes, { parsedHeader: frame.header, maxRecords: 10000 });
+  }
   return decodeAvroOcfToJsonAsync(bytes, { maxRecords: 10000, maxDecodedBytes: 4 * 1024 * 1024 });
 }
 
@@ -121,11 +143,17 @@ async function saveOverviewAndDropsSnapshot(
   let historicalDecks: JsonRecord[] = [];
   let historicalShips: JsonRecord[] = [];
 
-  const existingObj = await env.BATTLE_DATA_BUCKET.get(overviewKey);
-  const existingDropsObj = await env.BATTLE_DATA_BUCKET.get(dropsKey);
-  const existingDrops = existingDropsObj ? SnapshotSchema.parse(await readSnapshot(existingDropsObj)) : null;
-  if (existingObj) {
-      const existingOverview = SnapshotSchema.parse(await readSnapshot(existingObj));
+  const [existingObj, existingDropsObj] = await Promise.all([
+    env.BATTLE_DATA_BUCKET.get(overviewKey),
+    env.BATTLE_DATA_BUCKET.get(dropsKey),
+  ]);
+  const [existingOverviewRaw, existingDropsRaw] = await Promise.all([
+    existingObj ? readSnapshot(existingObj) : Promise.resolve(null),
+    existingDropsObj ? readSnapshot(existingDropsObj) : Promise.resolve(null),
+  ]);
+  const existingDrops = existingDropsRaw ? SnapshotSchema.parse(existingDropsRaw) : null;
+  if (existingOverviewRaw) {
+      const existingOverview = SnapshotSchema.parse(existingOverviewRaw);
 
       const existingBattles = Array.isArray(existingOverview.battles) ? existingOverview.battles : [];
       const existingCells = Array.isArray(existingOverview.cells) ? existingOverview.cells : [];
@@ -300,7 +328,14 @@ export async function generateAndSaveSnapshots(
 
   let sortiesSaved = 0;
   let retainedDetailBytes = 0;
-  for (const sortie of sortiesByEnvUuid.values()) {
+  const sortieList = [...sortiesByEnvUuid.values()];
+  let nextSortieIdx = 0;
+  const processSortieWorker = async () => {
+    while (true) {
+      const idx = nextSortieIdx;
+      nextSortieIdx += 1;
+      if (idx >= sortieList.length) break;
+      const sortie = sortieList[idx]!;
       const envUuid = sortie.env_uuid;
       const r2Key = 'snapshots/env_detail/' + sortie.period_tag + '/' + envUuid + '.json.br';
       const existingObj = await env.BATTLE_DATA_BUCKET.get(r2Key);
@@ -312,16 +347,22 @@ export async function generateAndSaveSnapshots(
           throw new Error("Existing sortie identity/version mismatch");
         }
       }
-        for (const table of new Set([...Object.keys(previousTables?.tables ?? {}), ...Object.keys(sortie.tables)])) {
-          const records = previousTables?.tables[table] ?? [];
-          const byKey = new Map<string, JsonRecord>();
-          for (const record of [...records, ...(sortie.tables[table] ?? [])]) {
+      for (const table of new Set([...Object.keys(previousTables?.tables ?? {}), ...Object.keys(sortie.tables)])) {
+        const prevRecords = previousTables?.tables[table];
+        const currRecords = sortie.tables[table];
+        const byKey = new Map<string, JsonRecord>();
+        const addRecords = (list: JsonRecord[] | undefined) => {
+          if (!list) return;
+          for (const record of list) {
             const uuid = record["uuid"];
             const key = typeof uuid === "string"
-              ? JSON.stringify([uuid, record["index"], record["index_1"], record["index_2"], record["cell_index"]])
+              ? `${uuid}\0${record["index"] ?? ""}\0${record["index_1"] ?? ""}\0${record["index_2"] ?? ""}\0${record["cell_index"] ?? ""}`
               : JSON.stringify(record);
             byKey.set(key, record);
-        }
+          }
+        };
+        addRecords(prevRecords);
+        addRecords(currRecords);
         sortie.tables[table] = [...byKey.values()];
       }
       const actualTimestamp = resolveSortieTimestamp(envUuid, sortie.tables, sortie.fallbackTimestamp);
@@ -332,9 +373,11 @@ export async function generateAndSaveSnapshots(
         timestamp: actualTimestamp,
         tables: sortie.tables,
       };
-      retainedDetailBytes += Buffer.byteLength(JSON.stringify(detailPayload));
+      // Serialize once for both resource-bound check and Brotli compression.
+      const detailJson = JSON.stringify(detailPayload);
+      retainedDetailBytes += Buffer.byteLength(detailJson);
       if (retainedDetailBytes > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Merged sortie batch exceeds 16 MiB");
-      const compressed = await compressSnapshot(detailPayload);
+      const compressed = await compressSnapshotJson(detailJson);
 
       const saved = await env.BATTLE_DATA_BUCKET.put(r2Key, compressed, {
         onlyIf: existingObj ? { etagMatches: existingObj.etag } : { etagDoesNotMatch: "*" },
@@ -351,8 +394,15 @@ export async function generateAndSaveSnapshots(
         },
       });
       if (!saved) throw new Error("Concurrent sortie snapshot publication");
-      sortiesSaved++;
-  }
+      sortiesSaved += 1;
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(SORTIE_SNAPSHOT_CONCURRENCY, sortieList.length) },
+      processSortieWorker,
+    ),
+  );
 
   const sortiesByPeriodTag = new Map<string, SortieBundle[]>();
 

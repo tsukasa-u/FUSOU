@@ -16,7 +16,6 @@ import {
   mergeAvroOCF,
   mergeAvroOCFWithBoundaries,
   MergeResult,
-  parseOcfHeader,
 } from "@fusou/compaction-core";
 import { getAvroHeaderLengthFromPrefix } from "@fusou/compaction-core";
 import { createTursoClientFromEnv, type BufferLogRecord } from "./db/turso-client";
@@ -24,7 +23,7 @@ import {
   claimCompaction, finishCompaction, releaseCompaction, markCompactionPublished,
   MAX_COMPACTION_INPUT_BYTES, type CompactionClaim,
 } from "./db/compaction-state";
-import { inspectAvroFrames } from "./avro-integrity";
+import { inspectAvroFramesWithHeader } from "./avro-integrity";
 import { normalizeTableVersion } from "./version";
 import { toArrayBuffer, toUint8Array } from "./utils/binary";
 
@@ -58,6 +57,8 @@ interface DatasetBlock {
   dataset_id: string;
   avroData: Uint8Array;
   recordCount: number;
+  sourceFileCount: number;
+  codec: string;
   startTimestamp: number;
   endTimestamp: number;
   trust_tag: string | null;
@@ -121,28 +122,45 @@ function resolveTrustTag(tags: Array<string | null | undefined>): string | null 
  * Each dataset gets one concatenated block in the final file
  */
 function groupByDataset(rows: BufferRow[]): ArchiveGroup[] {
-  const groupMap = new Map<string, Map<string, BufferRow[]>>();
-  const encodings = new Map<string, string>();
+  const groupMap = new Map<
+    string,
+    Map<string, Array<{ row: BufferRow; bytes: Uint8Array; recordCount: number; codec: string }>>
+  >();
+  const groupRawSchemas = new Map<string, { codec: string; rawSchema: string | undefined; schema: unknown; canonical?: string }>();
 
-  // Group by (table_version::table_name::period_tag) -> dataset_id -> rows[]
+  // Group by (table_version::table_name::period_tag) -> dataset_id -> parsed rows[]
+  // Single-pass Avro frame & header inspection per row.
   for (const row of rows) {
     const groupKey = `${row.table_version}::${row.table_name}::${row.period_tag}`;
     const bytes = toUint8Array(row.data);
-    inspectAvroFrames(bytes);
-    const header = parseOcfHeader(bytes);
-    const encoding = JSON.stringify([header.codec ?? "null", header.schema]);
-    if (encodings.has(groupKey) && encodings.get(groupKey) !== encoding) {
+    const frame = inspectAvroFramesWithHeader(bytes);
+    const rawSchema = frame.header.metadata["avro.schema"];
+    const existing = groupRawSchemas.get(groupKey);
+    if (!existing) {
+      groupRawSchemas.set(groupKey, { codec: frame.codec, rawSchema, schema: frame.header.schema });
+    } else if (existing.codec !== frame.codec) {
       throw new Error(`Incompatible Avro schema/codec in ${groupKey}`);
+    } else if (existing.rawSchema !== rawSchema) {
+      if (existing.canonical === undefined) {
+        existing.canonical = JSON.stringify([existing.codec, existing.schema]);
+      }
+      const currentCanonical = JSON.stringify([frame.codec, frame.header.schema]);
+      if (existing.canonical !== currentCanonical) {
+        throw new Error(`Incompatible Avro schema/codec in ${groupKey}`);
+      }
     }
-    encodings.set(groupKey, encoding);
-    if (!groupMap.has(groupKey)) {
-      groupMap.set(groupKey, new Map());
+
+    let datasetMap = groupMap.get(groupKey);
+    if (!datasetMap) {
+      datasetMap = new Map();
+      groupMap.set(groupKey, datasetMap);
     }
-    const datasetMap = groupMap.get(groupKey)!;
-    if (!datasetMap.has(row.dataset_id)) {
-      datasetMap.set(row.dataset_id, []);
+    let datasetRows = datasetMap.get(row.dataset_id);
+    if (!datasetRows) {
+      datasetRows = [];
+      datasetMap.set(row.dataset_id, datasetRows);
     }
-    datasetMap.get(row.dataset_id)!.push(row);
+    datasetRows.push({ row, bytes, recordCount: frame.recordCount, codec: frame.codec });
   }
 
   // Convert to ArchiveGroup[]
@@ -164,22 +182,30 @@ function groupByDataset(rows: BufferRow[]): ArchiveGroup[] {
     }
     const blocks: DatasetBlock[] = [];
 
-    for (const [dataset_id, rows] of datasetMap.entries()) {
-      // Convert all Avro OCF binaries to Uint8Array
-      // D1 might return BLOB as Uint8Array or ArrayBuffer depending on driver
-      // FIXED: Properly handle all cases including Uint8Array views with byteOffset
-      const ocfFiles: Uint8Array[] = rows.map((row) => toUint8Array(row.data));
+    for (const [dataset_id, datasetRows] of datasetMap.entries()) {
+      const ocfFiles: Uint8Array[] = new Array(datasetRows.length);
+      let totalRecordCount = 0;
+      let startTimestamp = Number.POSITIVE_INFINITY;
+      let endTimestamp = Number.NEGATIVE_INFINITY;
+      const trustTags: Array<string | null> = new Array(datasetRows.length);
 
-      // Merge multiple Avro OCF files into a single valid OCF
-      // This preserves the header (magic, metadata, sync marker) from the first file
-      // and properly concatenates data blocks from all files
+      for (let i = 0; i < datasetRows.length; i += 1) {
+        const entry = datasetRows[i]!;
+        ocfFiles[i] = entry.bytes;
+        totalRecordCount += entry.recordCount;
+        const ts = entry.row.timestamp;
+        if (ts < startTimestamp) startTimestamp = ts;
+        if (ts > endTimestamp) endTimestamp = ts;
+        trustTags[i] = entry.row.trust_tag;
+      }
+
       if (ocfFiles.length === 0) {
         throw new Error(`No OCF files to merge for dataset ${dataset_id}`);
       }
 
       let mergedAvro: Uint8Array;
       try {
-        mergedAvro = mergeAvroOCF(ocfFiles);
+        mergedAvro = ocfFiles.length === 1 ? ocfFiles[0]! : mergeAvroOCF(ocfFiles);
       } catch (err) {
         console.error(
           `[Archiver] Failed to merge ${ocfFiles.length} OCF files for dataset ${dataset_id} (total ${ocfFiles.reduce((s, o) => s + o.byteLength, 0)}B):`,
@@ -190,14 +216,15 @@ function groupByDataset(rows: BufferRow[]): ArchiveGroup[] {
         );
       }
 
-      const timestamps = rows.map((r) => r.timestamp);
       blocks.push({
         dataset_id,
         avroData: mergedAvro,
-        recordCount: inspectAvroFrames(mergedAvro).recordCount,
-        startTimestamp: Math.min(...timestamps),
-        endTimestamp: Math.max(...timestamps),
-        trust_tag: resolveTrustTag(rows.map((r) => r.trust_tag)),
+        recordCount: totalRecordCount,
+        sourceFileCount: datasetRows.length,
+        codec: datasetRows[0]!.codec,
+        startTimestamp,
+        endTimestamp,
+        trust_tag: resolveTrustTag(trustTags),
       });
     }
 
@@ -554,9 +581,10 @@ async function handleCronBatch(env: Env): Promise<boolean> {
 
         // Register file in D1
         try {
-          const rawMaxTimestamp = Math.max(
-            ...chunk.blocks.map((b) => b.endTimestamp),
-          );
+          let rawMaxTimestamp = Number.NEGATIVE_INFINITY;
+          for (const b of chunk.blocks) {
+            if (b.endTimestamp > rawMaxTimestamp) rawMaxTimestamp = b.endTimestamp;
+          }
           const HOUR_MS = 60 * 60 * 1000;
           const anchorTimestamp =
             Number.isFinite(rawMaxTimestamp) && rawMaxTimestamp > 0
@@ -574,7 +602,7 @@ async function handleCronBatch(env: Env): Promise<boolean> {
             "hourly",
             chunkWindowStart,
             chunkWindowEnd,
-            inspectAvroFrames(combined).codec,
+            chunk.blocks[0]?.codec ?? "null",
           );
 
           // FIXED: Create block indexes using accurate boundaries from merge result
@@ -602,11 +630,7 @@ async function handleCronBatch(env: Env): Promise<boolean> {
               end_timestamp: block.endTimestamp,
               window_start_ms: chunkWindowStart,
               window_end_ms: chunkWindowEnd,
-              source_file_count: rows.filter((row) =>
-                row.dataset_id === block.dataset_id &&
-                row.table_name === group.key.table_name &&
-                row.period_tag === group.key.period_tag &&
-                row.table_version === group.key.table_version).length,
+              source_file_count: block.sourceFileCount,
               trust_tag: block.trust_tag,
             });
           }
@@ -620,7 +644,10 @@ async function handleCronBatch(env: Env): Promise<boolean> {
         totalBytes += actualSize;
         totalDatasets += chunk.blocks.length;
       }
+      // Release merged archive buffers for this group immediately to bound Worker peak RAM.
+      group.blocks.length = 0;
     }
+    groups.length = 0;
 
     // Summary log
     console.log(

@@ -189,7 +189,7 @@ def load_synergy(
                 try:
                     cache_path.parent.mkdir(parents=True, exist_ok=True)
                     with open(cache_path, "w", encoding="utf-8") as f:
-                        json.dump(data, f, ensure_ascii=False, indent=2)
+                        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
                     if manifest_path:
                         manifest = {
                             "period_tag": tag,

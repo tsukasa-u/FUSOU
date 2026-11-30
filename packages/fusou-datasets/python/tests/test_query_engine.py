@@ -161,3 +161,69 @@ def test_resolve_cached_file_prefers_exact_legacy_regular_over_latest_master(tmp
     assert _resolve_cached_file(
         tmp_path, "mst_ships", "2026-09", table_version="0.6.0", split="train"
     ) == legacy_regular
+
+
+def test_prepare_for_merge_duplicate_index_and_leading_null():
+    # Simulates a DataFrame produced by a previous explode() with duplicate index labels
+    # and a leading None before an array entry.
+    df = pd.DataFrame(
+        {
+            "id": [1, 1, 2],
+            "tags": [None, ["a", "b"], ["c"]],
+        },
+        index=[0, 0, 1],
+    )
+    exploded = _prepare_for_merge(df, "tags")
+    assert len(exploded) == 4
+    assert pd.isna(exploded["tags"].iloc[0])
+    assert exploded["tags"].iloc[1:].tolist() == ["a", "b", "c"]
+
+
+def test_query_parquet_column_projection_pushdown(tmp_path, monkeypatch):
+    import fusou_datasets.query_engine as query_engine
+
+    battle_file = tmp_path / "battle" / "0.6.0" / "latest" / "train" / "data.parquet"
+    cells_file = tmp_path / "cells" / "0.6.0" / "latest" / "train" / "data.parquet"
+    battle_file.parent.mkdir(parents=True)
+    cells_file.parent.mkdir(parents=True)
+
+    pd.DataFrame({
+        "uuid": ["b1", "b2"],
+        "cell_id": [10, 20],
+        "unused_heavy_col": ["x" * 100, "y" * 100],
+    }).to_parquet(battle_file, index=False)
+
+    pd.DataFrame({
+        "uuid": ["c1", "c2"],
+        "battles": ["b1", "b2"],
+        "maparea_id": [5, 7],
+        "unused_cells_col": [999, 888],
+    }).to_parquet(cells_file, index=False)
+
+    monkeypatch.setitem(fd._config, "cache_dir", str(tmp_path))
+    monkeypatch.setitem(fd._config, "table_version", "0.6.0")
+    monkeypatch.setitem(fd._config, "period_tag", "latest")
+
+    real_read_parquet = pd.read_parquet
+    seen_projections = {}
+
+    def spy_read_parquet(path, *args, **kwargs):
+        seen_projections[path.parent.parent.parent.parent.name] = kwargs.get("columns")
+        return real_read_parquet(path, *args, **kwargs)
+
+    monkeypatch.setattr(query_engine.pd, "read_parquet", spy_read_parquet)
+
+    res = query_engine.query(
+        [Tables.Battle.CELL_ID, Tables.Cells.MAPAREA_ID],
+        period_tag="latest",
+        table_version="0.6.0",
+        split="train",
+    )
+
+    assert seen_projections["battle"] == ["cell_id", "uuid"]
+    assert seen_projections["cells"] == ["battles", "maparea_id"]
+    assert res.to_dict(orient="records") == [
+        {"cell_id": 10, "maparea_id": 5},
+        {"cell_id": 20, "maparea_id": 7},
+    ]
+
