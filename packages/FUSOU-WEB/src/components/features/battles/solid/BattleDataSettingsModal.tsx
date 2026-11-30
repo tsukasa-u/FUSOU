@@ -9,10 +9,16 @@ import {
   type LocalAvroLoadLimits,
 } from "@/features/battles/local-directory/limits";
 import type { MasterDataLoadStatusItem } from "@/components/common/solid/MasterDataLoadStatusAlert";
-import { supportsLocalDirectoryPicker } from "@/features/battles/local-directory/picker";
 import type { LocalDirectoryPermissionState } from "@/features/battles/local-directory/permissions";
 import type { ManifestScanProgress, ManifestScanResult } from "@/features/battles/local-directory/manifest-scanner";
 import { AlertMessage } from "@/components/common/solid/AlertMessage";
+
+function supportsLocalDirectoryPicker(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker === "function"
+  );
+}
 
 type Props = {
   ref: (element: HTMLDialogElement) => void;

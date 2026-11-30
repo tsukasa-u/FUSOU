@@ -2,6 +2,8 @@
 import DocsLayout from "@/layouts/DocsLayout.astro";
 import { isLocalDev, getAllLocalDocs } from "@/utils/localDocs";
 
+export const prerender = true;
+
 const isStorybook = Astro.props["storybook"] === true;
 
 // クラウド環境（本番）ではアクセス不可 (404)

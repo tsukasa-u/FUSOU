@@ -1,5 +1,4 @@
 ---
-import "@/assets/app.css";
 import Layout from "@/layouts/Layout.astro";
 import Navigation from "@/components/common/astro/layout/Navigation.astro";
 import LeftMenu from "@/components/features/docs/astro/LeftMenu.astro";
@@ -66,8 +65,10 @@ if (entry?.data?.contributors) {
 
 const currentSlug = (Astro.params["slug"] as string | undefined) ?? entry?.id ?? entry?.slug;
 
+// Fetch docs collection once and share with LeftMenu to avoid duplicate collection loads.
+const allDocs = await getCollection("docs");
+
 if (currentSlug) {
-  const allDocs = await getCollection("docs");
   const sortedDocs = allDocs
     .map((d: any) => ({
       slug: (d.id || d.slug || "").replace(/\.md$/, ""),
@@ -85,6 +86,11 @@ if (currentSlug) {
     nextDoc = sortedDocs[currentIndex + 1];
   }
 }
+
+const rawBody = typeof entry?.body === "string" ? entry.body : "";
+const needsKatex = rawBody.length > 0 && /(?:\$\$|\\\(|\\\[|\$[^$\s])/.test(rawBody);
+const needsMermaid =
+  rawBody.length > 0 && /```\s*mermaid\b|<pre[^>]*\bmermaid\b/i.test(rawBody);
 ---
 
 <Layout title={title} description={description} tutorial={tutorial}>
@@ -93,11 +99,15 @@ if (currentSlug) {
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&icon_names=report,info,feedback,warning,lightbulb"
     />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/katex@0.15.2/dist/katex.min.css"
-    />
-    <MermaidRenderer />
+    {
+      needsKatex && (
+        <link
+          rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/katex@0.15.2/dist/katex.min.css"
+        />
+      )
+    }
+    {needsMermaid && <MermaidRenderer />}
   </slot>
 
   <Navigation filled={true} />
@@ -110,7 +120,7 @@ if (currentSlug) {
       <aside
         class="hidden lg:block lg:col-span-5 xl:col-span-4 xl:col-start-1 pr-3 sticky top-20 self-start h-fit min-w-0"
       >
-        <LeftMenu />
+        <LeftMenu allDocs={allDocs} />
       </aside>
 
       <main

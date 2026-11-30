@@ -511,6 +511,9 @@ function isSynergyRule(value: unknown, effectRule: boolean): boolean {
   for (const key of ["combos_gz_b64", "combos_b64", "combos_u16_b64", "combos_u32_b64"]) {
     if (key in record && typeof record[key] !== "string") return false;
   }
+  if ("combos_bin" in record && !(record["combos_bin"] instanceof Uint8Array)) return false;
+  if ("combos_u16_bin" in record && !(record["combos_u16_bin"] instanceof Uint16Array)) return false;
+  if ("combos_u32_bin" in record && !(record["combos_u32_bin"] instanceof Uint32Array)) return false;
   if (
     "combos_codec" in record &&
     record["combos_codec"] !== "u8" &&
@@ -576,16 +579,12 @@ function isSynergyResponse(value: unknown): value is SynergyResponse {
 }
 
 function base64ToBytes(base64: string): Uint8Array {
-  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    const chunk = bytes.subarray(i, i + 0x8000);
-    out += String.fromCharCode(...chunk);
+  const binary = atob(base64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
   }
-  return btoa(out);
+  return out;
 }
 
 async function gunzipBytes(input: Uint8Array): Promise<Uint8Array> {
@@ -614,16 +613,25 @@ async function normalizeCompressedComboRules(
     if (!rules) continue;
     for (const rule of rules) {
       if (!rule.combos_gz_b64 || !rule.combos_codec) continue;
-      
+
       const p = (async () => {
         const inflated = await gunzipBytes(base64ToBytes(rule.combos_gz_b64!));
-        const inflatedB64 = bytesToBase64(inflated);
+        // Store decoded binary typed arrays directly (structured-cloneable in IndexedDB),
+        // avoiding base64 inflation (+33% RAM/IDB) and runtime atob() decoding.
         if (rule.combos_codec === "u8") {
-          rule.combos_b64 = inflatedB64;
+          rule.combos_bin = inflated;
         } else if (rule.combos_codec === "u16") {
-          rule.combos_u16_b64 = inflatedB64;
+          rule.combos_u16_bin = new Uint16Array(
+            inflated.buffer,
+            inflated.byteOffset,
+            Math.floor(inflated.byteLength / 2),
+          );
         } else {
-          rule.combos_u32_b64 = inflatedB64;
+          rule.combos_u32_bin = new Uint32Array(
+            inflated.buffer,
+            inflated.byteOffset,
+            Math.floor(inflated.byteLength / 4),
+          );
         }
         delete rule.combos_gz_b64;
         delete rule.combos_codec;

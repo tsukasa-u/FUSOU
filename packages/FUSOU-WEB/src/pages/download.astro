@@ -1,9 +1,10 @@
 ---
-import "@/assets/app.css";
 import Layout from "@/layouts/Layout.astro";
 import Navigation from "@/components/common/astro/layout/Navigation.astro";
 import PageShell from "@/components/common/astro/ui/PageShell.astro";
 import PageHeader from "@/components/common/astro/ui/PageHeader.astro";
+
+export const prerender = true;
 
 const releaseBase =
   "https://github.com/tsukasa-u/FUSOU/releases/latest/download";

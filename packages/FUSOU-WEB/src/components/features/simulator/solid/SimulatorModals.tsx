@@ -16,7 +16,7 @@ import {
   setCombinedFleetType,
 } from "@/features/simulator/simulator-mutations";
 import { writeDisplaySettings } from "@/features/simulator/airbase-renderer";
-import { captureAndSaveImage, type CaptureImageOptions } from "@/features/simulator/image-capture";
+import type { CaptureImageOptions } from "@/features/simulator/image-capture";
 
 import { ShipSelectionModal } from "./ShipSelectionModal";
 import { EquipSelectionModal } from "./EquipSelectionModal";
@@ -162,6 +162,7 @@ export function SaveImageModal() {
   const handleSave = async () => {
     setSaving(true);
     try {
+      const { captureAndSaveImage } = await import("@/features/simulator/image-capture");
       await captureAndSaveImage({
         fleetTarget: target(),
         includeAirBase: target() === "airbase" ? true : includeAirbase(),

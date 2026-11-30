@@ -3,6 +3,7 @@ import PageLayout from "@/layouts/Layout.astro";
 import Navigation from "@/components/common/astro/layout/Navigation.astro";
 import PageShell from "@/components/common/astro/ui/PageShell.astro";
 import { createSupabaseServerClient } from "@/lib/supabaseServer";
+import { validateJWT } from "@/server/utils";
 import { env as cfEnv } from "cloudflare:workers";
 
 export const prerender = false;
@@ -16,16 +17,23 @@ if (!isStorybook) {
   const accessTokenCookie = cookies.get("sb-access-token");
   const refreshTokenCookie = cookies.get("sb-refresh-token");
 
-  if (accessTokenCookie?.value && refreshTokenCookie?.value) {
-    try {
-      const supabase = createSupabaseServerClient(cookies, runtimeEnv);
-      const session = await supabase.auth.setSession({
-        refresh_token: refreshTokenCookie.value,
-        access_token: accessTokenCookie.value,
-      });
-      isAuthenticated = Boolean(session.data.session?.access_token);
-    } catch {
-      // Session invalid — user is not logged in
+  if (accessTokenCookie?.value) {
+    // Fast local JWKS verification avoids blocking SSR on a Supabase Auth round-trip
+    // when the access token is still valid.
+    const verified = await validateJWT(accessTokenCookie.value);
+    if (verified) {
+      isAuthenticated = true;
+    } else if (refreshTokenCookie?.value) {
+      try {
+        const supabase = createSupabaseServerClient(cookies, runtimeEnv);
+        const session = await supabase.auth.setSession({
+          refresh_token: refreshTokenCookie.value,
+          access_token: accessTokenCookie.value,
+        });
+        isAuthenticated = Boolean(session.data.session?.access_token);
+      } catch {
+        // Session invalid — user is not logged in
+      }
     }
   }
 }

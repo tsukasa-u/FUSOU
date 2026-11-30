@@ -1,5 +1,5 @@
 import dagre from "@dagrejs/dagre";
-import type { ELK as ElkInstance } from "elkjs/lib/elk.bundled.js";
+import type { ELK as ElkInstance } from "elkjs/lib/elk-api.js";
 import type { GraphEdge, GraphNode } from "./schemaGraphTypes";
 
 export const NODE_WIDTH = 300;
@@ -32,9 +32,26 @@ let elkInstancePromise: Promise<ElkInstance> | null = null;
 
 async function getElk(): Promise<ElkInstance> {
   if (!elkInstancePromise) {
-    elkInstancePromise = import("elkjs/lib/elk.bundled.js").then(
-      ({ default: ELK }) => new ELK(),
-    );
+    if (typeof Worker !== "undefined") {
+      elkInstancePromise = Promise.all([
+        import("elkjs/lib/elk-api.js"),
+        import("elkjs/lib/elk-worker.min.js?url"),
+      ]).then(
+        ([{ default: ELK }, { default: workerUrl }]) =>
+          new ELK({ workerUrl }),
+      );
+    } else if (import.meta.env.SSR || import.meta.env.MODE === "test") {
+      elkInstancePromise = import("elkjs/lib/elk.bundled.js").then(
+        ({ default: ELK }) => new ELK(),
+      );
+    } else {
+      elkInstancePromise = Promise.reject(
+        new Error("Web Worker is required for ELK layout in the browser"),
+      );
+    }
+    elkInstancePromise.catch(() => {
+      elkInstancePromise = null;
+    });
   }
   return elkInstancePromise;
 }

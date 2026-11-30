@@ -14,7 +14,13 @@ import {
 } from "solid-js";
 import {
   Chart,
-  registerables,
+  Filler,
+  Legend,
+  LineController,
+  LineElement,
+  LinearScale,
+  PointElement,
+  Tooltip,
   type ChartOptions,
 } from "chart.js";
 import { cachedFetch } from "@/utils/fetchCache";
@@ -56,7 +62,15 @@ import ShipGrowthSearchFilterBar from "./ShipGrowthSearchFilterBar";
 import ShipGrowthFilterModal, { SHIP_TYPE_GROUPS } from "./ShipGrowthFilterModal";
 import { ActiveFilterChips, type FilterChipItem } from "@/components/common/solid/ActiveFilterChips";
 
-Chart.register(...registerables);
+Chart.register(
+  LineController,
+  LineElement,
+  PointElement,
+  LinearScale,
+  Filler,
+  Legend,
+  Tooltip,
+);
 
 
 type PeriodSource = "live" | "latest" | "cumulative" | "all";

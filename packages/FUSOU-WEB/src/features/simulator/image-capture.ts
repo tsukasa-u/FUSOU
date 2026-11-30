@@ -1,12 +1,22 @@
 // ── Image capture pipeline ──
 
-import { toBlob as htmlToImageToBlob } from "html-to-image";
-
 type HtmlToImageToBlobFn = (
   el: HTMLElement,
   opts?: Record<string, unknown>,
 ) => Promise<Blob | null>;
-const toBlobImpl = htmlToImageToBlob as unknown as HtmlToImageToBlobFn;
+
+let htmlToImageToBlobPromise: Promise<HtmlToImageToBlobFn> | null = null;
+async function getHtmlToImageToBlob(): Promise<HtmlToImageToBlobFn> {
+  if (!htmlToImageToBlobPromise) {
+    htmlToImageToBlobPromise = import("html-to-image").then(
+      (mod) => mod.toBlob as unknown as HtmlToImageToBlobFn,
+    );
+    htmlToImageToBlobPromise.catch(() => {
+      htmlToImageToBlobPromise = null;
+    });
+  }
+  return htmlToImageToBlobPromise;
+}
 const TRANSPARENT_PIXEL =
   "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=";
 
@@ -533,6 +543,7 @@ export async function captureAndSaveImage(options: CaptureImageOptions): Promise
           if (!transparentBackground) {
             renderOpts["backgroundColor"] = "#eceff3";
           }
+          const toBlobImpl = await getHtmlToImageToBlob();
           blob = await toBlobImpl(prepared.node, renderOpts);
         } catch (e) {
           primaryError = e;
@@ -574,6 +585,7 @@ export async function captureAndSaveImage(options: CaptureImageOptions): Promise
           if (!transparentBackground) {
             retryRenderOpts["backgroundColor"] = "#eceff3";
           }
+          const toBlobImpl = await getHtmlToImageToBlob();
           blob = await toBlobImpl(retry.node, retryRenderOpts);
         }
         if (!blob) throw new Error("png conversion failed");

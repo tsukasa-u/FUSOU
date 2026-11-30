@@ -55,7 +55,11 @@ export type WorkerProgressReporter = (
 type CachedTable = {
   key: string;
   index: TableIndex;
+  rowCount: number;
 };
+
+const MAX_CACHED_TABLES = 24;
+const MAX_CACHED_ROWS = 200_000;
 
 type RowMatcher = (row: AvroJsonRecord) => boolean;
 
@@ -209,7 +213,7 @@ async function readEntry(entry: LocalManifestEntry): Promise<Uint8Array> {
   );
 }
 
-function validateSchema(table: string, bytes: Uint8Array): void {
+function validateSchema(table: string, bytes: Uint8Array): OcfHeader {
   const expected = expectedSchemaNameForTable(table);
   if (!expected) {
     throw new LocalBattleError("UNKNOWN_SCHEMA", "AVRO table schema is not supported");
@@ -233,11 +237,13 @@ function validateSchema(table: string, bytes: Uint8Array): void {
       { table, schemaName: String(header.schema.name ?? "") },
     );
   }
+  return header;
 }
 
 export class LocalWorkerSession {
   private manifest: SerializableManifest | null = null;
   private readonly cache = new Map<string, CachedTable>();
+  private cachedRowCount = 0;
   private readonly pending = new Map<string, Promise<TableIndex>>();
   private readonly cancelled = new Set<string>();
   private readonly observedEntrySizes = new Map<string, number>();
@@ -283,6 +289,7 @@ export class LocalWorkerSession {
     }
 
     this.cache.clear();
+    this.cachedRowCount = 0;
     this.pending.clear();
     this.cancelled.clear();
     this.observedEntrySizes.clear();
@@ -673,10 +680,45 @@ export class LocalWorkerSession {
 
   dispose(): void {
     this.cache.clear();
+    this.cachedRowCount = 0;
     this.pending.clear();
     this.cancelled.clear();
     this.manifest = null;
     this.disposed = true;
+  }
+
+  private getCachedTable(cacheKey: string): CachedTable | undefined {
+    const cached = this.cache.get(cacheKey);
+    if (!cached) return undefined;
+    // Promote accessed entry to MRU position
+    this.cache.delete(cacheKey);
+    this.cache.set(cacheKey, cached);
+    return cached;
+  }
+
+  private setCachedTable(cacheKey: string, index: TableIndex): void {
+    const existing = this.cache.get(cacheKey);
+    if (existing) {
+      this.cachedRowCount -= existing.rowCount;
+      this.cache.delete(cacheKey);
+    }
+    const rowCount = index.rows.length;
+    this.cache.set(cacheKey, { key: cacheKey, index, rowCount });
+    this.cachedRowCount += rowCount;
+
+    while (
+      this.cache.size > 1 &&
+      (this.cache.size > MAX_CACHED_TABLES ||
+        this.cachedRowCount > MAX_CACHED_ROWS)
+    ) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey === undefined || oldestKey === cacheKey) break;
+      const oldest = this.cache.get(oldestKey);
+      this.cache.delete(oldestKey);
+      if (oldest) {
+        this.cachedRowCount -= oldest.rowCount;
+      }
+    }
   }
 
   private async loadTable(
@@ -688,7 +730,7 @@ export class LocalWorkerSession {
     reportProgress: WorkerProgressReporter,
     rowMatcher?: RowMatcher,
   ): Promise<TableIndex> {
-    const cached = this.cache.get(cacheKey);
+    const cached = this.getCachedTable(cacheKey);
     if (cached) return cached.index;
     const existing = this.pending.get(cacheKey);
     if (existing) return existing;
@@ -703,7 +745,7 @@ export class LocalWorkerSession {
     )
       .then((rows) => {
         const index = buildTableIndex(table, rows);
-        this.cache.set(cacheKey, { key: cacheKey, index });
+        this.setCachedTable(cacheKey, index);
         return index;
       })
       .finally(() => this.pending.delete(cacheKey));
@@ -750,7 +792,7 @@ export class LocalWorkerSession {
         (typeof row["uuid"] === "string" && referenceUuids.has(row["uuid"] as string))
       );
     };
-    const fullCache = this.cache.get(this.cacheKey(table, periodTag, tableVersion));
+    const fullCache = this.getCachedTable(this.cacheKey(table, periodTag, tableVersion));
     if (fullCache) return fullCache.index.rows.filter(matcher);
     const filterKey = [envUuid, battleIndex, ...[...referenceUuids].sort()].join("\0");
     const index = await this.loadTable(
@@ -819,12 +861,12 @@ export class LocalWorkerSession {
           }
           this.observedEntrySizes.set(entry.id, bytes.byteLength);
           this.observedTotalBytes = observedTotalBytes;
-          validateSchema(table, bytes);
-          const decodedRows = decodeAvroOcfToJson(bytes, {
+          const header = validateSchema(table, bytes);
+          const matchedRows = decodeAvroOcfToJson(bytes, {
+            parsedHeader: header,
             maxRecords: this.limits.maxQueryRecords,
             ...(rowMatcher ? { recordFilter: rowMatcher } : {}),
           });
-          const matchedRows = decodedRows;
           decoded += matchedRows.length;
           if (decoded > this.limits.maxQueryRecords) {
             throw new LocalBattleError(
@@ -832,7 +874,9 @@ export class LocalWorkerSession {
               "local AVRO query の decoded record 数が上限を超えています。",
             );
           }
-          rows.push(...matchedRows);
+          for (let i = 0; i < matchedRows.length; i += 1) {
+            rows.push(matchedRows[i]!);
+          }
           completedEntries += 1;
           completedBytes += bytes.byteLength;
           reportProgress("decode", completedEntries, entries.length, table, {

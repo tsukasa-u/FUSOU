@@ -35,38 +35,67 @@ import {
   parseDbVersions,
   parseEndpointGraph,
   parseGraphData,
+  type EndpointGraph,
   type GraphData,
   type GraphEdge,
   type GraphNode,
   type RelationType,
 } from "./schemaGraphTypes";
 
-// Import pre-generated graph data (db versions loaded dynamically via glob)
+// Import small version metadata eagerly; heavy db_v*.json and endpoints_by_group.json
+// are loaded on demand to keep initial client JS minimal.
 import dbVersionsData from "@/data/graphs/db_versions.json";
-import endpointData from "@/data/graphs/endpoints_by_group.json";
 
 const nodeTypes = {
   schemaTableNode: SchemaTableNode,
   endpointNode: EndpointNode,
 };
 
-// Dynamically import all version JSON files at build time
-const dbVersionModules = import.meta.glob("../../../../data/graphs/db_v*.json", {
-  eager: true,
-}) as Record<string, { default: unknown }>;
+// Lazily split each DB version JSON into its own chunk (exclude db_versions.json)
+const dbVersionLoaders = import.meta.glob("../../../../data/graphs/db_v[0-9]*.json") as Record<
+  string,
+  () => Promise<{ default: unknown }>
+>;
 
-const DB_VERSIONS: Record<string, GraphData> = {};
-for (const [path, mod] of Object.entries(dbVersionModules)) {
+const DB_VERSION_LOADER_MAP: Record<string, () => Promise<{ default: unknown }>> = {};
+for (const [path, loader] of Object.entries(dbVersionLoaders)) {
   const match = path.match(/db_(v\d+_\d+(?:_\d+)?)\.json$/);
-  if (match) {
-    const version = match[1];
-    if (version !== undefined) DB_VERSIONS[version] = parseGraphData(mod.default);
+  if (match && match[1] !== undefined) {
+    DB_VERSION_LOADER_MAP[match[1]] = loader;
   }
+}
+
+const dbVersionCache = new Map<string, Promise<GraphData>>();
+function loadDbVersion(version: string): Promise<GraphData | null> {
+  const cached = dbVersionCache.get(version);
+  if (cached) return cached;
+  const loader = DB_VERSION_LOADER_MAP[version];
+  if (!loader) return Promise.resolve(null);
+  const promise = loader().then((mod) => parseGraphData(mod.default));
+  dbVersionCache.set(version, promise);
+  promise.catch(() => {
+    if (dbVersionCache.get(version) === promise) {
+      dbVersionCache.delete(version);
+    }
+  });
+  return promise;
+}
+
+let endpointGraphPromise: Promise<EndpointGraph> | null = null;
+function loadEndpointGraph(): Promise<EndpointGraph> {
+  if (!endpointGraphPromise) {
+    endpointGraphPromise = import("@/data/graphs/endpoints_by_group.json").then(
+      (mod) => parseEndpointGraph(mod.default),
+    );
+    endpointGraphPromise.catch(() => {
+      endpointGraphPromise = null;
+    });
+  }
+  return endpointGraphPromise;
 }
 
 // Extract version metadata from generated db_versions.json
 const dbVersionsMeta = parseDbVersions(dbVersionsData);
-const endpointGraphData = parseEndpointGraph(endpointData);
 
 const ALL_DB_VERSIONS = dbVersionsMeta.sortedVersions;
 const MAJOR_VERSIONS = dbVersionsMeta.majorVersions;
@@ -79,20 +108,24 @@ const DEFAULT_VERSION =
   ALL_DB_VERSIONS[ALL_DB_VERSIONS.length - 1] ??
   "";
 
-const DEFAULT_ENDPOINT_VERSION = getLatestEpochFeature(
-  endpointGraphData.featureVariants.allFeatures,
-);
+function buildSelectionMetadata(
+  endpointData: EndpointGraph | null,
+): SelectionMetadata {
+  const allFeatures = endpointData?.featureVariants.allFeatures ?? [];
+  const activeFeatures = endpointData?.featureVariants.activeFeatures ?? [];
+  return {
+    allDbVersions: ALL_DB_VERSIONS,
+    majorVersions: MAJOR_VERSIONS,
+    defaultMajor: DEFAULT_MAJOR,
+    defaultDbVersion: DEFAULT_VERSION,
+    endpointGroups: endpointData?.groups ?? {},
+    allFeatures,
+    activeFeatures,
+    defaultEndpointVersion: getLatestEpochFeature(allFeatures),
+  };
+}
 
-const SELECTION_METADATA: SelectionMetadata = {
-  allDbVersions: ALL_DB_VERSIONS,
-  majorVersions: MAJOR_VERSIONS,
-  defaultMajor: DEFAULT_MAJOR,
-  defaultDbVersion: DEFAULT_VERSION,
-  endpointGroups: endpointGraphData.groups,
-  allFeatures: endpointGraphData.featureVariants.allFeatures,
-  activeFeatures: endpointGraphData.featureVariants.activeFeatures,
-  defaultEndpointVersion: DEFAULT_ENDPOINT_VERSION,
-};
+const BASE_SELECTION_METADATA: SelectionMetadata = buildSelectionMetadata(null);
 
 type EdgeStyle = "bezier" | "smoothstep" | "straight";
 
@@ -244,9 +277,11 @@ function computeRelatedNodes(
 }
 
 function getEndpointGraphData(
+  endpointGraphData: EndpointGraph | null,
   groupName: string,
   endpointName: string,
 ): GraphData | null {
+  if (!endpointGraphData) return null;
   const groups = endpointGraphData.groups;
   const group = groups[groupName];
   if (!group) return null;
@@ -266,13 +301,21 @@ export interface SchemaGraphProps {
 export default function SchemaGraph({
   initialMode = "database",
 }: SchemaGraphProps) {
+  const [endpointGraphData, setEndpointGraphData] =
+    useState<EndpointGraph | null>(null);
+
+  const selectionMetadata = useMemo(
+    () => buildSelectionMetadata(endpointGraphData),
+    [endpointGraphData],
+  );
+
   const [initialSelection] = useState(() => {
     if (typeof window === "undefined") {
-      return parseSelectionFromUrl("", SELECTION_METADATA, initialMode);
+      return parseSelectionFromUrl("", BASE_SELECTION_METADATA, initialMode);
     }
     return parseSelectionFromUrl(
       window.location.search,
-      SELECTION_METADATA,
+      BASE_SELECTION_METADATA,
       initialMode,
     );
   });
@@ -305,10 +348,29 @@ export default function SchemaGraph({
   const [nodes, setNodes, onNodesChange] = useNodesState<GraphNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<GraphEdge>([]);
 
+  // Load heavy endpoints_by_group.json (~1 MB) only when user views endpoints mode
+  useEffect(() => {
+    if (mode !== "endpoints" || endpointGraphData) return;
+    let cancelled = false;
+    void loadEndpointGraph().then((loaded) => {
+      if (cancelled) return;
+      setEndpointGraphData(loaded);
+      const fullMeta = buildSelectionMetadata(loaded);
+      const search = typeof window === "undefined" ? "" : window.location.search;
+      const resolved = parseSelectionFromUrl(search, fullMeta, initialMode);
+      if (resolved.selectedGroup) setSelectedGroup(resolved.selectedGroup);
+      if (resolved.selectedEndpoint) setSelectedEndpoint(resolved.selectedEndpoint);
+      if (resolved.endpointVersion) setEndpointVersion(resolved.endpointVersion);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, endpointGraphData, initialMode]);
+
   const groupList = useMemo(() => {
-    const groups = endpointGraphData.groups;
+    const groups = endpointGraphData?.groups ?? {};
     return Object.keys(groups).sort();
-  }, []);
+  }, [endpointGraphData]);
 
   const minorVersionsForMajor = useMemo(
     () =>
@@ -319,24 +381,24 @@ export default function SchemaGraph({
   );
 
   const endpointList = useMemo(() => {
-    if (!selectedGroup) return [];
+    if (!selectedGroup || !endpointGraphData) return [];
     const groups = endpointGraphData.groups;
     const group = groups[selectedGroup];
     if (!group) return [];
     return group.endpoints.map((e) => e.name).sort();
-  }, [selectedGroup]);
+  }, [selectedGroup, endpointGraphData]);
 
   const endpointVersionList = useMemo(() => {
-    return sortEpochFeatures(endpointGraphData.featureVariants.allFeatures);
-  }, []);
+    return sortEpochFeatures(endpointGraphData?.featureVariants.allFeatures ?? []);
+  }, [endpointGraphData]);
 
   const endpointVersionLabels = useMemo((): Record<string, string> => {
     const labels: Record<string, string> = {};
-    for (const f of endpointGraphData.featureVariants.allFeatures) {
+    for (const f of endpointGraphData?.featureVariants.allFeatures ?? []) {
       labels[f] = f;
     }
     return labels;
-  }, []);
+  }, [endpointGraphData]);
 
   useEffect(() => {
     if (mode !== "endpoints") return;
@@ -358,7 +420,8 @@ export default function SchemaGraph({
       let graphData: GraphData | null = null;
 
       if (mode === "database") {
-        const versionData = DB_VERSIONS[dbVersion];
+        const versionData = await loadDbVersion(dbVersion);
+        if (cancelled) return;
         if (versionData) {
           graphData = {
             nodes: [...versionData.nodes],
@@ -366,7 +429,11 @@ export default function SchemaGraph({
           };
         }
       } else if (mode === "endpoints" && selectedGroup && selectedEndpoint) {
-        graphData = getEndpointGraphData(selectedGroup, selectedEndpoint);
+        graphData = getEndpointGraphData(
+          endpointGraphData,
+          selectedGroup,
+          selectedEndpoint,
+        );
       }
 
       if (graphData) {
@@ -424,6 +491,7 @@ export default function SchemaGraph({
   }, [
     mode,
     dbVersion,
+    endpointGraphData,
     endpointVersion,
     selectedGroup,
     selectedEndpoint,
@@ -452,6 +520,7 @@ export default function SchemaGraph({
   // URL クエリパラメータの同期 (URLSearchParams + history.replaceState)
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (mode === "endpoints" && !endpointGraphData) return;
 
     const newSearch = buildSearchString(
       {
@@ -470,14 +539,14 @@ export default function SchemaGraph({
       const newUrl = `${window.location.pathname}${newSearch ? `?${newSearch}` : ""}${window.location.hash}`;
       window.history.replaceState(window.history.state, "", newUrl);
     }
-  }, [mode, dbVersion, selectedMajor, selectedGroup, selectedEndpoint, endpointVersion]);
+  }, [mode, dbVersion, selectedMajor, selectedGroup, selectedEndpoint, endpointVersion, endpointGraphData]);
 
   // ブラウザの「戻る / 進む」履歴遷移 (popstate) のハンドリング
   useEffect(() => {
     const handlePopState = () => {
       const sel = parseSelectionFromUrl(
         window.location.search,
-        SELECTION_METADATA,
+        selectionMetadata,
         initialMode,
       );
       setMode(sel.mode);
@@ -490,7 +559,7 @@ export default function SchemaGraph({
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [initialMode]);
+  }, [initialMode, selectionMetadata]);
 
   // 選択ノードに基づいて祖先・子孫をハイライト
   useEffect(() => {

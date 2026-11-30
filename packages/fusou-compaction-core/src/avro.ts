@@ -1184,9 +1184,10 @@ export function decodeAvroOcfToJson(
   options: {
     maxRecords?: number;
     recordFilter?: (record: AvroJsonRecord) => boolean;
+    parsedHeader?: OcfHeader;
   } = {},
 ): AvroJsonRecord[] {
-  const header = parseHeaderForDecoder(avroBytes);
+  const header = options.parsedHeader ?? parseHeaderForDecoder(avroBytes);
   const codec = header.codec ?? "null";
   if (codec !== "null") {
     throw new AvroOcfError(

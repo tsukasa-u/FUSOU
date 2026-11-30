@@ -13,7 +13,6 @@ import { renderAll } from "@/features/simulator/airbase-renderer";
 import { updateDataStatus, loadMasterData } from "@/features/simulator/data-loader";
 import { initShipModalEvents, handleResizeShip } from "@/features/simulator/ship-modal";
 import { initEquipModalEvents, handleResizeEquip } from "@/features/simulator/equip-modal";
-import { prewarmImageCacheForCapture } from "@/features/simulator/image-capture";
 import { initIOEvents, loadFromUrl, initWorkspaceAutoSave } from "@/features/simulator/io-handlers";
 import { displaySettingsModalRef, saveImageModalRef } from "./SimulatorModals";
 import { dataImportModalRef } from "./DataImportModal";
@@ -201,7 +200,9 @@ export function SimulatorTabManager(props: { initialTab: string }) {
             <span class="hidden md:inline">データ読込</span>
           </button>
           <button id="btn-save-image" class="fusou-btn-secondary gap-1.5" hidden={!isFleet()} onClick={() => {
-            prewarmImageCacheForCapture();
+            void import("@/features/simulator/image-capture").then((mod) =>
+              mod.prewarmImageCacheForCapture(),
+            );
             saveImageModalRef.current?.showModal();
           }}>
             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
