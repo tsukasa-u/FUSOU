@@ -94,6 +94,8 @@ pub fn window_event_handler(window: &tauri::Window, event: &tauri::WindowEvent) 
             "main" | "combined" => {
                 if let Err(e) = window.hide() {
                     tracing::warn!("failed to hide primary window on close request: {}", e);
+                } else {
+                    crate::window::host::on_primary_window_hidden(window.app_handle());
                 }
                 api.prevent_close();
             }
@@ -101,6 +103,7 @@ pub fn window_event_handler(window: &tauri::Window, event: &tauri::WindowEvent) 
                 if let Err(e) = window.close() {
                     tracing::warn!("failed to close external window: {}", e);
                 } else {
+                    crate::window::host::reset_separate_external_window_memory_state();
                     external::unregister_webview_key_fallback(window.label());
                 }
             }
@@ -112,12 +115,47 @@ pub fn window_event_handler(window: &tauri::Window, event: &tauri::WindowEvent) 
             }
             _ => {}
         },
+        tauri::WindowEvent::Focused(true) => match window.label() {
+            "main" | "combined" => {
+                crate::window::host::on_primary_window_shown(window.app_handle());
+            }
+            "external" => {
+                crate::window::host::on_separate_external_window_shown(window.app_handle());
+            }
+            _ => {}
+        },
         tauri::WindowEvent::Resized(size) => {
             if window.label() == crate::window::host::COMBINED_WINDOW_LABEL {
-                if size.width > 0 && size.height > 0 {
+                if size.width == 0 && size.height == 0 && window.is_minimized().unwrap_or(false) {
+                    crate::window::host::on_primary_window_hidden(window.app_handle());
+                } else if size.width > 0 && size.height > 0 {
+                    if window.is_visible().unwrap_or(false) {
+                        crate::window::host::on_primary_window_shown(window.app_handle());
+                    }
                     crate::window::combined::schedule_sync_combined_layout(window.app_handle(), 16);
                 }
                 return;
+            }
+            if window.label() == crate::window::host::MAIN_WEBVIEW_LABEL {
+                if size.width == 0 && size.height == 0 && window.is_minimized().unwrap_or(false) {
+                    crate::window::host::on_primary_window_hidden(window.app_handle());
+                } else if size.width > 0
+                    && size.height > 0
+                    && window.is_visible().unwrap_or(false)
+                {
+                    crate::window::host::on_primary_window_shown(window.app_handle());
+                }
+                return;
+            }
+            if window.label() == crate::window::host::EXTERNAL_WEBVIEW_LABEL {
+                if size.width == 0 && size.height == 0 && window.is_minimized().unwrap_or(false) {
+                    crate::window::host::on_separate_external_window_hidden(window.app_handle());
+                } else if size.width > 0
+                    && size.height > 0
+                    && window.is_visible().unwrap_or(false)
+                {
+                    crate::window::host::on_separate_external_window_shown(window.app_handle());
+                }
             }
             {
                 let mut ctx = LAST_RESIZE_CONTEXT

@@ -53,6 +53,127 @@ pub fn refresh_window_taskbar_icon(window: &tauri::Window) {
     }
 }
 
+/// Hints WebView2 to trim or restore memory via `ICoreWebView2_19::SetMemoryUsageTargetLevel`.
+///
+/// Per Microsoft Learn guidance, do NOT combine this API with `suspend_webview` / `resume_webview`
+/// on the same WebView instance.
+pub fn set_webview_memory_usage_target(webview: &tauri::Webview, low: bool) {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+
+        let label = webview.label().to_string();
+        let target = if low {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+
+        let _ = webview.with_webview(move |platform_wv| {
+            let controller = platform_wv.controller();
+            let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+                return;
+            };
+            if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                if let Err(err) = unsafe { wv19.SetMemoryUsageTargetLevel(target) } {
+                    tracing::debug!(
+                        webview = %label,
+                        low,
+                        "WebView2 SetMemoryUsageTargetLevel failed: {}",
+                        err
+                    );
+                } else {
+                    tracing::debug!(
+                        webview = %label,
+                        low,
+                        "updated WebView2 memory usage target level"
+                    );
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (webview, low);
+    }
+}
+
+/// Suspends a non-essential WebView2 instance (e.g. titlebar chrome) using
+/// `ICoreWebView2_3::TrySuspend` after hiding its native controller.
+///
+/// Per Microsoft Learn guidance, do NOT combine this API with `set_webview_memory_usage_target`
+/// on the same WebView instance.
+pub fn suspend_webview(webview: &tauri::Webview) {
+    #[cfg(windows)]
+    {
+        use webview2_com::{
+            Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
+        };
+        use windows_core::Interface;
+
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |platform_wv| {
+            let controller = platform_wv.controller();
+            // WebView2 requires IsVisible == FALSE before TrySuspend can succeed.
+            let _ = unsafe { controller.SetIsVisible(false) };
+            let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+                return;
+            };
+            if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+                let label_cb = label.clone();
+                let handler =
+                    TrySuspendCompletedHandler::create(Box::new(move |status, is_successful| {
+                        tracing::debug!(
+                            webview = %label_cb,
+                            status = ?status,
+                            is_successful,
+                            "WebView2 TrySuspend completed"
+                        );
+                        Ok(())
+                    }));
+                if let Err(err) = unsafe { wv3.TrySuspend(&handler) } {
+                    tracing::debug!(webview = %label, "WebView2 TrySuspend failed: {}", err);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = webview;
+    }
+}
+
+/// Resumes a previously suspended WebView2 instance and restores controller visibility.
+pub fn resume_webview(webview: &tauri::Webview) {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use windows_core::Interface;
+
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |platform_wv| {
+            let controller = platform_wv.controller();
+            let _ = unsafe { controller.SetIsVisible(true) };
+            let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+                return;
+            };
+            if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+                if let Err(err) = unsafe { wv3.Resume() } {
+                    tracing::debug!(webview = %label, "WebView2 Resume failed: {}", err);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = webview;
+    }
+}
+
 #[cfg(windows)]
 const EMBEDDED_APP_ICO: &[u8] = include_bytes!("../../icons/icon.ico");
 

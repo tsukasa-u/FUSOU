@@ -218,6 +218,7 @@ pub async fn run() {
             cmd::tauri_cmd::get_quest_tree_suppression_status,
             cmd::tauri_cmd::get_remodel_suppression_status,
             cmd::tauri_cmd::get_all_logs,
+            cmd::tauri_cmd::set_log_stream_enabled,
             #[cfg(dev)]
             cmd::tauri_cmd::open_debug_window,
             #[cfg(dev)]

@@ -1,24 +1,18 @@
 /* @refresh reload */
 import { render } from "solid-js/web";
 import { Router, Route } from "@solidjs/router";
-
-import App from "./pages/app.tsx";
-import Start from "./pages/start.tsx";
-import NotFound from "./pages/not_found.tsx";
-import Debug from "./pages/debug.tsx";
-import Updater from "./pages/update.tsx";
-import Policy from "./pages/policy.tsx";
-import DesignSystem from "./pages/design-system.tsx";
-import ChromePage from "./pages/chrome.tsx";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 
 import "./global.css";
 import {
   createEffect,
   createSignal,
   ErrorBoundary,
+  lazy,
   onCleanup,
   onMount,
   Show,
+  Suspense,
 } from "solid-js";
 
 import { APP_FONT_STORAGE_KEY, applyAppFont } from "./utility/google_font.ts";
@@ -32,12 +26,26 @@ import {
   subscribeWindowLayoutEvents,
   useWindowLayout,
 } from "./utility/window_layout.ts";
+import { isTauri } from "./utility/tauri.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ErrorFallback } from "./utility/ErrorFallback.tsx";
 import { CustomTitlebar } from "./components/ui/titlebar.tsx";
 import { WindowResizeBorders } from "./components/ui/window_resize_borders.tsx";
 import { SplitHandle } from "./components/ui/split_handle.tsx";
+
+const App = lazy(() => import("./pages/app.tsx"));
+const Start = lazy(() => import("./pages/start.tsx"));
+const NotFound = lazy(() => import("./pages/not_found.tsx"));
+const Updater = lazy(() => import("./pages/update.tsx"));
+const Policy = lazy(() => import("./pages/policy.tsx"));
+const ChromePage = lazy(() => import("./pages/chrome.tsx"));
+const Debug = import.meta.env.DEV
+  ? lazy(() => import("./pages/debug.tsx"))
+  : null;
+const DesignSystem = import.meta.env.DEV
+  ? lazy(() => import("./pages/design-system.tsx"))
+  : null;
 
 const isChromeSurface =
   new URLSearchParams(window.location.search).get("surface") === "chrome" ||
@@ -68,48 +76,13 @@ render(
       rootEl.dataset.dockPosition = windowLayout.effective_dock_position;
     });
 
-    onMount(async () => {
-      const appWindow = getCurrentWindow();
-      const rootEl = document.getElementById("root");
-
-      void loadWindowLayoutState();
-      const unlistenLayout = await subscribeWindowLayoutEvents();
-      onCleanup(() => unlistenLayout());
-
-      const updateMaximizedState = async () => {
-        try {
-          const max = await appWindow.isMaximized();
-          setIsMaximized(max);
-          if (rootEl) {
-            rootEl.classList.toggle("is-maximized", max);
-          }
-        } catch (e) {
-          console.warn("Error checking window maximized state:", e);
-        }
-      };
-
-      await updateMaximizedState();
-
+    onMount(() => {
+      let disposed = false;
       let resizeTimer: number | null = null;
-      try {
-        const unlisten = await appWindow.onResized(() => {
-          if (resizeTimer !== null) {
-            window.clearTimeout(resizeTimer);
-          }
-          resizeTimer = window.setTimeout(() => {
-            resizeTimer = null;
-            void updateMaximizedState();
-          }, 80);
-        });
-        onCleanup(() => {
-          if (resizeTimer !== null) {
-            window.clearTimeout(resizeTimer);
-          }
-          unlisten();
-        });
-      } catch (e) {
-        console.warn("Failed to listen window resize:", e);
-      }
+      let unlistenLayout: UnlistenFn | undefined;
+      let unlistenResize: UnlistenFn | undefined;
+
+      const rootEl = document.getElementById("root");
 
       const cachedTheme = localStorage.getItem(APP_THEME_STORAGE_KEY);
       if (cachedTheme === "light" || cachedTheme === "dark") {
@@ -130,16 +103,6 @@ render(
         }
       };
       window.addEventListener("storage", onStorage);
-      onCleanup(() => window.removeEventListener("storage", onStorage));
-
-      invoke<string>("get_app_theme", {})
-        .then((theme) => {
-          if (theme == "" || cachedTheme) return;
-          applyAppTheme(normalizeAppTheme(theme));
-        })
-        .catch((error) => {
-          console.error("Error fetching app theme:", error);
-        });
 
       const cachedFont = localStorage.getItem(APP_FONT_STORAGE_KEY);
       if (cachedFont) {
@@ -148,8 +111,81 @@ render(
         });
       }
 
+      onCleanup(() => {
+        disposed = true;
+        window.removeEventListener("storage", onStorage);
+        if (resizeTimer !== null) {
+          window.clearTimeout(resizeTimer);
+          resizeTimer = null;
+        }
+        unlistenLayout?.();
+        unlistenResize?.();
+      });
+
+      if (!isTauri()) {
+        return;
+      }
+
+      const appWindow = getCurrentWindow();
+
+      void loadWindowLayoutState();
+      void subscribeWindowLayoutEvents().then((unlisten) => {
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenLayout = unlisten;
+        }
+      });
+
+      const updateMaximizedState = async () => {
+        try {
+          const max = await appWindow.isMaximized();
+          if (disposed) return;
+          setIsMaximized(max);
+          if (rootEl) {
+            rootEl.classList.toggle("is-maximized", max);
+          }
+        } catch (e) {
+          console.warn("Error checking window maximized state:", e);
+        }
+      };
+
+      void updateMaximizedState();
+
+      void appWindow
+        .onResized(() => {
+          if (disposed) return;
+          if (resizeTimer !== null) {
+            window.clearTimeout(resizeTimer);
+          }
+          resizeTimer = window.setTimeout(() => {
+            resizeTimer = null;
+            void updateMaximizedState();
+          }, 80);
+        })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten();
+          } else {
+            unlistenResize = unlisten;
+          }
+        })
+        .catch((e) => {
+          console.warn("Failed to listen window resize:", e);
+        });
+
+      invoke<string>("get_app_theme", {})
+        .then((theme) => {
+          if (disposed || theme === "" || cachedTheme) return;
+          applyAppTheme(normalizeAppTheme(theme));
+        })
+        .catch((error) => {
+          console.error("Error fetching app theme:", error);
+        });
+
       invoke<string>("get_app_font", {})
         .then((font_family) => {
+          if (disposed) return;
           void applyAppFont(font_family, { persistStorage: true }).catch(
             (error) => {
               console.warn("Error applying app font:", error);
@@ -169,12 +205,20 @@ render(
       >
         <Show
           when={!isChromeSurface}
-          fallback={<ChromePage isMaximized={isMaximized()} />}
+          fallback={
+            <Suspense>
+              <ChromePage isMaximized={isMaximized()} />
+            </Suspense>
+          }
         >
           <Router
             root={(props) => (
               <>
-                <Show when={windowLayout.platform_capabilities.supports_custom_titlebar}>
+                <Show
+                  when={
+                    windowLayout.platform_capabilities.supports_custom_titlebar
+                  }
+                >
                   <WindowResizeBorders
                     isMaximized={isMaximized()}
                     edges={
@@ -191,17 +235,21 @@ render(
                     isDragging={windowLayout.is_dragging_splitter}
                   />
                 </Show>
-                <div class="window-content-container">{props.children}</div>
+                <div class="window-content-container">
+                  <Suspense>{props.children}</Suspense>
+                </div>
               </>
             )}
           >
             <Route path="/app" component={App} />
             <Route path="/" component={Start} />
-            <Route path="*" component={NotFound} />
-            <Route path="/debug" component={Debug} />
             <Route path="/update" component={Updater} />
             <Route path="/policy" component={Policy} />
-            <Route path="/design-system" component={DesignSystem} />
+            {Debug && <Route path="/debug" component={Debug} />}
+            {DesignSystem && (
+              <Route path="/design-system" component={DesignSystem} />
+            )}
+            <Route path="*" component={NotFound} />
           </Router>
         </Show>
       </ErrorBoundary>

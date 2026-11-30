@@ -1,6 +1,6 @@
 #[cfg(dev)]
-use std::path::PathBuf;
-use std::{env, fs, sync::Mutex, time};
+use std::{env, path::PathBuf};
+use std::{fs, sync::Mutex, time};
 
 use tauri::{
     menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
@@ -108,7 +108,7 @@ pub fn set_paths(
     #[cfg(any(not(dev), check_release))]
     match app.path().app_data_dir() {
         Ok(path) => {
-            let _ = ROAMING_DIR.set(Mutex::new(path.clone()));
+            let _ = ROAMING_DIR.set(Mutex::new(path));
         }
         Err(e) => {
             tracing::error!("Failed to get app_data_dir: {}", e);
@@ -739,7 +739,7 @@ pub fn setup_init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // early enough for PendingStore/AuthManager construction. Do not call it again here.
     logger::setup(app);
     #[cfg(any(not(dev), check_release))]
-    setup_updater(app)?;
+    setup_updater(app);
     setup_deep_link(app)?;
     setup_configs()?;
     let autostart_allowed = configs::get_user_configs_for_app()

@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -18,6 +19,86 @@ pub const CHROME_WEBVIEW_LABEL: &str = "chrome";
 pub const MAIN_WEBVIEW_LABEL: &str = "main";
 pub const EXTERNAL_WEBVIEW_LABEL: &str = "external";
 pub const EVENT_LAYOUT_CHANGED: &str = "fusou-layout-changed";
+
+static PRIMARY_WINDOW_BACKGROUNDED: AtomicBool = AtomicBool::new(false);
+static SEPARATE_EXTERNAL_BACKGROUNDED: AtomicBool = AtomicBool::new(false);
+
+/// Applies low-memory WebView2 states when the primary window is hidden to tray or minimized.
+///
+/// Strategy (never mixing `TrySuspend` and `SetMemoryUsageTargetLevel` on the same WebView):
+/// - `chrome`: `TrySuspend` (titlebar has no background state)
+/// - `main`: `SetMemoryUsageTargetLevel(LOW)` (keeps Tauri IPC listeners active)
+/// - `external` (combined mode only): `SetMemoryUsageTargetLevel(LOW)` (keeps game session alive)
+pub fn on_primary_window_hidden(app: &AppHandle) {
+    if PRIMARY_WINDOW_BACKGROUNDED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if let Some(chrome) = get_chrome_webview(app) {
+        crate::window::common::suspend_webview(&chrome);
+    }
+    if let Some(main_wv) = get_app_webview(app) {
+        crate::window::common::set_webview_memory_usage_target(&main_wv, true);
+    }
+    if is_combined_mode(app) {
+        if let Some(game_wv) = get_game_webview(app) {
+            crate::window::common::set_webview_memory_usage_target(&game_wv, true);
+        }
+    }
+}
+
+/// Restores normal WebView2 responsiveness when the primary window becomes visible or focused.
+pub fn on_primary_window_shown(app: &AppHandle) {
+    if !PRIMARY_WINDOW_BACKGROUNDED.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    if let Some(chrome) = get_chrome_webview(app) {
+        crate::window::common::resume_webview(&chrome);
+    }
+    if let Some(main_wv) = get_app_webview(app) {
+        crate::window::common::set_webview_memory_usage_target(&main_wv, false);
+    }
+    if is_combined_mode(app) {
+        let game_visible = app
+            .try_state::<WindowLayoutState>()
+            .is_some_and(|state| state.snapshot().game_visible);
+        if game_visible {
+            if let Some(game_wv) = get_game_webview(app) {
+                crate::window::common::set_webview_memory_usage_target(&game_wv, false);
+            }
+        }
+    }
+}
+
+/// Applies `LOW` memory target level when the separate external game window is minimized/hidden.
+pub fn on_separate_external_window_hidden(app: &AppHandle) {
+    if is_combined_mode(app) {
+        return;
+    }
+    if SEPARATE_EXTERNAL_BACKGROUNDED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if let Some(game_wv) = get_game_webview(app) {
+        crate::window::common::set_webview_memory_usage_target(&game_wv, true);
+    }
+}
+
+/// Restores `NORMAL` memory target level when the separate external game window is restored/focused.
+pub fn on_separate_external_window_shown(app: &AppHandle) {
+    if is_combined_mode(app) {
+        return;
+    }
+    if !SEPARATE_EXTERNAL_BACKGROUNDED.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    if let Some(game_wv) = get_game_webview(app) {
+        crate::window::common::set_webview_memory_usage_target(&game_wv, false);
+    }
+}
+
+/// Resets tracked separate external window state when that window closes.
+pub fn reset_separate_external_window_memory_state() {
+    SEPARATE_EXTERNAL_BACKGROUNDED.store(false, Ordering::Release);
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PlatformCapabilities {
@@ -257,13 +338,16 @@ pub fn show_primary_window(app: &AppHandle) {
                 tracing::error!("Failed to show primary window: {}", e);
             }
         }
+        on_primary_window_shown(app);
         if is_combined_mode(app) {
             combined::ensure_combined_maximized(&window);
             combined::sync_combined_layout(app);
         }
     } else if is_combined_mode(app) {
+        PRIMARY_WINDOW_BACKGROUNDED.store(false, Ordering::Release);
         combined::create_combined_window(app, true);
     } else {
+        PRIMARY_WINDOW_BACKGROUNDED.store(false, Ordering::Release);
         crate::window::app::create_separate_main_window(app, true);
     }
 }
@@ -273,13 +357,21 @@ pub fn hide_primary_window(app: &AppHandle) {
         if let Ok(true) = window.is_visible() {
             if let Err(e) = window.hide() {
                 tracing::error!("Failed to hide primary window: {}", e);
+                return;
             }
         }
+        on_primary_window_hidden(app);
     }
 }
 
 pub fn hide_all_windows_for_shutdown(app: &AppHandle) {
-    hide_primary_window(app);
+    if let Some(window) = get_primary_window(app) {
+        if let Ok(true) = window.is_visible() {
+            if let Err(e) = window.hide() {
+                tracing::error!("Failed to hide primary window: {}", e);
+            }
+        }
+    }
     if !is_combined_mode(app) {
         if let Some(window) = app.get_webview_window(EXTERNAL_WEBVIEW_LABEL) {
             if let Ok(true) = window.is_visible() {
@@ -317,11 +409,15 @@ pub fn toggle_primary_window(app: &AppHandle) {
             Ok(true) => {
                 if let Err(e) = window.hide() {
                     tracing::error!("Failed to hide primary window: {}", e);
+                } else {
+                    on_primary_window_hidden(app);
                 }
             }
             Ok(false) => {
                 if let Err(e) = window.show() {
                     tracing::error!("Failed to show primary window: {}", e);
+                } else {
+                    on_primary_window_shown(app);
                 }
                 if is_combined_mode(app) {
                     combined::ensure_combined_maximized(&window);

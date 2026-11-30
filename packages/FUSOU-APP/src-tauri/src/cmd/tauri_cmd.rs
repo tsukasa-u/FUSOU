@@ -746,6 +746,12 @@ pub fn get_all_logs() -> Vec<MessageVisitor> {
     crate::builder_setup::logger::get_all_logs_internal()
 }
 
+/// Enable or disable live `LOG_EVENT` streaming to the main WebView.
+#[tauri::command]
+pub fn set_log_stream_enabled(enabled: bool) {
+    crate::builder_setup::logger::set_log_stream_enabled(enabled);
+}
+
 /// Get user's provider refresh token from Supabase (provider_tokens table).
 /// Uses RLS (Row Level Security) via Authorization header for user identification.
 #[tauri::command(rename_all = "snake_case")]

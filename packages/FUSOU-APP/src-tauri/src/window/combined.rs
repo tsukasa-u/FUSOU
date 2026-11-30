@@ -269,7 +269,7 @@ pub fn create_combined_window(app: &AppHandle, show_immediately: bool) {
 
     let chrome_builder = tauri::webview::WebviewBuilder::new(
         CHROME_WEBVIEW_LABEL,
-        tauri::WebviewUrl::App("index.html?surface=chrome".into()),
+        tauri::WebviewUrl::App("chrome.html".into()),
     )
     .background_color(COMBINED_CHROME_BG)
     .use_https_scheme(true);
@@ -332,6 +332,7 @@ pub fn attach_external_child_webview(app: &AppHandle) {
     if !window.is_visible().unwrap_or(false) {
         let _ = window.show();
     }
+    crate::window::host::on_primary_window_shown(app);
     ensure_combined_maximized(&window);
 
     if let Some(existing) = get_game_webview(app) {
@@ -340,6 +341,7 @@ pub fn attach_external_child_webview(app: &AppHandle) {
         }
         // Resize main panel and position the existing game webview BEFORE showing it so they never overlap.
         sync_combined_layout_internal(app, true);
+        crate::window::common::set_webview_memory_usage_target(&existing, false);
         if let Err(err) = existing.show() {
             tracing::warn!("failed to show docked external webview: {}", err);
         }
@@ -433,6 +435,7 @@ pub fn hide_external_child_webview(app: &AppHandle) {
         if let Err(err) = game_wv.hide() {
             tracing::warn!("failed to hide docked external webview: {}", err);
         }
+        crate::window::common::set_webview_memory_usage_target(&game_wv, true);
     }
 
     if let Some(state) = app.try_state::<WindowLayoutState>() {

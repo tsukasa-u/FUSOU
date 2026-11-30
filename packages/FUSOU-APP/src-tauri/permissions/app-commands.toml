@@ -48,6 +48,7 @@ commands.allow = [
   "get_quest_tree_suppression_status",
   "get_remodel_suppression_status",
   "get_all_logs",
+  "set_log_stream_enabled",
   "open_debug_window",
   "close_debug_window",
   "show_splashscreen",

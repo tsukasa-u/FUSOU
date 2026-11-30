@@ -1,6 +1,7 @@
 use chrono::{TimeZone, Utc};
 use chrono_tz::Asia::Tokyo;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::Emitter;
 use time::macros::format_description;
@@ -21,7 +22,14 @@ static LOG_FILE_NAME: OnceLock<String> = OnceLock::new();
 // Global ring-buffer log storage (O(1) eviction instead of O(N) Vec::drain)
 static LOG_STORAGE: OnceLock<Mutex<VecDeque<MessageVisitor>>> = OnceLock::new();
 
-const MAX_LOGS: usize = 10000; // Maximum number of logs to keep in memory
+// Only emit live LOG_EVENT IPC payloads while the Logs viewer is mounted
+static LOG_STREAM_ENABLED: AtomicBool = AtomicBool::new(false);
+
+const MAX_LOGS: usize = 2000; // Maximum number of logs to keep in memory
+
+pub fn set_log_stream_enabled(enabled: bool) {
+    LOG_STREAM_ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 pub fn get_log_file_name() -> String {
     LOG_FILE_NAME
@@ -32,14 +40,23 @@ pub fn get_log_file_name() -> String {
 
 #[derive(Default, Clone, serde::Serialize)]
 pub struct MessageVisitor {
+    #[serde(skip_serializing_if = "Option::is_none")]
     datetime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     metadata: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     content_type: Option<String>,
 }
 
@@ -80,9 +97,20 @@ where
         visitor.datetime = Some(formatted);
         visitor.level = Some(level.to_string());
         visitor.target = Some(target.to_string());
-        visitor.metadata = Some(format!("{metadata:?}"));
+        #[cfg(debug_assertions)]
+        {
+            visitor.metadata = Some(format!("{metadata:?}"));
+        }
 
-        self.app_handle.emit(crate::events::LOG_EVENT, &visitor).ok();
+        if LOG_STREAM_ENABLED.load(Ordering::Relaxed) {
+            self.app_handle
+                .emit_to(
+                    crate::window::host::MAIN_WEBVIEW_LABEL,
+                    crate::events::LOG_EVENT,
+                    &visitor,
+                )
+                .ok();
+        }
 
         // Store log in memory (O(1) pop_front when at capacity, move visitor without cloning)
         if let Some(storage) = LOG_STORAGE.get() {
