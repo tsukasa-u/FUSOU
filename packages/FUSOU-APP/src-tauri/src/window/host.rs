@@ -319,7 +319,10 @@ pub fn get_chrome_webview(app: &AppHandle) -> Option<tauri::Webview> {
 
 pub fn emit_layout_state(app: &AppHandle) {
     let payload = get_layout_state(app);
-    let _ = app.emit(EVENT_LAYOUT_CHANGED, &payload);
+    let _ = app.emit_to(MAIN_WEBVIEW_LABEL, EVENT_LAYOUT_CHANGED, &payload);
+    if app.get_webview(CHROME_WEBVIEW_LABEL).is_some() {
+        let _ = app.emit_to(CHROME_WEBVIEW_LABEL, EVENT_LAYOUT_CHANGED, &payload);
+    }
 }
 
 pub fn init_primary_window(app: &AppHandle) {

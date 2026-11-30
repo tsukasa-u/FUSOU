@@ -131,10 +131,6 @@ pub async fn get_mst_useitems(window: tauri::Window) {
     let _ = window
         .app_handle()
         .emit_to("main", events::SET_KCS_MST_USE_ITEMS, data);
-    let meta = MstUseItemMetas::load();
-    let _ = window
-        .app_handle()
-        .emit_to("main", events::SET_KCS_MST_USE_ITEM_METAS, meta);
 }
 
 #[tauri::command]

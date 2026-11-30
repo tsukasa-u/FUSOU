@@ -44,6 +44,14 @@ const SLOTITEM_BACKED_USEITEMS: Readonly<Record<number, number>> = {
   69: 150,
   76: 241,
 };
+const SLOTITEM_ID_TO_USEITEM_ID: Readonly<Record<number, number>> = {
+  42: 50,
+  43: 51,
+  145: 66,
+  146: 67,
+  150: 69,
+  241: 76,
+};
 
 const ITEM_NOTE_LINE_PREFIX = /^(?:※|[(\uFF08]\s*(?:※|発動)|[・-]\s)/u;
 
@@ -93,26 +101,26 @@ function resolveUseItemIconNumber(useItemId: number): number {
   return item_list[useItemId] ? useItemId : 0;
 }
 
-function resolvePayItemIconNumber(
-  name: string,
+function buildPayItemIconIndex(
   mstUseItemMetas: MstUseItemMetas,
   mstUseItems: MstUseItems,
-): number {
-  const trimmed = name.trim();
-  if (trimmed) {
-    for (const meta of Object.values(mstUseItemMetas.mst_use_item_metas)) {
-      if (meta && meta.name.trim() === trimmed && item_list[meta.id]) {
-        return meta.id;
-      }
-    }
-    for (const mst of Object.values(mstUseItems.mst_use_items)) {
-      if (mst && mst.name.trim() === trimmed && item_list[mst.id]) {
-        return mst.id;
-      }
+): Map<string, number> {
+  const byName = new Map<string, number>();
+  for (const meta of Object.values(mstUseItemMetas.mst_use_item_metas)) {
+    if (!meta || !item_list[meta.id]) continue;
+    const trimmed = meta.name.trim();
+    if (trimmed && !byName.has(trimmed)) {
+      byName.set(trimmed, meta.id);
     }
   }
-
-  return 0;
+  for (const mst of Object.values(mstUseItems.mst_use_items)) {
+    if (!mst || !item_list[mst.id]) continue;
+    const trimmed = mst.name.trim();
+    if (trimmed && !byName.has(trimmed)) {
+      byName.set(trimmed, mst.id);
+    }
+  }
+  return byName;
 }
 
 function getSlotItemBackedUseItemCounts(
@@ -120,21 +128,19 @@ function getSlotItemBackedUseItemCounts(
 ): Map<number, number> {
   if (!slotItems) return new Map();
 
-  const slotItemCounts = new Map<number, number>();
-  for (const slotItem of Object.values(slotItems.slot_items)) {
-    if (!slotItem) continue;
-    slotItemCounts.set(
-      slotItem.slotitem_id,
-      (slotItemCounts.get(slotItem.slotitem_id) ?? 0) + 1,
-    );
+  const useItemCounts = new Map<number, number>();
+  for (const useItemId of Object.keys(SLOTITEM_BACKED_USEITEMS)) {
+    useItemCounts.set(Number(useItemId), 0);
   }
 
-  const useItemCounts = new Map<number, number>();
-  for (const [useItemId, slotItemId] of Object.entries(
-    SLOTITEM_BACKED_USEITEMS,
-  )) {
-    useItemCounts.set(Number(useItemId), slotItemCounts.get(slotItemId) ?? 0);
+  for (const slotItem of Object.values(slotItems.slot_items)) {
+    if (!slotItem) continue;
+    const useItemId = SLOTITEM_ID_TO_USEITEM_ID[slotItem.slotitem_id];
+    if (useItemId !== undefined) {
+      useItemCounts.set(useItemId, (useItemCounts.get(useItemId) ?? 0) + 1);
+    }
   }
+
   return useItemCounts;
 }
 
@@ -304,19 +310,22 @@ export function buildItemShelves(
     }
   }
 
-  for (const payItem of Object.values(input.payItems.pay_items)) {
+  const payItemValues = Object.values(input.payItems.pay_items);
+  const payItemIconIndex =
+    payItemValues.length > 0
+      ? buildPayItemIconIndex(input.mstUseItemMetas, input.mstUseItems)
+      : null;
+
+  for (const payItem of payItemValues) {
     if (!payItem || payItem.count <= 0) continue;
 
+    const trimmedName = payItem.name.trim();
     purchased.push({
       key: `pay-${payItem.payitem_id}`,
       id: payItem.payitem_id,
       shelf: "purchased",
-      iconNumber: resolvePayItemIconNumber(
-        payItem.name,
-        input.mstUseItemMetas,
-        input.mstUseItems,
-      ),
-      name: payItem.name.trim() || `PayItem #${payItem.payitem_id}`,
+      iconNumber: trimmedName ? (payItemIconIndex?.get(trimmedName) ?? 0) : 0,
+      name: trimmedName || `PayItem #${payItem.payitem_id}`,
       description: normalizeItemDescription(payItem.description),
       count: payItem.count,
       usable: true,

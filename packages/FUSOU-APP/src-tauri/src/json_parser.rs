@@ -93,8 +93,8 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
                 data.restore();
                 let _ = handle.emit_to("main", events::SET_KCS_N_DOCKS, data);
             }
-            Set::Logs(data) => {
-                let _ = handle.emit_to("main", events::SET_KCS_LOGS, data);
+            Set::Logs(_data) => {
+                // Not subscribed by the frontend; skip IPC serialization overhead.
             }
             Set::AirBases(data) => {
                 data.restore();
@@ -110,11 +110,9 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
             }
             Set::MstEquipExslotShips(data) => {
                 data.restore();
-                let _ = handle.emit_to("main", events::SET_KCS_MST_EQUIP_EXSLOT_SHIPS, data);
             }
             Set::MstEquipShips(data) => {
                 data.restore();
-                let _ = handle.emit_to("main", events::SET_KCS_MST_EQUIP_SHIPS, data);
             }
             Set::MstStypes(data) => {
                 data.restore();

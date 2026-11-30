@@ -188,21 +188,61 @@ export function parseDeckMission(
 const [sharedNow, setSharedNow] = createSignal<number>(Date.now());
 let sharedNowSubscribers = 0;
 let sharedNowIntervalId: ReturnType<typeof setInterval> | null = null;
+let visibilityListenerAttached = false;
+
+function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden;
+}
+
+function stopSharedClockInterval(): void {
+  if (sharedNowIntervalId !== null) {
+    clearInterval(sharedNowIntervalId);
+    sharedNowIntervalId = null;
+  }
+}
+
+function syncSharedClockInterval(): void {
+  if (sharedNowSubscribers > 0 && !isDocumentHidden()) {
+    if (sharedNowIntervalId === null) {
+      setSharedNow(Date.now());
+      sharedNowIntervalId = setInterval(() => {
+        if (isDocumentHidden()) {
+          stopSharedClockInterval();
+          return;
+        }
+        setSharedNow(Date.now());
+      }, 1000);
+    }
+  } else {
+    stopSharedClockInterval();
+  }
+}
+
+function handleClockVisibilityChange(): void {
+  syncSharedClockInterval();
+}
 
 export function useSharedNow(): Accessor<number> {
   if (typeof window !== "undefined") {
     sharedNowSubscribers += 1;
-    if (sharedNowIntervalId === null) {
-      setSharedNow(Date.now());
-      sharedNowIntervalId = setInterval(() => {
-        setSharedNow(Date.now());
-      }, 1000);
+    if (!visibilityListenerAttached && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleClockVisibilityChange);
+      visibilityListenerAttached = true;
     }
+    syncSharedClockInterval();
     onCleanup(() => {
       sharedNowSubscribers = Math.max(0, sharedNowSubscribers - 1);
-      if (sharedNowSubscribers === 0 && sharedNowIntervalId !== null) {
-        clearInterval(sharedNowIntervalId);
-        sharedNowIntervalId = null;
+      syncSharedClockInterval();
+      if (
+        sharedNowSubscribers === 0 &&
+        visibilityListenerAttached &&
+        typeof document !== "undefined"
+      ) {
+        document.removeEventListener(
+          "visibilitychange",
+          handleClockVisibilityChange,
+        );
+        visibilityListenerAttached = false;
       }
     });
   }

@@ -7,6 +7,7 @@ import {
   onCleanup,
   Show,
 } from "solid-js";
+import { VList } from "virtua/solid";
 import {
   formatCssFontFamily,
   loadGoogleFontForPreview,
@@ -327,8 +328,13 @@ export function FontPickerField(props: FontPickerFieldProps) {
                   </p>
                 }
               >
-                <div class="max-h-48 overflow-y-auto rounded-md border border-base-300 bg-base-100 divide-y divide-base-200">
-                  <For each={filteredSystemFonts()}>
+                <div class="rounded-md border border-base-300 bg-base-100 overflow-hidden">
+                  <VList
+                    data={filteredSystemFonts() as string[]}
+                    style={{
+                      height: `${Math.min(filteredSystemFonts().length * 34, 192)}px`,
+                    }}
+                  >
                     {(fontName) => {
                       const isActive = () =>
                         props.value.trim().toLowerCase() ===
@@ -336,7 +342,7 @@ export function FontPickerField(props: FontPickerFieldProps) {
                       return (
                         <button
                           type="button"
-                          class={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                          class={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer border-b border-base-200 last:border-b-0 ${
                             isActive()
                               ? "bg-primary/15 text-primary font-semibold"
                               : "hover:bg-base-200/60 text-base-content"
@@ -363,7 +369,7 @@ export function FontPickerField(props: FontPickerFieldProps) {
                         </button>
                       );
                     }}
-                  </For>
+                  </VList>
                 </div>
               </Show>
             </Show>

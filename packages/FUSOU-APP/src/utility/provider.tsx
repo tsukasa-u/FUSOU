@@ -1,5 +1,11 @@
 import type { JSX } from "solid-js";
-import { createContext, useContext, createEffect, onCleanup } from "solid-js";
+import {
+  createContext,
+  createEffect,
+  createSignal,
+  onCleanup,
+  useContext,
+} from "solid-js";
 import type { Part, SetStoreFunction } from "solid-js/store";
 import { createStore, reconcile, unwrap } from "solid-js/store";
 import { safeTauriInvoke, safeTauriListen } from "./tauri";
@@ -64,11 +70,61 @@ import { default_air_bases } from "@ipc-bindings/default_state/map_info";
 
 import type { Battle } from "@ipc-bindings/battle";
 
+function cloneDefault<T>(value: T): T {
+  if (typeof structuredClone === "function") {
+    return structuredClone(value);
+  }
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
+ * Signal-backed shallow reactive wrapper for mostly-immutable master tables
+ * (e.g. `MstShips` 1,500+ entries, `MstSlotItems` 600+ entries).
+ *
+ * Preserves the exact `[T, SetStoreFunction<T>]` tuple API while avoiding
+ * recursive `reconcile()` traversal and tens of thousands of nested SolidJS
+ * `createStore` Proxy objects.
+ */
+function createShallowMasterStore<T extends object>(
+  initial: T,
+): [T, SetStoreFunction<T>] {
+  const [value, setValue] = createSignal<T>(cloneDefault(initial), {
+    equals: false,
+  });
+
+  const proxy = new Proxy({} as T, {
+    get(_target, prop) {
+      return Reflect.get(value(), prop);
+    },
+    has(_target, prop) {
+      return Reflect.has(value(), prop);
+    },
+    ownKeys() {
+      return Reflect.ownKeys(value());
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      const desc = Reflect.getOwnPropertyDescriptor(value(), prop);
+      if (!desc) return undefined;
+      return { ...desc, configurable: true };
+    },
+  });
+
+  const setter = ((next: unknown) => {
+    if (typeof next === "function") {
+      setValue((prev) => (next as (p: T) => T)(prev));
+    } else if (next && typeof next === "object") {
+      setValue(() => next as T);
+    }
+  }) as SetStoreFunction<T>;
+
+  return [proxy, setter];
+}
+
 export const ShipsContext =
   createContext<(Ships | SetStoreFunction<Ships>)[]>();
 
 export function ShipsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<Ships>(default_ships);
+  const [data, setData] = createStore<Ships>(cloneDefault(default_ships));
   const setter = [data, setData];
 
   createEffect(() => {
@@ -127,7 +183,7 @@ export const MstShipsContext =
   createContext<(MstShips | SetStoreFunction<MstShips>)[]>();
 
 export function MstShipsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<MstShips>(default_mst_ships);
+  const [data, setData] = createShallowMasterStore<MstShips>(default_mst_ships);
   const setter = [data, setData];
 
   createEffect(() => {
@@ -135,7 +191,7 @@ export function MstShipsProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsMstShips,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstShips);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_ships");
@@ -163,7 +219,9 @@ export const SlotItemsContext =
   createContext<(SlotItems | SetStoreFunction<SlotItems>)[]>();
 
 export function SlotItemsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<SlotItems>(default_slotitems);
+  const [data, setData] = createStore<SlotItems>(
+    cloneDefault(default_slotitems),
+  );
   const setter = [data, setData];
 
   createEffect(() => {
@@ -199,7 +257,9 @@ export const MstSlotItemsContext =
   createContext<(MstSlotItems | SetStoreFunction<MstSlotItems>)[]>();
 
 export function MstSlotItemsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<MstSlotItems>(default_mst_slot_items);
+  const [data, setData] = createShallowMasterStore<MstSlotItems>(
+    default_mst_slot_items,
+  );
   const setter = [data, setData];
 
   createEffect(() => {
@@ -207,7 +267,7 @@ export function MstSlotItemsProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsMstSlotItems,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstSlotItems);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_slot_items");
@@ -237,7 +297,7 @@ const MstEquipExslotShipsContext =
   >();
 
 export function MstEquipExslotShipsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<MstEquipExslotShips>(
+  const [data, setData] = createShallowMasterStore<MstEquipExslotShips>(
     default_mst_equip_exslot_ships,
   );
   const setter = [data, setData];
@@ -248,7 +308,7 @@ export function MstEquipExslotShipsProvider(props: { children: JSX.Element }) {
       (event) => {
         if (import.meta.env.DEV)
           console.log(APP_EVENTS.SetKcsMstEquipExslotShips);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_equip_exslot_ships");
@@ -285,7 +345,7 @@ export const MstSlotItemEquipTypesContext =
 export function MstSlotItemEquipTypesProvider(props: {
   children: JSX.Element;
 }) {
-  const [data, setData] = createStore<MstSlotItemEquipTypes>(
+  const [data, setData] = createShallowMasterStore<MstSlotItemEquipTypes>(
     default_mst_slotitem_equip_types,
   );
   const setter = [data, setData];
@@ -296,7 +356,7 @@ export function MstSlotItemEquipTypesProvider(props: {
       (event) => {
         if (import.meta.env.DEV)
           console.log(APP_EVENTS.SetKcsMstSlotItemEquipTypes);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_slotitem_equip_types");
@@ -330,7 +390,9 @@ const MstEquipShipsContext =
   createContext<(MstEquipShips | SetStoreFunction<MstEquipShips>)[]>();
 
 export function MstEquipShipsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<MstEquipShips>(default_mst_equip_ships);
+  const [data, setData] = createShallowMasterStore<MstEquipShips>(
+    default_mst_equip_ships,
+  );
   const setter = [data, setData];
 
   createEffect(() => {
@@ -338,7 +400,7 @@ export function MstEquipShipsProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsMstEquipShips,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstEquipShips);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_equip_ships");
@@ -366,7 +428,8 @@ export const MstStypesContext =
   createContext<(MstStypes | SetStoreFunction<MstStypes>)[]>();
 
 export function MstStypesProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<MstStypes>(default_mst_stypes);
+  const [data, setData] =
+    createShallowMasterStore<MstStypes>(default_mst_stypes);
   const setter = [data, setData];
 
   createEffect(() => {
@@ -374,7 +437,7 @@ export function MstStypesProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsMstStypes,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstStypes);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_stypes");
@@ -402,7 +465,8 @@ export const MstUseItemsContext =
   createContext<(MstUseItems | SetStoreFunction<MstUseItems>)[]>();
 
 export function MstUseItemsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<MstUseItems>(default_mst_useitems);
+  const [data, setData] =
+    createShallowMasterStore<MstUseItems>(default_mst_useitems);
   const setter = [data, setData];
 
   createEffect(() => {
@@ -410,7 +474,7 @@ export function MstUseItemsProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsMstUseItems,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstUseItems);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_useitems");
@@ -438,7 +502,7 @@ export const MstUseItemMetasContext =
   createContext<(MstUseItemMetas | SetStoreFunction<MstUseItemMetas>)[]>();
 
 export function MstUseItemMetasProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<MstUseItemMetas>(
+  const [data, setData] = createShallowMasterStore<MstUseItemMetas>(
     default_mst_useitem_metas,
   );
   const setter = [data, setData];
@@ -448,7 +512,7 @@ export function MstUseItemMetasProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsMstUseItemMetas,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstUseItemMetas);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_useitem_metas");
@@ -476,7 +540,7 @@ export const UseItemsContext =
   createContext<(UseItems | SetStoreFunction<UseItems>)[]>();
 
 export function UseItemsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<UseItems>(default_useitems);
+  const [data, setData] = createStore<UseItems>(cloneDefault(default_useitems));
   const setter = [data, setData];
 
   createEffect(() => {
@@ -512,7 +576,7 @@ export const PayItemsContext =
   createContext<(PayItems | SetStoreFunction<PayItems>)[]>();
 
 export function PayItemsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<PayItems>(default_payitems);
+  const [data, setData] = createStore<PayItems>(cloneDefault(default_payitems));
   const setter = [data, setData];
 
   createEffect(() => {
@@ -548,7 +612,9 @@ export const MaterialsContext =
   createContext<(Materials | SetStoreFunction<Materials>)[]>();
 
 export function MaterialsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<Materials>(default_materials);
+  const [data, setData] = createStore<Materials>(
+    cloneDefault(default_materials),
+  );
   const setter = [data, setData];
 
   createEffect(() => {
@@ -647,7 +713,9 @@ export const DeckPortsContext =
   createContext<(DeckPorts | SetStoreFunction<DeckPorts>)[]>();
 
 export function DeckPortsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<DeckPorts>(default_deck_ports);
+  const [data, setData] = createStore<DeckPorts>(
+    cloneDefault(default_deck_ports),
+  );
   const setter = [data, setData];
 
   createEffect(() => {
@@ -683,7 +751,7 @@ export const NDocksContext =
   createContext<(NDocks | SetStoreFunction<NDocks>)[]>();
 
 export function NDocksProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<NDocks>(default_nDock);
+  const [data, setData] = createStore<NDocks>(cloneDefault(default_nDock));
   const setter = [data, setData];
 
   createEffect(() => {
@@ -719,7 +787,8 @@ export const MstMissionsContext =
   createContext<(MstMissions | SetStoreFunction<MstMissions>)[]>();
 
 export function MstMissionsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<MstMissions>(default_mst_missions);
+  const [data, setData] =
+    createShallowMasterStore<MstMissions>(default_mst_missions);
   const setter = [data, setData];
 
   createEffect(() => {
@@ -727,7 +796,7 @@ export function MstMissionsProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsMstMissions,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstMissions);
-        setData(reconcile(event.payload));
+        setData(event.payload);
       },
       () => {
         void safeTauriInvoke("get_mst_missions");
@@ -764,7 +833,7 @@ export const DeckBattlesContext =
 
 export function DeckBattlesProvider(props: { children: JSX.Element }) {
   const [data, setData] = createStore<DeckPorts>(
-    JSON.parse(JSON.stringify(default_deck_ports)),
+    cloneDefault(default_deck_ports),
   );
   const setter = [data, setData];
 
@@ -773,7 +842,7 @@ export function DeckBattlesProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsDeckBattles,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsDeckBattles);
-        setData(event.payload);
+        setData(reconcile(event.payload));
         if (import.meta.env.DEV) console.log(event.payload);
       },
     );
@@ -799,9 +868,7 @@ export const CellsContext =
   createContext<(Cells | SetStoreFunction<Cells>)[]>();
 
 export function CellsContextProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<Cells>(
-    JSON.parse(JSON.stringify(default_cells)),
-  );
+  const [data, setData] = createStore<Cells>(cloneDefault(default_cells));
   const setter = [data, setData];
 
   createEffect(() => {
@@ -809,7 +876,7 @@ export function CellsContextProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsCells,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsCells);
-        setData(event.payload);
+        setData(reconcile(event.payload));
       },
     );
 
@@ -856,7 +923,9 @@ export const AirBasesPortsContext =
   createContext<(AirBases | SetStoreFunction<AirBases>)[]>();
 
 export function AirBasesPortsProvider(props: { children: JSX.Element }) {
-  const [data, setData] = createStore<AirBases>(default_air_bases);
+  const [data, setData] = createStore<AirBases>(
+    cloneDefault(default_air_bases),
+  );
   const setter = [data, setData];
 
   createEffect(() => {
@@ -893,7 +962,7 @@ export const AirBasesBattlesContext =
 
 export function AirBasesBattlesProvider(props: { children: JSX.Element }) {
   const [data, setData] = createStore<AirBases>(
-    JSON.parse(JSON.stringify(default_air_bases)),
+    cloneDefault(default_air_bases),
   );
   const setter = [data, setData];
 
@@ -902,7 +971,7 @@ export function AirBasesBattlesProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetKcsAirBasesBattles,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsAirBasesBattles);
-        setData(event.payload);
+        setData(reconcile(event.payload));
         if (import.meta.env.DEV) console.log(event.payload);
       },
     );
@@ -943,7 +1012,7 @@ export function DebugApiProvider(props: { children: JSX.Element }) {
       APP_EVENTS.SetDebugApiReadDir,
       (event) => {
         if (import.meta.env.DEV) console.log(APP_EVENTS.SetDebugApiReadDir);
-        setData(event.payload);
+        setData(reconcile(event.payload));
       },
     );
     onCleanup(unlisten);

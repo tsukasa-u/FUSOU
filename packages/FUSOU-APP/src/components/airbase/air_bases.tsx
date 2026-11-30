@@ -1,7 +1,7 @@
 import { useAirBasesPorts } from "../../utility/provider.tsx";
 
 import type { JSX } from "solid-js";
-import { createMemo, For } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import "../../css/divider.css";
 
 import { ComponentEquipmentModal, IconCautionFill } from "ui";
@@ -44,50 +44,22 @@ export function AirBasesComponent() {
     return get_data_set_equip(slot_id_list);
   });
 
-  const cond_state = createMemo<JSX.Element[][]>(() => {
-    const set_cond_state = (cond: number): JSX.Element => {
-      let cond_state: JSX.Element = <></>;
-      if (cond == 1) cond_state = <></>;
-      else if (cond == 2)
-        cond_state = (
-          <div class="h-4 w-4">
-            <IconCautionFill level={"middle"} size="full" />
-          </div>
-        );
-      else if (cond == 3)
-        cond_state = (
-          <div class="h-4 w-4">
-            <IconCautionFill level={"high"} size="full" />
-          </div>
-        );
-      return cond_state;
-    };
-
-    const states: JSX.Element[][] = [];
-    Object.values(air_bases.bases).forEach((base) => {
-      states.push([]);
-      const state: JSX.Element[] = [];
-      if (base) {
-        base.plane_info.forEach((plane) => {
-          state.push(set_cond_state(plane.cond ?? 0));
-        });
-      }
-    });
-    return states;
-  });
-
-  const base_action_state = createMemo<JSX.Element[]>(() => {
-    const base_action_state: JSX.Element[] = [];
-    Object.values(air_bases.bases).forEach((base) => {
-      if (base?.action_kind == 1) base_action_state.push("Sortie");
-      else if (base?.action_kind == 2) base_action_state.push("Defense");
-      else if (base?.action_kind == 3) base_action_state.push("Evacuation");
-      else if (base?.action_kind == 4) base_action_state.push("Rest");
-      else if (base?.action_kind == 0) base_action_state.push("Standby");
-      else base_action_state.push("Unknown");
-    });
-    return base_action_state;
-  });
+  const getBaseActionLabel = (actionKind?: number): string => {
+    switch (actionKind) {
+      case 0:
+        return "Standby";
+      case 1:
+        return "Sortie";
+      case 2:
+        return "Defense";
+      case 3:
+        return "Evacuation";
+      case 4:
+        return "Rest";
+      default:
+        return "Unknown";
+    }
+  };
 
   return (
     <>
@@ -101,7 +73,7 @@ export function AirBasesComponent() {
                 <div class="text-xs py-2">Loading Air Base Data ...</div>
               }
             >
-              {([base_id, base], base_index) => (
+              {([base_id, base]) => (
                 <>
                   <li>
                     <AirBaseSquadronDetails
@@ -116,7 +88,7 @@ export function AirBasesComponent() {
                           <div class="flex-none">R : {base?.distance}</div>
                           <div class="divider divider-horizontal mr-0 ml-0 flex-none" />
                           <div class="flex-none">
-                            {base_action_state()[base_index()]}
+                            {getBaseActionLabel(base?.action_kind)}
                           </div>
                           <span class="flex-auto" />
                         </summary>
@@ -133,7 +105,7 @@ export function AirBasesComponent() {
                             </li>
                           }
                         >
-                          {(plane, plane_index) => (
+                          {(plane) => (
                             <>
                               <li class="h-auto">
                                 <a class="justify-start gap-x-0 gap-y-1 flex flex-wrap">
@@ -166,11 +138,23 @@ export function AirBasesComponent() {
                                     <div class=" flex-none">
                                       <div class="flex justify-center w-8 indicator">
                                         <div class="indicator-item indicator-top indicator-end">
-                                          {
-                                            cond_state()[base_index()][
-                                              plane_index()
-                                            ]
-                                          }
+                                          <Show
+                                            when={
+                                              plane.cond === 2 ||
+                                              plane.cond === 3
+                                            }
+                                          >
+                                            <div class="h-4 w-4">
+                                              <IconCautionFill
+                                                level={
+                                                  plane.cond === 3
+                                                    ? "high"
+                                                    : "middle"
+                                                }
+                                                size="full"
+                                              />
+                                            </div>
+                                          </Show>
                                         </div>
                                         <div class="badge badge-md border-base-300 w-9 text-nowrap">
                                           --

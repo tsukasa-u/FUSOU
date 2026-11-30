@@ -665,25 +665,19 @@ pub fn force_refresh_focused_external_window(app: &AppHandle) -> bool {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
-    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder
-        .read_info()
-        .map_err(|error| format!("failed to decode screenshot for clipboard: {error}"))?;
-    let buffer_size = reader
-        .output_buffer_size()
-        .ok_or_else(|| "screenshot is too large to copy to clipboard".to_string())?;
-    let mut buffer = vec![0; buffer_size];
-    let info = reader
-        .next_frame(&mut buffer)
-        .map_err(|error| format!("failed to decode screenshot for clipboard: {error}"))?;
-
-    if info.bit_depth != png::BitDepth::Eight || info.width == 0 || info.height == 0 {
+fn convert_raw_pixels_to_rgba(
+    color_type: png::ColorType,
+    bit_depth: png::BitDepth,
+    width: usize,
+    height: usize,
+    line_size: usize,
+    decoded: &[u8],
+) -> Result<Vec<u8>, String> {
+    if bit_depth != png::BitDepth::Eight || width == 0 || height == 0 {
         return Err("screenshot has an unsupported size or color depth".to_string());
     }
 
-    let channels = match info.color_type {
+    let channels = match color_type {
         png::ColorType::Rgb => 3,
         png::ColorType::Rgba => 4,
         png::ColorType::Grayscale => 1,
@@ -692,17 +686,12 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), Strin
             return Err("screenshot palette could not be expanded for clipboard".to_string());
         }
     };
-    let width = info.width as usize;
-    let height = info.height as usize;
     let row_bytes = width
         .checked_mul(channels)
         .ok_or_else(|| "screenshot dimensions are too large".to_string())?;
-    if info.line_size < row_bytes {
+    if line_size < row_bytes {
         return Err("screenshot data has an invalid row size".to_string());
     }
-    let decoded = buffer
-        .get(..info.buffer_size())
-        .ok_or_else(|| "screenshot data is incomplete".to_string())?;
     let rgba_capacity = width
         .checked_mul(height)
         .and_then(|pixels| pixels.checked_mul(4))
@@ -710,10 +699,12 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), Strin
     let mut rgba = Vec::with_capacity(rgba_capacity);
 
     for row_index in 0..height {
-        let row_start = row_index * info.line_size;
-        let row = &decoded[row_start..row_start + row_bytes];
+        let row_start = row_index * line_size;
+        let row = decoded
+            .get(row_start..row_start + row_bytes)
+            .ok_or_else(|| "screenshot data is incomplete".to_string())?;
         for pixel in row.chunks_exact(channels) {
-            match info.color_type {
+            match color_type {
                 png::ColorType::Rgb => rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]),
                 png::ColorType::Rgba => rgba.extend_from_slice(pixel),
                 png::ColorType::Grayscale => {
@@ -731,12 +722,43 @@ fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), Strin
         }
     }
 
+    Ok(rgba)
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|error| format!("failed to decode screenshot for clipboard: {error}"))?;
+    let buffer_size = reader
+        .output_buffer_size()
+        .ok_or_else(|| "screenshot is too large to copy to clipboard".to_string())?;
+    let mut buffer = vec![0; buffer_size];
+    let info = reader
+        .next_frame(&mut buffer)
+        .map_err(|error| format!("failed to decode screenshot for clipboard: {error}"))?;
+
+    let width = info.width as usize;
+    let height = info.height as usize;
+    let decoded = buffer
+        .get(..info.buffer_size())
+        .ok_or_else(|| "screenshot data is incomplete".to_string())?;
+    let rgba = convert_raw_pixels_to_rgba(
+        info.color_type,
+        info.bit_depth,
+        width,
+        height,
+        info.line_size,
+        decoded,
+    )?;
+
     Ok((width, height, rgba))
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<(), String> {
-    let (width, height, rgba) = decode_png_to_rgba(png_bytes)?;
+fn copy_rgba_to_clipboard(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), String> {
     let set_result = {
         let mut guard = SCREENSHOT_CLIPBOARD
             .lock()
@@ -758,6 +780,12 @@ fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<(), String> {
         res
     };
     set_result.map_err(|error| format!("failed to copy screenshot to clipboard: {error}"))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn copy_png_to_clipboard(png_bytes: &[u8]) -> Result<(), String> {
+    let (width, height, rgba) = decode_png_to_rgba(png_bytes)?;
+    copy_rgba_to_clipboard(width, height, rgba)
 }
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
@@ -861,7 +889,7 @@ mod screenshot_clipboard_tests {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn save_screenshot_and_copy(
     output_path: &PathBuf,
     png_bytes: &[u8],
@@ -874,6 +902,31 @@ fn save_screenshot_and_copy(
         )
     });
     let copy_result = copy_png_to_clipboard(png_bytes);
+    (save_result, copy_result)
+}
+
+#[cfg(windows)]
+struct ProcessedWindowsScreenshot {
+    png_bytes: Vec<u8>,
+    rgba: Option<(usize, usize, Vec<u8>)>,
+}
+
+#[cfg(windows)]
+fn save_screenshot_and_copy_with_rgba(
+    output_path: &PathBuf,
+    processed: ProcessedWindowsScreenshot,
+) -> (Result<(), String>, Result<(), String>) {
+    let save_result = fs::write(output_path, &processed.png_bytes).map_err(|error| {
+        format!(
+            "failed to save screenshot {}: {}",
+            output_path.display(),
+            error
+        )
+    });
+    let copy_result = match processed.rgba {
+        Some((width, height, rgba)) => copy_rgba_to_clipboard(width, height, rgba),
+        None => copy_png_to_clipboard(&processed.png_bytes),
+    };
     (save_result, copy_result)
 }
 
@@ -959,13 +1012,13 @@ fn compute_centered_aspect_crop(
 }
 
 #[cfg(windows)]
-fn crop_png_rect(
+fn crop_png_rect_with_rgba(
     png_bytes: &[u8],
     crop_x: u32,
     crop_y: u32,
     crop_w: u32,
     crop_h: u32,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+) -> Result<ProcessedWindowsScreenshot, Box<dyn std::error::Error>> {
     let cursor = std::io::Cursor::new(png_bytes);
     let decoder = png::Decoder::new(cursor);
     let mut reader = decoder.read_info()?;
@@ -1007,11 +1060,41 @@ fn crop_png_rect(
     writer.write_image_data(&cropped)?;
     drop(writer);
 
-    Ok(output)
+    // Reuse the already-decoded cropped pixel buffer for clipboard copy instead of
+    // re-decoding the output PNG a second time.
+    let rgba = if info.color_type == png::ColorType::Rgba
+        && info.bit_depth == png::BitDepth::Eight
+        && cropped.len() == out_w.saturating_mul(out_h).saturating_mul(4)
+    {
+        Some((out_w, out_h, cropped))
+    } else {
+        convert_raw_pixels_to_rgba(
+            info.color_type,
+            info.bit_depth,
+            out_w,
+            out_h,
+            dst_row_bytes,
+            &cropped,
+        )
+        .ok()
+        .map(|pixels| (out_w, out_h, pixels))
+    };
+
+    Ok(ProcessedWindowsScreenshot {
+        png_bytes: output,
+        rgba,
+    })
+}
+
+#[cfg(all(test, windows))]
+fn crop_png_to_game_aspect(png_bytes: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    crop_png_to_game_aspect_with_rgba(png_bytes).map(|processed| processed.png_bytes)
 }
 
 #[cfg(windows)]
-fn crop_png_to_game_aspect(png_bytes: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+fn crop_png_to_game_aspect_with_rgba(
+    png_bytes: &[u8],
+) -> Result<ProcessedWindowsScreenshot, Box<dyn std::error::Error>> {
     let cursor = std::io::Cursor::new(png_bytes);
     let decoder = png::Decoder::new(cursor);
     let reader = decoder.read_info()?;
@@ -1023,17 +1106,20 @@ fn crop_png_to_game_aspect(png_bytes: &[u8]) -> Result<Vec<u8>, Box<dyn std::err
         GAME_ASPECT_HEIGHT,
     );
     if crop_x == 0 && crop_y == 0 && crop_w == info.width && crop_h == info.height {
-        return Ok(png_bytes.to_vec());
+        return Ok(ProcessedWindowsScreenshot {
+            png_bytes: png_bytes.to_vec(),
+            rgba: None,
+        });
     }
-    crop_png_rect(png_bytes, crop_x, crop_y, crop_w, crop_h)
+    crop_png_rect_with_rgba(png_bytes, crop_x, crop_y, crop_w, crop_h)
 }
 
 #[cfg(windows)]
-fn crop_top_from_png(
+fn crop_top_from_png_with_rgba(
     png_bytes: &[u8],
     titlebar_logical_height: f64,
     window_logical_height: f64,
-) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+) -> Result<ProcessedWindowsScreenshot, Box<dyn std::error::Error>> {
     let cursor = std::io::Cursor::new(png_bytes);
     let decoder = png::Decoder::new(cursor);
     let mut reader = decoder.read_info()?;
@@ -1072,7 +1158,23 @@ fn crop_top_from_png(
     writer.write_image_data(cropped_buf)?;
     drop(writer);
 
-    Ok(output)
+    let out_w = info.width as usize;
+    let out_h = new_height as usize;
+    let rgba = convert_raw_pixels_to_rgba(
+        info.color_type,
+        info.bit_depth,
+        out_w,
+        out_h,
+        row_bytes,
+        cropped_buf,
+    )
+    .ok()
+    .map(|pixels| (out_w, out_h, pixels));
+
+    Ok(ProcessedWindowsScreenshot {
+        png_bytes: output,
+        rgba,
+    })
 }
 
 #[cfg(windows)]
@@ -1081,7 +1183,7 @@ fn process_windows_screenshot(
     titlebar_logical_height: f64,
     logical_height: f64,
     docked: bool,
-) -> Result<Vec<u8>, (String, &'static str)> {
+) -> Result<ProcessedWindowsScreenshot, (String, &'static str)> {
     let value = serde_json::from_str::<serde_json::Value>(result_json).map_err(|error| {
         (
             format!("failed to parse windows screenshot response: {error}"),
@@ -1109,35 +1211,53 @@ fn process_windows_screenshot(
             )
         })?;
 
-    let final_image_bytes = if docked {
-        match crop_png_to_game_aspect(&image_bytes) {
+    let processed = if docked {
+        match crop_png_to_game_aspect_with_rgba(&image_bytes) {
             Ok(cropped) => cropped,
             Err(error) => {
                 tracing::warn!(
                     "failed to crop letterbox from docked windows screenshot: {}",
                     error
                 );
-                image_bytes
+                ProcessedWindowsScreenshot {
+                    png_bytes: image_bytes,
+                    rgba: None,
+                }
             }
         }
     } else if titlebar_logical_height > 0.0 {
-        match crop_top_from_png(&image_bytes, titlebar_logical_height, logical_height) {
+        match crop_top_from_png_with_rgba(&image_bytes, titlebar_logical_height, logical_height) {
             Ok(cropped) => cropped,
             Err(error) => {
                 tracing::warn!("failed to crop titlebar from windows screenshot: {}", error);
-                image_bytes
+                ProcessedWindowsScreenshot {
+                    png_bytes: image_bytes,
+                    rgba: None,
+                }
             }
         }
     } else {
-        image_bytes
+        ProcessedWindowsScreenshot {
+            png_bytes: image_bytes,
+            rgba: None,
+        }
     };
 
-    Ok(final_image_bytes)
+    Ok(processed)
 }
 
 fn emit_screenshot_status(app: &AppHandle, status: &'static str) {
-    if let Err(error) = app.emit("fusou-screenshot-status", status) {
-        tracing::warn!("failed to emit screenshot status {}: {}", status, error);
+    if app
+        .get_webview(crate::window::host::CHROME_WEBVIEW_LABEL)
+        .is_some()
+    {
+        if let Err(error) = app.emit_to(
+            crate::window::host::CHROME_WEBVIEW_LABEL,
+            "fusou-screenshot-status",
+            status,
+        ) {
+            tracing::warn!("failed to emit screenshot status {}: {}", status, error);
+        }
     }
 }
 
@@ -1456,15 +1576,15 @@ fn capture_focused_external_window_screenshot_with_prepare(
                     let external_cleanup_for_save = external_cleanup_for_callback.clone();
                     tauri::async_runtime::spawn(async move {
                         let delivery_result = tauri::async_runtime::spawn_blocking(move || {
-                            let image_bytes = process_windows_screenshot(
+                            let processed = process_windows_screenshot(
                                 &result_json,
                                 titlebar_height,
                                 logical_height,
                                 docked,
                             )?;
-                            Ok::<_, (String, &'static str)>(save_screenshot_and_copy(
+                            Ok::<_, (String, &'static str)>(save_screenshot_and_copy_with_rgba(
                                 &output_path_for_processing,
-                                &image_bytes,
+                                processed,
                             ))
                         })
                         .await;
