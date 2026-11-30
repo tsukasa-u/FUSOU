@@ -1,4 +1,4 @@
-import { scanLocalDirectoryHandle, scanLocalFileList, type ManifestScanResult } from "./manifest-scanner";
+import type { ManifestScanResult } from "./manifest-scanner";
 import type { LocalAvroLoadLimits } from "./limits";
 
 type DirectoryPickerWindow = Window & {
@@ -23,7 +23,9 @@ export async function pickLocalDirectory(
   if (supportsLocalDirectoryPicker()) {
     const picker = (window as DirectoryPickerWindow).showDirectoryPicker;
     if (!picker) throw new Error("Directory picker is unavailable");
+    // Invoke picker synchronously within the click gesture BEFORE dynamically importing scanner.
     const handle = await picker({ mode: "read" });
+    const { scanLocalDirectoryHandle } = await import("./manifest-scanner");
     return {
       kind: "directory-handle",
       handle,
@@ -32,6 +34,7 @@ export async function pickLocalDirectory(
   }
 
   const files = await pickLocalFileList();
+  const { scanLocalFileList } = await import("./manifest-scanner");
   return { kind: "file-list", scan: await scanLocalFileList(files, scanOptions) };
 }
 

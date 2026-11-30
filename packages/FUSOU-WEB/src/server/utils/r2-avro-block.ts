@@ -154,7 +154,7 @@ export async function fetchR2AvroBlockStream(
   }
 
   const initialProbeLength = Math.min(startByte, INITIAL_HEADER_PROBE_BYTES);
-  const [prefixObject, dataObject] = await Promise.all([
+  const [prefixSettlement, dataSettlement] = await Promise.allSettled([
     bucket.get(filePath, {
       range: { offset: 0, length: initialProbeLength },
     }),
@@ -162,6 +162,21 @@ export async function fetchR2AvroBlockStream(
       range: { offset: startByte, length },
     }),
   ]);
+
+  if (prefixSettlement.status === "rejected" || dataSettlement.status === "rejected") {
+    if (prefixSettlement.status === "fulfilled" && isR2ObjectBody(prefixSettlement.value)) {
+      await prefixSettlement.value.body?.cancel?.().catch(() => {});
+    }
+    if (dataSettlement.status === "fulfilled" && isR2ObjectBody(dataSettlement.value)) {
+      await dataSettlement.value.body?.cancel?.().catch(() => {});
+    }
+    throw prefixSettlement.status === "rejected"
+      ? prefixSettlement.reason
+      : (dataSettlement as PromiseRejectedResult).reason;
+  }
+
+  const prefixObject = prefixSettlement.value;
+  const dataObject = dataSettlement.value;
 
   if (!isR2ObjectBody(prefixObject)) {
     if (isR2ObjectBody(dataObject) && dataObject.body) {

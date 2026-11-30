@@ -1,7 +1,5 @@
 #[cfg(any(not(dev), check_release))]
-use crate::{cmd::tauri_cmd, window::app};
-#[cfg(any(not(dev), check_release))]
-use tauri::Manager;
+use crate::{cmd::tauri_cmd, window::host};
 #[cfg(any(not(dev), check_release))]
 use tauri_plugin_updater::UpdaterExt;
 
@@ -19,18 +17,8 @@ pub fn setup_updater(app: &tauri::App) {
 #[cfg(any(not(dev), check_release))]
 async fn update(app: tauri::AppHandle) -> tauri_plugin_updater::Result<()> {
     if let Some(_update) = app.updater()?.check().await? {
-        let window = app.get_webview_window("main");
-        if let Some(window) = window {
-            if let Ok(false) = window.is_visible() {
-                if let Err(e) = window.show() {
-                    tracing::error!("Failed to show main window: {}", e);
-                }
-            }
-            tauri_cmd::set_update_page(&app);
-        } else {
-            app::open_main_window(&app);
-            tauri_cmd::set_update_page(&app);
-        }
+        host::show_primary_window(&app);
+        tauri_cmd::set_update_page(&app);
         // let mut downloaded = 0;
 
         // // alternatively we could also call update.download() and update.install() separately

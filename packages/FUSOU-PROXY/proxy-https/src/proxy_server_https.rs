@@ -139,11 +139,10 @@ fn decode_body_with_encoding(body: &[u8], encoding: &str) -> Result<Vec<u8>, Str
 }
 
 fn needs_decompression(body: &[u8], encodings: &[String], try_gzip_sniff: bool) -> bool {
-    if encodings
-        .iter()
-        .any(|enc| !enc.is_empty() && enc != "identity")
-    {
-        return true;
+    if !encodings.is_empty() {
+        return encodings
+            .iter()
+            .any(|enc| !enc.is_empty() && enc != "identity");
     }
     try_gzip_sniff && body.len() >= 2 && body[0] == 0x1f && body[1] == 0x8b
 }
@@ -286,9 +285,16 @@ fn log_response(
         let save_kcsapi_text = save && is_text_plain && uri_path.starts_with("/kcsapi");
 
         tokio::spawn(async move {
+            let mut json_to_save: Option<Vec<u8>> = None;
+
             if need_text {
-                let buffer_for_text =
-                    decode_bytes_if_needed(body, content_encodings, true, "text").await;
+                let buffer_for_text = decode_bytes_if_needed(
+                    body.clone(),
+                    content_encodings.clone(),
+                    true,
+                    "text",
+                )
+                .await;
 
                 // Pre-build combined file payload only if we also persist to disk.
                 let kcsapi_file_payload = if save_kcsapi_text {
@@ -304,6 +310,9 @@ fn log_response(
                     combined.extend_from_slice(&buffer_for_text);
                     Some(combined)
                 } else {
+                    if save && is_json_by_path {
+                        json_to_save = Some(buffer_for_text.clone());
+                    }
                     None
                 };
 
@@ -338,46 +347,52 @@ fn log_response(
                     {
                         tracing::error!("Failed to write kcsapi file: {e}");
                     }
+                    return;
                 }
-                return;
-            }
-
-            let mut json_to_save = if need_json {
-                Some(
-                    decode_bytes_if_needed(body.clone(), content_encodings.clone(), true, "JSON")
-                        .await,
-                )
+                if !save {
+                    return;
+                }
             } else {
-                None
-            };
+                if need_json {
+                    json_to_save = Some(
+                        decode_bytes_if_needed(
+                            body.clone(),
+                            content_encodings.clone(),
+                            true,
+                            "JSON",
+                        )
+                        .await,
+                    );
+                }
 
-            if is_map_info_json {
-                let json_bytes = if save {
-                    json_to_save.clone().unwrap_or_default()
-                } else {
-                    json_to_save.take().unwrap_or_default()
-                };
-                match String::from_utf8(json_bytes) {
-                    Ok(content) => {
-                        let mes = bidirectional_channel::StatusInfo::RESPONSE {
-                            path: uri_path.clone(),
-                            content_type: raw_content_type,
-                            content,
-                        };
-                        if let Err(error) = tx_proxy_log.send(mes).await {
+                if is_map_info_json {
+                    let json_bytes = if save {
+                        json_to_save.clone().unwrap_or_default()
+                    } else {
+                        json_to_save.take().unwrap_or_default()
+                    };
+                    match String::from_utf8(json_bytes) {
+                        Ok(content) => {
+                            let mes = bidirectional_channel::StatusInfo::RESPONSE {
+                                path: uri_path.clone(),
+                                content_type: raw_content_type,
+                                content,
+                            };
+                            if let Err(error) = tx_proxy_log.send(mes).await {
+                                tracing::warn!(
+                                    path = %uri_path,
+                                    error = %error,
+                                    "failed to forward KCS2 map info response"
+                                );
+                            }
+                        }
+                        Err(error) => {
                             tracing::warn!(
                                 path = %uri_path,
                                 error = %error,
-                                "failed to forward KCS2 map info response"
+                                "KCS2 map info response is not valid UTF-8"
                             );
                         }
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            path = %uri_path,
-                            error = %error,
-                            "KCS2 map info response is not valid UTF-8"
-                        );
                     }
                 }
             }

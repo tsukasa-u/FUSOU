@@ -352,16 +352,20 @@ export default function SchemaGraph({
   useEffect(() => {
     if (mode !== "endpoints" || endpointGraphData) return;
     let cancelled = false;
-    void loadEndpointGraph().then((loaded) => {
-      if (cancelled) return;
-      setEndpointGraphData(loaded);
-      const fullMeta = buildSelectionMetadata(loaded);
-      const search = typeof window === "undefined" ? "" : window.location.search;
-      const resolved = parseSelectionFromUrl(search, fullMeta, initialMode);
-      if (resolved.selectedGroup) setSelectedGroup(resolved.selectedGroup);
-      if (resolved.selectedEndpoint) setSelectedEndpoint(resolved.selectedEndpoint);
-      if (resolved.endpointVersion) setEndpointVersion(resolved.endpointVersion);
-    });
+    void loadEndpointGraph()
+      .then((loaded) => {
+        if (cancelled) return;
+        setEndpointGraphData(loaded);
+        const fullMeta = buildSelectionMetadata(loaded);
+        const search = typeof window === "undefined" ? "" : window.location.search;
+        const resolved = parseSelectionFromUrl(search, fullMeta, initialMode);
+        if (resolved.selectedGroup) setSelectedGroup(resolved.selectedGroup);
+        if (resolved.selectedEndpoint) setSelectedEndpoint(resolved.selectedEndpoint);
+        if (resolved.endpointVersion) setEndpointVersion(resolved.endpointVersion);
+      })
+      .catch((err) => {
+        console.error("Failed to load endpoint schema graph:", err);
+      });
     return () => {
       cancelled = true;
     };
@@ -457,13 +461,23 @@ export default function SchemaGraph({
             layoutSpacing,
           );
         } else {
-          layoutNodes = await applyElkLayout(
-            layoutNodes,
-            layoutEdges,
-            layoutAlgo,
-            layoutDir,
-            layoutSpacing,
-          );
+          try {
+            layoutNodes = await applyElkLayout(
+              layoutNodes,
+              layoutEdges,
+              layoutAlgo,
+              layoutDir,
+              layoutSpacing,
+            );
+          } catch (err) {
+            console.warn("ELK layout failed, falling back to dagre:", err);
+            layoutNodes = applyDagreLayout(
+              layoutNodes,
+              layoutEdges,
+              layoutDir,
+              layoutSpacing,
+            );
+          }
         }
 
         layoutEdges = enrichEdges(layoutEdges, edgeStyle);
@@ -484,7 +498,9 @@ export default function SchemaGraph({
       }
     }
 
-    load();
+    void load().catch((err) => {
+      console.error("Failed to load schema graph:", err);
+    });
     return () => {
       cancelled = true;
     };

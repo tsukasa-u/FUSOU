@@ -196,8 +196,14 @@ export async function applyElkLayout(
     })),
   };
 
-  const elk = await getElk();
-  const laid = await elk.layout(elkGraph);
+  let laid;
+  try {
+    const elk = await getElk();
+    laid = await elk.layout(elkGraph);
+  } catch (err) {
+    elkInstancePromise = null;
+    throw err;
+  }
   const posMap = new Map<string, { x: number; y: number }>();
   for (const child of laid.children ?? []) {
     if (child.x !== undefined && child.y !== undefined) {

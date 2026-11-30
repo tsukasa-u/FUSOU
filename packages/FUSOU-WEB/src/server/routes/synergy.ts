@@ -268,7 +268,8 @@ app.get("/synergy-data", async (c) => {
       Boolean(
         ifNoneMatchTags &&
           (ifNoneMatchTags.includes("*") ||
-            ifNoneMatchTags.includes(candidateEtag)),
+            ifNoneMatchTags.includes(candidateEtag) ||
+            ifNoneMatchTags.includes(`W/${candidateEtag}`)),
       );
     const earlyEtag = `"${manifest.content_hash}"`;
     if (matchesIfNoneMatch(earlyEtag)) {

@@ -178,10 +178,17 @@ async function normalizeMessage(msg: QueueMessage): Promise<BufferLogRecord[]> {
 }
 
 /**
- * Decode base64 string to Uint8Array using native Buffer (nodejs_compat)
+ * Strictly validate and decode base64 string to Uint8Array using native Buffer (nodejs_compat)
  */
 function decodeBase64ToBytes(base64: string): Uint8Array {
-  const buf = Buffer.from(base64, "base64");
+  const normalized = base64.replace(/\s+/g, "");
+  if (
+    normalized.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)
+  ) {
+    throw new Error("Invalid base64 payload");
+  }
+  const buf = Buffer.from(normalized, "base64");
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 

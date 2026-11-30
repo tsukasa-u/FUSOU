@@ -359,15 +359,14 @@ export async function moveConsumedSourceObjectsWithClient(
       );
       const batchErrors = new Set<string>();
       for (const err of deleteRes.Errors ?? []) {
-        if (err.Key) {
-          batchErrors.add(err.Key);
-          failedPaths.push(err.Key);
-          console.warn(
-            `[compactor] batch delete failed for consumed source object ${err.Key}: ${err.Code ?? ""} ${err.Message ?? ""}`,
-          );
-        }
+        const keyLabel = err.Key ?? "(unknown-key)";
+        batchErrors.add(keyLabel);
+        failedPaths.push(keyLabel);
+        console.warn(
+          `[compactor] batch delete failed for consumed source object ${keyLabel}: ${err.Code ?? ""} ${err.Message ?? ""}`,
+        );
       }
-      movedCount += batch.length - batchErrors.size;
+      movedCount += Math.max(0, batch.length - batchErrors.size);
     } catch (batchError) {
       console.warn(
         `[compactor] DeleteObjects batch failed (${batch.length} keys), falling back to individual deletes`,

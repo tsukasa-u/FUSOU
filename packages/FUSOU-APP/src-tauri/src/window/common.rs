@@ -102,21 +102,34 @@ pub fn set_webview_memory_usage_target(webview: &tauri::Webview, low: bool) {
     }
 }
 
+#[cfg(windows)]
+static WEBVIEW_SUSPEND_EPOCH: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 /// Suspends a non-essential WebView2 instance (e.g. titlebar chrome) using
 /// `ICoreWebView2_3::TrySuspend` after hiding its native controller.
+///
+/// Guards against hide->show races using an atomic generation counter so a
+/// delayed `TrySuspend` callback can never leave a freshly restored WebView
+/// hidden or suspended.
 ///
 /// Per Microsoft Learn guidance, do NOT combine this API with `set_webview_memory_usage_target`
 /// on the same WebView instance.
 pub fn suspend_webview(webview: &tauri::Webview) {
     #[cfg(windows)]
     {
+        use std::sync::atomic::Ordering;
         use webview2_com::{
             Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
         };
         use windows_core::Interface;
 
+        let expected_epoch = WEBVIEW_SUSPEND_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
         let label = webview.label().to_string();
         let _ = webview.with_webview(move |platform_wv| {
+            if WEBVIEW_SUSPEND_EPOCH.load(Ordering::Acquire) != expected_epoch {
+                return;
+            }
             let controller = platform_wv.controller();
             // WebView2 requires IsVisible == FALSE before TrySuspend can succeed.
             let _ = unsafe { controller.SetIsVisible(false) };
@@ -125,6 +138,8 @@ pub fn suspend_webview(webview: &tauri::Webview) {
             };
             if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
                 let label_cb = label.clone();
+                let controller_cb = controller;
+                let wv3_cb = wv3.clone();
                 let handler =
                     TrySuspendCompletedHandler::create(Box::new(move |status, is_successful| {
                         tracing::debug!(
@@ -133,6 +148,12 @@ pub fn suspend_webview(webview: &tauri::Webview) {
                             is_successful,
                             "WebView2 TrySuspend completed"
                         );
+                        // If the window was already restored while TrySuspend was in flight,
+                        // immediately undo visibility/suspension on the WebView2 UI thread.
+                        if WEBVIEW_SUSPEND_EPOCH.load(Ordering::Acquire) != expected_epoch {
+                            let _ = unsafe { controller_cb.SetIsVisible(true) };
+                            let _ = unsafe { wv3_cb.Resume() };
+                        }
                         Ok(())
                     }));
                 if let Err(err) = unsafe { wv3.TrySuspend(&handler) } {
@@ -151,9 +172,11 @@ pub fn suspend_webview(webview: &tauri::Webview) {
 pub fn resume_webview(webview: &tauri::Webview) {
     #[cfg(windows)]
     {
+        use std::sync::atomic::Ordering;
         use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
         use windows_core::Interface;
 
+        WEBVIEW_SUSPEND_EPOCH.fetch_add(1, Ordering::AcqRel);
         let label = webview.label().to_string();
         let _ = webview.with_webview(move |platform_wv| {
             let controller = platform_wv.controller();

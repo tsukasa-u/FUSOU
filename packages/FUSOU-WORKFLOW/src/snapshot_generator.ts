@@ -87,6 +87,9 @@ async function parseAvroRecordsFromBuffer(data: ArrayBuffer): Promise<JsonRecord
   const bytes = toUint8Array(data);
   const frame = inspectAvroFramesWithHeader(bytes);
   if (frame.codec === "null") {
+    if (bytes.byteLength - frame.header.bodyOffset > 4 * 1024 * 1024) {
+      throw new Error("Avro expanded bytes exceed the configured limit");
+    }
     return decodeAvroOcfToJson(bytes, { parsedHeader: frame.header, maxRecords: 10000 });
   }
   return decodeAvroOcfToJsonAsync(bytes, { maxRecords: 10000, maxDecodedBytes: 4 * 1024 * 1024 });
@@ -330,79 +333,95 @@ export async function generateAndSaveSnapshots(
   let retainedDetailBytes = 0;
   const sortieList = [...sortiesByEnvUuid.values()];
   let nextSortieIdx = 0;
+  let aborted = false;
+  let firstError: unknown = null;
   const processSortieWorker = async () => {
-    while (true) {
+    while (!aborted) {
       const idx = nextSortieIdx;
       nextSortieIdx += 1;
       if (idx >= sortieList.length) break;
       const sortie = sortieList[idx]!;
-      const envUuid = sortie.env_uuid;
-      const r2Key = 'snapshots/env_detail/' + sortie.period_tag + '/' + envUuid + '.json.br';
-      const existingObj = await env.BATTLE_DATA_BUCKET.get(r2Key);
-      const previousTables = existingObj ? DetailSchema.parse(await readSnapshot(existingObj)) : null;
-      if (previousTables) {
-        const existing = previousTables;
-        if (existing.env_uuid !== envUuid || existing.period_tag !== sortie.period_tag ||
-            normalizeTableVersion(existing.table_version) !== sortie.table_version) {
-          throw new Error("Existing sortie identity/version mismatch");
-        }
-      }
-      for (const table of new Set([...Object.keys(previousTables?.tables ?? {}), ...Object.keys(sortie.tables)])) {
-        const prevRecords = previousTables?.tables[table];
-        const currRecords = sortie.tables[table];
-        const byKey = new Map<string, JsonRecord>();
-        const addRecords = (list: JsonRecord[] | undefined) => {
-          if (!list) return;
-          for (const record of list) {
-            const uuid = record["uuid"];
-            const key = typeof uuid === "string"
-              ? `${uuid}\0${record["index"] ?? ""}\0${record["index_1"] ?? ""}\0${record["index_2"] ?? ""}\0${record["cell_index"] ?? ""}`
-              : JSON.stringify(record);
-            byKey.set(key, record);
+      try {
+        const envUuid = sortie.env_uuid;
+        const r2Key = 'snapshots/env_detail/' + sortie.period_tag + '/' + envUuid + '.json.br';
+        const existingObj = await env.BATTLE_DATA_BUCKET.get(r2Key);
+        if (aborted) break;
+        const previousTables = existingObj ? DetailSchema.parse(await readSnapshot(existingObj)) : null;
+        if (aborted) break;
+        if (previousTables) {
+          const existing = previousTables;
+          if (existing.env_uuid !== envUuid || existing.period_tag !== sortie.period_tag ||
+              normalizeTableVersion(existing.table_version) !== sortie.table_version) {
+            throw new Error("Existing sortie identity/version mismatch");
           }
+        }
+        for (const table of new Set([...Object.keys(previousTables?.tables ?? {}), ...Object.keys(sortie.tables)])) {
+          const prevRecords = previousTables?.tables[table];
+          const currRecords = sortie.tables[table];
+          const byKey = new Map<string, JsonRecord>();
+          const addRecords = (list: JsonRecord[] | undefined) => {
+            if (!list) return;
+            for (const record of list) {
+              const uuid = record["uuid"];
+              const key = typeof uuid === "string"
+                ? `${uuid}\0${record["index"] ?? ""}\0${record["index_1"] ?? ""}\0${record["index_2"] ?? ""}\0${record["cell_index"] ?? ""}`
+                : JSON.stringify(record);
+              byKey.set(key, record);
+            }
+          };
+          addRecords(prevRecords);
+          addRecords(currRecords);
+          sortie.tables[table] = [...byKey.values()];
+        }
+        const actualTimestamp = resolveSortieTimestamp(envUuid, sortie.tables, sortie.fallbackTimestamp);
+        const detailPayload = {
+          env_uuid: envUuid,
+          period_tag: sortie.period_tag,
+          table_version: sortie.table_version,
+          timestamp: actualTimestamp,
+          tables: sortie.tables,
         };
-        addRecords(prevRecords);
-        addRecords(currRecords);
-        sortie.tables[table] = [...byKey.values()];
-      }
-      const actualTimestamp = resolveSortieTimestamp(envUuid, sortie.tables, sortie.fallbackTimestamp);
-      const detailPayload = {
-        env_uuid: envUuid,
-        period_tag: sortie.period_tag,
-        table_version: sortie.table_version,
-        timestamp: actualTimestamp,
-        tables: sortie.tables,
-      };
-      // Serialize once for both resource-bound check and Brotli compression.
-      const detailJson = JSON.stringify(detailPayload);
-      retainedDetailBytes += Buffer.byteLength(detailJson);
-      if (retainedDetailBytes > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Merged sortie batch exceeds 16 MiB");
-      const compressed = await compressSnapshotJson(detailJson);
+        // Serialize once for both resource-bound check and Brotli compression.
+        const detailJson = JSON.stringify(detailPayload);
+        retainedDetailBytes += Buffer.byteLength(detailJson);
+        if (retainedDetailBytes > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Merged sortie batch exceeds 16 MiB");
+        const compressed = await compressSnapshotJson(detailJson);
+        if (aborted) break;
 
-      const saved = await env.BATTLE_DATA_BUCKET.put(r2Key, compressed, {
-        onlyIf: existingObj ? { etagMatches: existingObj.etag } : { etagDoesNotMatch: "*" },
-        httpMetadata: {
-          contentType: 'application/json',
-          contentEncoding: 'br',
-          cacheControl: 'public, max-age=0, must-revalidate, no-transform',
-        },
-        customMetadata: {
-          'env-uuid': envUuid,
-          'period-tag': sortie.period_tag,
-          'table-version': sortie.table_version,
-          'generated-at': String(Date.now()),
-        },
-      });
-      if (!saved) throw new Error("Concurrent sortie snapshot publication");
-      sortiesSaved += 1;
+        const saved = await env.BATTLE_DATA_BUCKET.put(r2Key, compressed, {
+          onlyIf: existingObj ? { etagMatches: existingObj.etag } : { etagDoesNotMatch: "*" },
+          httpMetadata: {
+            contentType: 'application/json',
+            contentEncoding: 'br',
+            cacheControl: 'public, max-age=0, must-revalidate, no-transform',
+          },
+          customMetadata: {
+            'env-uuid': envUuid,
+            'period-tag': sortie.period_tag,
+            'table-version': sortie.table_version,
+            'generated-at': String(Date.now()),
+          },
+        });
+        if (!saved) throw new Error("Concurrent sortie snapshot publication");
+        sortiesSaved += 1;
+      } catch (err) {
+        if (!aborted) {
+          aborted = true;
+          firstError = err;
+        }
+        break;
+      }
     }
   };
-  await Promise.all(
+  await Promise.allSettled(
     Array.from(
       { length: Math.min(SORTIE_SNAPSHOT_CONCURRENCY, sortieList.length) },
       processSortieWorker,
     ),
   );
+  if (aborted) {
+    throw firstError;
+  }
 
   const sortiesByPeriodTag = new Map<string, SortieBundle[]>();
 

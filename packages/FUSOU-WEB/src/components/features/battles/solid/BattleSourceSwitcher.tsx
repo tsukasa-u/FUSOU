@@ -5,7 +5,10 @@ import {
   loadStoredLocalDirectoryHandle,
   saveLocalDirectoryHandle,
 } from "@/features/battles/local-directory/handle-store";
-import type { LocalPickerResult } from "@/features/battles/local-directory/picker";
+import {
+  pickLocalDirectory,
+  type LocalPickerResult,
+} from "@/features/battles/local-directory/picker";
 import {
   queryLocalDirectoryPermission,
   requestLocalDirectoryPermission,
@@ -188,6 +191,11 @@ export default function BattleSourceSwitcher() {
   };
 
   const applyPickerResult = async (picked: LocalPickerResult, generation: number) => {
+    const nextRepo = await createLocalAvroRepository(picked.scan.manifest);
+    if (disposed || generation !== operationGeneration) {
+      void nextRepo.dispose();
+      return;
+    }
     const sourceChanged = source() !== "local-avro";
     setSource("local-avro");
     if (rememberSource()) persistSourcePreference("local-avro");
@@ -196,11 +204,6 @@ export default function BattleSourceSwitcher() {
     if (picked.kind === "file-list") {
       setStoredHandle(null);
       setPermission("unsupported");
-    }
-    const nextRepo = await createLocalAvroRepository(picked.scan.manifest);
-    if (disposed || generation !== operationGeneration) {
-      void nextRepo.dispose();
-      return;
     }
     replaceRepository(nextRepo);
     setLocalStatus("ready");
@@ -235,9 +238,6 @@ export default function BattleSourceSwitcher() {
     setError(null);
     const generation = ++operationGeneration;
     try {
-      const { pickLocalDirectory } = await import(
-        "@/features/battles/local-directory/picker"
-      );
       const picked = await pickLocalDirectory(localLimits());
       if (disposed || generation !== operationGeneration) return;
       if (picked.kind === "directory-handle") {

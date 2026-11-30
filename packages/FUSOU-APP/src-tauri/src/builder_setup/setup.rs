@@ -658,6 +658,12 @@ fn setup_tray(
                                             tracing::error!("Failed to show external window: {}", e);
                                         }
                                     }
+                                    if window.is_minimized().unwrap_or(false) {
+                                        let _ = window.unminimize();
+                                    }
+                                    crate::window::host::on_separate_external_window_shown(
+                                        tray.app_handle(),
+                                    );
                                 }
                                 None => {
                                     external::create_external_window(tray.app_handle());

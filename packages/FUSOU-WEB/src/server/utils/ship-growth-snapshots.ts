@@ -222,6 +222,9 @@ export async function serveShipGrowthSnapshot(
   }
 
   if (r2Obj.size > MAX_SHIP_GROWTH_JSON_BYTES) {
+    if (r2Obj.body && typeof r2Obj.body.cancel === "function") {
+      await r2Obj.body.cancel().catch(() => {});
+    }
     throw new Error("Ship-growth snapshot exceeds the 16 MiB input limit");
   }
 

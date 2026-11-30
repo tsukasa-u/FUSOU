@@ -245,13 +245,14 @@ function consolidateNullDataBlocks(
   }
 
   if (blockCount === 1) {
+    const trimmed = dataBlocks.subarray(0, lastSyncPos + 16);
     if (markersEqual(originalMarker, newMarker)) {
-      return dataBlocks;
+      return trimmed;
     }
     if (newMarker.byteLength < 16) {
       throw new Error("Replacement sync marker is incomplete");
     }
-    const out = new Uint8Array(dataBlocks);
+    const out = new Uint8Array(trimmed);
     out.set(newMarker.subarray(0, 16), lastSyncPos);
     return out;
   }

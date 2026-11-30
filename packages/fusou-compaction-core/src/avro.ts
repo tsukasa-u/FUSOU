@@ -742,16 +742,22 @@ async function inflateRawAsync(compressed: Uint8Array, maxBytes?: number): Promi
 
   const chunks: Uint8Array[] = [];
   let totalLength = 0;
-  while (true) {
-    const result = await reader.read();
-    if (result.done) break;
-    chunks.push(result.value);
-    totalLength += result.value.length;
-    if (maxBytes !== undefined && totalLength > maxBytes) {
-      await reader.cancel();
-      await writeDone;
-      throw new AvroOcfError("OUT_OF_MEMORY_GUARD", "Avro expanded bytes exceed the configured limit");
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      chunks.push(result.value);
+      totalLength += result.value.length;
+      if (maxBytes !== undefined && totalLength > maxBytes) {
+        await reader.cancel().catch(() => {});
+        await writeDone;
+        throw new AvroOcfError("OUT_OF_MEMORY_GUARD", "Avro expanded bytes exceed the configured limit");
+      }
     }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    await writeDone;
+    throw error;
   }
 
   await writeDone;

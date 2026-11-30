@@ -428,24 +428,19 @@ function mergeAndDeduplicate(
   coldRecords: JsonRecord[],
   tableName: string,
 ): JsonRecord[] {
-  // Combine
-  const combined = [...coldRecords, ...hotRecords];
+  // Deduplicate by Avro primary key, letting newer Hot records overwrite older Cold records
+  // (consistent with snapshot_generator.ts), then sort chronologically.
+  const byKey = new Map<string, JsonRecord>();
 
-  // Sort by timestamp
-  combined.sort((a, b) => recordTimestamp(a) - recordTimestamp(b));
-
-  // Deduplicate by Avro primary key (falling back to JSON content hash when no uuid/env_uuid exists)
-  const seen = new Set<string>();
-  const deduplicated: JsonRecord[] = [];
-
-  for (const record of combined) {
-    const key = getAvroRecordPrimaryKey(tableName, record as AvroJsonRecord);
-    if (!seen.has(key)) {
-      seen.add(key);
-      deduplicated.push(record);
-    }
+  for (const record of coldRecords) {
+    byKey.set(getAvroRecordPrimaryKey(tableName, record as AvroJsonRecord), record);
+  }
+  for (const record of hotRecords) {
+    byKey.set(getAvroRecordPrimaryKey(tableName, record as AvroJsonRecord), record);
   }
 
+  const deduplicated = [...byKey.values()];
+  deduplicated.sort((a, b) => recordTimestamp(a) - recordTimestamp(b));
   return deduplicated;
 }
 

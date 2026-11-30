@@ -27,22 +27,24 @@ REQUEST_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 300
 CLIENT_VERSION = "0.2.0"
 
-_session_lock = threading.Lock()
-_shared_session: Optional[requests.Session] = None
+_thread_local = threading.local()
 
 
 def _get_session() -> requests.Session:
-    """Return a shared requests.Session configured for HTTP/TLS connection pooling."""
-    global _shared_session
-    if _shared_session is None:
-        with _session_lock:
-            if _shared_session is None:
-                session = requests.Session()
-                adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
-                session.mount("https://", adapter)
-                session.mount("http://", adapter)
-                _shared_session = session
-    return _shared_session
+    """Return a thread-local requests.Session configured for HTTP/TLS connection pooling.
+
+    Using a thread-local Session preserves keep-alive pooling across worker threads in
+    ThreadPoolExecutor while avoiding RequestsCookieJar race conditions from sharing a
+    single mutable Session across threads.
+    """
+    session: Optional[requests.Session] = getattr(_thread_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=4)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        _thread_local.session = session
+    return session
 
 
 def _is_colab() -> bool:
