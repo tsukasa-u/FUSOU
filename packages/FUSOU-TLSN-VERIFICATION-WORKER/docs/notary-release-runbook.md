@@ -31,6 +31,14 @@ locked dependency cache separately if necessary (`cargo +1.98.1 fetch
 enable either local-test feature. Approve the actual built digest; these
 instructions do not claim independent bitwise reproducibility.
 
+For an isolated checkout build, include the committed path dependencies and
+compile-time contract inputs referenced by the selected commit. Keep Cargo's
+Git checkout cache and the build's XDG directories writable inside the isolated
+builder. Exclude APP roaming configuration and tracked Auth environment files.
+Record same-SHA Hosted CI and the exact bytes of the local release artifact
+separately. If a local rebuild differs, record it as a new candidate and review
+its digest before changing a launch configuration.
+
 Keep the following **separate records**, authenticated by the release or
 placement approver as applicable. Values in angle brackets are placeholders.
 
@@ -112,6 +120,56 @@ standard error. Configure the supervisor or service manager to retain and
 monitor that stream; do not redirect it to `/dev/null`. `export-public` does
 not initialize the tracing subscriber, and its standard output remains the
 canonical public JSON bytes.
+
+### Origin certificate-chain observation before anchor approval
+
+Use the APP's configured Auto Listen target and the signed Origin Inventory
+and Target Approval. Start with the offline check from the repository root.
+
+```sh
+pnpm tlsn:notary:observe-chain --check
+```
+
+This compares the configured host to the exact Inventory and Target Approval
+from the recorded signed Manifest. It verifies the stored Manifest signature
+and digest against the independent Bootstrap pin and the APP high-water
+record at the recorded issuance time. This historical check does not establish
+current Runtime Config Freshness or gameplay readiness.
+
+Only after the operator has explicitly approved one DNS lookup and TLS
+connection for public-certificate observation, run with a new record name.
+
+```sh
+pnpm tlsn:notary:observe-chain --once notary-chain-YYYYMMDD
+```
+
+The Linux command requests an IPv4 address and connects to one returned
+address on port 443. It verifies the selected DNS identity with the system
+CA bundle and supplies an empty stdin to OpenSSL. It sends no HTTP request
+or game credentials and has no connection retry or address fallback. The
+Git-ignored `.tlsn-testplay/<record>/` directory retains only the peer
+certificate chain and observation metadata. It does not retain OpenSSL's
+session output. An existing record name is rejected. If the lookup or
+handshake fails, obtain a new authorization before another observation.
+
+Review the saved chain offline. Obtain the self-signed root DER from the CA's
+authenticated official repository, independently of the observed peer.
+Compare its published SPKI fingerprint and its exact certificate bytes
+against an existing trusted root source. Then verify the saved leaf and
+intermediates with just that root at the observation time, with TLS-server
+purpose and the approved hostname. For OpenSSL, use the DER converted to
+PEM as the only `-trusted` input, the peer chain after the leaf as
+`-untrusted`, and pass `-no-CAfile -no-CApath -no-CAstore -purpose sslserver
+-verify_hostname … -attime …`. No additional connection to the origin
+is needed for this check. Use the hash of the **DER certificate bytes** for
+`anchorSha256`; the CA's published SPKI hash identifies the public key.
+
+Keep the observed chain, official source URL, DER length and SHA-256, and
+offline verification result together for review. After the operator separately
+approves the anchor for this scope, place that exact DER at
+`origin_trust_anchor_der` and set `.tlsn-testplay/launch.json`'s
+`anchorSha256`. Complete the registration, release, and ledger checks before
+starting the Notary.
 
 ### Same-host loopback endpoint and bind check
 

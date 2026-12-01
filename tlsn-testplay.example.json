@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "runtimeConfig": "/abs/path/runtime-config-refresh/config.json",
+  "notary": {
+    "binary": "/abs/path/fusou-notary",
+    "binarySha256": "<approved SHA-256 hex>",
+    "config": "/abs/path/notary-operator.json",
+    "anchorSha256": "<approved DER SHA-256 hex>",
+    "approvalDirectory": "/abs/path/notary-approval",
+    "registrationSha256": "<independently approved SHA-256 base64url>",
+    "sessionRegistry": "/abs/path/session-authority-registry.json"
+  },
+  "networkIsolation": {
+    "namespaceDirectory": "/abs/path/isolated-profile/netns",
+    "trustOverlayDirectory": "/abs/path/isolated-profile/trust-overlay",
+    "hostBrokerScript": "/abs/path/host-egress/allowed-egress.mjs",
+    "hostBrokerSha256": "<approved helper SHA-256 hex>",
+    "loopbackRelayBinary": "/abs/path/host-egress/relay-app-net",
+    "loopbackRelaySha256": "<approved helper SHA-256 hex>",
+    "egressProbeSha256": "<approved helper SHA-256 hex>",
+    "egressCheckSha256": "<approved helper SHA-256 hex>",
+    "denyTargetSha256": "<approved helper SHA-256 hex>"
+  },
+  "app": {
+    "binary": "/abs/path/fusou",
+    "binarySha256": "<approved SHA-256 hex>",
+    "profileDirectory": "/abs/path/isolated-profile",
+    "exchangeTimeoutMs": 120000,
+    "cleanupTimeoutMs": 10000,
+    "maxNotaryAttestationBytes": 1048576
+  }
+}

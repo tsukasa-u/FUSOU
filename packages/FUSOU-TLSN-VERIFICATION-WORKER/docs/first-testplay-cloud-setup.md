@@ -10,7 +10,7 @@
 | 検証 | `fusou-tlsn-verification-production`、`https://tlsn-verify.fusou.dev` | 選択済みWorkerのCustom Domain。今後の配備では[専用設定例](../wrangler.first-testplay.example.toml)を使い、既存の対応と稼働版を照合する。 |
 | 非同期検証 | Queue `fusou-tlsn-verification-production` | 同じ検証Workerをproducerとconsumerに設定。 |
 | 検証アーカイブ | R2 `fusou-tlsn-verification-production` | 検証Workerの `TLSN_PRESENTATIONS`。バケットは非公開。 |
-| 設定配信 | `fusou-tlsn-runtime-config-freshness-gateway` | 配備済み。公開する場合も専用HTTPSホストに限定。 |
+| 設定配信 | `fusou-tlsn-runtime-config-freshness-gateway`、`https://tlsn-config.fusou.dev` | 専用HTTPSホストへの割り当てと、epoch 2の署名付き応答を実測済み。 |
 | 設定の署名と初期化 | `fusou-tlsn-runtime-config-freshness-signer` | 配備済み。GatewayからService Bindingで接続。外部ルートなし。 |
 | 設定の台帳と配布データ | Signerの `FRESHNESS_ISSUE_COORDINATOR` とR2 `fusou-tlsn-runtime-config-first-testplay` | 配備済み。名前付きDOのIDとR2を初回登録に照合。 |
 | Notary | `127.0.0.1:<承認済み非ゼロポート>` | 実APPと同じLinuxホスト。承認済み `fusou-notary` と永続台帳を使う。 |
@@ -21,7 +21,7 @@
 
 [初回リリース承認票](first-testplay-release-approval.md)に、候補ホスト名、信頼ルート、採用する運用プロファイルと未承認事項をまとめています。
 
-初回はFUSOU開発者一人で運用します。人が選ぶ入力は、使うGitコミット（タグから選ぶ場合はその完全SHA）と、実プレイ時のゲームサーバーの正式ホスト名です。ビルド準備やサービス検証を先に進めるときは、ゲームサーバー名を保留できます。
+初回はFUSOU開発者一人で運用します。使うGitコミット（タグから選ぶ場合はその完全SHA）を選び、実プレイの開始を明示します。接続先にはAPPで実際に選択されたconfigのホスト名を使います。準備中はゲームの自動起動をオフにします。
 
 1. 選択されたSHAを基準に、CI、APP・Notary・Worker/WASMのビルド記録と有効な配備を照合します。論理deployment ID、専用HTTPSホストやポートは設定側で確定し、DNS・既存ルートとの競合を確認します。Manifest URLのパスは `/tlsn/runtime-config/v2/manifest.json`。検証オリジンは `/health`、`/attestation/session`、`/verify/tlsn` を同じホストで扱います。
 2. APPのBootstrapルート公開鍵IDとEd25519 SPKI、Manifest・Release Record・Freshnessの用途別委任、およびSession・Binding・Result・Notaryの公開情報は、同一運用者の鍵と配備の記録から取得します。Manifest URL、鍵ID・SPKI、署名、用途、期限、scopeの一致は機械的に確認します。
@@ -113,7 +113,96 @@ Gatewayは公開前に、非公開Service BindingでManifest・snapshot・5資�
 
 旧Manifestが期限切れの場合も、確定済みの前版はRelease Recordの署名に含まれる `authorized_at` で検証し、後続版の照合に使います。新しいManifestの登録と現在のFreshness発行では、その時点で有効な資料が必要です。登録が拒否された場合は、同じoperation IDで状態を確認してください。[実環境の復旧記録](../../FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md#live-freshness-retirement-completed-successor-admission-rejected--2026-11-27)
 
+2026-11-27の実測では、epoch 2を登録してから専用HTTPSホストで署名と配布資料を検証しました。APPのWorker観測情報の有効枠は10分です。プレイの準備時に観測が古ければ、現行Releaseのepochとdigestを起点に、最新のWorker観測を含む後続Manifestで更新します。[epoch 2の検証記録](../../FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md#dedicated-runtime-config-epoch-2-verified-over-https--2026-11-27)
+
+#### プレイ直前にpnpmで更新する
+
+ルートで `pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --apply` を実行します。`OPERATOR_CONFIG` は、ローカルのテストプレイ運用設定 `config.json` へのパスです。設定には専用Workerの配備記録と承認digest、独立したBootstrapピン、既存の署名委任、公開資料、運用者が保管する鍵と管理capabilityのファイルパス、更新状態を保存するディレクトリを指定します。現在の設定を初めて準備するときは、公開HTTPSと署名を確認した登録済みReleaseのepoch、Manifest digest、operation IDを `state/current.json` に記録します。コマンドは接続先のゲーム設定を読みません。
+
+```sh
+pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --check
+pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --apply
+```
+
+`--check` は公開Manifestの既存digestと専用Workerの現行配備、有効な署名委任を照合します。モード省略時も同じです。`--prepare` は公開せずにローカル署名まで確認します。`--apply` は状態を記録してから後続Manifestを一度登録し、同じIDの照会、公開Manifestの照合、署名付きFreshness確認まで行います。`workerReferenceUntil` はUTCで出ます。委任の期限が切れた場合は承認済みの委任を更新する必要があります。Bootstrapルートの秘密鍵を日常の更新コマンドには渡しません。
+
+結果が分からない場合は `--status` で同じoperation IDを照会します。明示的な `--resume` は保存済みの同じIDと要求を再送します。期限切れや不一致で作業が止まった場合は、確定状態を確認し、運用記録に沿って復旧してください。未確定のまま新しいIDで送信する経路はありません。
+
 ## 4. 同一LinuxホストでAPPとNotaryを確認する
+
+### 一回のpnpm実行で起動する
+
+リポジトリルートで、まず `pnpm tlsn:testplay --check`、次に
+`pnpm tlsn:testplay` を実行します。起動設定の既定値は同じチェックアウトの
+`.tlsn-testplay/launch.json` です。通常起動はTTYを必須とし、ホスト側で
+Runtime Configを更新・公開してから、NotaryとAPPを専用network namespaceで
+起動します。Runtime Configの管理通信は隔離namespaceの外側で行います。
+
+起動直後のAPPネットワークは専用サービスの固定allowlistに限られ、
+承認対象への名前解決・接続経路は閉じています。APPで **Auto Listen**、
+**Run Proxy Server** オン、**Open KanColle** オフを確認して **Start** を押し、
+**TLSN readiness** を開きます。画面上で `Overall: ready` を確認したら、
+ランチャー端末に戻って `READY` と入力します。これは利用者による画面確認であり、
+ランチャーがreadinessを自動観測・検証したという意味ではありません。
+
+`READY` 後もゲーム向け経路は閉じたままです。ランチャーは起動時と開始直前に
+APP設定、署名済みInventory／Target Approvalとの対象一致、Runtime Configの
+ManifestとWorker参照の期限、専用PAC状態を再照合します。一致しない場合や
+期限切れの場合は `START` を受け付けず、経路を開きません。利用者が端末で
+`START` と入力した場合に限り、承認済み対象だけを名前解決し、APP Proxy経由の
+接続を許可します。別のホストを指定する入力や任意宛先の中継はありません。
+
+経路が開いた後も、ブラウザーやURLは自動で起動しません。端末で
+`BROWSER /absolute/path/to/chromium` と入力すると、ChromiumをAPP Proxyの
+loopbackポートだけへ接続できる別network namespaceで起動します。サイトは利用者が
+ブラウザー内で手動操作してください。対象外へのProxy接続は拒否され、直接接続、
+DNS、Proxy迂回用の外部経路はありません。
+
+終了するには端末で `END` と入力します。APPのQuit、期限切れ、Ctrl+C、
+途中のEOF・取消・失敗でも、ゲーム向け経路を閉じてからプロセスを終了し、
+専用PAC状態の復元を確認します。非対話実行では公開前に停止します。
+
+`--check` は事前照合専用です。Runtime Configの公開、Notary・APP起動、
+ゲーム向け通信許可は行いません。ローカル入力の不足時は通常起動も公開前に停止します。
+更新結果が不明な場合は、従来どおり `tlsn:runtime-config:refresh` の
+`--status` と `--resume` で確認・再開します。
+
+初回だけ、ルートの[設定例](../../../tlsn-testplay.example.json)を使って運用者専用の
+起動設定を用意し、承認済みの値とパスを指定します。
+
+```sh
+install -d -m 700 .tlsn-testplay
+test -e .tlsn-testplay/launch.json ||
+  install -m 600 tlsn-testplay.example.json .tlsn-testplay/launch.json
+pnpm tlsn:testplay --check
+```
+
+設定例はGitで共有されます。実設定を置く `.tlsn-testplay/` はGitの対象外です。
+実設定には承認済みのdigestと保管済み資料へのパスを記入し、
+鍵・Auth資格情報は管理下の保管先で扱います。相対パスは起動設定ファイルを基準に解決します。
+
+- Notaryは[リリース・台帳手順](notary-release-runbook.md)に従って、
+  一度だけ承認・初期化します。ランチャーは既存台帳を開きます。
+  `approvalDirectory` に独立入力の `runtime-config-trust.json` と
+  `notary-registration.json` を置きます。
+- 専用profile配下に0700の `home`、`xdg-config`、`xdg-data`、`xdg-cache`、
+  `xdg-state` とcapture出力ディレクトリを用意します。`xdg-data/fusou/user/configs.toml`
+  にAuto Listenの対象、TLSN、capture、candidate captureと専用出力先を設定し、
+  `app.auth` の `deny_auth`、`allow_anonymous_auth_bootstrap`、
+  `allow_pending_upload_retry` と `app.autostart.enable` をfalseにします。
+  `xdg-data/fusou` に専用環境のAuth sessionと登録済み端末鍵を0600で置きます。
+  Authと端末の作成・失効には既存の専用環境の手順を使います。
+- 実行にはLinuxの `ss`、`dbus-run-session`、`dbus-update-activation-environment`、
+  GUIセッションが必要です。専用HOME/XDGとD-Busをランチャーが設定します。
+  `networkIsolation` には既存のnamespace policy、trust overlay、Unix-socket broker、
+  loopback relayのパスと個別SHA-256を設定します。ホスト側brokerはRuntime Config
+  管理通信の後に起動し、APPには開始前は専用サービスの固定allowlistだけを渡します。
+  対象の追加許可は端末での明示的な `START` 後に限り、APP Proxyに固定します。
+
+別の設定を使うときは `pnpm tlsn:testplay /abs/path/launch.json` で明示するか、
+`FUSOU_TESTPLAY_LAUNCH_CONFIG` にそのパスを指定できます。
+
+### 手動で個別確認する
 
 APPのビルド入力には承認済みの公開値3つを設定します。`SIGNER` を含む変数名ですが、V3の起点はBootstrapルートの公開情報です。
 
@@ -126,3 +215,5 @@ APPのビルド入力には承認済みの公開値3つを設定します。`SIG
 検証APPの `--tlsn-compiled-bootstrap` を承認値と比較します。[Notaryリリース手順](notary-release-runbook.md)に従い、承認済みバイナリと `127.0.0.1:<port>` の設定で `export-public` を実行します。`notary-operational-preflight.mjs SNAPSHOT_DIR APPROVAL_DIR APPROVED_REGISTRATION_SHA256` には、署名済みsnapshot、その5資料、独立trust入力、承認済み登録表と別経路で承認したdigest、公開export、Session Authority registryを渡します。出力が成功しても稼働状態は別途確認します。
 
 ゲーム自動起動を無効にして、実APPがManifestとFreshness、Verification Workerのhealth、認可済み端末の署名付きSessionを検証できることを確認します。この段階の試験先はFUSOUのサービスです。ゲーム用Proxyの起動まで進める場合は、APPに設定した対象が署名済みTarget Approvalと一致する必要があります。初回の実ゲーム通信は対象ホストとプレイ範囲を別途確認した後に行います。[APPと各サービスの検証境界](production-evidence-operator-runbook.md#complete-app-path-and-the-first-authorized-capture)
+
+開始画面で番号付きサーバーを選んだ場合は `[app.connect_kc_server.server_list]` の該当値を使います。`Auto Listen` では `[app.connect_kc_server]` の `kc_server_name` を使います。APPは署名済みManifestに束縛されたOrigin InventoryとTarget Approvalを照合し、有効な選択先だけをTLSN Proxyに設定します。実通信後、Verification WorkerはNotary署名とWeb PKIを検証したPresentationから接続先のidentityを取得し、同じ承認資料と照合します。

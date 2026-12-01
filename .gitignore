@@ -48,6 +48,7 @@ packages/FUSOU-APP/src-tauri/roaming/
 packages/FUSOU-APP/.tauri
 
 # Local TLSN verification-worker state and diagnostic output
+/.tlsn-testplay/
 /packages/FUSOU-TLSN-VERIFICATION-WORKER/.cache/
 /packages/FUSOU-TLSN-VERIFICATION-WORKER/.wrangler/
 /packages/FUSOU-TLSN-VERIFICATION-WORKER/.env

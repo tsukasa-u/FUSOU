@@ -7,7 +7,7 @@
 | 入力 | 選ぶ時点 |
 | --- | --- |
 | 使用するGitコミット（完全SHA） | リリース用のビルド・配備前。タグで選ぶ場合はタグが指すSHAを確認する。 |
-| ゲームサーバーの正式ホスト名 | 実プレイの準備時。使用前にInventoryと署名済みTarget Approvalへの一致を機械的に確認する。 |
+| 実プレイの開始 | 開始を明示する。ゲームサーバーの正式ホスト名はAPPで選択したconfigから取得し、使用前に署名済みManifestに束縛されたInventoryとTarget Approvalへの一致を機械的に確認する。 |
 
 ## 設定と機械的な照合
 
@@ -30,4 +30,4 @@
 - Worker reference、5つのManifest入力、Manifest・初回Record・Release委任のexact-byte digestと、初回承認JSONのdigest。期待値は検査対象の配布物とは別に保存する。
 - 公開前の試験結果と、初回操作のID・確定結果の照会記録。
 
-初回ゲームサーバーのホスト名は、ゲーム用Proxyの起動前に署名済みTarget Approvalと照合します。この承認票の準備、Workerの配線確認、初回登録のローカル検証にはゲーム通信を使いません。[クラウド設定手順](first-testplay-cloud-setup.md)
+初回ゲームサーバーのホスト名はAPPのconfigから取得し、TLSN Proxyの接続準備時に署名済みManifestに束縛されたTarget Approvalと照合します。この承認票の準備、Workerの配線確認、初回登録のローカル検証にはゲーム通信を使いません。[クラウド設定手順](first-testplay-cloud-setup.md)
