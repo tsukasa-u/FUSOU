@@ -1791,6 +1791,116 @@ approved deployment and registration; APP Bootstrap and Notary registration,
 and the Production Result execution path, also remain outstanding. Stage A/B/C
 and Production acceptance remain **BLOCKED**.
 
+## Testplay launcher token and cancellation regressions — 2026-12-01
+
+At 2026-12-01 23:22 JST, the local launcher regression work was completed on
+branch `tlsn-first-testplay-candidate`, HEAD
+`15d87c4e71b288e14a7e333b7dae5156f900f607`. The worktree already contained
+uncommitted and untracked changes; they were retained.
+
+**CAUSE AND FIX:** `launchTestplay()` generated `sessionToken` but passed an
+undefined `token` when creating the host egress broker. This occurred after
+the Runtime Config refresh boundary and before Notary/APP startup. The broker
+now receives the same `sessionToken` used by the handoff and control messages;
+the token is not logged. A local-only regression run with the old undefined
+reference restored failed with `ReferenceError: token is not defined` in
+`launchTestplay()`. Restoring the fix made the normal-start regression pass.
+
+The host broker also previously could accept a resolver result after a
+concurrent `DISABLE`, `close()`, or expiry. Broker shutdown is now terminal;
+the resolver operation is checked both before it starts and before its result
+can be adopted, and a pending START receives a closed response. The isolated
+route start guard similarly prevents late route setup after shutdown and
+closes resources that finish creating after cancellation. The launch timeout
+is cleared when the child exits early.
+
+**LOCAL VERIFICATION:** The exact three candidate-workflow test files were
+run together:
+
+```sh
+node --experimental-strip-types --test \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-refresh.test.mjs \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-launch.test.mjs \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-game-egress.test.mjs
+```
+
+Result: **21/21 passed**. This includes the normal `launchTestplay()`
+orchestration regression and three deterministic resolver races (`DISABLE`,
+`close()`, and expiry), with resolver completion controlled by the test.
+`READY` caused zero resolver calls and zero origin requests. After `START`, a
+synthetic HTTPS request through the broker/proxy path received the expected
+HTTP 200 `dummy-ok` response; the loopback-only dummy origin observed exactly
+one `GET /probe`, with only the expected Host and Connection headers and no
+Cookie or TLSN correlation header. After `END`, reconnect was refused and
+the test confirmed the broker, control socket, proxy listeners, temporary
+session sockets, and synthetic PAC state were cleaned up. A separate route
+guard test confirmed a late resource is closed rather than retained.
+
+The tests use the real host broker and local proxy/relay code with a
+synthetic isolated controller, disposable loopback HTTPS identity, and
+substituted publication, preflight, process-launch, and operator-input
+boundaries. They do **not** exercise the native APP, Notary, Chromium,
+operating-system PAC restoration, or a real Linux mount/namespace lifecycle.
+Changed JavaScript syntax checks and whitespace checks passed. The readiness
+document and new scripts were checked without reading or diffing the protected
+`justfile` or APP roaming configuration.
+
+**NOT VERIFIED / NEXT:** No Runtime Config was published, no real Notary was
+initialized or started, no real APP/Chromium was launched, and no game-host
+DNS or network request was made. Hosted CI was not run. Before an operational
+testplay, the separately tracked Notary release/signature, ledger-use
+approval, current Runtime Config authority, and real isolated APP/PAC
+readiness still require their existing operational checks. This local dummy
+verification is not evidence of a real-game capture, Presentation/Result,
+Stage A/B/C, or Production acceptance.
+
+## Candidate launcher push and operational gate — 2026-12-01
+
+**CANDIDATE CHANGE:** Commit `b9ae45e98c33ab0fca9f1ca628276340def6a8cf`
+was pushed normally to `tlsn-first-testplay-candidate`. This launcher commit
+does not change the separately selected APP/Notary/Worker source baseline
+`c25f1b71e830ab2fd27fcb07f67bff9c4e847dcf`. Hosted candidate CI run
+[46672003976](https://github.com/tsukasa-u/FUSOU/actions/runs/46672003976)
+targets that exact commit. At 2026-12-01 14:51 UTC the run was still in
+progress; completed steps had passed and no final conclusion was available.
+
+**LOCAL VERIFICATION:** The three candidate-workflow launcher tests passed
+21/21 with no skips. A staged-tree snapshot containing only the intended
+commit files and the two offline approval fixtures also passed 21/21. Changed
+JavaScript syntax checks, example JSON parsing, workflow YAML parsing, and
+`git diff --cached --check` passed. No APP Cargo suite was run locally.
+
+**DUMMY CHROMIUM:** A disposable headless Chromium ran in isolated Linux user
+and network namespaces against a loopback-only synthetic HTTPS origin and a
+synthetic APP Proxy. Exactly one approved dummy HTTPS request reached the
+origin; the expected SNI was observed, there were zero direct-origin hits,
+and seven non-dummy proxy requests were rejected before forwarding. This is
+not a native APP or real-browser-configuration test and does not establish
+real APP readiness, real PAC restoration, or a real-game capture. The
+temporary harness and test key were removed.
+
+**NOTARY BLOCKER:** The selected local Notary artifact matched its
+`build-record.json` and `SHA256SUMS`: 23,207,224 bytes,
+SHA-256 `08e6c163f6c07e3b92ecf4b0aff1e8802c0b7fb531a6e4fc030f8271e379e789`,
+for source `c25f1b71e830ab2fd27fcb07f67bff9c4e847dcf`; the recorded same-source
+Hosted CI run `45906069426` succeeded. No `notary/v0.1.1` tag was present,
+and no approved tag-signer fingerprint or signing method was established by
+the inspected records or Git signing configuration. The available approval
+files do not prove exclusive scope for the Session Authority key or a
+complete absence of prior or unresolved grant admissions. An absent ledger
+or listener is not first-use evidence. Therefore no release tag was created,
+no ledger was initialized, and no Notary was started.
+
+**NOT RUN / NOT VERIFIED:** No `pnpm tlsn:testplay --check`, Runtime Config
+prepare or publish, Notary `init`/`serve`, dedicated Supabase Auth/device
+creation, or real APP launch was attempted. The current delegation and
+Worker deployment were not refreshed in this blocked attempt. No real-game
+host DNS, TCP, TLS, or HTTP operation was made; `START` was not entered.
+Consequently, a new signed Session, `Overall: ready`, `READY`/`END`, and
+isolated PAC restoration remain **NOT_CHECKED**. Real APP/Chromium behavior,
+Presentation/Result, Stage A/B/C, and Production acceptance remain outside
+this verification.
+
 ## Verification Worker-issued Session and WEB possession proof — local integrated verification (2026-11-22)
 
 **LOCAL_SESSION_FLOW_VERIFIED:** From the built TLSN-only WEB and disposable
