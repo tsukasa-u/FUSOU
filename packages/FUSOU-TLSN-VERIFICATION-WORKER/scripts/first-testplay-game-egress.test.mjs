@@ -362,6 +362,10 @@ test("isolated browser network namespace enforces proxy-only egress in the kerne
     t.skip("unshare is not installed on this host");
     return;
   }
+  if (/unshare: write failed \/proc\/(?:self\/)?(?:uid|gid)_map: Operation not permitted/u.test(result.stderr ?? "")) {
+    t.skip("host denies unprivileged user namespace mapping");
+    return;
+  }
   assert.equal(result.status, 0, result.stderr || "Kernel browser egress fence probe failed");
 });
 

@@ -1901,6 +1901,19 @@ isolated PAC restoration remain **NOT_CHECKED**. Real APP/Chromium behavior,
 Presentation/Result, Stage A/B/C, and Production acceptance remain outside
 this verification.
 
+**HOSTED CI FOLLOW-UP:** Both run
+[46672003976](https://github.com/tsukasa-u/FUSOU/actions/runs/46672003976)
+and run
+[46672752208](https://github.com/tsukasa-u/FUSOU/actions/runs/46672752208)
+failed at the kernel user/network-namespace probe because the hosted runner
+reported `unshare: write failed /proc/self/uid_map: Operation not permitted`.
+The launcher suite otherwise passed; this failure is a runner capability
+restriction, not an application assertion. The probe now skips only for the
+explicit `uid_map`/`gid_map` permission-denial message; other `unshare`
+failures remain failures. On the local Linux host, the workflow's three test
+files still pass 21/21 with no skips, including the actual namespace probe.
+The hosted run for this narrow adjustment is pending.
+
 ## Verification Worker-issued Session and WEB possession proof — local integrated verification (2026-11-22)
 
 **LOCAL_SESSION_FLOW_VERIFIED:** From the built TLSN-only WEB and disposable
