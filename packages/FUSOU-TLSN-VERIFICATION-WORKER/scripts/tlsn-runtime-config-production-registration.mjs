@@ -25,7 +25,7 @@ export function manifestSigningApprovalBytes({
   return Buffer.from(canonicalJson({
     schema_version: 1,
     scope: predecessor
-      ? "fusou-tlsn-successor-manifest-signing-approval-v1"
+      ? "fusou-tlsn-successor-manifest-signing-approval-v2"
       : "fusou-tlsn-initial-manifest-signing-approval-v1",
     authority_key_id: authority.keyId,
     manifest_url: authority.manifestUrl,
@@ -39,6 +39,7 @@ export function manifestSigningApprovalBytes({
     ...(predecessor && {
       previous_epoch: predecessor.epoch,
       previous_manifest_sha256: predecessor.digest,
+      previous_approved_configuration_sha256: predecessor.approvedConfigurationSha256,
       successor_epoch: prepared.payload.epoch,
     }),
   }));
@@ -47,7 +48,7 @@ export function manifestSigningApprovalBytes({
 export function manifestSigningApprovalMessage(approvalBytes, successor = false) {
   return Buffer.concat([
     Buffer.from(successor
-      ? "FUSOU-TLSN-SUCCESSOR-MANIFEST-SIGNING-APPROVAL-V1\0"
+      ? "FUSOU-TLSN-SUCCESSOR-MANIFEST-SIGNING-APPROVAL-V2\0"
       : "FUSOU-TLSN-INITIAL-MANIFEST-SIGNING-APPROVAL-V1\0", "ascii"),
     approvalBytes,
   ]);
@@ -60,14 +61,20 @@ export function assertInitialManifestSigningApproval(options, authority) {
 export function assertSuccessorManifestSigningApproval(options, authority) {
   const epoch = options?.policy?.last_accepted_epoch;
   const digest = options?.policy?.last_accepted_manifest_sha256;
+  const policyApprovedConfigurationSha256 = options?.policy?.last_accepted_approved_configuration_sha256;
+  const approvedConfigurationSha256 = options?.previousApprovedConfigurationSha256 ??
+    policyApprovedConfigurationSha256;
   const next = options?.prepared?.payload?.epoch;
   if (!/^[1-9][0-9]{0,19}$/u.test(epoch ?? "") ||
       !/^[1-9][0-9]{0,19}$/u.test(next ?? "") ||
       !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u.test(digest ?? "") ||
+      !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u.test(approvedConfigurationSha256 ?? "") ||
+      (policyApprovedConfigurationSha256 !== undefined &&
+        policyApprovedConfigurationSha256 !== approvedConfigurationSha256) ||
       BigInt(next) !== BigInt(epoch) + 1n) {
-    throw new Error("Production successor Manifest approval must bind an exact predecessor and consecutive epoch");
+    throw new Error("Production successor Manifest approval must bind an exact predecessor, its approved configuration, and a consecutive epoch");
   }
-  assertManifestSigningApproval(options, authority, { epoch, digest });
+  assertManifestSigningApproval(options, authority, { epoch, digest, approvedConfigurationSha256 });
 }
 
 function assertManifestSigningApproval(options, authority, predecessor) {

@@ -21,6 +21,7 @@
     "test:web": "pnpm --filter fusou-web test",
     "tlsn:runtime-config:publisher-readiness": "node packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/tlsn-runtime-config-publisher-readiness.mjs",
     "tlsn:runtime-config:refresh": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-refresh.mjs",
+    "tlsn:runtime-config:migration": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-migration.mjs",
     "tlsn:testplay": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-launch.mjs",
     "tlsn:notary:observe-chain": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/notary-origin-chain-observation.mjs",
     "tlsn:runtime-config:r2-integration": "node --test packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/tlsn-runtime-config-r2-integration-test.mjs",

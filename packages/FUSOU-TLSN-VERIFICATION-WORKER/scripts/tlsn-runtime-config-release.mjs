@@ -228,7 +228,7 @@ export async function signTlsnRuntimeConfigManifestForTest(options) {
   return signTlsnRuntimeConfigManifestWithMode(options, "test-only");
 }
 
-async function verifyFreshApprovedWorkerReference(
+export async function verifyFreshApprovedWorkerReference(
   workerReferenceRevalidation,
   independentInputs,
 ) {
@@ -311,6 +311,7 @@ async function prepareTlsnRuntimeConfigReleaseUpdateWithMode(
 export async function prepareTlsnRuntimeConfigReleaseUpdate(options) {
   const initial = options?.initialManifestSigningApproval !== undefined;
   const successor = options?.successorManifestSigningApproval !== undefined;
+  const previousApprovedConfigurationSha256 = options?.previousApprovedConfigurationSha256;
   if (initial && successor) throw new Error("Choose one Manifest approval");
   if (initial || successor) {
     const assertApproval = initial
@@ -324,6 +325,7 @@ export async function prepareTlsnRuntimeConfigReleaseUpdate(options) {
           ...manifestOptions,
           initialManifestSigningApproval: options.initialManifestSigningApproval,
           successorManifestSigningApproval: options.successorManifestSigningApproval,
+          previousApprovedConfigurationSha256,
         }, FIRST_TESTPLAY_MANIFEST_APPROVAL_AUTHORITY);
         return signTlsnRuntimeConfigManifestWithMode(manifestOptions, "production");
       },

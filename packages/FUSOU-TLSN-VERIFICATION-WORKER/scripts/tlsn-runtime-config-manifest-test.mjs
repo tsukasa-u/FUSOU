@@ -1234,12 +1234,24 @@ test("initial Manifest approval binds the authoritative source, URL, root, and e
   };
   await assert.rejects(prepareTlsnRuntimeConfigReleaseUpdate(forged), /approval signature or authority is invalid/u);
 
-  const predecessor = { epoch: "1", digest: createHash("sha256").update(signedRaw(prepared)).digest("base64url") };
+  const previousApprovedConfigurationSha256 = tlsnRuntimeConfigApprovedConfigurationSha256(
+    prepared.payload,
+    manifestUrl,
+  );
+  const predecessor = {
+    epoch: "1",
+    digest: createHash("sha256").update(signedRaw(prepared)).digest("base64url"),
+    approvedConfigurationSha256: previousApprovedConfigurationSha256,
+  };
   const successor = preparedOptions(referenceRaw(), release, "2");
   const successorOptions = {
     ...options,
     prepared: successor,
-    policy: policy(successor, { last_accepted_epoch: predecessor.epoch, last_accepted_manifest_sha256: predecessor.digest }),
+    policy: policy(successor, {
+      last_accepted_epoch: predecessor.epoch,
+      last_accepted_manifest_sha256: predecessor.digest,
+    }),
+    previousApprovedConfigurationSha256: predecessor.approvedConfigurationSha256,
     manifestAuthorityDelegationRaw: manifestDelegation(successor).raw,
   };
   const successorBytes = manifestSigningApprovalBytes({ ...successorOptions, authority, predecessor });
@@ -1257,6 +1269,10 @@ test("initial Manifest approval binds the authoritative source, URL, root, and e
       ...signedSuccessor.policy,
       last_accepted_manifest_sha256: createHash("sha256").update("different Manifest").digest("base64url"),
     },
+  }, authority), /approval.*predecessor/u);
+  assert.throws(() => assertSuccessorManifestSigningApproval({
+    ...signedSuccessor,
+    previousApprovedConfigurationSha256: createHash("sha256").update("different config").digest("base64url"),
   }, authority), /approval.*predecessor/u);
   assert.throws(() => assertSuccessorManifestSigningApproval({
     ...signedSuccessor, successorManifestSigningApproval: approval,

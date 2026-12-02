@@ -1,5 +1,27 @@
 # First real APP TLSN testplay: current readiness boundary
 
+## v1-to-v2 migration tooling — local verification only — 2026-12-03
+
+The candidate now has an explicit migration-approval command, a prepare path
+that runs the existing Notary operational preflight against the exact
+publication bytes, and an apply/status/resume path that preserves the same
+operation and request bytes across an uncertain result. An installed operation
+can be recovered from historical evidence after its play window expires;
+expired `NOT_FOUND` candidates are retained and are not resent. The v2
+Runtime Config is resolved separately from the Notary operator configuration.
+
+On the candidate worktree based on `a6b0f528dd12f2f6e3ec2978438e8634b3b94833`,
+the refresh, launcher, game-egress, Manifest, and Notary-preflight regression
+set passed **86/86** with no skips. The Coordinator runtime suite passed
+**76/76**. These are local synthetic tests; Hosted CI for this change has not
+yet been run.
+
+This does not establish operational v2 readiness. The v2 registration/root
+approval and deployment evidence remain unconfirmed, no v2 Runtime Config
+Release has been installed, no v2 Notary ledger has been initialized, and no
+real APP Session or `Overall: ready` observation has been made. No production
+Worker/configuration was changed as part of this local verification.
+
 ## Live Freshness retirement completed; successor admission rejected — 2026-11-27
 
 [Candidate run #149](https://github.com/tsukasa-u/FUSOU/actions/runs/45969693009)

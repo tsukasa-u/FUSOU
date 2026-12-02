@@ -126,7 +126,42 @@ pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --apply
 
 `--check` は公開Manifestの既存digestと専用Workerの現行配備、有効な署名委任を照合します。モード省略時も同じです。`--prepare` は公開せずにローカル署名まで確認します。`--apply` は状態を記録してから後続Manifestを一度登録し、同じIDの照会、公開Manifestの照合、署名付きFreshness確認まで行います。`workerReferenceUntil` はUTCで出ます。委任の期限が切れた場合は承認済みの委任を更新する必要があります。Bootstrapルートの秘密鍵を日常の更新コマンドには渡しません。
 
-結果が分からない場合は `--status` で同じoperation IDを照会します。明示的な `--resume` は保存済みの同じIDと要求を再送します。期限切れや不一致で作業が止まった場合は、確定状態を確認し、運用記録に沿って復旧してください。未確定のまま新しいIDで送信する経路はありません。
+結果が分からない場合は `--status` で同じoperation IDを照会します。`--status` は読み取り専用です。`--resume` はまず同じIDを照会し、Coordinatorが `NOT_FOUND` と確認した場合に限って、保存済みの同じ要求bytesを再送します。処理中・結果不明・競合の状態では新しいIDを作らず、状態を保持して原因を確認してください。公開Manifestのexact bytes、digest、署名、epoch、新構成digestの読戻しが一致してから `current.json` を更新します。Freshnessを確認していない結果は、設置済みとプレイ準備完了を分けて扱います。
+
+### 初回テストプレイscopeの明示的な構成移行
+
+通常のrefreshは構成digestの変更を拒否します。Notary ID、登録表、Security Registry Setなどを移す場合は、明示的な移行承認を使います。実移行の前提は、専用Workerとv2登録の承認・配備、およびManifest・Release・Freshnessの3委任が有効であることです。元の `.tlsn-testplay/launch.json` はv1のまま保ち、v2の準備済みscopeは実環境の承認・配備が済むまで適用しません。
+
+移行コマンドはリポジトリルートで実行します。既定の起点は `.tlsn-testplay/launch.json` です。別の起点を使う場合は、元の設定をコピーせず `--launch-config` にその絶対パスを渡します。コマンドはlaunch設定からRuntime Config設定、選択Notaryバイナリと同じディレクトリの `new-scope-proposal.json`、その `preparedV2Scope`、Notary登録・公開export・Session Authority registry・Runtime Config trustをたどります。パスは各参照元ファイルのディレクトリ基準で解決されます。移行前に、v2の承認済み構成digest・配備記録・資料・署名委任を指すRuntime Config運用設定を用意し、`preparedV2Scope.runtimeConfigPath` に参照を置きます。`operatorConfigPath` は `export-public` で使うv2 Notary専用設定です。移行CLIの全モードは `runtimeConfigPath` で指定された設定を使い、`launch.json` の現行設定と同じReleaseの `stateDirectory` およびBootstrap起点を要求します。
+
+```sh
+LAUNCH_JSON=/absolute/path/to/FUSOU/.tlsn-testplay/launch.json
+
+pnpm tlsn:runtime-config:migration --approve --launch-config "$LAUNCH_JSON"
+pnpm tlsn:runtime-config:migration --prepare --launch-config "$LAUNCH_JSON"
+pnpm tlsn:runtime-config:migration --apply --launch-config "$LAUNCH_JSON"
+```
+
+`--approve` はCoordinatorが旧operationを `INSTALLED` と確認し、署名済み旧Manifestのexact bytes・epoch・構成digestを照合した後、実際の次epochとv2構成digestを算出します。固定済みManifest承認鍵、Bootstrap pin、Manifest URL、採用source、委任を検証し、既存の `manifestSigningApprovalBytes` / `manifestSigningApprovalMessage` 形式で署名します。承認署名が結び付けるのは旧epoch・旧Manifest digest・旧構成digest、次epoch・新構成digest、新Manifest委任digest、および固定承認authorityです。承認ファイルは既存state directory配下のGit除外領域へowner-onlyで保存され、`MIGRATION_APPROVAL_CREATED` とdigest/pathを返します。任意digestを受け取る汎用署名コマンドではなく、通常の `--prepare` / `--apply` が承認を自動生成することもありません。
+
+移行に必要なv2 registryの独立承認digest、記録済みroot approval、Worker deploymentが揃わない場合、承認生成・prepare・applyはfail closedします。ローカルに準備済みのproposalやregistryだけでは実運用承認になりません。実環境では、これらの記録・配備を確定してから3委任を更新してください。Manifest委任は更新CLIの入力、ReleaseとFreshness委任は専用Signerの入力です。承認前に短命なManifest候補を作ったり公開したりしません。
+
+`--prepare` は明示承認を検証し、候補Manifestと5つのpublication artifactを作成します。同じexact bytesを、候補scopeのNotary公開export、独立承認済み登録digest、Session Authority registry、Runtime Config trustおよび最新Worker referenceとともに既存のNotary operational preflightへ渡します。成功は `SIGNED_NO_PUBLICATION` で、Coordinator送信・公開・`current.json` 更新はありません。署名済み候補bundleは承認digestで識別され、owner-only・Git除外のstate directoryへ保存されます。Notary preflightは成功フラグを保存して信頼するのではなく、`--apply` 時にも保存bundleの署名、digest、期限、旧Release、Worker referenceと全Notary入力を再検証します。
+
+`--apply` はbundleを再生成せず、そのexact Manifest/artifact bytesを送信します。保存済みoperation IDと要求digestを先に記録してから既存Signer/Coordinatorへ送ります。即時設置とreadback、Freshnessまで成功すれば `INSTALLED_AND_FRESHNESS_VERIFIED` です。準備後にWorker referenceまたはManifestが期限切れなら送信せず、bundleと状態を保持して再準備を要求します。
+
+結果が不明な場合は、同じlaunch設定を使って次を実行します。
+
+```sh
+pnpm tlsn:runtime-config:migration --status --launch-config "$LAUNCH_JSON"
+pnpm tlsn:runtime-config:migration --resume --launch-config "$LAUNCH_JSON"
+```
+
+`--status` は保存済みoperationを読み取り専用で照会します。`INSTALLED_READBACK_VERIFIED` はCoordinatorと公開Manifestの照合結果であり、ローカルcurrent-stateを更新しません。`--resume` も先に同じoperationを照会し、`INSTALLED` なら保存済み署名・承認・exact bytesと公開readbackを履歴として検証してからcurrent-stateを確定します。期限切れ候補であっても設置済みの履歴検証は可能ですが、その結果は `INSTALLED_NO_FRESHNESS_VERIFIED` であり、Freshnessやプレイ準備完了を意味しません。
+
+`NOT_FOUND` だけが同じoperation ID・同じ要求bytesの再送を許します。再送前に保存候補の現在有効性、Worker reference、Notary preflightを再検証します。期限切れなら送信せずpending状態を保全し、診断を出します。応答timeout、処理中、結果不明、競合、R2欠落は `NOT_FOUND` と同一視せず、別operationも作りません。期限切れの `NOT_FOUND` を自動破棄・置換する経路はありません。既存Coordinatorの操作状態を承認済み手順で解決してから、新しい承認・候補を作ります。
+
+候補CIの既存workflowは `first-testplay-refresh.test.mjs`、`first-testplay-launch.test.mjs`、`first-testplay-game-egress.test.mjs`、Manifest契約・Notary preflightおよびCoordinator runtime testsを実行します。実反映は、専用Workerとv2登録の確定 → Manifest/Release/Freshnessの3委任更新 → 明示承認生成 → 次epoch候補のprepareとNotary offline preflight → 同じbundleのapplyと既存Coordinatorへの後続Release → exact readback/Freshness確認 → v2 Notary台帳の承認済み一度限りの `init` → ゲーム通信なしの実APP試験、の順です。
 
 ## 4. 同一LinuxホストでAPPとNotaryを確認する
 
@@ -201,6 +236,27 @@ pnpm tlsn:testplay --check
 
 別の設定を使うときは `pnpm tlsn:testplay /abs/path/launch.json` で明示するか、
 `FUSOU_TESTPLAY_LAUNCH_CONFIG` にそのパスを指定できます。
+
+### 次の作業でNotary設定を参照する
+
+元のチェックアウトにある `.tlsn-testplay/launch.json` を起点にします。
+別worktreeから実行するときも、このファイルの絶対パスを渡します。
+台帳パス、scope、登録表を作業ごとに入力し直さず、ランチャーと同じ順序でたどります。
+
+| 起点 | 参照する値 |
+| --- | --- |
+| `notary.config` | Notary設定の `ledger_directory` と `public`。Notary ID、environment、Session Authority鍵IDと公開鍵、endpointはここから取得します。 |
+| `notary.approvalDirectory` と `notary.sessionRegistry` | `notary-registration.json`、`runtime-config-trust.json`、Session Authority registry。登録表は `notary.registrationSha256` と照合します。 |
+| `notary.binary` と `notary.binarySha256` | 採用済みの実行ファイル。初回テストプレイの採用記録 `adoption-record.json` は実行ファイルと同じディレクトリにあります。 |
+
+採用記録からタグ署名者のfingerprintと管理下のGnuPGホームを参照します。
+GnuPGホームはリリース署名時に使う鍵の保管先です。ランチャーやNotaryの通常起動には
+不要です。Gitで共有する手順書や設定例に鍵を格納せず、保管先はGit対象外の採用記録から参照します。
+
+台帳が存在する場合は、配置・引き継ぎ記録と照合して同じ台帳を使用します。
+欠落時は、採用記録にある初回利用の承認または正規台帳の引き継ぎ記録を確認します。
+欠落だけから初回利用を推定せず、通常起動で `init` を実行しません。
+初回に確定した根拠と台帳を、以後の作業で引き継ぎます。
 
 ### 手動で個別確認する
 

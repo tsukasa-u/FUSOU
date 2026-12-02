@@ -31,6 +31,9 @@ import {
 import {
   createR2RuntimeConfigFreshnessManifestStore,
 } from "../../../FUSOU-TLSN-VERIFICATION-WORKER/scripts/tlsn-runtime-config-r2-store.mjs";
+import {
+  productionSecurityRegistrySetHash,
+} from "../../../FUSOU-TLSN-VERIFICATION-WORKER/scripts/security-registry-set-contract.mjs";
 
 export const vector = JSON.parse(
   readFileSync(
@@ -679,10 +682,14 @@ export async function makeSignedCloudflareOperatorReleaseUpdateFixture(
       "base64url",
     ).toString("utf8"),
   );
+  if (options.activeVersionId !== undefined) {
+    workerReference.cloudflare.version_id = options.activeVersionId;
+    workerReference.cloudflare.version_source =
+      `${workerReference.cloudflare.version_source.slice(0, workerReference.cloudflare.version_source.lastIndexOf("/") + 1)}${options.activeVersionId}`;
+    workerReference.compile_inputs.FUSOU_TLSN_EXPECTED_ACTIVE_VERSION_ID =
+      options.activeVersionId;
+  }
   workerReference.observed_at = issuedAt;
-  const workerReferenceRaw = Buffer.from(
-    `${JSON.stringify(workerReference, null, 2)}\n`,
-  );
   const manifestTemplate = JSON.parse(manifestVector.manifest_envelope_utf8);
   const priorPayload = JSON.parse(
     Buffer.from(
@@ -691,6 +698,43 @@ export async function makeSignedCloudflareOperatorReleaseUpdateFixture(
     ).toString("utf8"),
   );
   const compileInputs = { ...priorPayload.compile_inputs };
+  const independentInputs = {
+    ...Object.fromEntries(
+      Object.entries(manifestVector.inputs_base64url).map(([name, value]) => [
+        name,
+        Buffer.from(value, "base64url"),
+      ]),
+    ),
+  };
+  if (options.notaryScope !== undefined) {
+    const { notaryId, notaryKeyId, notaryVerifyingKey } = options.notaryScope;
+    const notaryRegistryRaw = Buffer.from(JSON.stringify({ [notaryKeyId]: notaryVerifyingKey }));
+    const securityRegistrySet = productionSecurityRegistrySetHash({
+      notaryId,
+      notaryKeyId,
+      notaryRegistryRaw,
+      targetApprovalArtifactSha256: digest(independentInputs.target_approval_raw),
+    });
+    compileInputs.FUSOU_TLSN_NOTARY_ID = notaryId;
+    compileInputs.FUSOU_TLSN_NOTARY_VERIFYING_KEY = notaryVerifyingKey;
+    workerReference.compile_inputs.FUSOU_TLSN_NOTARY_ID = notaryId;
+    workerReference.compile_inputs.FUSOU_TLSN_NOTARY_VERIFYING_KEY = notaryVerifyingKey;
+    workerReference.cloudflare.checked_public_bindings.TLSN_CANDIDATE_NOTARY_KEY_ID = notaryKeyId;
+    workerReference.cloudflare.checked_public_bindings.TLSN_PRODUCTION_NOTARY_ID = notaryId;
+    workerReference.cloudflare.checked_public_bindings.TLSN_PRODUCTION_NOTARY_REGISTRY =
+      notaryRegistryRaw.toString("utf8");
+    workerReference.cloudflare.checked_public_bindings.TLSN_SECURITY_REGISTRY_SET_SHA256 =
+      securityRegistrySet.sha256;
+    priorPayload.production_authority_pins = {
+      ...priorPayload.production_authority_pins,
+      security_registry_set_sha256: securityRegistrySet.sha256,
+    };
+    independentInputs.security_registry_set_raw = Buffer.from(securityRegistrySet.canonical, "utf8");
+  }
+  const workerReferenceRaw = Buffer.from(
+    `${JSON.stringify(workerReference, null, 2)}\n`,
+  );
+  independentInputs.worker_reference_raw = workerReferenceRaw;
   delete compileInputs.FUSOU_TLSN_EXPECTED_ACTIVE_VERSION_ID;
   const approvedRelease = {
     context: workerReference.release_context,
@@ -706,7 +750,7 @@ export async function makeSignedCloudflareOperatorReleaseUpdateFixture(
       (BigInt(previousFixture.manifestEpoch) + 1n).toString(10),
     issuedAt,
     notBefore: issuedAt,
-    expiresAt: iso(nowMs + 30 * 60_000),
+    expiresAt: iso(nowMs + (options.manifestLifetimeMs ?? 30 * 60_000)),
   });
   const manifestBytes = signDelegatedManifestEnvelope({
     payload: prepared.payload,
@@ -714,17 +758,11 @@ export async function makeSignedCloudflareOperatorReleaseUpdateFixture(
     nowMs,
     root: manifestRootKey,
     child: manifestChildKey,
+    delegationGeneration: options.manifestDelegationGeneration ??
+      (BigInt(manifestAuthorityHighWater(previousFixture.manifestBytes).generation) + 1n).toString(10),
+    delegationLifetimeMs: options.manifestDelegationLifetimeMs,
   });
   const manifestEnvelope = JSON.parse(manifestBytes.toString("utf8"));
-  const independentInputs = {
-    ...Object.fromEntries(
-      Object.entries(manifestVector.inputs_base64url).map(([name, value]) => [
-        name,
-        Buffer.from(value, "base64url"),
-      ]),
-    ),
-    worker_reference_raw: workerReferenceRaw,
-  };
   const policy = {
     now_ms: nowMs,
     last_accepted_epoch: previousFixture.manifestEpoch,
@@ -734,8 +772,8 @@ export async function makeSignedCloudflareOperatorReleaseUpdateFixture(
     max_reference_age_seconds: 600,
     max_envelope_bytes: 1_048_576,
     manifest_url: manifestUrl,
-    last_accepted_manifest_authority_generation: "0",
-    last_accepted_manifest_authority_delegation_sha256: null,
+    last_accepted_manifest_authority_generation: manifestAuthorityHighWater(previousFixture.manifestBytes).generation,
+    last_accepted_manifest_authority_delegation_sha256: manifestAuthorityHighWater(previousFixture.manifestBytes).digest,
   };
   const verification = verifyTlsnRuntimeConfigProductionEnvelope(
     manifestBytes,
@@ -1088,6 +1126,8 @@ function signDelegatedManifestEnvelope({
   nowMs,
   root,
   child,
+  delegationGeneration = "1",
+  delegationLifetimeMs = 86_400_000,
 }) {
   const issuedAt = payload.issued_at;
   const delegationPayload = {
@@ -1107,10 +1147,10 @@ function signDelegatedManifestEnvelope({
       payload,
       manifestUrl,
     ),
-    delegation_generation: "1",
+    delegation_generation: delegationGeneration,
     issued_at: issuedAt,
     not_before: issuedAt,
-    not_after: iso(Date.parse(issuedAt) + 86_400_000),
+    not_after: iso(Date.parse(issuedAt) + delegationLifetimeMs),
     max_validity_seconds: 86_400,
     revocation_mode: "expiry-and-client-high-water-v1",
   };
@@ -1141,6 +1181,17 @@ function signDelegatedManifestEnvelope({
     }),
     "utf8",
   );
+}
+
+function manifestAuthorityHighWater(manifestBytes) {
+  const envelope = JSON.parse(Buffer.from(manifestBytes).toString("utf8"));
+  if (!envelope.manifest_authority_delegation_base64url) {
+    return { generation: "0", digest: null };
+  }
+  const delegationRaw = Buffer.from(envelope.manifest_authority_delegation_base64url, "base64url");
+  const delegationEnvelope = JSON.parse(delegationRaw.toString("utf8"));
+  const payload = JSON.parse(Buffer.from(delegationEnvelope.payload_base64url, "base64url").toString("utf8"));
+  return { generation: payload.delegation_generation, digest: digest(delegationRaw) };
 }
 
 function makeTestOnlyProof(scope, payload, signer) {
