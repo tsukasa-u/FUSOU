@@ -13,14 +13,32 @@ Runtime Config is resolved separately from the Notary operator configuration.
 On the candidate worktree based on `a6b0f528dd12f2f6e3ec2978438e8634b3b94833`,
 the refresh, launcher, game-egress, Manifest, and Notary-preflight regression
 set passed **86/86** with no skips. The Coordinator runtime suite passed
-**76/76**. These are local synthetic tests; Hosted CI for this change has not
-yet been run.
+**76/76**. These are local synthetic tests. After commit
+`e145a69e7f2601d736c1e531403859c54ea46710`, Hosted CI
+[#154](https://github.com/tsukasa-u/FUSOU/actions/runs/46933178093) passed
+all four jobs at that exact SHA.
 
-This does not establish operational v2 readiness. The v2 registration/root
-approval and deployment evidence remain unconfirmed, no v2 Runtime Config
-Release has been installed, no v2 Notary ledger has been initialized, and no
-real APP Session or `Overall: ready` observation has been made. No production
-Worker/configuration was changed as part of this local verification.
+The first operational `--approve` command from that successful worktree stopped
+during launch-rooted context loading with `Missing runtimeConfigPath path`.
+No signature, Coordinator request, publication, or current-state write occurred.
+The referenced `preparedV2Scope` still has no Runtime Config path or independent
+registration approval digest; its root-approval and Worker-deployment records
+are false, Runtime Config publication and ledger initialization are false, and
+the recorded v2 ledger path is absent. Do not change those fields to `true` or
+fill the digest from the candidate bytes alone. The existing Manifest approval
+key is not a Worker-registry root. The previously recorded Manifest, Release,
+and Freshness delegations expired on 2026-12-02; no successor was applied.
+
+The three Cloudflare Workers Builds checks for the candidate push completed,
+but read-only Wrangler deployment history still showed the existing active
+versions dated 2026-11-29 for `fusou`, `fusou-workflow`, and
+`fusou-url-shorter`; no normal production deployment was observed.
+
+Operational v2 readiness remains unestablished: no v2 Runtime Config Release
+has been installed, no v2 Notary ledger has been initialized, and no real APP
+Session or `Overall: ready` observation has been made. No Auth or device was
+created, no APP/Notary was started, and no game-host DNS or connection was
+attempted. PAC was not changed.
 
 ## Live Freshness retirement completed; successor admission rejected — 2026-11-27
 
