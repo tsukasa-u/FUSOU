@@ -1,6 +1,253 @@
 # First real APP TLSN testplay: current readiness boundary
 
-## v1-to-v2 migration tooling — local verification only — 2026-12-03
+## Shutdown regression hardening and validation
+
+This code-level update follows the live APP run below; it was not present in
+that run, and no APP, Notary, real PAC setting, Supabase service, or game host
+was used for this regression work. The previous run record names the approved
+APP digest as
+`9cd25542c91419044d307f448289612252fe6ad4278159e2e22972af9700d8bb` and the
+approved Notary digest as
+`7b64c306cdd7e8e1fb50a62e6d31264c6ec8051be4c88c8e6d8bfa2b1a005301`; it does
+not contain an execution-time `/proc/<pid>/exe` digest. Therefore the exact
+executed APP and Notary digests for that historical run remain
+**UNCONFIRMED**. The separately recorded Notary artifact digest
+`08e6c163f6c07e3b92ecf4b0aff1e8802c0b7fb531a6e4fc030f8271e379e789` is not
+evidence of which executable ran and does not replace the run record. The
+live-run launcher source revision was
+`2ee3a11a1fe08c5a67fa4f0c2ff228308e0c6e47`; it predates the changes in this
+section.
+
+The launcher now records the running APP and Notary executable hashes from
+`/proc/<pid>/exe`, together with the launcher commit/source hash and Runtime
+Config epoch. It writes only this non-secret metadata to
+`<isolated-app-profile>/.testplay-records/` (directory mode `0700`, record
+mode `0600`) and emits a bounded subset to stdout. This is for the next run;
+it does not retroactively identify the historical processes.
+
+Cleanup now has fixed diagnostic codes for the failing step, a single-flight
+APP shutdown shared by `END` and overlapping cleanup, a PAC-state readback
+before reporting `ENDED`, and a preserved recovery state if restoration cannot
+be confirmed. The private `dbus-run-session` is awaited through APP exit, so
+the bus remains available while the APP handles SIGINT and restores PAC. The
+control socket is retained until the `END` handler completes; its response is
+sent only after PAC-state readback. The real APP warning recorded below has
+not been reproduced with the real APP, so its original cause and whether its
+two messages shared a cause remain **UNCONFIRMED**.
+
+Local regression testing uses a disposable fake APP, a private D-Bus, and a
+temporary PAC-state file only. The first run exposed a fixture issue: the fake
+Node APP exited immediately after announcing readiness because a signal
+listener alone did not keep its event loop alive. The fixture now remains
+alive deterministically; its SIGINT handler successfully uses the private bus,
+removes the PAC fixture, and exits before the private bus socket disappears.
+Separate regressions verify successful `END` acknowledgment only after PAC
+readback, single-flight shutdown on overlap, and injected PAC-restoration
+failure remaining unsuccessful. These results do not establish behavior of
+the real APP or OS PAC integration.
+
+Validation in this worktree: the candidate Node selector passed **59/59**
+tests across refresh, launcher, game-egress, and Auth/device suites;
+`node --check` passed for the changed launcher/Auth scripts; and
+`git diff --check` and workflow YAML parsing passed. The candidate workflow
+now runs the Auth/device lifecycle tests and installs the private-D-Bus test
+dependencies. The source
+tree for these local regressions was based on pre-change HEAD
+`2ee3a11a1fe08c5a67fa4f0c2ff228308e0c6e47` plus the launcher changes in
+implementation commit `f5dce0fca36bea40eee7f6a70b7f6feb982aca29`. These tests
+did not launch the real APP. The live APP run above used the older launcher
+revision and must not be attributed to this fix.
+
+The test-only Auth/device CLI is fixed to the dedicated project and original
+`.tlsn-testplay/launch.json`. For the next scheduled APP run:
+
+```sh
+LAUNCH_JSON=/home/ogu-h/Documents/GitHub/FUSOU/.tlsn-testplay/launch.json
+node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --prepare --launch-config "$LAUNCH_JSON"
+```
+
+Only if `--prepare` was interrupted or its result was uncertain, run
+`node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --resume --launch-config "$LAUNCH_JSON"`
+to recover the recorded identity rather than creating another. After `END`
+and PAC readback, run
+`node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --cleanup --launch-config "$LAUNCH_JSON"`.
+The CLI reads its server-only key through the managed Supabase CLI, verifies
+non-anonymous Auth ownership and the registered Ed25519 public key, and
+removes only the identity recorded for that run. Its lifecycle and mismatch
+cases were tested against a fake backend; this code update made no real
+Supabase writes and created no temporary credentials.
+
+## Live APP readiness and ordered shutdown — 2026-12-03
+
+This is the latest observation and supersedes the earlier "APP blocked before
+start" stop point below. The run used branch
+`tlsn-first-testplay-migration-20261203` at HEAD
+`2ee3a11a1fe08c5a67fa4f0c2ff228308e0c6e47`; no APP, Notary, or Worker rebuild
+or deployment was made. The approved APP executable SHA-256 was
+`9cd25542c91419044d307f448289612252fe6ad4278159e2e22972af9700d8bb`, and the
+approved Notary executable SHA-256 was
+`7b64c306cdd7e8e1fb50a62e6d31264c6ec8051be4c88c8e6d8bfa2b1a005301`. Both
+remain distinct from the `c25f1b71e830ab2fd27fcb07f67bff9c4e847dcf` source
+baseline. The existing v2 Worker deployment and Notary ledger recorded below
+were reused.
+
+**Runtime Config and Notary.** The `--check` immediately before launch passed,
+including offline Notary preflight. The normal launcher refreshed the short-
+lived Worker reference, published Runtime Config epoch 14, and reported
+Freshness verified. Its isolated launcher confirmed the Notary process bound
+`127.0.0.1:47047` before APP startup. This listener check is separate from the
+readiness page's TLSN connection observation; no Notary capture was started.
+
+**Real APP observation.** Ran `pnpm tlsn:testplay "$LAUNCH_JSON"` from the
+candidate worktree with the original absolute `launch.json`. In the isolated
+APP profile, Run Proxy Server was On, the server selector remained at its
+Auto Listen default, and Open KanColle was Off. Pressed APP Start, opened
+TLSN readiness, and clicked Read current readiness. At
+`2026-12-03 18:58:36 JST`, the actual screen showed `Overall: ready`:
+
+- Proxy listener, PAC server, PAC application, Runtime Config / Freshness,
+  Worker health, Forwarder initialization, and candidate evidence saving:
+  `verified`.
+- Session grant and current capture: `ready`.
+- The production binding provider requires HTTP 201 Created and verifies both
+  the signed Session receipt and Session Context Grant before a binding can be
+  ready (`packages/FUSOU-PROXY/proxy-https/src/real_tlsn.rs`). The APP's
+  readiness snapshot exposed statuses only; no token, grant, or receipt bytes
+  were recorded here.
+- Separate browser-via-PAC, Notary connection, observed server identity,
+  evidence, and gameplay authorization checks remained `not_checked`. No
+  Presentation, Result, Evidence, Stage A/B/C, or Production acceptance was
+  attempted.
+
+After visually confirming `Overall: ready`, sent `READY`, then `END` at the
+next launcher prompt. `START` was never sent. Open KanColle stayed Off, the
+game route remained closed, and no game-host DNS, TCP, TLS, or HTTP was
+performed. The dedicated-service egress probe passed before APP startup.
+
+**PAC, process, and identity cleanup.** The isolated PAC mode and PAC URL
+digest both matched the recorded pre-run baseline after END, and the APP PAC
+apply-state file was absent. The APP, Notary, relay, proxy listeners, and trial
+Unix control sockets were closed; Xvfb was stopped and the private run/profile
+directories were removed.
+
+Before APP startup, the dedicated Auth/device CLI returned
+`TESTPLAY_AUTH_DEVICE_READY`; project, non-anonymous Auth user, owner mapping,
+canonical user match, registered device public key, active device state, and
+owner-only APP credentials were read back. Its provision/readback/cleanup
+lifecycle also passed against the disposable isolated Supabase stack, which
+was stopped and cleaned separately.
+
+The dedicated Auth/device CLI was run with `--cleanup`; it reported
+`TESTPLAY_AUTH_DEVICE_CLEANED`, with the temporary Auth user deleted, device
+revoked/deleted, owner and public-ID mappings deleted, and APP credentials
+removed. The cleanup path read back the remote Auth, mapping, device, proof,
+and nonce rows before removing the local credential files.
+
+The shutdown log also emitted `A connection to the bus can't be made` and
+`Isolated APP/Notary cleanup was not confirmed`. I did not suppress that
+diagnostic: independent readback confirmed the APP PAC baseline and absent
+PAC-state file, and process inspection found no APP, Notary, relay, or proxy
+process remaining. The wrapper's cleanup warning itself remains unexplained.
+
+**Startup blockers encountered and fixed before the successful run.**
+
+1. The original `.testplay-session-` directory suffix exceeded the Unix socket
+   path limit; the private run directory now uses `.testplay-`.
+2. The isolated system-command PATH omitted `/usr/sbin`, so `nft` was not
+   found; only the system-command environment now adds `/usr/sbin:/sbin`.
+3. The 10-second control-channel wait was shorter than the egress probe's
+   45-second deny check; the isolated startup wait is now 120 seconds.
+
+Validation in this worktree: `node --check` passed for the launcher and its
+test file; `node --test packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-launch.test.mjs`
+passed 14/14; targeted `git diff --check` passed. No commit or push was made.
+
+## Operational v2 cutover — Notary initialized; APP blocked before start — 2026-12-03
+
+This update supersedes the pre-operation snapshot below. The successful
+candidate worktree is based on `a6b0f528dd12f2f6e3ec2978438e8634b3b94833`;
+the migration implementation at
+`e145a69e7f2601d736c1e531403859c54ea46710` passed Hosted CI #154 and the
+readiness-document update at
+`2ee3a11a1fe08c5a67fa4f0c2ff228308e0c6e47` passed #155. These operational
+steps used that migration worktree, not a rebuilt APP, Notary, or Worker.
+
+**Dedicated deployment and Runtime Config.** The v2 Verification Worker was
+read back at 100% on deployment
+`284e5645-5268-4d66-8e2d-043cb2692547`, version
+`27aa63dd-3cd3-45e3-b61c-326edbc359c1`. The private Signer was read back at
+100% on deployment `4ca50ba1-ebbb-4a4a-ba3d-a8dbed92cf33`, version
+`89a72000-6e03-48aa-8003-cdb4a56e148e`; only the approved generation-3
+delegations changed, with the active code source and bindings preserved.
+Manifest, Release, and Freshness generation-3 delegations were applied.
+The installed Manifest carries generation-3 Manifest delegation digest
+`PiCQQ7WMq3vrrnS7fQpFc2a69retqMDnxwvS4R1cI5o`; the Release and Freshness
+delegation digests are respectively
+`drI8QHifUb_MNa1JAB5e9M5KhlGR7gUZAl92SQEyCCw` and
+`JNeM28wjIPMAAaRq9kNCUduuTQEvCQRWPStNwVdlCY4`. The Release and Freshness
+delegations are valid from `2026-12-03T03:23:00.523Z` through
+`2026-12-04T03:23:00.523Z`.
+
+The existing Coordinator Release was epoch 7 before migration. Approval and
+prepare selected the actual successor epoch 8. `--apply` installed operation
+`52f12ec1-2af1-4a11-8a48-a55a68770530`; it returned
+`INSTALLED_AND_FRESHNESS_VERIFIED`. The exact Manifest digest is
+`3_NR73LF00ylk4lTYznq7zT1y11t5JLplpFnbxa5u-Y`, the approved configuration
+digest is `B4-uLviNYxJcC9yIwJT8z93cpvFRd1Ca5uZspeXUDXs`, and the Release Record
+digest is `d0sAZ3RtajBJdqeIJSqkXVsZfG4gtnS5DCJ4Jobvl30`. A later read-only
+`--status` still returned `INSTALLED_READBACK_VERIFIED` at 2026-12-03
+12:44:44 JST. The Worker reference ended at
+`2026-12-03T03:41:39.544Z` (12:41:39 JST), before that status check; this
+epoch is installed history, not current APP readiness. The Manifest expiry
+was `2026-12-03T04:01:34.486Z`.
+
+**v2 Notary.** The offline operational preflight returned
+`NOTARY_PUBLIC_CONFIGURATION_MATCHED_OFFLINE` with
+`gameplay_authorized:false`; the public export, registration, Session
+Authority registry, and trust inputs matched the approved v2 scope. An
+initial one-time-init guard failed with
+`Prepared v2 Notary scope and loopback config do not match`: the wrapper
+looked for identity fields directly on `preparedV2Scope`, but those fields
+are recorded under `scopeRecord.scope`. It failed before creating the ledger
+directory or invoking `init`. After correcting the field lookup, the single
+`fusou-notary init` invocation succeeded at
+`2026-12-03T03:37:54.939Z`. Its owner-only record digest is
+`5jWZFPxzR5xtFL1SD-wm-70mO6c8_9LffVWPTms-r5U`. The ledger directory is mode
+0700; its three files are owner-only mode 0600, and the ledger contains zero
+grants. `127.0.0.1:47047` was closed after init; `serve` was not started.
+
+After ledger initialization, the original ignored `.tlsn-testplay/launch.json`
+was switched to the recorded v2 Notary, registration, Session Authority
+registry, and Runtime Config paths. The independently pinned Bootstrap signer
+was retained, and the v2 trust high-water was set from the installed epoch-8
+Manifest. The resulting launch-config digest is
+`k_-1lfeHK3dJkDpCHMLzc37WmvlpdY0HdKxnRN5eBcM`.
+
+**APP stop point.** The read-only Supabase CLI project listing confirmed the
+dedicated `fusou-tlsn-testplay` project is `ACTIVE_HEALTHY`; no Auth or
+database write was made. Running
+`pnpm tlsn:testplay "$LAUNCH_JSON" --check` stopped with the exact error
+`Missing or invalid dedicated APP Auth session`. The isolated profile has
+neither `fusou-auth-session.json` nor `fusou-auth-device-key.json`. No
+temporary Auth user or device was created. The repository's supported
+`anonymous-sync/v2/register` path requires a game `api_member_id` and creates
+an anonymous canonical owner when no mapping exists; it is not an approved
+way to attach a newly created non-anonymous Auth user to a TLSN device.
+Do not fabricate that identifier or insert ownership rows directly.
+
+The check stopped before Runtime Config refresh, Notary/APP startup, PAC
+changes, or UI interaction. No signed APP Session/HTTP 201, `Overall: ready`,
+`READY`, or `END` was observed. No `START` was sent, and this work made no
+game-host DNS or network request. PAC was not touched. The Worker reference
+is now expired, so after completing the approved temporary Auth/device
+enrollment, first rerun `pnpm tlsn:testplay "$LAUNCH_JSON" --check`; then run
+`pnpm tlsn:testplay "$LAUNCH_JSON"` to refresh/install current Freshness and
+start the isolated services. The APP's Auto Listen/Proxy/Open KanColle
+settings and on-screen readiness still require a real desktop interaction.
+This session had no native desktop-control tool; only browser controls were
+available.
+
+## v1-to-v2 migration tooling — local verification only — 2026-12-03 (pre-operation snapshot)
 
 The candidate now has an explicit migration-approval command, a prepare path
 that runs the existing Notary operational preflight against the exact
