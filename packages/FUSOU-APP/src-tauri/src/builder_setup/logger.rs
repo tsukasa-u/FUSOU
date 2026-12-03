@@ -28,7 +28,7 @@ static LOG_STREAM_ENABLED: AtomicBool = AtomicBool::new(false);
 const MAX_LOGS: usize = 2000; // Maximum number of logs to keep in memory
 
 pub fn set_log_stream_enabled(enabled: bool) {
-    LOG_STREAM_ENABLED.store(enabled, Ordering::Relaxed);
+    LOG_STREAM_ENABLED.store(enabled, Ordering::Release);
 }
 
 pub fn get_log_file_name() -> String {
@@ -102,17 +102,12 @@ where
             visitor.metadata = Some(format!("{metadata:?}"));
         }
 
-        if LOG_STREAM_ENABLED.load(Ordering::Relaxed) {
-            self.app_handle
-                .emit_to(
-                    crate::window::host::MAIN_WEBVIEW_LABEL,
-                    crate::events::LOG_EVENT,
-                    &visitor,
-                )
-                .ok();
-        }
+        // Only clone when the Logs viewer is actively streaming; otherwise move directly into storage.
+        let emit_payload = LOG_STREAM_ENABLED
+            .load(Ordering::Acquire)
+            .then(|| visitor.clone());
 
-        // Store log in memory (O(1) pop_front when at capacity, move visitor without cloning)
+        // Store log in memory BEFORE emitting so get_all_logs() snapshots never miss an emitted event.
         if let Some(storage) = LOG_STORAGE.get() {
             if let Ok(mut logs) = storage.lock() {
                 if logs.len() >= MAX_LOGS {
@@ -120,6 +115,16 @@ where
                 }
                 logs.push_back(visitor);
             }
+        }
+
+        if let Some(payload) = emit_payload {
+            self.app_handle
+                .emit_to(
+                    crate::window::host::MAIN_WEBVIEW_LABEL,
+                    crate::events::LOG_EVENT,
+                    &payload,
+                )
+                .ok();
         }
     }
 }

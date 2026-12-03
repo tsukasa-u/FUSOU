@@ -411,6 +411,7 @@ async function fetchMasterDataJsonDirect(
 
     const MAX_AVRO_BYTES = 50 * 1024 * 1024;
     if (r2Object.size > MAX_AVRO_BYTES) {
+      await r2Object.body?.cancel?.().catch(() => {});
       throw new Error(`Master data object too large: ${r2Object.size} bytes`);
     }
 
@@ -4138,7 +4139,10 @@ app.post("/internal/rebuild-detail-snapshots", async (c) => {
       cached = Promise.all([
         fetchMasterDataJsonDirect(c, "mst_ship", period),
         fetchMasterDataJsonDirect(c, "mst_slotitem", period),
-      ]);
+      ]).catch((err) => {
+        masterDataByPeriod.delete(period);
+        throw err;
+      });
       masterDataByPeriod.set(period, cached);
     }
     return cached;

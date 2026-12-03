@@ -42,7 +42,10 @@ const DetailSchema = z.object({
 }).passthrough();
 
 async function readSnapshot(object: R2ObjectBody): Promise<unknown> {
-  if (object.size > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Compressed snapshot exceeds 16 MiB");
+  if (object.size > MAX_SNAPSHOT_JSON_BYTES) {
+    await object.body?.cancel?.().catch(() => {});
+    throw new Error("Compressed snapshot exceeds 16 MiB");
+  }
   const raw = Buffer.from(await object.arrayBuffer());
   if (raw.byteLength === 0) throw new SyntaxError("Empty snapshot payload");
   if (raw.byteLength > MAX_SNAPSHOT_JSON_BYTES) throw new Error("Snapshot input exceeds 16 MiB");
@@ -146,10 +149,23 @@ async function saveOverviewAndDropsSnapshot(
   let historicalDecks: JsonRecord[] = [];
   let historicalShips: JsonRecord[] = [];
 
-  const [existingObj, existingDropsObj] = await Promise.all([
+  const [overviewResult, dropsResult] = await Promise.allSettled([
     env.BATTLE_DATA_BUCKET.get(overviewKey),
     env.BATTLE_DATA_BUCKET.get(dropsKey),
   ]);
+  if (overviewResult.status === "rejected" || dropsResult.status === "rejected") {
+    if (overviewResult.status === "fulfilled") {
+      await overviewResult.value?.body?.cancel?.().catch(() => {});
+    }
+    if (dropsResult.status === "fulfilled") {
+      await dropsResult.value?.body?.cancel?.().catch(() => {});
+    }
+    throw overviewResult.status === "rejected"
+      ? overviewResult.reason
+      : (dropsResult as PromiseRejectedResult).reason;
+  }
+  const existingObj = overviewResult.value;
+  const existingDropsObj = dropsResult.value;
   const [existingOverviewRaw, existingDropsRaw] = await Promise.all([
     existingObj ? readSnapshot(existingObj) : Promise.resolve(null),
     existingDropsObj ? readSnapshot(existingDropsObj) : Promise.resolve(null),
@@ -345,7 +361,10 @@ export async function generateAndSaveSnapshots(
         const envUuid = sortie.env_uuid;
         const r2Key = 'snapshots/env_detail/' + sortie.period_tag + '/' + envUuid + '.json.br';
         const existingObj = await env.BATTLE_DATA_BUCKET.get(r2Key);
-        if (aborted) break;
+        if (aborted) {
+          await existingObj?.body?.cancel?.().catch(() => {});
+          break;
+        }
         const previousTables = existingObj ? DetailSchema.parse(await readSnapshot(existingObj)) : null;
         if (aborted) break;
         if (previousTables) {

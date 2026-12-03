@@ -101,6 +101,44 @@ function toLogEntry(payload: MessageVisitor): LogEntry {
   };
 }
 
+function sameLogEntry(a: LogEntry, b: LogEntry): boolean {
+  return (
+    a.datetime === b.datetime &&
+    a.level === b.level &&
+    a.target === b.target &&
+    a.message === b.message
+  );
+}
+
+function mergeSnapshotWithPending(
+  snapshot: LogEntry[],
+  pending: LogEntry[],
+): LogEntry[] {
+  if (pending.length === 0) return snapshot;
+  const maxOverlap = Math.min(snapshot.length, pending.length);
+  let overlap = 0;
+  for (let len = maxOverlap; len > 0; len--) {
+    let matches = true;
+    const snapStart = snapshot.length - len;
+    for (let i = 0; i < len; i++) {
+      if (!sameLogEntry(snapshot[snapStart + i], pending[i])) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      overlap = len;
+      break;
+    }
+  }
+  const tail = overlap > 0 ? pending.slice(overlap) : pending;
+  if (tail.length === 0) return snapshot;
+  const combined = [...snapshot, ...tail];
+  return combined.length > MAX_UI_LOGS
+    ? combined.slice(-MAX_UI_LOGS)
+    : combined;
+}
+
 export function LogViewerComponent(props: LogViewerProps = {}) {
   const [logs, setLogs] = createSignal<LogEntry[]>(
     props.initialLogs ? props.initialLogs.slice(-MAX_UI_LOGS) : [],
@@ -115,6 +153,7 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
   let autoScrollRafId: number | undefined;
   let checkScrollRafId: number | undefined;
   let pendingLogs: LogEntry[] = [];
+  let isReloading = false;
   let disposed = false;
 
   const handleSearchInput = (value: string) => {
@@ -159,7 +198,7 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
 
   const flushPendingLogs = () => {
     flushTimer = undefined;
-    if (disposed || pendingLogs.length === 0) return;
+    if (disposed || isReloading || pendingLogs.length === 0) return;
     const batch = pendingLogs;
     pendingLogs = [];
     setLogs((prev) => {
@@ -181,33 +220,40 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
     if (pendingLogs.length > MAX_UI_LOGS) {
       pendingLogs = pendingLogs.slice(-MAX_UI_LOGS);
     }
-    if (!flushTimer) {
+    if (!isReloading && !flushTimer) {
       flushTimer = setTimeout(flushPendingLogs, LIVE_LOG_FLUSH_MS);
     }
   };
 
   // Reload all logs in a single state replacement (avoids O(N^2) per-entry updates)
   const reloadLogs = async () => {
-    if (!isTauri()) return;
+    if (!isTauri() || isReloading) return;
+    isReloading = true;
     setIsLoading(true);
+    pendingLogs = [];
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+    }
     try {
       const allLogs = await invoke<MessageVisitor[]>("get_all_logs");
       if (disposed) return;
-      pendingLogs = [];
-      if (flushTimer) {
-        clearTimeout(flushTimer);
-        flushTimer = undefined;
-      }
       const bounded =
         allLogs.length > MAX_UI_LOGS
           ? allLogs.slice(-MAX_UI_LOGS)
           : allLogs;
-      setLogs(bounded.map(toLogEntry));
+      const inFlightPending = pendingLogs;
+      pendingLogs = [];
+      setLogs(mergeSnapshotWithPending(bounded.map(toLogEntry), inFlightPending));
     } catch (error) {
       console.error("Failed to reload logs:", error);
     } finally {
+      isReloading = false;
       if (!disposed) {
         setIsLoading(false);
+        if (pendingLogs.length > 0 && !flushTimer) {
+          flushTimer = setTimeout(flushPendingLogs, LIVE_LOG_FLUSH_MS);
+        }
         scheduleScrollCheck();
       }
     }
@@ -329,12 +375,27 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
       (event) => {
         enqueueLogEntry(event.payload);
       },
+      () => {
+        if (disposed) return;
+        void invoke("set_log_stream_enabled", { enabled: true })
+          .then(() => {
+            if (disposed) {
+              void invoke("set_log_stream_enabled", { enabled: false }).catch(
+                () => {},
+              );
+              return;
+            }
+            void reloadLogs();
+          })
+          .catch(() => {
+            if (!disposed) {
+              void reloadLogs();
+            }
+          });
+      },
     );
 
-    if (isTauri()) {
-      void invoke("set_log_stream_enabled", { enabled: true }).catch(() => {});
-      void reloadLogs();
-    } else {
+    if (!isTauri()) {
       scheduleScrollCheck();
     }
 

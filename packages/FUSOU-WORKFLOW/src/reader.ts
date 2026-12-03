@@ -391,8 +391,8 @@ async function fetchColdData(
       tableName,
     );
 
-    // Fetch all blocks for this file in parallel
-    const blockPromises = blocks.map((block) => {
+    // Validate codec consistency before starting R2 fetches so no partial requests leak on mismatch
+    for (const block of blocks) {
       if (
         block.compression_codec &&
         headerCodec &&
@@ -402,14 +402,18 @@ async function fetchColdData(
           `Compression codec mismatch for ${filePath}: header=${headerCodec}, index=${block.compression_codec}`,
         );
       }
-      return fetchColdBlock(
+    }
+
+    // Fetch all blocks for this file in parallel
+    const blockPromises = blocks.map((block) =>
+      fetchColdBlock(
         r2,
         filePath,
         block.start_byte,
         block.length,
         block.compression_codec,
-      );
-    });
+      ),
+    );
 
     const blockBuffers = await Promise.all(blockPromises);
     const parsedBlocks = await Promise.all(
