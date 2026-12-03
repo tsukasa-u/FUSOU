@@ -332,6 +332,9 @@ pub fn attach_external_child_webview(app: &AppHandle) {
     if !window.is_visible().unwrap_or(false) {
         let _ = window.show();
     }
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
     crate::window::host::on_primary_window_shown(app);
     ensure_combined_maximized(&window);
 

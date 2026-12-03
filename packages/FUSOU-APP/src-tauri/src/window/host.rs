@@ -341,6 +341,11 @@ pub fn show_primary_window(app: &AppHandle) {
                 tracing::error!("Failed to show primary window: {}", e);
             }
         }
+        if window.is_minimized().unwrap_or(false) {
+            if let Err(e) = window.unminimize() {
+                tracing::warn!("Failed to unminimize primary window: {}", e);
+            }
+        }
         on_primary_window_shown(app);
         if is_combined_mode(app) {
             combined::ensure_combined_maximized(&window);
@@ -408,26 +413,38 @@ pub fn restore_and_focus_primary_window(app: &AppHandle) {
 
 pub fn toggle_primary_window(app: &AppHandle) {
     if let Some(window) = get_primary_window(app) {
-        match window.is_visible() {
-            Ok(true) => {
+        let is_minimized = window.is_minimized().unwrap_or(false);
+        match (window.is_visible(), is_minimized) {
+            (Ok(true), false) => {
                 if let Err(e) = window.hide() {
                     tracing::error!("Failed to hide primary window: {}", e);
                 } else {
                     on_primary_window_hidden(app);
                 }
             }
-            Ok(false) => {
-                if let Err(e) = window.show() {
-                    tracing::error!("Failed to show primary window: {}", e);
-                } else {
+            (Ok(false), _) | (Ok(true), true) => {
+                let mut shown_ok = true;
+                if let Ok(false) = window.is_visible() {
+                    if let Err(e) = window.show() {
+                        tracing::error!("Failed to show primary window: {}", e);
+                        shown_ok = false;
+                    }
+                }
+                if is_minimized {
+                    if let Err(e) = window.unminimize() {
+                        tracing::warn!("Failed to unminimize primary window: {}", e);
+                    }
+                }
+                if shown_ok {
                     on_primary_window_shown(app);
+                    let _ = window.set_focus();
                 }
                 if is_combined_mode(app) {
                     combined::ensure_combined_maximized(&window);
                     combined::sync_combined_layout(app);
                 }
             }
-            Err(_) => {}
+            (Err(_), _) => {}
         }
     } else {
         show_primary_window(app);

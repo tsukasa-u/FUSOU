@@ -182,7 +182,8 @@ function deleteCacheEntry(key: string): boolean {
   const entry = responseCache.get(key);
   if (!entry) return false;
   responseCache.delete(key);
-  _totalCacheBytes -= entry.sizeBytes;
+  _totalCacheBytes =
+    responseCache.size === 0 ? 0 : Math.max(0, _totalCacheBytes - entry.sizeBytes);
   return true;
 }
 
@@ -217,9 +218,17 @@ function buildResponse(entry: CacheEntry | IdbCacheRecord): Response {
 }
 
 function storeMemoryEntry(key: string, entry: CacheEntry): void {
+  const normalizedSize =
+    Number.isFinite(entry.sizeBytes) && entry.sizeBytes >= 0
+      ? entry.sizeBytes
+      : estimateSizeBytes(entry.body);
+  const normalizedEntry =
+    normalizedSize === entry.sizeBytes
+      ? entry
+      : { ...entry, sizeBytes: normalizedSize };
   deleteCacheEntry(key);
-  responseCache.set(key, entry);
-  _totalCacheBytes += entry.sizeBytes;
+  responseCache.set(key, normalizedEntry);
+  _totalCacheBytes += normalizedEntry.sizeBytes;
   evictStaleEntries();
 }
 
