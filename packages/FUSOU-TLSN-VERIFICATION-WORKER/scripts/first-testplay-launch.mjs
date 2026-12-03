@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { chmod, lstat, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { createConnection, createServer } from "node:net";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as parseToml } from "smol-toml";
@@ -34,6 +35,23 @@ const allowedEgressHosts = [
   ["127.0.0.4", "yakmlupdjpgsbxfopjja.supabase.co"],
   ["127.0.0.5", "tlsn-web.fusou.dev"],
 ];
+const ISOLATED_EGRESS_PROBE_TIMEOUT_MS = 90_000;
+const ISOLATED_CONTROL_STARTUP_TIMEOUT_MS = 120_000;
+const cleanupErrorCodes = new Set([
+  "cleanup_game_route",
+  "cleanup_app_process",
+  "cleanup_pac_state_readback",
+  "cleanup_browser_process",
+  "cleanup_notary_process",
+  "cleanup_relay_process",
+  "cleanup_control_socket",
+  "cleanup_app_run_directory",
+  "cleanup_controller",
+  "cleanup_application_end",
+  "cleanup_game_egress",
+  "cleanup_session_directory",
+  "cleanup_service_broker",
+]);
 const inheritedGuiEnvironmentKeys = new Set([
   "CLUTTER_DISABLE_MIPMAPPED_TEXT", "DCONF_PROFILE", "DESKTOP_SESSION", "DISPLAY",
   "EGL_PLATFORM", "GDK_BACKEND", "GDMSESSION", "GIO_LAUNCHED_DESKTOP_FILE",
@@ -45,6 +63,146 @@ const inheritedGuiEnvironmentKeys = new Set([
   "XDG_SESSION_DESKTOP", "XDG_SESSION_ID", "XDG_SESSION_TYPE", "XMODIFIERS",
 ]);
 const defaultLaunchConfig = fileURLToPath(new URL("../../../.tlsn-testplay/launch.json", import.meta.url));
+
+class TestplayCleanupError extends Error {
+  constructor(code, cause) {
+    if (!cleanupErrorCodes.has(code)) throw new Error("Invalid testplay cleanup diagnostic code");
+    super(`Testplay cleanup failed at ${code}`, { cause });
+    this.name = "TestplayCleanupError";
+    this.code = code;
+  }
+}
+
+async function cleanupStep(code, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof TestplayCleanupError) throw error;
+    throw new TestplayCleanupError(code, error);
+  }
+}
+
+function throwCleanupFailures(prefix, failures) {
+  if (!failures.length) return;
+  const codes = [...new Set(failures.map((error) =>
+    cleanupErrorCodes.has(error?.code) ? error.code : "cleanup_controller"))];
+  throw new Error(`${prefix}: ${codes.join(", ")}`, { cause: failures[0] });
+}
+
+function createSingleFlight(operation) {
+  let pending;
+  return (...args) => {
+    if (pending) return pending;
+    const current = Promise.resolve().then(() => operation(...args));
+    pending = current;
+    current.then(
+      () => { if (pending === current) pending = undefined; },
+      () => { if (pending === current) pending = undefined; },
+    );
+    return current;
+  };
+}
+
+export function createAppShutdownController({
+  closeGameRoute,
+  stopApp,
+  assertPacRestored,
+  setPhase = () => {},
+  onComplete = () => {},
+}) {
+  let failure;
+  let completed = false;
+  const stop = createSingleFlight(async () => {
+    if (completed) return { state: "ENDED" };
+    if (failure) throw failure;
+    setPhase("STOPPING");
+    try {
+      await cleanupStep("cleanup_game_route", closeGameRoute);
+      await cleanupStep("cleanup_app_process", stopApp);
+      await cleanupStep("cleanup_pac_state_readback", assertPacRestored);
+    } catch (error) {
+      failure = error instanceof TestplayCleanupError
+        ? error
+        : new TestplayCleanupError("cleanup_app_process", error);
+      setPhase("STOP_FAILED");
+      throw failure;
+    }
+    completed = true;
+    setPhase("ENDED");
+    onComplete();
+    return { state: "ENDED" };
+  });
+  return {
+    stop,
+    get failure() { return failure; },
+    get completed() { return completed; },
+  };
+}
+
+function sha256File(path, encoding = "hex") {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    const stream = createReadStream(path);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.once("error", reject);
+    stream.once("end", () => resolve(hash.digest(encoding)));
+  });
+}
+
+async function launcherSourceMetadata() {
+  const sourcePath = fileURLToPath(import.meta.url);
+  const sourceDirectory = dirname(sourcePath);
+  const revision = spawnSync("git", ["-C", sourceDirectory, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  const status = spawnSync("git", [
+    "-C", sourceDirectory, "status", "--porcelain", "--", basename(sourcePath),
+  ], {
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  const commitSha = revision.status === 0 && /^[a-f0-9]{40}\s*$/u.test(revision.stdout)
+    ? revision.stdout.trim()
+    : null;
+  return {
+    commitSha,
+    sourceSha256: await sha256File(sourcePath),
+    sourceFileClean: status.status === 0 ? status.stdout.trim() === "" : null,
+  };
+}
+
+export async function persistExecutionArtifacts(profile, publication, launcher, appSha256, notarySha256) {
+  const directory = join(profile, ".testplay-records");
+  await mkdir(directory, { mode: 0o700 });
+  await chmod(directory, 0o700);
+  await privateDirectory(directory, "testplay execution artifact directory");
+  const observedAt = new Date().toISOString();
+  const record = {
+    schemaVersion: 1,
+    observedAt,
+    launcherCommitSha: launcher.commitSha,
+    launcherSourceSha256: launcher.sourceSha256,
+    launcherSourceFileClean: launcher.sourceFileClean,
+    appExecutableSha256: appSha256,
+    notaryExecutableSha256: notarySha256,
+    runtimeConfigEpoch: publication.epoch,
+  };
+  const fileName = `${observedAt.replace(/[-:.]/gu, "")}-${process.pid}-${randomBytes(8).toString("hex")}.json`;
+  await writeFile(join(directory, fileName), `${JSON.stringify(record, null, 2)}\n`, {
+    mode: 0o600,
+    flag: "wx",
+  });
+  console.log(JSON.stringify({
+    event: "testplay_execution_artifacts_verified",
+    launcherCommitSha: record.launcherCommitSha,
+    launcherSourceFileClean: record.launcherSourceFileClean,
+    appExecutableSha256: record.appExecutableSha256,
+    notaryExecutableSha256: record.notaryExecutableSha256,
+    runtimeConfigEpoch: record.runtimeConfigEpoch,
+    recordStoredPrivately: true,
+  }));
+}
 
 export function resolveTestplayLaunchConfig(path, environmentPath) {
   return resolve(path || environmentPath || defaultLaunchConfig);
@@ -76,9 +234,11 @@ async function readJson(path, label, options) {
 async function verifyDigest(path, digest, encoding, label) {
   const format = encoding === "hex" ? hexDigest : base64Digest;
   if (!format.test(digest ?? "")) throw new Error(`Missing approved ${label} SHA-256`);
-  if (sha256(await readFile(await file(path, label)), encoding) !== digest) {
+  const actual = await sha256File(await file(path, label), encoding);
+  if (actual !== digest) {
     throw new Error(`${label} differs from the approved SHA-256`);
   }
+  return actual;
 }
 
 function canonicalLoopback(config) {
@@ -148,6 +308,15 @@ export function buildTestplayChildEnvironment(source, additions = {}) {
     if (inheritedGuiEnvironmentKeys.has(key) || key.startsWith("LC_")) env[key] = value;
   }
   return { ...env, ...additions, PATH: "/usr/bin:/bin" };
+}
+
+export function buildIsolatedSystemCommandEnvironment(source) {
+  const env = buildTestplayChildEnvironment(source);
+  return { ...env, PATH: `${env.PATH}:/usr/sbin:/sbin` };
+}
+
+function commandAvailabilityCheck(commands) {
+  return `for utility in ${commands.join(" ")}; do command -v "$utility" >/dev/null || { printf 'missing required command: %s\\n' "$utility" >&2; exit 127; }; done`;
 }
 
 function buildServiceEnvironment(source, additions = {}) {
@@ -305,8 +474,9 @@ async function createIsolatedControlServer(socketPath, token, handler) {
         try {
           const result = await handler(request);
           socket.end(`${JSON.stringify({ ok: true, ...result })}\n`);
-        } catch {
-          socket.end('{"ok":false,"error":"operation_rejected"}\n');
+        } catch (error) {
+          const code = cleanupErrorCodes.has(error?.code) ? error.code : "operation_rejected";
+          socket.end(`${JSON.stringify({ ok: false, error: code })}\n`);
         }
       })();
     });
@@ -373,7 +543,8 @@ function sendIsolatedControl(socketPath, token, action, details = {}) {
         return;
       }
       if (!value.ok) {
-        finish(new Error(`Isolated controller rejected ${action}`));
+        const code = cleanupErrorCodes.has(value.error) ? value.error : "operation_rejected";
+        finish(new Error(`Isolated controller rejected ${action} (${code})`));
         return;
       }
       finish(undefined, value);
@@ -395,7 +566,9 @@ async function loadLaunchInputs(configPath) {
   const notaryConfig = at(notary.config, "Notary private configuration");
   const localNotary = await readJson(notaryConfig, "Notary private configuration", { privateFile: true });
   const port = canonicalLoopback(localNotary);
-  await verifyDigest(notaryBinary, notary.binarySha256, "hex", "Notary binary");
+  const notaryBinarySha256 = await verifyDigest(
+    notaryBinary, notary.binarySha256, "hex", "Notary binary",
+  );
   if (!isAbsolute(localNotary.origin_trust_anchor_der ?? "") || !isAbsolute(localNotary.ledger_directory ?? "")) {
     throw new Error("Notary anchor and ledger paths must be absolute");
   }
@@ -417,7 +590,7 @@ async function loadLaunchInputs(configPath) {
   const notaryPublicConfigRaw = command(notaryBinary, ["export-public", notaryConfig], "Notary export-public");
 
   const appBinary = at(app.binary, "approved APP binary");
-  await verifyDigest(appBinary, app.binarySha256, "hex", "APP binary");
+  const appBinarySha256 = await verifyDigest(appBinary, app.binarySha256, "hex", "APP binary");
   const bootstrap = JSON.parse(command(appBinary, ["--tlsn-compiled-bootstrap"], "APP Bootstrap report"));
   if (!bootstrap.tlsn_production_feature || !bootstrap.custom_protocol_feature ||
       bootstrap.runtime_config_bootstrap?.manifest_url !== trust.policy.manifest_url ||
@@ -516,7 +689,8 @@ async function loadLaunchInputs(configPath) {
   }
   return {
     runtimeConfig: at(config.runtimeConfig, "Runtime Config refresh"),
-    appBinary, profile, target, port, notaryBinary, notaryConfig, trust,
+    appBinary, appBinarySha256, profile, target, port, notaryBinary, notaryBinarySha256,
+    notaryConfig, trust,
     notaryPublicConfigRaw, approvedRegistrationSha256: notary.registrationSha256,
     registrationRaw: await readFile(registration),
     sessionRegistryRaw: await readFile(await file(sessionRegistry, "Session Authority registry")),
@@ -537,13 +711,19 @@ async function loadLaunchInputs(configPath) {
   };
 }
 
-function command(binary, args, label, { input, timeout = 8_000, env } = {}) {
+function command(binary, args, label, { input, timeout = 8_000, env, includeOutput = false } = {}) {
   const result = spawnSync(binary, args, { input, timeout, maxBuffer: 65_536, env });
-  if (result.error || result.status !== 0) throw new Error(`${label} failed`);
+  if (result.error || result.status !== 0) {
+    const output = includeOutput
+      ? [result.error?.message, result.stdout?.toString("utf8"), result.stderr?.toString("utf8")]
+        .filter(Boolean).join("\n").trim().split(/\r?\n/u).slice(-8).join("; ").slice(0, 1_500)
+      : "";
+    throw new Error(`${label} failed${output ? `: ${output}` : ""}`);
+  }
   return result.stdout;
 }
 
-function startProcess(binary, args, env, stdio = "inherit") {
+export function startProcess(binary, args, env, stdio = "inherit") {
   const child = spawn(binary, args, { detached: true, stdio, env });
   const done = new Promise((resolve) => {
     child.once("error", () => resolve({ code: 1 }));
@@ -562,14 +742,20 @@ function signalGroup(process, signal) {
   }
 }
 
-async function stopProcess(running, signal, appPidFile) {
+export async function stopProcess(running, signal, appPidFile, label = "process") {
   if (!running) return;
   const child = running.child;
   if (child.exitCode !== null || child.signalCode !== null) return;
-  const pid = appPidFile && (await readFile(appPidFile, "utf8").catch(() => "")).trim();
+  let pid = "";
+  if (appPidFile) {
+    try {
+      pid = (await readFile(appPidFile, "utf8")).trim();
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
   if (pid && /^[1-9][0-9]*$/u.test(pid) &&
       spawnSync("ps", ["-o", "pgid=", "-p", pid], { encoding: "utf8" }).stdout?.trim() === String(child.pid)) {
-    // Keep the private D-Bus alive so the actual APP can restore PAC before it exits.
     try {
       process.kill(Number(pid), signal);
     } catch (error) {
@@ -580,7 +766,37 @@ async function stopProcess(running, signal, appPidFile) {
   }
   const timeout = Symbol("timeout");
   const stopped = await Promise.race([running.done, delay(12_000, timeout, { ref: false })]);
-  if (stopped === timeout) throw new Error("Process shutdown unconfirmed; check APP/PAC or Notary before restarting");
+  if (stopped === timeout) throw new Error(`${label} shutdown was not confirmed`);
+}
+
+async function runningExecutableSha256(pid) {
+  try {
+    return await sha256File(`/proc/${pid}/exe`);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ESRCH") return null;
+    throw error;
+  }
+}
+
+export async function waitForRunningExecutable(running, expectedSha256, label, pidFile) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (running.child.exitCode !== null || running.child.signalCode !== null) {
+      throw new Error(`${label} stopped before executable verification`);
+    }
+    let pid = running.child.pid;
+    if (pidFile) {
+      try {
+        const value = (await readFile(pidFile, "utf8")).trim();
+        if (/^[1-9][0-9]*$/u.test(value)) pid = Number(value);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    const actual = await runningExecutableSha256(pid);
+    if (actual === expectedSha256) return actual;
+    await delay(50);
+  }
+  throw new Error(`${label} running executable did not match the approved SHA-256`);
 }
 
 async function waitForNotary({ child, done }, port) {
@@ -635,7 +851,11 @@ async function configureIsolatedNamespace(input) {
     }
   }
   command("/bin/bash", [input.network.egressProbeScript], "Dedicated-service egress and deny test",
-    { timeout: 90_000 });
+    {
+      timeout: ISOLATED_EGRESS_PROBE_TIMEOUT_MS,
+      includeOutput: true,
+      env: buildIsolatedSystemCommandEnvironment(process.env),
+    });
   assertStaticEgressConfiguration(
     await readFile("/etc/hosts", "utf8"),
     await readFile("/etc/nsswitch.conf", "utf8"),
@@ -661,7 +881,8 @@ async function waitForLoopbackRelay(running) {
 }
 
 async function waitForIsolatedControl(controlPath, running) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  const deadline = Date.now() + ISOLATED_CONTROL_STARTUP_TIMEOUT_MS;
+  while (Date.now() < deadline) {
     if (await Promise.race([running.done.then(() => true), delay(100, false)])) {
       throw new Error("Isolated APP/Notary runtime stopped before the operator control channel was ready");
     }
@@ -672,12 +893,31 @@ async function waitForIsolatedControl(controlPath, running) {
 }
 
 async function stopController(running, signal) {
-  if (!running || running.child.exitCode !== null || running.child.signalCode !== null) return;
+  if (!running) return null;
+  if (running.child.exitCode !== null || running.child.signalCode !== null) return running.done;
   signalGroup(running, signal);
   const timeout = Symbol("timeout");
-  if (await Promise.race([running.done, delay(12_000, timeout, { ref: false })]) === timeout) {
-    throw new Error("Isolated testplay controller shutdown unconfirmed");
+  const stopped = await Promise.race([running.done, delay(12_000, timeout, { ref: false })]);
+  if (stopped === timeout) {
+    throw new TestplayCleanupError("cleanup_controller", new Error("controller shutdown timed out"));
   }
+  return stopped;
+}
+
+async function waitForControllerExit(running, stop) {
+  const timeout = Symbol("timeout");
+  let stopped = await Promise.race([
+    running.done,
+    delay(12_000, timeout, { ref: false }),
+  ]);
+  if (stopped === timeout) stopped = await stop(running, "SIGINT");
+  if (!stopped || stopped.code !== 0 || stopped.signal) {
+    throw new TestplayCleanupError(
+      "cleanup_controller",
+      new Error("isolated runtime exit status was not successful"),
+    );
+  }
+  return stopped;
 }
 
 async function launchIsolatedRuntime(handoffPath) {
@@ -715,8 +955,14 @@ async function launchIsolatedRuntime(handoffPath) {
   if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
     throw new Error("Run testplay from the dedicated Linux desktop session");
   }
-  command("bash", ["-c", "command -v ss dbus-run-session dbus-update-activation-environment ps mount findmnt ip nft curl openssl python3"],
-    "Linux isolated launcher dependency check");
+  command("bash", ["-c", commandAvailabilityCheck([
+    "ss", "dbus-run-session", "dbus-update-activation-environment", "ps", "mount",
+    "findmnt", "ip", "nft", "curl", "openssl", "python3",
+  ])], "Linux isolated launcher dependency check", {
+    env: buildIsolatedSystemCommandEnvironment(process.env),
+    includeOutput: true,
+  });
+  const launcher = await launcherSourceMetadata();
 
   let relay;
   let notary;
@@ -735,7 +981,8 @@ async function launchIsolatedRuntime(handoffPath) {
   let operatorEnded = false;
   let interrupted = false;
   const routeStartGuard = createRouteStartGuard();
-  let routeCleanup = Promise.resolve();
+  let routeClosed = false;
+  let routeCloseInFlight;
   let notifyInterrupt;
   const interruption = new Promise((resolve) => { notifyInterrupt = resolve; });
   const onSignal = () => {
@@ -748,14 +995,17 @@ async function launchIsolatedRuntime(handoffPath) {
   const appProxySocket = join(handoff.sessionDirectory, "app-proxy.sock");
   let expirationTimer;
 
-  async function closeGameRoute() {
-    routeStartGuard.close();
-    if (phase !== "ENDED") phase = "CLOSED";
-    clearTimeout(expirationTimer);
-    const cleanup = routeCleanup.then(async () => {
+  function closeGameRoute() {
+    if (routeClosed) return Promise.resolve();
+    if (routeCloseInFlight) return routeCloseInFlight;
+    const cleanup = (async () => {
+      routeStartGuard.close();
+      if (phase !== "ENDED" && phase !== "STOPPING") phase = "CLOSED";
+      clearTimeout(expirationTimer);
       const failures = [];
       try {
         await sendHostGameEgressCommand(gameControlPath, handoff.token, "DISABLE");
+        routeActive = false;
       } catch (error) {
         failures.push(error);
       }
@@ -809,13 +1059,17 @@ async function launchIsolatedRuntime(handoffPath) {
       } catch (error) {
         failures.push(error);
       }
-      routeActive = false;
-      if (failures.length) throw new Error("Approved game egress cleanup was not confirmed", {
-        cause: failures[0],
-      });
-    });
-    routeCleanup = cleanup.catch(() => {});
-    await cleanup;
+      if (failures.length) {
+        throw new TestplayCleanupError("cleanup_game_route", failures[0]);
+      }
+      routeClosed = true;
+    })();
+    routeCloseInFlight = cleanup;
+    cleanup.then(
+      () => { if (routeCloseInFlight === cleanup) routeCloseInFlight = undefined; },
+      () => { if (routeCloseInFlight === cleanup) routeCloseInFlight = undefined; },
+    );
+    return cleanup;
   }
 
   async function assertCurrentStartInputs() {
@@ -923,14 +1177,14 @@ async function launchIsolatedRuntime(handoffPath) {
     }
   }
 
-  async function stopApplication() {
-    phase = "ENDED";
-    await closeGameRoute();
-    await stopProcess(app, "SIGINT", appPidFile);
-    await assertPacStateAbsent(input.pacStateFile);
-    phase = "ENDED";
-    operatorEnded = true;
-  }
+  const applicationShutdown = createAppShutdownController({
+    closeGameRoute,
+    stopApp: () => stopProcess(app, "SIGINT", appPidFile, "APP in private D-Bus"),
+    assertPacRestored: () => assertPacStateAbsent(input.pacStateFile),
+    setPhase: (nextPhase) => { phase = nextPhase; },
+    onComplete: () => { operatorEnded = true; },
+  });
+  const stopApplication = () => applicationShutdown.stop();
 
   try {
     await assertPacStateAbsent(input.pacStateFile);
@@ -949,6 +1203,9 @@ async function launchIsolatedRuntime(handoffPath) {
     if (interrupted) throw new Error("Testplay launch interrupted before Notary start");
     notary = startProcess(input.notaryBinary, ["serve", input.notaryConfig], serviceEnv);
     await waitForNotary(notary, input.port);
+    const notaryExecutableSha256 = await waitForRunningExecutable(
+      notary, input.notaryBinarySha256, "Notary", undefined,
+    );
     if (interrupted) throw new Error("Testplay launch interrupted before APP start");
     assertRuntimeConfigCurrent(publication);
 
@@ -962,6 +1219,12 @@ async function launchIsolatedRuntime(handoffPath) {
     app = startProcess("dbus-run-session", ["--", "bash", "-c",
       'set -eu; umask 077; dbus-update-activation-environment HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME DCONF_PROFILE; printf "%s\\n" "$$" > "$1"; shift; exec "$@"',
       "fusou-testplay", appPidFile, input.appBinary], env);
+    const appExecutableSha256 = await waitForRunningExecutable(
+      app, input.appBinarySha256, "APP", appPidFile,
+    );
+    await persistExecutionArtifacts(
+      input.profile, publication, launcher, appExecutableSha256, notaryExecutableSha256,
+    );
     control = await createIsolatedControlServer(controlPath, handoff.token, async (request) => {
       if (request.action === "READY") {
         if (phase !== "APP_STARTING") throw new Error("Invalid ready confirmation state");
@@ -978,8 +1241,7 @@ async function launchIsolatedRuntime(handoffPath) {
         return { state: "BROWSER_ISOLATED" };
       }
       if (request.action === "END") {
-        await stopApplication();
-        return { state: "ENDED" };
+        return stopApplication();
       }
       throw new Error("Unsupported isolated testplay action");
     });
@@ -994,30 +1256,37 @@ async function launchIsolatedRuntime(handoffPath) {
     return interrupted ? 130 : (operatorEnded ? 0 : (first.application?.code ?? 1));
   } finally {
     const cleanupFailures = [];
-    for (const cleanup of [
-      () => closeGameRoute(),
-      () => stopProcess(browser, "SIGTERM"),
-      () => stopProcess(app, "SIGINT", appPidFile),
-      () => assertPacStateAbsent(input.pacStateFile),
-      () => stopProcess(notary, "SIGTERM"),
-      () => stopProcess(relay, "SIGTERM"),
-      () => control?.close(),
-      () => appRunDirectory && rm(appRunDirectory, { recursive: true }),
+    for (const [code, cleanup] of [
+      ["cleanup_game_route", () => closeGameRoute()],
+      ["cleanup_browser_process", () => stopProcess(browser, "SIGTERM", undefined, "isolated browser")],
+      ["cleanup_application_end", () => stopApplication()],
+      ["cleanup_pac_state_readback", () => assertPacStateAbsent(input.pacStateFile)],
+      ["cleanup_notary_process", () => stopProcess(notary, "SIGTERM", undefined, "Notary")],
+      ["cleanup_relay_process", () => stopProcess(relay, "SIGTERM", undefined, "loopback relay")],
+      ...(!applicationShutdown.failure ? [
+        ["cleanup_control_socket", () => control?.close()],
+        ["cleanup_app_run_directory", () =>
+          appRunDirectory && rm(appRunDirectory, { recursive: true })],
+      ] : []),
     ]) {
       try {
         await cleanup();
       } catch (error) {
-        cleanupFailures.push(error);
+        cleanupFailures.push(error instanceof TestplayCleanupError
+          ? error
+          : new TestplayCleanupError(code, error));
       }
     }
     process.removeListener("SIGINT", onSignal);
     process.removeListener("SIGTERM", onSignal);
-    if (cleanupFailures.length) {
-      throw new Error("Isolated APP/Notary cleanup was not confirmed", {
-        cause: cleanupFailures[0],
-      });
-    }
+    throwCleanupFailures("Isolated runtime cleanup failed", cleanupFailures);
   }
+}
+
+export async function createTestplaySessionDirectory(profile) {
+  const directory = await mkdtemp(join(profile, ".testplay-"));
+  await chmod(directory, 0o700);
+  return directory;
 }
 
 export async function launchTestplay(configPath, checkOnly, testDependencies = {}) {
@@ -1050,8 +1319,13 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     if (!dependencies.environment.DISPLAY && !dependencies.environment.WAYLAND_DISPLAY) {
       throw new Error("Run testplay from the dedicated Linux desktop session");
     }
-    dependencies.command("bash", ["-c", "command -v unshare ss dbus-run-session dbus-update-activation-environment ps mount findmnt ip nft curl openssl python3"],
-      "Linux launcher dependency check");
+    dependencies.command("bash", ["-c", commandAvailabilityCheck([
+      "unshare", "ss", "dbus-run-session", "dbus-update-activation-environment", "ps",
+      "mount", "findmnt", "ip", "nft", "curl", "openssl", "python3",
+    ])], "Linux launcher dependency check", {
+      env: buildIsolatedSystemCommandEnvironment(dependencies.environment),
+      includeOutput: true,
+    });
   }
   let interrupted = false;
   let notifyInterrupt;
@@ -1070,9 +1344,11 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
   let isolated;
   let controlReady = false;
   let isolatedEnded = false;
+  let isolatedEndAttempted = false;
+  let isolatedEndFailure;
+  let preserveRecoveryState = false;
   let readyPacDigest;
   let sessionToken;
-  let cleanupFailure;
 
   function recheckCandidate(currentInput) {
     assertRuntimeConfigCurrent(publication);
@@ -1105,6 +1381,23 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     }
     return dependencies.readOperatorCommand(prompt, failureSignals);
   }
+
+  const requestIsolatedEnd = createSingleFlight(async () => {
+    isolatedEndAttempted = true;
+    try {
+      const result = await dependencies.sendIsolatedControl(
+        controlPath(), sessionToken, "END",
+      );
+      isolatedEnded = true;
+      return result;
+    } catch (error) {
+      isolatedEndFailure = error instanceof TestplayCleanupError
+        ? error
+        : new TestplayCleanupError("cleanup_application_end", error);
+      preserveRecoveryState = true;
+      throw isolatedEndFailure;
+    }
+  });
 
   try {
     publication = await dependencies.refreshRuntimeConfig(
@@ -1152,8 +1445,7 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     await dependencies.waitForHostBroker(serviceBroker, input.network.hostSocketDirectory);
     if (interrupted) return 130;
 
-    sessionDirectory = await mkdtemp(join(input.profile, ".testplay-session-"));
-    await chmod(sessionDirectory, 0o700);
+    sessionDirectory = await createTestplaySessionDirectory(input.profile);
     sessionToken = randomBytes(32).toString("hex");
     const egressUntil = new Date(Math.min(
       Date.parse(publication.workerReferenceUntil),
@@ -1190,8 +1482,7 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     console.log("then read TLSN readiness and visually confirm `Overall: ready`. This is operator-confirmed, not auto-read.");
     const readiness = await operatorInput("Type READY only after `Overall: ready` is visible, or END to cancel: ");
     if (!acceptOperatorCommand(readiness, "READY")) {
-      await dependencies.sendIsolatedControl(controlPath(), sessionToken, "END");
-      isolatedEnded = true;
+      await requestIsolatedEnd();
       return 0;
     }
     const readyInput = await recheckLaunchInputs(inputFingerprint, input.target);
@@ -1200,8 +1491,7 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     console.log("Readiness and isolated APP PAC state are confirmed. No game-host route is open yet.");
     const start = await operatorInput("Type START to authorize the approved host, or END to cancel: ");
     if (!acceptOperatorCommand(start, "START")) {
-      await dependencies.sendIsolatedControl(controlPath(), sessionToken, "END");
-      isolatedEnded = true;
+      await requestIsolatedEnd();
       return 0;
     }
     await recheckLaunchInputs(inputFingerprint, input.target);
@@ -1215,8 +1505,7 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     for (;;) {
       const commandLine = await operatorInput("BROWSER /absolute/path/to/chromium or END: ");
       if (commandLine === "END") {
-        await dependencies.sendIsolatedControl(controlPath(), sessionToken, "END");
-        isolatedEnded = true;
+        await requestIsolatedEnd();
         break;
       }
       const browserCommand = /^BROWSER\s+(.+)$/u.exec(commandLine);
@@ -1225,68 +1514,57 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
       await dependencies.sendIsolatedControl(controlPath(), sessionToken, "BROWSER", { binary: browserCommand[1].trim() });
       console.log("Isolated Chromium is ready on the APP Proxy only; no site was opened automatically.");
     }
-    let exitTimer;
-    const exited = await Promise.race([
-      isolated.done.then((status) => ({ status })),
-      new Promise((resolve) => {
-        exitTimer = setTimeout(() => resolve({ timeout: true }), 12_000);
-      }),
-    ]);
-    clearTimeout(exitTimer);
-    if (exited.timeout) await dependencies.stopController(isolated, "SIGINT");
-    if (exited.status?.code !== undefined && exited.status.code !== 0) {
-      throw new Error("Isolated APP/Notary runtime exited unsuccessfully");
-    }
+    await waitForControllerExit(isolated, dependencies.stopController);
     return 0;
   } finally {
-    try {
-      gameEgress?.disable();
-    } finally {
+    const cleanupFailures = [];
+    async function attemptCleanup(code, operation) {
       try {
-        if (isolated && !isolatedEnded) {
-          if (controlReady && isolated.child.exitCode === null && isolated.child.signalCode === null) {
-            try {
-              await dependencies.sendIsolatedControl(controlPath(), sessionToken, "END");
-              isolatedEnded = true;
-            } catch (error) {
-              cleanupFailure ??= error;
-            }
-          }
-          try {
-            await dependencies.stopController(isolated, "SIGINT");
-          } catch (error) {
-            cleanupFailure ??= error;
-          }
-        }
-      } finally {
-        try {
-          await gameEgress?.close();
-        } catch (error) {
-          cleanupFailure ??= error;
-        }
-        try {
-          if (sessionDirectory) await rm(sessionDirectory, { recursive: true, force: true });
-        } catch (error) {
-          cleanupFailure ??= error;
-        }
-        try {
-          if (sessionDirectory) await dependencies.assertPacStateAbsent(input.pacStateFile);
-        } catch (error) {
-          cleanupFailure ??= error;
-        }
-        try {
-          await dependencies.stopProcess(serviceBroker, "SIGTERM");
-        } catch (error) {
-          cleanupFailure ??= error;
-        } finally {
-          process.removeListener("SIGINT", onSignal);
-          process.removeListener("SIGTERM", onSignal);
-        }
+        await operation();
+      } catch (error) {
+        preserveRecoveryState = true;
+        cleanupFailures.push(error instanceof TestplayCleanupError
+          ? error
+          : new TestplayCleanupError(code, error));
       }
     }
-    if (cleanupFailure) {
-      throw new Error("Testplay cleanup was not confirmed", { cause: cleanupFailure });
+    await attemptCleanup("cleanup_game_egress", async () => gameEgress?.disable());
+    if (isolated && !isolatedEnded && !isolatedEndFailure &&
+        controlReady && isolated.child.exitCode === null && isolated.child.signalCode === null) {
+      await attemptCleanup("cleanup_application_end", requestIsolatedEnd);
     }
+    if (isolated && isolatedEnded) {
+      await attemptCleanup("cleanup_controller", () =>
+        waitForControllerExit(isolated, dependencies.stopController));
+    } else if (isolated && !isolatedEndFailure) {
+      await attemptCleanup("cleanup_controller", async () => {
+        const stopped = await dependencies.stopController(isolated, "SIGINT");
+        if (!stopped || stopped.code !== 0 || stopped.signal) {
+          throw new Error("isolated runtime exit status was not successful");
+        }
+      });
+    }
+    if (isolatedEndFailure) {
+      preserveRecoveryState = true;
+      if (!cleanupFailures.includes(isolatedEndFailure)) cleanupFailures.push(isolatedEndFailure);
+    }
+    await attemptCleanup("cleanup_game_egress", async () => gameEgress?.close());
+    if (sessionDirectory) {
+      await attemptCleanup("cleanup_pac_state_readback", () =>
+        dependencies.assertPacStateAbsent(input.pacStateFile));
+    }
+    await attemptCleanup("cleanup_service_broker", () =>
+      dependencies.stopProcess(serviceBroker, "SIGTERM", undefined, "host service broker"));
+    if (sessionDirectory && !preserveRecoveryState) {
+      await attemptCleanup("cleanup_session_directory", () =>
+        rm(sessionDirectory, { recursive: true }));
+    }
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
+    if (preserveRecoveryState) {
+      console.error("Testplay recovery state was preserved; verify APP PAC restoration before cleanup.");
+    }
+    throwCleanupFailures("Testplay cleanup failed", cleanupFailures);
   }
 }
 

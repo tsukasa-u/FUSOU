@@ -27,7 +27,7 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Install testplay network policy dependencies
-        run: bash scripts/install-candidate-ubuntu-packages.sh iproute2 nftables
+        run: bash scripts/install-candidate-ubuntu-packages.sh iproute2 nftables dbus-daemon dbus-bin
 
       - name: Install Chromium for APP readiness interaction test
         run: pnpm --dir packages/FUSOU-APP exec playwright install --with-deps chromium
@@ -330,7 +330,8 @@ jobs:
           node --experimental-strip-types --test \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-refresh.test.mjs \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-launch.test.mjs \
-            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-game-egress.test.mjs
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-game-egress.test.mjs \
+            packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.test.mjs
 
   rust-tlsn-preflight:
     runs-on: ubuntu-24.04

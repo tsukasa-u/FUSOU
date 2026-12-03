@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -15,15 +16,22 @@ import {
   assertApprovedTestplayTarget,
   assertPacStateAbsent,
   assertStaticEgressConfiguration,
+  buildIsolatedSystemCommandEnvironment,
   buildTestplayChildEnvironment,
+  createAppShutdownController,
   createRouteStartGuard,
+  createTestplaySessionDirectory,
   isTestplayAppConfigSafe,
   launchTestplay,
+  persistExecutionArtifacts,
   readActivePacState,
   readOperatorCommand,
   requireInteractiveTerminal,
   resolveTestplayLaunchConfig,
+  startProcess,
+  stopProcess,
   testplayInputFingerprint,
+  waitForRunningExecutable,
 } from "./first-testplay-launch.mjs";
 import {
   createAppProxyBridge,
@@ -43,6 +51,12 @@ function deferred() {
   let resolve;
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
+}
+
+async function hashFile(pathname) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(pathname)) hash.update(chunk);
+  return hash.digest("hex");
 }
 
 async function listen(server, options) {
@@ -188,6 +202,51 @@ test("a route resource returned after cancellation is closed instead of being re
   assert.throws(() => guard.begin(), /no longer startable/u);
 });
 
+test("runtime executable hashes and the private execution record are verified", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-execution-record-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const running = startProcess(
+    process.execPath,
+    ["-e", "setInterval(() => {}, 1000)"],
+    { HOME: root, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+    "ignore",
+  );
+  const originalLog = console.log;
+  const log = [];
+  console.log = (...values) => log.push(values.join(" "));
+  try {
+    const expectedSha256 = await hashFile(process.execPath);
+    const actualSha256 = await waitForRunningExecutable(
+      running, expectedSha256, "test child", undefined,
+    );
+    assert.equal(actualSha256, expectedSha256);
+
+    await persistExecutionArtifacts(root, { epoch: "14" }, {
+      commitSha: "1".repeat(40),
+      sourceSha256: "2".repeat(64),
+      sourceFileClean: true,
+    }, actualSha256, actualSha256);
+
+    const recordsDirectory = join(root, ".testplay-records");
+    const [recordName] = await readdir(recordsDirectory);
+    const recordPath = join(recordsDirectory, recordName);
+    const record = JSON.parse(await readFile(recordPath, "utf8"));
+    assert.equal((await stat(recordsDirectory)).mode & 0o777, 0o700);
+    assert.equal((await stat(recordPath)).mode & 0o777, 0o600);
+    assert.equal(record.launcherCommitSha, "1".repeat(40));
+    assert.equal(record.launcherSourceSha256, "2".repeat(64));
+    assert.equal(record.launcherSourceFileClean, true);
+    assert.equal(record.appExecutableSha256, expectedSha256);
+    assert.equal(record.notaryExecutableSha256, expectedSha256);
+    assert.equal(record.runtimeConfigEpoch, "14");
+    assert.equal(JSON.parse(log[0]).event, "testplay_execution_artifacts_verified");
+    assert.equal(JSON.parse(log[0]).appExecutableSha256, expectedSha256);
+  } finally {
+    console.log = originalLog;
+    await stopProcess(running, "SIGTERM", undefined, "test executable");
+  }
+});
+
 test("PAC readiness requires a private active transaction and cleanup removes its state", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fusou-pac-state-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -200,6 +259,143 @@ test("PAC readiness requires a private active transaction and cleanup removes it
   await assert.rejects(assertPacStateAbsent(statePath), /recovery state remains/u);
   await rm(statePath);
   await assertPacStateAbsent(statePath);
+});
+
+test("END and an overlapping interruption share one deterministic APP shutdown", async () => {
+  const routeGate = deferred();
+  const calls = { route: 0, app: 0, pac: 0, completed: 0 };
+  let phase;
+  const shutdown = createAppShutdownController({
+    async closeGameRoute() {
+      calls.route += 1;
+      await routeGate.promise;
+    },
+    async stopApp() {
+      calls.app += 1;
+    },
+    async assertPacRestored() {
+      calls.pac += 1;
+    },
+    setPhase(value) { phase = value; },
+    onComplete() { calls.completed += 1; },
+  });
+
+  const endRequest = shutdown.stop();
+  const interruptCleanup = shutdown.stop();
+  assert.strictEqual(endRequest, interruptCleanup);
+  await Promise.resolve();
+  assert.equal(calls.route, 1);
+  assert.equal(calls.app, 0);
+  routeGate.resolve();
+  assert.deepEqual(await Promise.all([endRequest, interruptCleanup]), [
+    { state: "ENDED" },
+    { state: "ENDED" },
+  ]);
+  assert.deepEqual(calls, { route: 1, app: 1, pac: 1, completed: 1 });
+  assert.equal(phase, "ENDED");
+  assert.equal(shutdown.completed, true);
+});
+
+test("PAC restoration failure has a fixed diagnostic and cannot report END success", async () => {
+  const calls = { route: 0, app: 0, pac: 0, completed: 0 };
+  let phase;
+  const shutdown = createAppShutdownController({
+    async closeGameRoute() { calls.route += 1; },
+    async stopApp() { calls.app += 1; },
+    async assertPacRestored() {
+      calls.pac += 1;
+      throw new Error("synthetic PAC state remains");
+    },
+    setPhase(value) { phase = value; },
+    onComplete() { calls.completed += 1; },
+  });
+  await assert.rejects(shutdown.stop(), (error) => {
+    assert.equal(error.code, "cleanup_pac_state_readback");
+    assert.equal(error.message, "Testplay cleanup failed at cleanup_pac_state_readback");
+    assert.equal(error.cause.message, "synthetic PAC state remains");
+    return true;
+  });
+  assert.equal(shutdown.completed, false);
+  assert.equal(shutdown.failure.code, "cleanup_pac_state_readback");
+  assert.equal(phase, "STOP_FAILED");
+  assert.deepEqual(calls, { route: 1, app: 1, pac: 1, completed: 0 });
+  await assert.rejects(shutdown.stop(), (error) =>
+    error.code === "cleanup_pac_state_readback");
+  assert.deepEqual(calls, { route: 1, app: 1, pac: 1, completed: 0 });
+});
+
+test("APP SIGINT restores PAC while its private D-Bus is live and waits for bus teardown", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-private-dbus-end-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const pacStateFile = join(root, "linux-pac-settings.state");
+  const appScript = join(root, "fake-app.mjs");
+  const appPidFile = join(root, "app.pid");
+  const readyFile = join(root, "app.ready");
+  const busAddressFile = join(root, "bus.address");
+  const resultFile = join(root, "cleanup.result");
+  await writeFile(pacStateFile, "active\n", { mode: 0o600 });
+  await writeFile(appScript, [
+    'import { spawnSync } from "node:child_process";',
+    'import { unlinkSync, writeFileSync } from "node:fs";',
+    "const [pacStateFile, readyFile, busAddressFile, resultFile] = process.argv.slice(2);",
+    'process.on("SIGINT", () => {',
+    '  const result = spawnSync("/usr/bin/dbus-update-activation-environment", ["HOME"], { timeout: 5000 });',
+    '  writeFileSync(busAddressFile, process.env.DBUS_SESSION_BUS_ADDRESS ?? "");',
+    '  if (result.error || result.status !== 0) { writeFileSync(resultFile, "private-bus-unavailable"); process.exit(71); }',
+    '  unlinkSync(pacStateFile);',
+    '  writeFileSync(resultFile, "pac-restored-with-private-bus");',
+    "  process.exit(0);",
+    "});",
+    "setInterval(() => {}, 1000);",
+    'writeFileSync(readyFile, "ready");',
+    "",
+  ].join("\n"), { mode: 0o600 });
+
+  const wrapper = [
+    "set -eu",
+    "umask 077",
+    "dbus-update-activation-environment HOME",
+    'printf "%s\\n" "$$" > "$1"',
+    "shift",
+    'exec "$@"',
+  ].join("; ");
+  const environment = buildTestplayChildEnvironment(
+    { HOME: root, LANG: "C.UTF-8" },
+    { TMPDIR: root },
+  );
+  const running = startProcess("/usr/bin/dbus-run-session", [
+    "--", "bash", "-c", wrapper, "testplay-dbus", appPidFile,
+    process.execPath, appScript, pacStateFile, readyFile, busAddressFile, resultFile,
+  ], environment);
+
+  let ready = false;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      await readFile(readyFile);
+      ready = true;
+      break;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      if (running.child.exitCode !== null || running.child.signalCode !== null) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+  assert.equal(ready, true, "fake APP should install its shutdown handler under dbus-run-session");
+
+  const appPid = (await readFile(appPidFile, "utf8")).trim();
+  const appProcessGroup = spawnSync("ps", ["-o", "pgid=", "-p", appPid], { encoding: "utf8" }).stdout.trim();
+  await stopProcess(running, "SIGINT", appPidFile, "test APP in private D-Bus");
+  assert.equal(running.child.exitCode, 0);
+  assert.equal(
+    await readFile(resultFile, "utf8").catch(() => "cleanup result missing"),
+    "pac-restored-with-private-bus",
+    `APP PID ${appPid}, process group ${appProcessGroup}, D-Bus launcher PID ${running.child.pid}`,
+  );
+  await assertPacStateAbsent(pacStateFile);
+  const address = await readFile(busAddressFile, "utf8");
+  const busSocket = /(?:^|,)unix:path=([^,]+)/u.exec(address)?.[1];
+  assert.ok(busSocket, "private D-Bus should expose a filesystem socket in the disposable TMPDIR");
+  await assert.rejects(lstat(busSocket), { code: "ENOENT" });
 });
 
 test("the isolated static resolver contains only the dedicated services and cannot use DNS", () => {
@@ -257,6 +453,18 @@ test("isolated child environment preserves GUI inputs but excludes management cr
   assert.equal(env.FUSOU_RELEASE_CAPABILITY, undefined);
 });
 
+test("isolated system command environment adds sbin tools without inheriting the host PATH", () => {
+  const env = buildIsolatedSystemCommandEnvironment({
+    DISPLAY: ":0",
+    PATH: "/untrusted/bin:/usr/local/sbin:/usr/bin:/bin",
+    HTTP_PROXY: "http://proxy.invalid",
+  });
+  assert.equal(env.DISPLAY, ":0");
+  assert.equal(env.PATH, "/usr/bin:/bin:/usr/sbin:/sbin");
+  assert.equal(env.PATH.includes("/untrusted"), false);
+  assert.equal(env.HTTP_PROXY, undefined);
+});
+
 test("missing or mismatched Notary inputs stop before publication or process startup", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fusou-launch-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -303,6 +511,39 @@ test("the selected host is compared to the exact inventory and approval offline"
   assert.throws(() => assertApprovedTestplayTarget(JSON.parse(approval).targets[0], {
     ...inputs, origin_inventory_raw: Buffer.concat([origin, Buffer.from("\n")]),
   }), /does not match/);
+});
+
+test("long-profile testplay session paths fit private egress sockets without resolving the target", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-session-socket-path-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const profileLength = 68;
+  assert.ok(Buffer.byteLength(root) < profileLength);
+  const profile = join(root, "p".repeat(profileLength - Buffer.byteLength(root) - 1));
+  assert.equal(Buffer.byteLength(profile), profileLength);
+  await mkdir(profile, { mode: 0o700 });
+  const sessionDirectory = await createTestplaySessionDirectory(profile);
+  assert.ok(Buffer.byteLength(sessionDirectory) <= 85);
+  assert.equal((await stat(sessionDirectory)).mode & 0o777, 0o700);
+
+  let resolverCalls = 0;
+  let broker;
+  t.after(async () => broker?.close());
+  broker = await createHostGameEgressBroker({
+    target: "approved.example.test",
+    socketDirectory: sessionDirectory,
+    token: "a".repeat(64),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    async resolver() {
+      resolverCalls += 1;
+      throw new Error("Target resolution is not permitted in this test");
+    },
+  });
+  await broker.close();
+  broker = undefined;
+
+  assert.equal(resolverCalls, 0);
+  await assert.rejects(lstat(join(sessionDirectory, "game-control.sock")));
+  await assert.rejects(lstat(join(sessionDirectory, "game-tunnel.sock")));
 });
 
 test("launchTestplay carries one session token through broker, handoff, READY, START, BROWSER, and END", async (t) => {
@@ -385,6 +626,7 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
   let fakePhase = "APP_STARTING";
   let fakeRuntimeFailure;
   let fakeRuntimeStarted = false;
+  let endAckAfterPacRestored = false;
   const proxyPort = await freePort();
   const browserPort = await freePort();
   const expectedConnect = `CONNECT ${target}:${originPort} HTTP/1.1`;
@@ -515,7 +757,6 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
               } else if (request.action === "END") {
                 assert.equal(fakePhase, "ACTIVE");
                 fakePhase = "ENDED";
-                socket.end(`${JSON.stringify({ ok: true, state: "ENDED" })}\n`);
                 await sendHostGameEgressCommand(handoff.gameControlPath, handoff.token, "DISABLE");
                 await browserRelay.close();
                 browserRelay = undefined;
@@ -524,6 +765,9 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
                 await gameRelay.close();
                 gameRelay = undefined;
                 await rm(pacStateFile, { force: true });
+                await assertPacStateAbsent(pacStateFile);
+                endAckAfterPacRestored = true;
+                socket.end(`${JSON.stringify({ ok: true, state: "ENDED" })}\n`);
                 await new Promise((resolve, reject) => controlServer.close((error) =>
                   error ? reject(error) : resolve()));
                 await rm(controllerPath, { force: true });
@@ -628,6 +872,7 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     assert.equal(result, 0);
     assert.equal(fakeRuntimeFailure, undefined);
     assert.equal(fakePhase, "ENDED");
+    assert.equal(endAckAfterPacRestored, true);
     assert.equal(handoffTokenMatchesBroker, true);
     assert.equal(allControlTokensMatch, true);
   } finally {
