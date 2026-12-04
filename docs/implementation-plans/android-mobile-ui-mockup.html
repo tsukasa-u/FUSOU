@@ -1,0 +1,1104 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FUSOU-APP Android モバイル UI/UX インタラクティブモックアップ</title>
+  <style>
+    :root {
+      --bg-page: #0c0c0f;
+      --bg-base: #18181b;
+      --bg-surface: #202024;
+      --bg-chrome: #27272a;
+      --border: #3f3f46;
+      --border-subtle: #2e2e34;
+      --text: #f4f4f5;
+      --text-muted: #a1a1aa;
+      --fusou-1: #B5D95A;
+      --fusou-2: #96C54E;
+      --fusou-3: #76B142;
+      --ok: #22c55e;
+      --lime: #84cc16;
+      --warn: #eab308;
+      --orange: #f97316;
+      --danger: #ef4444;
+      --info: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: var(--bg-page);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .mono { font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+    header {
+      max-width: 1080px;
+      margin: 0 auto 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.04em; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--text-muted); }
+    .mode-switcher { display: flex; gap: 8px; }
+    .mode-btn {
+      background: var(--bg-chrome);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mode-btn.active {
+      background: rgba(150, 197, 78, 0.16);
+      border-color: var(--fusou-2);
+      color: #ecfccb;
+    }
+    main { max-width: 1080px; margin: 0 auto; }
+    .stage { display: none; flex-direction: column; align-items: center; gap: 16px; }
+    .stage.active { display: flex; }
+    .hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      padding: 8px 14px;
+      border-radius: 8px;
+      text-align: center;
+    }
+
+    /* ================= MODE 1: LANDSCAPE ================= */
+    .phone-landscape {
+      width: 780px;
+      max-width: 100%;
+      aspect-ratio: 19.5 / 9;
+      background: #09090b;
+      border: 4px solid #3f3f46;
+      border-radius: 28px;
+      padding: 10px 14px;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .landscape-screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: #0e0e11;
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .game-canvas-53 {
+      height: 94%;
+      aspect-ratio: 5 / 3;
+      max-width: 94%;
+      background: radial-gradient(circle at 30% 30%, #1e293b 0%, #0f172a 70%);
+      border: 1px solid #334155;
+      border-radius: 6px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .game-tag {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      font-size: 10px;
+      color: #94a3b8;
+    }
+    .edge-rail {
+      position: absolute;
+      left: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 34px;
+      background: rgba(39, 39, 42, 0.88);
+      border: 1px solid rgba(150, 197, 78, 0.5);
+      border-radius: 12px;
+      padding: 8px 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      z-index: 15;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    .edge-rail:hover { opacity: 1; }
+    .edge-rail-item {
+      width: 26px;
+      height: 24px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: #d4d4d8;
+      background: transparent;
+      border: none;
+      cursor: pointer;
+    }
+    .edge-rail-item:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+    .dot { width: 8px; height: 8px; border-radius: 999px; }
+    .dot.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+    .dot.danger { background: var(--danger); box-shadow: 0 0 8px var(--danger); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .drawer-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+      z-index: 20;
+    }
+    .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+    .drawer {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 74%;
+      background: var(--bg-base);
+      border-right: 1px solid var(--border);
+      transform: translateX(-102%);
+      transition: transform 0.2s ease-out;
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+    }
+    .drawer.open { transform: translateX(0); }
+
+    /* ================= MODE 2: PORTRAIT ================= */
+    .phone-portrait {
+      width: 390px;
+      max-width: 100%;
+      height: 790px;
+      background: #09090b;
+      border: 4px solid #3f3f46;
+      border-radius: 32px;
+      padding: 10px;
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+    }
+    .portrait-screen {
+      flex: 1;
+      background: var(--bg-base);
+      border-radius: 20px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .portrait-game {
+      width: 100%;
+      aspect-ratio: 5 / 3;
+      background: radial-gradient(circle at 30% 30%, #1e293b 0%, #0f172a 70%);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .tap-ripple {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      border: 2px solid var(--fusou-1);
+      background: rgba(150, 197, 78, 0.25);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      animation: ripple 0.55s ease-out forwards;
+    }
+    @keyframes ripple {
+      0% { transform: translate(-50%, -50%) scale(0.5); opacity: 1; }
+      100% { transform: translate(-50%, -50%) scale(1.8); opacity: 0; }
+    }
+    .focus-box {
+      position: absolute;
+      border: 2px solid var(--fusou-1);
+      background: rgba(150, 197, 78, 0.16);
+      border-radius: 5px;
+      pointer-events: none;
+      transition: left 0.12s ease, top 0.12s ease, width 0.12s ease, height 0.12s ease;
+      box-shadow: 0 0 10px rgba(150, 197, 78, 0.5);
+      z-index: 6;
+    }
+    .focus-box-label {
+      position: absolute;
+      top: -16px;
+      left: 0;
+      background: rgba(24, 24, 27, 0.92);
+      border: 1px solid var(--fusou-2);
+      color: #ecfccb;
+      font-size: 9px;
+      padding: 0 4px;
+      border-radius: 3px;
+      white-space: nowrap;
+    }
+    .game-ghost-node {
+      position: absolute;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: rgba(30, 41, 59, 0.45);
+      border-radius: 4px;
+      font-size: 8.5px;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    .crosshair {
+      position: absolute;
+      width: 24px;
+      height: 24px;
+      border: 2px solid var(--fusou-2);
+      border-radius: 999px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 8px rgba(150, 197, 78, 0.7);
+    }
+    .crosshair::after {
+      content: "";
+      width: 4px;
+      height: 4px;
+      background: var(--danger);
+      border-radius: 999px;
+    }
+    .boundary-bar {
+      height: 36px;
+      background: var(--bg-chrome);
+      border-bottom: 1px solid var(--border);
+      padding: 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+    .mini-btn {
+      background: #3f3f46;
+      color: var(--text);
+      border: none;
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .mini-btn:hover { background: #52525b; }
+    .info-panel {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 6px 8px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .subtabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 4px;
+      font-size: 11px;
+    }
+    .subtab-group { display: flex; gap: 6px; }
+    .subtab {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 6px;
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+    .subtab.active { color: var(--fusou-1); border-bottom-color: var(--fusou-2); }
+    .ship-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 6px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 5px;
+      font-size: 11px;
+    }
+    .ship-row.danger {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.6);
+    }
+    .stype {
+      background: #3f3f46;
+      border-bottom: 2px solid #cbd5e1;
+      border-radius: 5px;
+      padding: 0 4px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .bar {
+      width: 58px;
+      height: 6px;
+      background: #27272a;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .bar > div { height: 100%; }
+
+    /* Bottom Gamepad with D-Pad */
+    .gamepad {
+      background: #141417;
+      padding: 6px 8px 10px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .gamepad-body {
+      display: grid;
+      grid-template-columns: 126px 1fr;
+      gap: 8px;
+      align-items: center;
+    }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 38px);
+      grid-template-rows: repeat(3, 38px);
+      gap: 4px;
+      justify-content: center;
+    }
+    .dpad-btn {
+      background: var(--bg-chrome);
+      color: var(--text);
+      border: 1px solid #52525b;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .dpad-btn:active { background: #3f3f46; transform: scale(0.95); }
+    .dpad-btn.ok {
+      background: #2e3a24;
+      border-color: var(--fusou-2);
+      color: #ecfccb;
+      border-radius: 999px;
+      font-size: 11px;
+    }
+    .dpad-btn.cursor-mode { border-color: var(--info); color: #bae6fd; }
+    .pad-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+    .pad-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+    .pad-grid-3-row { display: grid; grid-template-columns: 1fr 1fr 1.15fr; gap: 5px; }
+    .pad-btn {
+      background: var(--bg-chrome);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 11px 4px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.06s ease, background 0.1s ease, border-color 0.1s ease;
+    }
+    .pad-btn:active { transform: scale(0.96); background: #3f3f46; }
+    .pad-btn.selected {
+      background: #2e3a24;
+      border: 2px solid var(--fusou-2);
+      color: #ecfccb;
+      box-shadow: 0 0 0 1px rgba(150, 197, 78, 0.35);
+    }
+    .pad-btn.primary { background: #2e3a24; border-color: var(--fusou-2); color: #ecfccb; }
+    .pad-btn.sm { padding: 8px 4px; font-size: 10.5px; }
+    .pad-btn.active-toggle { background: rgba(56, 189, 248, 0.2); border-color: var(--info); color: #e0f2fe; }
+    .pad-grid-3-cursor { display: grid; grid-template-columns: 1.2fr 1fr 0.9fr; gap: 5px; }
+
+    .trackpad {
+      height: 122px;
+      background: radial-gradient(circle, #27272a 1px, transparent 1px);
+      background-size: 12px 12px;
+      background-color: #1c1c21;
+      border: 1px dashed #52525b;
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 10.5px;
+      color: var(--text-muted);
+      touch-action: none;
+      user-select: none;
+      cursor: crosshair;
+      padding: 6px;
+    }
+    .log-toast {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(24, 24, 27, 0.92);
+      border: 1px solid var(--fusou-2);
+      color: #ecfccb;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 10px;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    .log-toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 1000 1000" width="28" height="28">
+        <rect x="150" y="73" width="750" height="225" rx="75" fill="#B5D95A" />
+        <rect x="150" y="388" width="450" height="225" rx="75" fill="#96C54E" />
+        <rect x="150" y="703" width="225" height="225" rx="75" fill="#76B142" />
+      </svg>
+      <div>
+        <h1>FUSOU-APP Android モバイル UI モックアップ</h1>
+        <p>モード 1（横画面＋左最小化タブ）とモード 2（縦画面＋下部情報＆仮想操作パッド）のインタラクティブ検証</p>
+      </div>
+    </div>
+    <div class="mode-switcher">
+      <button class="mode-btn active" id="btn-mode1">モード 1：横画面＋左タブ</button>
+      <button class="mode-btn" id="btn-mode2">モード 2：縦画面＋操作パッド</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- MODE 1 -->
+    <section class="stage active" id="stage-mode1">
+      <div class="hint">
+        左端の最小化タブレールをクリックするとスライドオーバードロワーが開きます。右側の暗い背景または「×」で収納します。
+      </div>
+      <div class="phone-landscape">
+        <div class="landscape-screen">
+          <div class="edge-rail" id="m1-rail" title="タップでドロワーを開く">
+            <svg viewBox="0 0 1000 1000" width="16" height="16">
+              <rect x="150" y="73" width="750" height="225" rx="75" fill="#B5D95A" />
+              <rect x="150" y="388" width="450" height="225" rx="75" fill="#96C54E" />
+              <rect x="150" y="703" width="225" height="225" rx="75" fill="#76B142" />
+            </svg>
+            <button class="edge-rail-item mono">FL</button>
+            <button class="edge-rail-item mono">SH</button>
+            <button class="edge-rail-item mono">QS</button>
+            <button class="edge-rail-item mono">UP</button>
+          </div>
+
+          <div class="game-canvas-53">
+            <span class="game-tag mono">1200 × 720 (5:3)</span>
+            <strong style="font-size:16px;">艦これ ゲーム画面（フルスクリーン）</strong>
+            <span style="font-size:11px; color:#94a3b8; margin-top:6px;">
+              収納中は UI WebView を左端 30dp に縮小 → タッチ透過 100%
+            </span>
+          </div>
+
+          <div class="drawer-backdrop" id="m1-backdrop"></div>
+          <div class="drawer" id="m1-drawer">
+            <div style="height:40px; background:#27272a; border-bottom:1px solid #3f3f46; padding:0 10px; display:flex; align-items:center; justify-content:space-between;">
+              <strong style="font-size:12px; letter-spacing:0.06em;">FUSOU</strong>
+              <div style="display:flex; gap:6px;">
+                <button class="mini-btn">🔊 80%</button>
+                <button class="mini-btn">📷</button>
+                <button class="mini-btn">↻</button>
+                <button class="mini-btn" id="m1-close" style="background:#dc2626;">×</button>
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; padding:6px 10px; border-bottom:1px solid #27272a; font-size:11px; overflow-x:auto;">
+              <span style="color:#ecfccb; border-bottom:2px solid #96C54E; padding-bottom:2px; font-weight:700;">Fleet</span>
+              <span style="color:#a1a1aa;">Ship</span>
+              <span style="color:#a1a1aa;">Equip</span>
+              <span style="color:#a1a1aa;">Item</span>
+              <span style="color:#a1a1aa;">Quest</span>
+              <span style="color:#a1a1aa;">Uploads</span>
+              <span style="color:#a1a1aa;">Settings</span>
+              <span style="color:#a1a1aa;">Logs</span>
+            </div>
+            <div style="padding:10px; display:flex; flex-direction:column; gap:6px; overflow-y:auto;">
+              <div class="mono" style="display:flex; justify-content:space-between; font-size:11px; background:#27272a; padding:6px 10px; border-radius:6px; color:#d4d4d8;">
+                <span>燃料 45,210</span><span>弾薬 38,120</span><span>鋼材 61,400</span><span>ボーキ 29,850</span>
+              </div>
+              <div class="ship-row">
+                <span class="mono" style="color:var(--ok); font-weight:700;">11</span>
+                <span class="stype mono">BB</span>
+                <span style="flex:1; font-weight:600;">大和改二</span>
+                <span class="mono" style="color:var(--text-muted);">Lv.99</span>
+                <div class="bar"><div style="width:100%; background:var(--ok);"></div></div>
+                <span class="mono">96/96</span>
+              </div>
+              <div class="ship-row">
+                <span class="mono" style="color:var(--ok); font-weight:700;">12</span>
+                <span class="stype mono">CV</span>
+                <span style="flex:1; font-weight:600;">赤城改二</span>
+                <span class="mono" style="color:var(--text-muted);">Lv.99</span>
+                <div class="bar"><div style="width:88%; background:var(--lime);"></div></div>
+                <span class="mono">72/82</span>
+              </div>
+              <div class="ship-row">
+                <span class="mono" style="color:var(--ok); font-weight:700;">13</span>
+                <span class="stype mono">DD</span>
+                <span style="flex:1; font-weight:600;">夕立改二</span>
+                <span class="mono" style="color:var(--text-muted);">Lv.95</span>
+                <div class="bar"><div style="width:19%; background:var(--danger);"></div></div>
+                <span class="mono">6/31</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODE 2 -->
+    <section class="stage" id="stage-mode2">
+      <div class="hint">
+        左側の十字キー（▲▼◀▶）で<strong>上部ゲーム画面内のボタン・艦スロット・装備スロット上のフォーカス枠</strong>を直接移動し、中央「OK」で押せます。「改装/装備」タブで艦⇔装備スロット⇔装備一覧の移動も試せます。
+      </div>
+      <div class="phone-portrait">
+        <div class="portrait-screen">
+          <!-- Top Fixed Game View -->
+          <div class="portrait-game" id="m2-game">
+            <span class="game-tag mono">5:3 上部固定 (1200×720)</span>
+            <strong style="font-size:12px; opacity:0.55;" id="m2-game-label">艦これ ゲーム画面（母港）</strong>
+            <div id="m2-game-nodes" style="position:absolute; inset:0; pointer-events:none;"></div>
+            <div class="focus-box" id="m2-focus-box"><span class="focus-box-label" id="m2-focus-label">出撃</span></div>
+            <div class="crosshair" id="m2-crosshair" style="left:50%; top:50%;"></div>
+            <div class="log-toast mono" id="m2-toast"></div>
+          </div>
+
+          <!-- Boundary Bar -->
+          <div class="boundary-bar">
+            <button class="mini-btn" id="m2-open-drawer">☰ 詳細タブ</button>
+            <span class="mono" id="m2-scene-text" style="color:#d4d4d8;">母港 · 燃料 45k</span>
+            <div style="display:flex; gap:4px;">
+              <button class="mini-btn" id="m2-mute">🔊</button>
+              <button class="mini-btn">📷</button>
+            </div>
+          </div>
+
+          <!-- Middle Info Panel -->
+          <div class="info-panel">
+            <div class="subtabs">
+              <div class="subtab-group">
+                <button class="subtab active" data-info="fleet">艦隊</button>
+                <button class="subtab" data-info="battle">戦闘</button>
+                <button class="subtab" data-info="timers">入渠</button>
+              </div>
+              <span style="font-size:10px; color:var(--text-muted);">第1艦隊</span>
+            </div>
+
+            <div id="info-fleet" style="display:flex; flex-direction:column; gap:4px;">
+              <div class="ship-row"><span class="mono" style="color:var(--ok);">11</span><span class="stype mono">BB</span><span style="flex:1;">大和改二</span><div class="bar"><div style="width:100%; background:var(--ok);"></div></div><span class="mono" style="color:var(--warn);">✦85</span></div>
+              <div class="ship-row"><span class="mono" style="color:var(--ok);">12</span><span class="stype mono">CV</span><span style="flex:1;">赤城改二</span><div class="bar"><div style="width:88%; background:var(--lime);"></div></div><span class="mono" style="color:var(--text-muted);">49</span></div>
+              <div class="ship-row"><span class="mono" style="color:var(--ok);">13</span><span class="stype mono">CA</span><span style="flex:1;">羽黒改二</span><div class="bar"><div style="width:100%; background:var(--ok);"></div></div><span class="mono" style="color:var(--text-muted);">49</span></div>
+              <div class="ship-row"><span class="mono" style="color:var(--ok);">14</span><span class="stype mono">DD</span><span style="flex:1;">夕立改二</span><div class="bar"><div style="width:19%; background:var(--danger);"></div></div><span class="mono">6/31</span></div>
+              <div class="ship-row"><span class="mono" style="color:var(--ok);">15</span><span class="stype mono">DD</span><span style="flex:1;">時雨改三</span><div class="bar"><div style="width:100%; background:var(--ok);"></div></div><span class="mono" style="color:var(--text-muted);">49</span></div>
+            </div>
+
+            <div id="info-battle" style="display:none; flex-direction:column; gap:5px; font-size:11px;">
+              <div style="display:flex; justify-content:space-between; background:var(--bg-surface); padding:5px 8px; border-radius:6px;">
+                <span style="color:var(--lime); font-weight:700;">航空優勢</span>
+                <span>同航戦</span>
+                <span>触接: 味方有</span>
+              </div>
+              <div class="mono" style="display:flex; justify-content:space-between; font-size:10px; padding:0 4px;"><span>味1 大和 96→88</span><span>敵1 180→0</span></div>
+              <div class="mono" style="display:flex; justify-content:space-between; font-size:10px; padding:0 4px;"><span>味2 赤城 72→72</span><span style="color:var(--orange);">敵2 120→45</span></div>
+              <div class="mono" style="display:flex; justify-content:space-between; font-size:10px; padding:0 4px;"><span style="color:var(--danger);">味3 夕立 31→6</span><span>敵3 88→12</span></div>
+              <div class="mono" style="display:flex; justify-content:space-between; font-size:10px; padding:0 4px;"><span>味4 羽黒 58→58</span><span>敵4 70→0</span></div>
+            </div>
+
+            <div id="info-timers" style="display:none; flex-direction:column; gap:5px; font-size:11px;">
+              <div class="ship-row"><span style="flex:1;">入渠 1: 夕立改二</span><span class="mono">00:42:10 · 22:15</span></div>
+              <div class="ship-row"><span style="flex:1;">入渠 2: 空き</span><span class="mono" style="color:var(--text-muted);">—</span></div>
+            </div>
+          </div>
+
+          <!-- Bottom Virtual Gamepad with Permanent D-Pad -->
+          <div class="gamepad">
+            <div class="subtabs" style="margin-bottom:2px;">
+              <div class="subtab-group" style="width:100%; justify-content:space-between;">
+                <button class="subtab active" data-pad="port">母港</button>
+                <button class="subtab" data-pad="remodel">改装/装備</button>
+                <button class="subtab" data-pad="battle">戦闘</button>
+                <button class="subtab" data-pad="cursor">👆カーソル</button>
+              </div>
+            </div>
+
+            <div class="gamepad-body">
+              <!-- Left Permanent D-Pad -->
+              <div class="dpad" id="m2-dpad">
+                <div></div>
+                <button class="dpad-btn" data-dir="up" aria-label="上">▲</button>
+                <div></div>
+                <button class="dpad-btn" data-dir="left" aria-label="左">◀</button>
+                <button class="dpad-btn ok" id="m2-dpad-ok">OK</button>
+                <button class="dpad-btn" data-dir="right" aria-label="右">▶</button>
+                <div></div>
+                <button class="dpad-btn" data-dir="down" aria-label="下">▼</button>
+                <div></div>
+              </div>
+
+              <!-- Right Context Area -->
+              <div>
+                <!-- Port Grid (2x3) -->
+                <div id="pad-port" class="pad-grid-2">
+                  <button class="pad-btn selected" data-grid="port" data-idx="0" data-tap="26,56,出撃">出撃</button>
+                  <button class="pad-btn" data-grid="port" data-idx="1" data-tap="27,32,編成">編成</button>
+                  <button class="pad-btn" data-grid="port" data-idx="2" data-tap="14,44,補給">補給</button>
+                  <button class="pad-btn" data-grid="port" data-idx="3" data-tap="40,44,改装">改装</button>
+                  <button class="pad-btn" data-grid="port" data-idx="4" data-tap="19,68,入渠">入渠</button>
+                  <button class="pad-btn" data-grid="port" data-idx="5" data-tap="36,68,工廠">工廠</button>
+                </div>
+
+                <!-- Remodel / Equipment Focus Layer Controls -->
+                <div id="pad-remodel" style="display:none; flex-direction:column; gap:5px;">
+                  <div style="font-size:10px; color:#a1a1aa; text-align:center;">
+                    上部ゲーム画面のフォーカス対象を切替
+                  </div>
+                  <div class="pad-grid-2">
+                    <button class="pad-btn sm selected" id="m2-layer-slots">艦・装備枠</button>
+                    <button class="pad-btn sm" id="m2-layer-list">装備一覧</button>
+                  </div>
+                  <div class="pad-grid-2">
+                    <button class="pad-btn sm" data-tap="84,18,装備解除">装備解除 ×</button>
+                    <button class="pad-btn sm" data-tap="8,14,母港へ">母港へ</button>
+                  </div>
+                </div>
+
+                <!-- Battle Formation Grid (2x3) -->
+                <div id="pad-battle" class="pad-grid-2" style="display:none;">
+                  <button class="pad-btn sm selected" data-grid="battle" data-idx="0" data-tap="56,36,単縦陣">単縦陣</button>
+                  <button class="pad-btn sm" data-grid="battle" data-idx="1" data-tap="72,36,複縦陣">複縦陣</button>
+                  <button class="pad-btn sm" data-grid="battle" data-idx="2" data-tap="88,36,輪形陣">輪形陣</button>
+                  <button class="pad-btn sm" data-grid="battle" data-idx="3" data-tap="56,66,梯形陣">梯形陣</button>
+                  <button class="pad-btn sm" data-grid="battle" data-idx="4" data-tap="72,66,単横陣">単横陣</button>
+                  <button class="pad-btn sm" data-grid="battle" data-idx="5" data-tap="88,66,警戒陣">警戒陣</button>
+                </div>
+
+                <!-- Cursor Trackpad -->
+                <div id="pad-cursor" style="display:none;">
+                  <div class="trackpad" id="m2-trackpad">
+                    <strong style="color:#f4f4f5;">トラックパッド</strong>
+                    <span style="margin-top:4px;">スライドで大まか移動<br/>左の十字キーで微調整</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bottom Sub-Action Row -->
+            <div id="subrow-port" class="pad-grid-4">
+              <button class="pad-btn sm" data-tap="66,6,任務">任務</button>
+              <button class="pad-btn sm" data-tap="54,6,アイテム">アイテム</button>
+              <button class="pad-btn sm" data-tap="24,6,戦績">戦績</button>
+              <button class="pad-btn sm" data-tap="8,14,母港へ">母港へ</button>
+            </div>
+            <div id="subrow-remodel" class="pad-grid-4" style="display:none;">
+              <button class="pad-btn sm" data-tap="14,14,第1艦隊">第1艦隊</button>
+              <button class="pad-btn sm" data-tap="22,14,第2艦隊">第2艦隊</button>
+              <button class="pad-btn sm" data-tap="74,90,前ページ">◀ 前頁</button>
+              <button class="pad-btn sm" data-tap="90,90,次ページ">次頁 ▶</button>
+            </div>
+            <div id="subrow-battle" class="pad-grid-3-row" style="display:none;">
+              <button class="pad-btn sm" data-tap="38,52,進撃 / 夜戦">進撃 / 夜戦</button>
+              <button class="pad-btn sm" data-tap="62,52,撤退 / 追撃無">撤退 / 追撃無</button>
+              <button class="pad-btn primary sm" data-tap="92,90,次へ / 羅針盤">次へ</button>
+            </div>
+            <div id="subrow-cursor" class="pad-grid-3-cursor" style="display:none;">
+              <button class="pad-btn primary sm" id="m2-cursor-click">クリック</button>
+              <button class="pad-btn sm" id="m2-drag-hold">ドラッグ保持</button>
+              <button class="pad-btn sm" data-tap="8,14,母港へ戻る">母港へ</button>
+            </div>
+          </div>
+
+          <!-- Portrait Detail Drawer -->
+          <div class="drawer-backdrop" id="m2-backdrop"></div>
+          <div class="drawer" id="m2-drawer" style="width:86%;">
+            <div style="height:40px; background:#27272a; border-bottom:1px solid #3f3f46; padding:0 10px; display:flex; align-items:center; justify-content:space-between;">
+              <strong style="font-size:12px;">FUSOU 詳細タブ</strong>
+              <button class="mini-btn" id="m2-close-drawer" style="background:#dc2626;">×</button>
+            </div>
+            <div style="padding:12px; font-size:12px; color:#d4d4d8; line-height:1.6;">
+              モード 1 と共通の詳細ドロワーを呼び出します。<br/>
+              <strong>Ship / Equip / Item / Quest / Uploads / Settings / Logs / Policy</strong> の全タブへアクセスできます。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Mode switcher
+    const btnM1 = document.getElementById("btn-mode1");
+    const btnM2 = document.getElementById("btn-mode2");
+    const stageM1 = document.getElementById("stage-mode1");
+    const stageM2 = document.getElementById("stage-mode2");
+
+    const setMode = (mode) => {
+      btnM1.classList.toggle("active", mode === 1);
+      btnM2.classList.toggle("active", mode === 2);
+      stageM1.classList.toggle("active", mode === 1);
+      stageM2.classList.toggle("active", mode === 2);
+    };
+    btnM1.onclick = () => setMode(1);
+    btnM2.onclick = () => setMode(2);
+
+    // Mode 1 drawer
+    const m1Drawer = document.getElementById("m1-drawer");
+    const m1Backdrop = document.getElementById("m1-backdrop");
+    const toggleM1Drawer = (open) => {
+      m1Drawer.classList.toggle("open", open);
+      m1Backdrop.classList.toggle("open", open);
+    };
+    document.getElementById("m1-rail").onclick = () => toggleM1Drawer(true);
+    document.getElementById("m1-close").onclick = () => toggleM1Drawer(false);
+    m1Backdrop.onclick = () => toggleM1Drawer(false);
+
+    // Mode 2 drawer
+    const m2Drawer = document.getElementById("m2-drawer");
+    const m2Backdrop = document.getElementById("m2-backdrop");
+    const toggleM2Drawer = (open) => {
+      m2Drawer.classList.toggle("open", open);
+      m2Backdrop.classList.toggle("open", open);
+    };
+    document.getElementById("m2-open-drawer").onclick = () => toggleM2Drawer(true);
+    document.getElementById("m2-close-drawer").onclick = () => toggleM2Drawer(false);
+    m2Backdrop.onclick = () => toggleM2Drawer(false);
+
+    // Mode 2 info subtabs
+    document.querySelectorAll("[data-info]").forEach((btn) => {
+      btn.onclick = () => {
+        const target = btn.dataset.info;
+        document.querySelectorAll("[data-info]").forEach((b) => b.classList.toggle("active", b === btn));
+        ["fleet", "battle", "timers"].forEach((id) => {
+          document.getElementById(`info-${id}`).style.display = id === target ? "flex" : "none";
+        });
+      };
+    });
+
+    // Mode 2 pad subtabs + Game-Screen Spatial Focus Maps
+    const crosshair = document.getElementById("m2-crosshair");
+    const focusBox = document.getElementById("m2-focus-box");
+    const focusLabel = document.getElementById("m2-focus-label");
+    const gameNodesContainer = document.getElementById("m2-game-nodes");
+    const gameLabel = document.getElementById("m2-game-label");
+    const sceneText = document.getElementById("m2-scene-text");
+    const dpadDirs = document.querySelectorAll("[data-dir]");
+
+    // Game-screen focus nodes (% of 1200x720) with 2D grid coordinates (r, c)
+    const FOCUS_MAPS = {
+      port: {
+        cols: 2, rows: 3,
+        nodes: [
+          { r: 0, c: 0, label: "出撃", x: 18, y: 48, w: 16, h: 16 },
+          { r: 0, c: 1, label: "編成", x: 19, y: 24, w: 15, h: 15 },
+          { r: 1, c: 0, label: "補給", x: 7,  y: 36, w: 14, h: 14 },
+          { r: 1, c: 1, label: "改装", x: 32, y: 36, w: 14, h: 14 },
+          { r: 2, c: 0, label: "入渠", x: 12, y: 64, w: 14, h: 14 },
+          { r: 2, c: 1, label: "工廠", x: 28, y: 64, w: 14, h: 14 },
+        ],
+      },
+      remodel_slots: {
+        cols: 2, rows: 6,
+        nodes: [
+          // Col 0: Ships 1..6, Col 1: Equip Slots S1..S5 + SE
+          { r: 0, c: 0, label: "艦1 大和", x: 10, y: 22, w: 22, h: 10 },
+          { r: 0, c: 1, label: "装備 S1",  x: 42, y: 24, w: 30, h: 10 },
+          { r: 1, c: 0, label: "艦2 赤城", x: 10, y: 34, w: 22, h: 10 },
+          { r: 1, c: 1, label: "装備 S2",  x: 42, y: 36, w: 30, h: 10 },
+          { r: 2, c: 0, label: "艦3 羽黒", x: 10, y: 46, w: 22, h: 10 },
+          { r: 2, c: 1, label: "装備 S3",  x: 42, y: 48, w: 30, h: 10 },
+          { r: 3, c: 0, label: "艦4 夕立", x: 10, y: 58, w: 22, h: 10 },
+          { r: 3, c: 1, label: "装備 S4",  x: 42, y: 60, w: 30, h: 10 },
+          { r: 4, c: 0, label: "艦5 時雨", x: 10, y: 70, w: 22, h: 10 },
+          { r: 4, c: 1, label: "装備 S5",  x: 42, y: 72, w: 30, h: 10 },
+          { r: 5, c: 0, label: "艦6 矢矧", x: 10, y: 82, w: 22, h: 10 },
+          { r: 5, c: 1, label: "補強増設 SE", x: 42, y: 84, w: 30, h: 10 },
+        ],
+      },
+      remodel_list: {
+        cols: 1, rows: 5,
+        nodes: [
+          { r: 0, c: 0, label: "装備1: 46cm三連装砲改", x: 54, y: 18, w: 40, h: 12 },
+          { r: 1, c: 0, label: "装備2: 試製51cm連装砲", x: 54, y: 32, w: 40, h: 12 },
+          { r: 2, c: 0, label: "装備3: 水上偵察機11型乙", x: 54, y: 46, w: 40, h: 12 },
+          { r: 3, c: 0, label: "装備4: 一式徹甲弾改", x: 54, y: 60, w: 40, h: 12 },
+          { r: 4, c: 0, label: "装備5: 13号対空電探改", x: 54, y: 74, w: 40, h: 12 },
+        ],
+      },
+      battle: {
+        cols: 2, rows: 3,
+        nodes: [
+          { r: 0, c: 0, label: "単縦陣", x: 48, y: 24, w: 16, h: 20 },
+          { r: 0, c: 1, label: "複縦陣", x: 66, y: 24, w: 16, h: 20 },
+          { r: 1, c: 0, label: "輪形陣", x: 82, y: 24, w: 15, h: 20 },
+          { r: 1, c: 1, label: "梯形陣", x: 48, y: 54, w: 16, h: 20 },
+          { r: 2, c: 0, label: "単横陣", x: 66, y: 54, w: 16, h: 20 },
+          { r: 2, c: 1, label: "警戒陣", x: 82, y: 54, w: 15, h: 20 },
+        ],
+      },
+    };
+
+    let currentPad = "port";
+    let remodelLayer = "remodel_slots";
+    const selectedIdx = { port: 0, remodel_slots: 1, remodel_list: 0, battle: 0 };
+
+    const getActiveMapKey = () => (currentPad === "remodel" ? remodelLayer : currentPad);
+
+    const renderGameOverlayNodes = () => {
+      gameNodesContainer.innerHTML = "";
+      if (currentPad === "cursor") {
+        focusBox.style.display = "none";
+        return;
+      }
+      const mapKey = getActiveMapKey();
+      const map = FOCUS_MAPS[mapKey];
+      if (!map) return;
+      map.nodes.forEach((n) => {
+        const el = document.createElement("div");
+        el.className = "game-ghost-node";
+        el.style.left = `${n.x}%`;
+        el.style.top = `${n.y}%`;
+        el.style.width = `${n.w}%`;
+        el.style.height = `${n.h}%`;
+        el.textContent = n.label;
+        gameNodesContainer.appendChild(el);
+      });
+      focusBox.style.display = "block";
+      updateSelectionUI();
+    };
+
+    const updateSelectionUI = () => {
+      if (currentPad === "cursor") return;
+      const mapKey = getActiveMapKey();
+      const map = FOCUS_MAPS[mapKey];
+      const idx = selectedIdx[mapKey] ?? 0;
+      const node = map.nodes[idx];
+      if (node) {
+        focusBox.style.left = `${node.x}%`;
+        focusBox.style.top = `${node.y}%`;
+        focusBox.style.width = `${node.w}%`;
+        focusBox.style.height = `${node.h}%`;
+        focusLabel.textContent = node.label;
+      }
+      if (currentPad === "port" || currentPad === "battle") {
+        document.querySelectorAll(`[data-grid="${currentPad}"]`).forEach((btn) => {
+          btn.classList.toggle("selected", Number(btn.dataset.idx) === idx);
+        });
+      }
+    };
+
+    document.querySelectorAll("[data-pad]").forEach((btn) => {
+      btn.onclick = () => {
+        const target = btn.dataset.pad;
+        currentPad = target;
+        document.querySelectorAll("[data-pad]").forEach((b) => b.classList.toggle("active", b === btn));
+        ["port", "remodel", "battle", "cursor"].forEach((id) => {
+          const padEl = document.getElementById(`pad-${id}`);
+          padEl.style.display =
+            id === target ? (id === "cursor" ? "block" : id === "remodel" ? "flex" : "grid") : "none";
+          document.getElementById(`subrow-${id}`).style.display = id === target ? "grid" : "none";
+        });
+        dpadDirs.forEach((d) => d.classList.toggle("cursor-mode", target === "cursor"));
+        crosshair.style.display = target === "cursor" ? "flex" : "none";
+        if (target === "port") {
+          gameLabel.textContent = "母港画面";
+          sceneText.textContent = "母港 · 燃料 45k";
+        } else if (target === "remodel") {
+          gameLabel.textContent = "改装・装備換装画面";
+          sceneText.textContent = remodelLayer === "remodel_slots" ? "改装 · 艦/装備枠" : "改装 · 装備一覧";
+        } else if (target === "battle") {
+          gameLabel.textContent = "2-4-J 戦闘画面";
+          sceneText.textContent = "戦闘中 · 航空優勢";
+        } else {
+          gameLabel.textContent = "自由カーソル";
+          sceneText.textContent = "カーソル 1.0x";
+        }
+        renderGameOverlayNodes();
+      };
+    });
+
+    const btnLayerSlots = document.getElementById("m2-layer-slots");
+    const btnLayerList = document.getElementById("m2-layer-list");
+    const setRemodelLayer = (layer) => {
+      remodelLayer = layer;
+      btnLayerSlots.classList.toggle("selected", layer === "remodel_slots");
+      btnLayerList.classList.toggle("selected", layer === "remodel_list");
+      sceneText.textContent = layer === "remodel_slots" ? "改装 · 艦/装備枠" : "改装 · 装備一覧";
+      renderGameOverlayNodes();
+    };
+    btnLayerSlots.onclick = () => setRemodelLayer("remodel_slots");
+    btnLayerList.onclick = () => setRemodelLayer("remodel_list");
+
+    // D-Pad navigation directly over game-screen focus map (or crosshair nudge)
+    dpadDirs.forEach((btn) => {
+      btn.onclick = () => {
+        const dir = btn.dataset.dir;
+        if (currentPad === "cursor") {
+          const stepX = 1.5, stepY = 2.5;
+          if (dir === "up") curY = Math.max(2, curY - stepY);
+          if (dir === "down") curY = Math.min(98, curY + stepY);
+          if (dir === "left") curX = Math.max(2, curX - stepX);
+          if (dir === "right") curX = Math.min(98, curX + stepX);
+          crosshair.style.left = `${curX}%`;
+          crosshair.style.top = `${curY}%`;
+          return;
+        }
+        const mapKey = getActiveMapKey();
+        const map = FOCUS_MAPS[mapKey];
+        const idx = selectedIdx[mapKey] ?? 0;
+        let r = Math.floor(idx / map.cols), c = idx % map.cols;
+        if (dir === "up") r = (r + map.rows - 1) % map.rows;
+        if (dir === "down") r = (r + 1) % map.rows;
+        if (dir === "left") c = (c + map.cols - 1) % map.cols;
+        if (dir === "right") c = (c + 1) % map.cols;
+        selectedIdx[mapKey] = r * map.cols + c;
+        updateSelectionUI();
+      };
+    });
+
+    document.getElementById("m2-dpad-ok").onclick = () => {
+      if (currentPad === "cursor") {
+        fireTap(curX, curY, "十字キーOK");
+        return;
+      }
+      const mapKey = getActiveMapKey();
+      const map = FOCUS_MAPS[mapKey];
+      const node = map.nodes[selectedIdx[mapKey] ?? 0];
+      if (node) {
+        fireTap(node.x + node.w / 2, node.y + node.h / 2, `OK: ${node.label}`);
+        // Auto-toggle to equip list when pressing an equip slot in remodel_slots
+        if (mapKey === "remodel_slots" && node.c === 1) {
+          setTimeout(() => setRemodelLayer("remodel_list"), 280);
+        } else if (mapKey === "remodel_list") {
+          setTimeout(() => setRemodelLayer("remodel_slots"), 280);
+        }
+      }
+    };
+
+    renderGameOverlayNodes();
+
+    // Tap ripple visualization
+    const m2Game = document.getElementById("m2-game");
+    const m2Toast = document.getElementById("m2-toast");
+    let toastTimer = null;
+    const fireTap = (xPct, yPct, label) => {
+      const ripple = document.createElement("div");
+      ripple.className = "tap-ripple";
+      ripple.style.left = `${xPct}%`;
+      ripple.style.top = `${yPct}%`;
+      m2Game.appendChild(ripple);
+      setTimeout(() => ripple.remove(), 550);
+
+      const lx = Math.round((xPct / 100) * 1200);
+      const ly = Math.round((yPct / 100) * 720);
+      m2Toast.textContent = `Tap → (${lx}, ${ly}) [${label}]`;
+      m2Toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => m2Toast.classList.remove("show"), 1300);
+    };
+
+    document.querySelectorAll("[data-tap]").forEach((btn) => {
+      btn.onclick = () => {
+        if (btn.dataset.grid && btn.dataset.idx !== undefined) {
+          selectedIdx[btn.dataset.grid] = Number(btn.dataset.idx);
+          updateSelectionUI();
+        }
+        const [x, y, label] = btn.dataset.tap.split(",");
+        fireTap(Number(x), Number(y), label);
+      };
+    });
+
+    // Drag hold toggle for virtual cursor
+    let dragHold = false;
+    const dragHoldBtn = document.getElementById("m2-drag-hold");
+    dragHoldBtn.onclick = () => {
+      dragHold = !dragHold;
+      dragHoldBtn.classList.toggle("active-toggle", dragHold);
+      dragHoldBtn.textContent = dragHold ? "ドラッグ中..." : "ドラッグ保持";
+      crosshair.style.borderColor = dragHold ? "#38bdf8" : "#96C54E";
+      const lx = Math.round((curX / 100) * 1200);
+      const ly = Math.round((curY / 100) * 720);
+      m2Toast.textContent = dragHold
+        ? `Drag DOWN → (${lx}, ${ly})`
+        : `Drag UP → (${lx}, ${ly})`;
+      m2Toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => m2Toast.classList.remove("show"), 1300);
+    };
+
+    // Virtual trackpad
+    let curX = 50, curY = 50, dragging = false, lastX = 0, lastY = 0, moved = false;
+    const trackpad = document.getElementById("m2-trackpad");
+    trackpad.onpointerdown = (e) => {
+      dragging = true;
+      moved = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      trackpad.setPointerCapture(e.pointerId);
+    };
+    trackpad.onpointermove = (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) moved = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      curX = Math.max(2, Math.min(98, curX + dx * 0.45));
+      curY = Math.max(2, Math.min(98, curY + dy * 0.65));
+      crosshair.style.left = `${curX}%`;
+      crosshair.style.top = `${curY}%`;
+    };
+    trackpad.onpointerup = () => {
+      if (dragging && !moved) fireTap(curX, curY, "カーソルタップ");
+      dragging = false;
+    };
+    document.getElementById("m2-cursor-click").onclick = () => fireTap(curX, curY, "カーソルクリック");
+
+    // Mute toggle
+    const muteBtn = document.getElementById("m2-mute");
+    muteBtn.onclick = () => {
+      muteBtn.textContent = muteBtn.textContent === "🔊" ? "🔇" : "🔊";
+    };
+  </script>
+</body>
+</html>
