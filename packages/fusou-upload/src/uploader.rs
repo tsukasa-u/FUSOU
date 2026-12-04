@@ -543,7 +543,7 @@ mod tests {
             assert!(headers1.contains("authorization: bearer test-bearer-jwt\r\n"));
             assert!(headers1.contains("x-custom-trace: trace-1\r\n"));
             let hs: serde_json::Value = serde_json::from_slice(&body1).unwrap();
-            assert!(hs["content_hash"].as_str().unwrap().len() == 64);
+            assert_eq!(hs["content_hash"].as_str().unwrap().len(), 64);
 
             let hs_resp = serde_json::json!({
                 "uploadUrl": format!("http://{}/api/upload/binary", addr),

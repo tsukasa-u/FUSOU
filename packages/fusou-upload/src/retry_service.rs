@@ -492,9 +492,7 @@ impl UploadRetryService {
             } => {
                 let resolved_dataset_id = if dataset_id
                     .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                    .is_some()
+                    .is_some_and(|v| !v.trim().is_empty())
                 {
                     dataset_id.clone()
                 } else {

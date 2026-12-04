@@ -18,9 +18,6 @@ sha2 = "0.10"
 hex = "0.4"
 dashmap = "5.5"
 
-# Storage
-object_store = { version = "0.13", default-features = false, features = ["aws"] }
-
 # Error handling
 bytes = "1.0"
 

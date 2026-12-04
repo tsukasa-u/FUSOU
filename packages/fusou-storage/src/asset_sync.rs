@@ -439,9 +439,7 @@ async fn run_worker(
         || settings
             .dataset_id
             .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .is_some();
+            .is_some_and(|v| !v.trim().is_empty());
 
     while let Some(path) = rx.recv().await {
         let now_ready = auth_manager
@@ -451,9 +449,7 @@ async fn run_worker(
             || settings
                 .dataset_id
                 .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .is_some();
+                .is_some_and(|v| !v.trim().is_empty());
         if now_ready && !dataset_ready {
             tracing::info!(
                 "dataset_id became available; triggering immediate pending upload retry"
@@ -807,9 +803,7 @@ pub async fn upload_via_api(
     // If dataset_id is not available yet, defer as pending instead of classifying as upload failure.
     if resolved_dataset_id
         .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .is_none()
+        .is_none_or(|v| v.trim().is_empty())
     {
         let content_type = detect_mime_type(path);
         let mut pending_headers = std::collections::HashMap::new();
