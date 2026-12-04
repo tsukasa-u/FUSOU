@@ -76,8 +76,10 @@ jobs:
         with:
           node-version: lts/*
 
-      - name: install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: install Rust 1.91.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.91.1"
 
       - name: Cache cargo dependencies
         uses: actions/cache@v4

@@ -81,9 +81,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: install Rust stable with clippy
-        uses: dtolnay/rust-toolchain@stable
+      - name: install Rust 1.91.1 with clippy
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.91.1"
           components: clippy
 
       - name: Run sccache-cache
@@ -158,9 +159,10 @@ jobs:
           node-version: "22"
           cache: "pnpm"
 
-      - name: install Rust stable
-        uses: dtolnay/rust-toolchain@stable # Set this to dtolnay/rust-toolchain@nightly
+      - name: install Rust 1.91.1
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.91.1"
           # Those targets are only used on macos runners so it's in an `if` to slightly speed up windows and linux builds.
           #   targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
           targets: ${{ '' }}
