@@ -157,6 +157,15 @@ impl UploadRetryService {
                 if Self::is_auth_related_error(&message) {
                     return Err(message);
                 }
+                if Self::is_permanent_rejection_error(&message) {
+                    tracing::warn!(
+                        "Dropping pending upload {} due to permanent client rejection: {}",
+                        meta.id,
+                        message
+                    );
+                    let _ = self.store.delete_pending(&meta.id);
+                    return Err(format!("{message} (removed from pending queue)"));
+                }
 
                 meta.increment_attempt(Self::now_epoch_seconds());
                 self.store
@@ -314,6 +323,14 @@ impl UploadRetryService {
                                 error_text
                             );
                             stats.auth_blocked = true;
+                        } else if Self::is_permanent_rejection_error(&error_text) {
+                            tracing::warn!(
+                                "Dropping pending upload {} due to permanent client rejection: {}",
+                                meta.id,
+                                error_text
+                            );
+                            let _ = store.delete_pending(&meta.id);
+                            stats.failed += 1;
                         } else {
                             tracing::error!("Failed to retry upload {}: {}", meta.id, error_text);
                             meta.increment_attempt(Self::now_epoch_seconds());
@@ -419,6 +436,10 @@ impl UploadRetryService {
         // All UploadError::AuthenticationError variants already produce "authentication error" prefix.
         normalized.contains("authentication error")
             || normalized.contains("failed to obtain access token")
+    }
+
+    fn is_permanent_rejection_error(message: &str) -> bool {
+        message.to_ascii_lowercase().contains("client error (415)")
     }
 
     fn duplicate_key(meta: &PendingMeta) -> Option<String> {

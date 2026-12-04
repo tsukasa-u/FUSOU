@@ -360,6 +360,11 @@ pub fn start(
 }
 
 pub fn notify_new_asset(path: PathBuf) {
+    if !has_file_extension(&path) {
+        tracing::debug!(path = ?path, "skipping extensionless file before queuing");
+        return;
+    }
+
     // Pre-filter blocked extensions before enqueuing to avoid filling the queue
     // with files that would be discarded anyway in process_path
     if let Some(blocked) = BLOCKED_EXTENSIONS.get() {
@@ -541,6 +546,15 @@ async fn process_path(
         return Ok(());
     }
 
+    if !has_file_extension(relative) {
+        tracing::info!(
+            file = %relative.display(),
+            "skipping file without extension"
+        );
+        tracing::info!(file = %path.display(), "processing path completed (skipped)");
+        return Ok(());
+    }
+
     if has_blocked_extension(relative, &settings.blocked_extensions) {
         tracing::info!(
             file = %relative.display(),
@@ -677,6 +691,12 @@ fn build_remote_key(relative: &Path, prefix: Option<&str>) -> Option<String> {
         Some(pref) if !pref.is_empty() => Some(format!("{}/{}", pref.trim_end_matches('/'), rel)),
         _ => Some(rel),
     }
+}
+
+fn has_file_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| !ext.trim().is_empty())
 }
 
 fn has_blocked_extension(path: &Path, blocked: &[String]) -> bool {
