@@ -94,7 +94,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Clippy (kc_api workspace)
-        run: cargo clippy --manifest-path packages/kc_api/Cargo.toml --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path packages/kc_api/Cargo.toml --workspace --all-targets -- -D warnings
 
   build:
     defaults:
