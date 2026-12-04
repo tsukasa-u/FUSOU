@@ -12,7 +12,7 @@ fn target_path() -> String {
     dotenv().expect(".env file not found");
     for (key, value) in env::vars() {
         if key.eq("TEST_DATA_PATH") {
-            target_path = value.clone();
+            target_path = value;
         }
     }
 
@@ -23,7 +23,7 @@ fn target_path() -> String {
 fn test_struct_defined() {
     let target_path = target_path();
 
-    check_struct_defined::check_struct_defined(target_path);
+    check_struct_defined::check_struct_defined(&target_path);
 }
 
 #[test]

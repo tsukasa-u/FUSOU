@@ -147,7 +147,7 @@ impl From<kcapi_main::api_port::port::ApiSpEffectItem> for InterfaceWrapper<SpEf
 
 impl From<kcapi_main::api_req_hokyu::charge::ApiData> for InterfaceWrapper<Ships> {
     fn from(charge_data: kcapi_main::api_req_hokyu::charge::ApiData) -> Self {
-        let mut ship_map = HashMap::<i64, Ship>::with_capacity(charge_data.api_ship.clone().len());
+        let mut ship_map = HashMap::<i64, Ship>::with_capacity(charge_data.api_ship.len());
 
         for ship in charge_data.api_ship {
             ship_map.insert(

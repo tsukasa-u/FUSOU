@@ -9,9 +9,11 @@ import os
 import sys
 import json
 import time
+import threading
 from typing import Optional, Dict, Any
 
 import requests
+from requests.adapters import HTTPAdapter
 
 from ._config import _config, _get_api_key, _get_client_id, DEFAULT_API_URL
 from ._exceptions import (
@@ -24,6 +26,25 @@ from ._exceptions import (
 REQUEST_TIMEOUT = 30
 DOWNLOAD_TIMEOUT = 300
 CLIENT_VERSION = "0.2.0"
+
+_thread_local = threading.local()
+
+
+def _get_session() -> requests.Session:
+    """Return a thread-local requests.Session configured for HTTP/TLS connection pooling.
+
+    Using a thread-local Session preserves keep-alive pooling across worker threads in
+    ThreadPoolExecutor while avoiding RequestsCookieJar race conditions from sharing a
+    single mutable Session across threads.
+    """
+    session: Optional[requests.Session] = getattr(_thread_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=4)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        _thread_local.session = session
+    return session
 
 
 def _is_colab() -> bool:
@@ -91,7 +112,7 @@ def _request(
     max_retries = 3
     for attempt in range(max_retries + 1):
         try:
-            resp = requests.request(
+            resp = _get_session().request(
                 method=method,
                 url=url,
                 headers={

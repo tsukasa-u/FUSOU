@@ -1,6 +1,8 @@
 use chrono::{TimeZone, Utc};
 use chrono_tz::Asia::Tokyo;
-use std::sync::{Arc, Mutex};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::Emitter;
 use time::macros::format_description;
 use tracing::{Event, Subscriber};
@@ -13,15 +15,21 @@ use tracing_subscriber::registry;
 
 use crate::util::get_ROAMING_DIR;
 
-static GUARD_WORKER: once_cell::sync::OnceCell<WorkerGuard> = once_cell::sync::OnceCell::new();
+static GUARD_WORKER: OnceLock<WorkerGuard> = OnceLock::new();
 
-static LOG_FILE_NAME: once_cell::sync::OnceCell<String> = once_cell::sync::OnceCell::new();
+static LOG_FILE_NAME: OnceLock<String> = OnceLock::new();
 
-// Global log storage
-static LOG_STORAGE: once_cell::sync::OnceCell<Arc<Mutex<Vec<MessageVisitor>>>> =
-    once_cell::sync::OnceCell::new();
+// Global ring-buffer log storage (O(1) eviction instead of O(N) Vec::drain)
+static LOG_STORAGE: OnceLock<Mutex<VecDeque<MessageVisitor>>> = OnceLock::new();
 
-const MAX_LOGS: usize = 10000; // Maximum number of logs to keep in memory
+// Only emit live LOG_EVENT IPC payloads while the Logs viewer is mounted
+static LOG_STREAM_ENABLED: AtomicBool = AtomicBool::new(false);
+
+const MAX_LOGS: usize = 2000; // Maximum number of logs to keep in memory
+
+pub fn set_log_stream_enabled(enabled: bool) {
+    LOG_STREAM_ENABLED.store(enabled, Ordering::Release);
+}
 
 pub fn get_log_file_name() -> String {
     LOG_FILE_NAME
@@ -32,14 +40,23 @@ pub fn get_log_file_name() -> String {
 
 #[derive(Default, Clone, serde::Serialize)]
 pub struct MessageVisitor {
+    #[serde(skip_serializing_if = "Option::is_none")]
     datetime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     target: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     metadata: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     content_type: Option<String>,
 }
 
@@ -80,21 +97,35 @@ where
         visitor.datetime = Some(formatted);
         visitor.level = Some(level.to_string());
         visitor.target = Some(target.to_string());
-        visitor.metadata = Some(format!("{metadata:?}"));
+        #[cfg(debug_assertions)]
+        {
+            visitor.metadata = Some(format!("{metadata:?}"));
+        }
 
-        // Store log in memory
+        // Only clone when the Logs viewer is actively streaming; otherwise move directly into storage.
+        let emit_payload = LOG_STREAM_ENABLED
+            .load(Ordering::Acquire)
+            .then(|| visitor.clone());
+
+        // Store log in memory BEFORE emitting so get_all_logs() snapshots never miss an emitted event.
         if let Some(storage) = LOG_STORAGE.get() {
             if let Ok(mut logs) = storage.lock() {
-                logs.push(visitor.clone());
-                // Keep only the last MAX_LOGS entries
-                if logs.len() > MAX_LOGS {
-                    let excess = logs.len() - MAX_LOGS;
-                    logs.drain(0..excess);
+                if logs.len() >= MAX_LOGS {
+                    logs.pop_front();
                 }
+                logs.push_back(visitor);
             }
         }
 
-        self.app_handle.emit(crate::events::LOG_EVENT, visitor).ok();
+        if let Some(payload) = emit_payload {
+            self.app_handle
+                .emit_to(
+                    crate::window::host::MAIN_WEBVIEW_LABEL,
+                    crate::events::LOG_EVENT,
+                    &payload,
+                )
+                .ok();
+        }
     }
 }
 
@@ -103,25 +134,25 @@ pub fn get_all_logs_internal() -> Vec<MessageVisitor> {
     LOG_STORAGE
         .get()
         .and_then(|storage| storage.lock().ok())
-        .map(|logs| logs.clone())
+        .map(|logs| logs.iter().cloned().collect())
         .unwrap_or_default()
 }
 
-pub fn setup(app: &mut tauri::App) {
+pub fn setup(app: &tauri::App) {
     // Initialize log storage
-    let _ = LOG_STORAGE.set(Arc::new(Mutex::new(Vec::with_capacity(MAX_LOGS))));
+    let _ = LOG_STORAGE.set(Mutex::new(VecDeque::with_capacity(MAX_LOGS)));
 
     let log_path = get_ROAMING_DIR().join("log");
     let log_file_name = format!("fusou-app-v{}.log", app.package_info().version);
-    LOG_FILE_NAME.set(log_file_name).ok();
+    let _ = LOG_FILE_NAME.set(log_file_name);
 
     let file_appender = RollingFileAppender::new(
         Rotation::NEVER,
         log_path,
-        LOG_FILE_NAME.get().unwrap().clone(),
+        LOG_FILE_NAME.get().map_or("fusou-app.log", String::as_str),
     );
-    let (non_blocking_appender, _guard) = tracing_appender::non_blocking(file_appender);
-    let _ = GUARD_WORKER.set(_guard);
+    let (non_blocking_appender, guard) = tracing_appender::non_blocking(file_appender);
+    let _ = GUARD_WORKER.set(guard);
 
     let timer = LocalTime::new(format_description!(
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:6][offset_hour sign:mandatory]:[offset_minute]"

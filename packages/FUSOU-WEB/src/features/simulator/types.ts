@@ -149,6 +149,10 @@ export interface MultiItemRule {
    *  group of comboSize bytes is one combo encoded as indices into items[].
    *  items.length must be < 256. Decoded once and cached at runtime. */
   items?: number[];
+  /** Decoded binary local-index typed arrays stored directly in IndexedDB (preferred over base64). */
+  combos_bin?: Uint8Array;
+  combos_u16_bin?: Uint16Array;
+  combos_u32_bin?: Uint32Array;
   combos_b64?: string;
   /** Same as combos_b64 but with Uint16 local indices (items.length < 65536). */
   combos_u16_b64?: string;

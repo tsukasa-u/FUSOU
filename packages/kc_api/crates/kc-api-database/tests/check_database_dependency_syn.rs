@@ -112,23 +112,27 @@ pub fn check_database_dependency_syn() {
     for file_path in file_path_list {
         let file_path_str = file_path.to_string_lossy().to_string();
 
-        if file_path_str.ends_with(".rs") && !(file_path_str.ends_with("mod.rs")) {
+        if file_path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+            && !(file_path_str.ends_with("mod.rs"))
+        {
             let mut bookm: StructFieldTypeInfo = StructFieldTypeInfo::new();
 
-            let content = fs::read_to_string(file_path.clone()).expect("failed to read file");
+            let content = fs::read_to_string(&file_path).expect("failed to read file");
             let syntax_tree = syn::parse_file(&content).expect("failed to parse file");
 
             let use_book = extract_use_info(&syntax_tree);
 
             #[cfg(target_os = "windows")]
             let api_name_splited: Vec<String> = file_path_str
-                .replace("\\", "/")
-                .split("/")
+                .replace('\\', "/")
+                .split('/')
                 .map(|s| s.replace(".rs", ""))
                 .collect();
             #[cfg(target_os = "linux")]
             let api_name_splited: Vec<String> = file_path_str
-                .split("/")
+                .split('/')
                 .map(|s| s.replace(".rs", ""))
                 .collect();
 
@@ -166,10 +170,10 @@ pub fn check_database_dependency_syn() {
 
     // ---- Post-parsing resolution (identical to legacy) ----
 
-    for ((api_name_1, api_name_2), fieldm) in books.clone().iter() {
-        for (struct_name, field) in fieldm.iter() {
-            for (field_name, (_field_type_location, _field_type, type_name)) in field.iter() {
-                if fieldm.get(&type_name.clone().replace("Id", "")).is_some() {
+    for ((api_name_1, api_name_2), fieldm) in &books.clone() {
+        for (struct_name, field) in fieldm {
+            for (field_name, (_field_type_location, _field_type, type_name)) in field {
+                if fieldm.contains_key(&type_name.replace("Id", "")) {
                     books
                         .get_mut(&(api_name_1.clone(), api_name_2.clone()))
                         .unwrap()
@@ -199,11 +203,11 @@ pub fn check_database_dependency_syn() {
             let mut writer: DotWriter = create_writer(&mut output_bytes);
             let mut deps_graph: Scope = create_deps_graph(&mut writer);
 
-            for ((api_name_1, api_name_2), fieldm) in books_vec_clone.iter() {
+            for ((api_name_1, api_name_2), fieldm) in &books_vec_clone {
                 let mut cluster: Scope<'_, '_> = deps_graph.cluster();
                 set_cluster(&mut cluster, api_name_1, api_name_2);
 
-                for (struct_name, fields) in fieldm.iter() {
+                for (struct_name, fields) in *fieldm {
                     let node_struct_name_id = {
                         let mut node_struct_name = cluster
                             .node_named(format!("{api_name_1}__{api_name_2}__{struct_name}"));
@@ -215,9 +219,8 @@ pub fn check_database_dependency_syn() {
                         node_struct_name_id.clone(),
                     );
 
-                    for (field_name, (field_type_location, _field_type, type_name)) in fields.iter()
-                    {
-                        match field_type_location.to_string().as_str() {
+                    for (field_name, (field_type_location, _field_type, type_name)) in fields {
+                        match field_type_location.as_str() {
                             "self" => {
                                 if field_name.eq("uuid") {
                                     continue;
@@ -454,7 +457,7 @@ fn set_cluster(cluster: &mut Scope, api_name_1: &str, api_name_2: &str) {
 #[cfg(feature = "graphviz")]
 fn get_struct_label(fields: &FieldTypeInfo) -> String {
     fields.iter().fold(
-        "".to_string(),
+        String::new(),
         |acc, (field_name, (_field_type_location, field_type, _type_name))| {
             format!(
                 "{} | {} {} | <{}> {} {}",
@@ -462,7 +465,7 @@ fn get_struct_label(fields: &FieldTypeInfo) -> String {
                 "{",
                 field_name,
                 field_name,
-                field_type.replace("<", r"\<").replace(">", r"\>"),
+                field_type.replace('<', r"\<").replace('>', r"\>"),
                 "}"
             )
         },
@@ -520,7 +523,7 @@ fn get_self_node_field_type_id(
     }
 }
 
-fn get_crate_node_key_remove_id(field_type_location: &String) -> String {
+fn get_crate_node_key_remove_id(field_type_location: &str) -> String {
     let field_type_location_parse = field_type_location.split("::").collect::<Vec<&str>>();
 
     let key = format!(

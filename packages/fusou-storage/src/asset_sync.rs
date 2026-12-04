@@ -3,13 +3,12 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, OnceLock, RwLock,
+        Arc, LazyLock, OnceLock, RwLock,
     },
     time::{Duration, Instant},
 };
 
 use fusou_auth::{AuthManager, FileStorage};
-use once_cell::sync::Lazy;
 use rand::{thread_rng, Rng};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
@@ -29,16 +28,16 @@ use reqwest::StatusCode;
 static ASSET_SYNC_HANDLE: OnceLock<JoinHandle<()>> = OnceLock::new();
 // Keep asset notifications non-blocking and non-lossy.
 static ASSET_SYNC_QUEUE: OnceLock<mpsc::UnboundedSender<PathBuf>> = OnceLock::new();
-static ASSET_REQUEST_CACHE: Lazy<LocalRequestSuppressionCache> =
-    Lazy::new(|| LocalRequestSuppressionCache::new(Duration::from_secs(24 * 60 * 60)));
+static ASSET_REQUEST_CACHE: LazyLock<LocalRequestSuppressionCache> =
+    LazyLock::new(|| LocalRequestSuppressionCache::new(Duration::from_secs(24 * 60 * 60)));
 static SUPABASE_AUTH_READY: AtomicBool = AtomicBool::new(false);
 static SUPABASE_WAITING_LOGGED: AtomicBool = AtomicBool::new(false);
 static SUPABASE_AUTH_FAILED: AtomicBool = AtomicBool::new(false);
 static LAST_AUTH_FAIL_EPOCH: AtomicU64 = AtomicU64::new(0);
 static SUPABASE_BACKOFF_LOGGED: AtomicBool = AtomicBool::new(false);
-static PERIOD_CACHE: Lazy<RwLock<Option<PeriodCache>>> = Lazy::new(|| RwLock::new(None));
-static LAST_PERIOD_TAG: Lazy<RwLock<Option<String>>> = Lazy::new(|| RwLock::new(None));
-static EXISTING_KEYS_CACHE: Lazy<RwLock<Option<RemoteKeyCache>>> = Lazy::new(|| RwLock::new(None));
+static PERIOD_CACHE: RwLock<Option<PeriodCache>> = RwLock::new(None);
+static LAST_PERIOD_TAG: RwLock<Option<String>> = RwLock::new(None);
+static EXISTING_KEYS_CACHE: RwLock<Option<RemoteKeyCache>> = RwLock::new(None);
 static PENDING_STORE: OnceLock<Arc<PendingStore>> = OnceLock::new();
 static SHARED_PENDING_STORE: OnceLock<Arc<PendingStore>> = OnceLock::new();
 static SHARED_RETRY_SERVICE: OnceLock<Arc<UploadRetryService>> = OnceLock::new();
@@ -56,7 +55,7 @@ pub fn set_shared_pending_retry(
     pending_store: Arc<PendingStore>,
     retry_service: Arc<UploadRetryService>,
 ) -> Result<(), String> {
-    let _ = PENDING_STORE.set(pending_store.clone());
+    let _ = PENDING_STORE.set(Arc::clone(&pending_store));
     SHARED_PENDING_STORE
         .set(pending_store)
         .map_err(|_| "shared asset sync pending store already initialized".to_string())?;
@@ -81,23 +80,22 @@ fn mask_sensitive(value: &str) -> String {
         return value.to_string();
     }
     let trimmed = value.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.chars().nth(8).is_none() {
         return "********".to_string();
     }
-    let chars: Vec<char> = trimmed.chars().collect();
-    if chars.len() <= 8 {
-        return "********".to_string();
+    let mut masked = String::with_capacity(16);
+    for ch in trimmed.chars().take(4) {
+        masked.push(ch);
     }
-    let head: String = chars.iter().take(4).collect();
-    let tail: String = chars
-        .iter()
-        .rev()
-        .take(2)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    format!("{}****{}", head, tail)
+    masked.push_str("****");
+    let mut tail = ['\0'; 2];
+    for (slot, ch) in tail.iter_mut().rev().zip(trimmed.chars().rev()) {
+        *slot = ch;
+    }
+    for ch in tail {
+        masked.push(ch);
+    }
+    masked
 }
 
 #[derive(Debug, Clone)]
@@ -295,21 +293,20 @@ pub fn start(
     // Reuse injected shared PendingStore/UploadRetryService when available;
     // otherwise fall back to a local store under save_root.
     let (pending_store, retry_service, spawn_local_retry_loop) =
-        match (SHARED_PENDING_STORE.get(), SHARED_RETRY_SERVICE.get()) {
-            (Some(shared_store), Some(shared_retry)) => {
-                (shared_store.clone(), shared_retry.clone(), false)
-            }
-            _ => {
-                let pending_dir = init.save_root.join("pending");
-                let pending_store = Arc::new(PendingStore::new(pending_dir));
-                let _ = PENDING_STORE.set(pending_store.clone());
-                let retry_service = Arc::new(UploadRetryService::new(
-                    pending_store.clone(),
-                    auth_manager.clone(),
-                    None,
-                ));
-                (pending_store, retry_service, true)
-            }
+        if let (Some(shared_store), Some(shared_retry)) =
+            (SHARED_PENDING_STORE.get(), SHARED_RETRY_SERVICE.get())
+        {
+            (Arc::clone(shared_store), Arc::clone(shared_retry), false)
+        } else {
+            let pending_dir = init.save_root.join("pending");
+            let pending_store = Arc::new(PendingStore::new(pending_dir));
+            let _ = PENDING_STORE.set(Arc::clone(&pending_store));
+            let retry_service = Arc::new(UploadRetryService::new(
+                Arc::clone(&pending_store),
+                Arc::clone(&auth_manager),
+                None,
+            ));
+            (pending_store, retry_service, true)
         };
 
     let _ = BLOCKED_EXTENSIONS.set(init.blocked_extensions.clone());
@@ -319,8 +316,8 @@ pub fn start(
     let _ = ASSET_SYNC_QUEUE.set(tx);
 
     let settings = Arc::new(init);
-    let worker_settings = settings.clone();
-    let retry_service_for_worker = retry_service.clone();
+    let worker_settings = Arc::clone(&settings);
+    let retry_service_for_worker = Arc::clone(&retry_service);
     let handle = tokio::spawn(async move {
         if let Err(err) = run_worker(
             worker_settings,
@@ -336,14 +333,13 @@ pub fn start(
     });
 
     if spawn_local_retry_loop {
-        let retry_service_for_background = retry_service.clone();
         let retry_interval_secs = settings.retry_interval_secs;
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(Duration::from_secs(retry_interval_secs));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 ticker.tick().await;
-                retry_service_for_background.trigger_retry().await;
+                retry_service.trigger_retry().await;
             }
         });
     }
@@ -374,19 +370,14 @@ pub fn notify_new_asset(path: PathBuf) {
     }
 
     if let Some(queue) = ASSET_SYNC_QUEUE.get() {
-        match queue.send(path.clone()) {
-            Ok(()) => {
-                tracing::debug!(path = ?path, "Asset queued for sync");
-            }
-            Err(e) => {
-                let dropped_count = DROPPED_ASSET_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-                tracing::warn!(
-                    path = ?path,
-                    dropped_count = dropped_count,
-                    error = ?e,
-                    "asset sync queue closed; notification dropped"
-                );
-            }
+        tracing::debug!(path = ?path, "Queuing asset for sync");
+        if let Err(e) = queue.send(path) {
+            let dropped_count = DROPPED_ASSET_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+            tracing::warn!(
+                path = ?e.0,
+                dropped_count = dropped_count,
+                "asset sync queue closed; notification dropped"
+            );
         }
     }
 }
@@ -448,9 +439,7 @@ async fn run_worker(
         || settings
             .dataset_id
             .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .is_some();
+            .is_some_and(|v| !v.trim().is_empty());
 
     while let Some(path) = rx.recv().await {
         let now_ready = auth_manager
@@ -460,9 +449,7 @@ async fn run_worker(
             || settings
                 .dataset_id
                 .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .is_some();
+                .is_some_and(|v| !v.trim().is_empty());
         if now_ready && !dataset_ready {
             tracing::info!(
                 "dataset_id became available; triggering immediate pending upload retry"
@@ -507,9 +494,8 @@ async fn check_auth_ready(
                 );
             }
             return false;
-        } else {
-            SUPABASE_BACKOFF_LOGGED.store(false, Ordering::Relaxed);
         }
+        SUPABASE_BACKOFF_LOGGED.store(false, Ordering::Relaxed);
     }
 
     // Return cached result if already authenticated
@@ -545,9 +531,8 @@ async fn process_path(
     pending_store: &PendingStore,
 ) -> Result<(), String> {
     tracing::info!(file = %path.display(), "processing path started");
-    let relative = match path.strip_prefix(&settings.save_root) {
-        Ok(rel) => rel,
-        Err(_) => return Err("file is outside of configured save root".into()),
+    let Ok(relative) = path.strip_prefix(&settings.save_root) else {
+        return Err("file is outside of configured save root".into());
     };
 
     if is_kcsapi(relative) {
@@ -565,9 +550,8 @@ async fn process_path(
         return Ok(());
     }
 
-    let key = match build_remote_key(relative, &settings.key_prefix) {
-        Some(key) => key,
-        None => return Err("unable to derive remote key".into()),
+    let Some(key) = build_remote_key(relative, settings.key_prefix.as_deref()) else {
+        return Err("unable to derive remote key".into());
     };
 
     let metadata = fs::metadata(path).await.map_err(|err| err.to_string())?;
@@ -587,7 +571,7 @@ async fn process_path(
         move || sha256_hex(&bytes)
     })
     .await
-    .map_err(|e| format!("spawn_blocking hash computation failed: {}", e))?;
+    .map_err(|e| format!("spawn_blocking hash computation failed: {e}"))?;
 
     if ASSET_REQUEST_CACHE.should_skip(&key, &local_hash) {
         tracing::info!(
@@ -617,27 +601,27 @@ async fn process_path(
     }
 
     // Check if remote has this key with a hash
-    if let Some(remote_hash_opt) = remote_content_hash(&key) {
-        if let Some(remote_hash) = remote_hash_opt {
+    match remote_content_hash(&key) {
+        RemoteHashLookup::KnownHash(remote_hash) => {
             // Remote has hash - compare with local
             if remote_hash == local_hash {
-                ASSET_REQUEST_CACHE.mark_processed(key.clone(), local_hash.clone());
                 tracing::info!(
                     key = %mask_sensitive(&key),
                     local_hash = %mask_sensitive(&local_hash),
                     "skipping upload; remote content hash matches local"
                 );
+                ASSET_REQUEST_CACHE.mark_processed(key, local_hash);
                 return Ok(());
-            } else {
-                // Hash differs - need to upload updated version
-                tracing::info!(
-                    key = %mask_sensitive(&key),
-                    local_hash = %mask_sensitive(&local_hash),
-                    remote_hash = %mask_sensitive(&remote_hash),
-                    "content changed, uploading updated version"
-                );
             }
-        } else {
+            // Hash differs - need to upload updated version
+            tracing::info!(
+                key = %mask_sensitive(&key),
+                local_hash = %mask_sensitive(&local_hash),
+                remote_hash = %mask_sensitive(&remote_hash),
+                "content changed, uploading updated version"
+            );
+        }
+        RemoteHashLookup::UnknownHash => {
             // Remote key exists but no hash - upload to populate hash
             tracing::info!(
                 key = %mask_sensitive(&key),
@@ -645,13 +629,14 @@ async fn process_path(
                 "remote exists but hash unknown, uploading to update"
             );
         }
-    } else {
-        // Key doesn't exist remotely - upload
-        tracing::info!(
-            key = %mask_sensitive(&key),
-            local_hash = %mask_sensitive(&local_hash),
-            "new file, uploading"
-        );
+        RemoteHashLookup::Missing => {
+            // Key doesn't exist remotely - upload
+            tracing::info!(
+                key = %mask_sensitive(&key),
+                local_hash = %mask_sensitive(&local_hash),
+                "new file, uploading"
+            );
+        }
     }
 
     let outcome = upload_via_api(
@@ -681,7 +666,7 @@ fn is_kcsapi(relative: &Path) -> bool {
     }
 }
 
-fn build_remote_key(relative: &Path, prefix: &Option<String>) -> Option<String> {
+fn build_remote_key(relative: &Path, prefix: Option<&str>) -> Option<String> {
     let rel = relative
         .to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "/");
@@ -712,7 +697,7 @@ fn detect_mime_type(path: &Path) -> String {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
+        .map(str::to_ascii_lowercase)
         .unwrap_or_default();
 
     match ext.as_str() {
@@ -764,8 +749,7 @@ fn build_client() -> Result<Client, reqwest::Error> {
 fn now_epoch_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn derive_origin(endpoint: &str) -> Result<String, String> {
@@ -776,12 +760,13 @@ fn derive_origin(endpoint: &str) -> Result<String, String> {
         .host_str()
         .ok_or_else(|| "asset_sync.asset_sync_api_endpoint missing host".to_string())?;
     let origin = match url.port() {
-        Some(port) => format!("{}://{}:{}", scheme, host, port),
-        None => format!("{}://{}", scheme, host),
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
     };
     Ok(origin)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn upload_via_api(
     client: &Client,
     settings: &AssetSyncInit,
@@ -817,9 +802,7 @@ pub async fn upload_via_api(
     // If dataset_id is not available yet, defer as pending instead of classifying as upload failure.
     if resolved_dataset_id
         .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .is_none()
+        .is_none_or(|v| v.trim().is_empty())
     {
         let content_type = detect_mime_type(path);
         let mut pending_headers = std::collections::HashMap::new();
@@ -935,9 +918,8 @@ pub async fn upload_via_api(
 }
 
 async fn maybe_refresh_period(client: &Client, settings: &AssetSyncInit) -> Result<(), String> {
-    let endpoint = match settings.period_endpoint.as_deref() {
-        Some(value) => value,
-        None => return Ok(()),
+    let Some(endpoint) = settings.period_endpoint.as_deref() else {
+        return Ok(());
     };
 
     if !should_refresh_period_cache() {
@@ -973,7 +955,7 @@ async fn maybe_refresh_period(client: &Client, settings: &AssetSyncInit) -> Resu
 fn should_refresh_period_cache() -> bool {
     match PERIOD_CACHE
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
     {
         Some(cache) => cache.expires_at <= Instant::now(),
@@ -984,10 +966,10 @@ fn should_refresh_period_cache() -> bool {
 fn cache_period_value(payload: PeriodApiResponse) {
     let ttl = parse_cache_ttl(&payload);
     let expires_at = Instant::now() + ttl;
-    let tag = payload.tag.clone();
+    let tag = payload.tag;
 
     {
-        let mut guard = PERIOD_CACHE.write().unwrap_or_else(|e| e.into_inner());
+        let mut guard = PERIOD_CACHE.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = Some(PeriodCache { expires_at });
     }
 
@@ -1025,12 +1007,11 @@ fn apply_period_transition(new_tag: Option<String>) {
     // regardless of what scope was persisted to disk from a previous run.
     ASSET_REQUEST_CACHE.rotate_scope(Some("asset:global"));
 
-    let mut guard = LAST_PERIOD_TAG.write().unwrap_or_else(|e| e.into_inner());
+    let mut guard = LAST_PERIOD_TAG.write().unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let changed = match (&*guard, &new_tag) {
         (Some(prev), Some(curr)) => prev != curr,
-        (None, Some(_)) => true,
-        (Some(_), None) => true,
+        (None, Some(_)) | (Some(_), None) => true,
         (None, None) => false,
     };
 
@@ -1049,14 +1030,11 @@ async fn maybe_refresh_existing_keys(
     settings: &AssetSyncInit,
     auth_manager: &AuthManager<FileStorage>,
 ) -> Result<(), ExistingKeysError> {
-    let endpoint = match settings.existing_keys_endpoint.as_deref() {
-        Some(value) => value,
-        None => {
-            tracing::warn!(
-                "existing_keys_endpoint is not configured; remote key cache is disabled"
-            );
-            return Ok(());
-        }
+    let Some(endpoint) = settings.existing_keys_endpoint.as_deref() else {
+        tracing::warn!(
+            "existing_keys_endpoint is not configured; remote key cache is disabled"
+        );
+        return Ok(());
     };
 
     if remote_cache_is_fresh() {
@@ -1086,7 +1064,7 @@ async fn maybe_refresh_existing_keys(
             "maybe_refresh_existing_keys: incremental sync, since={}",
             ts
         );
-        format!("{}?since={}", endpoint, ts)
+        format!("{endpoint}?since={ts}")
     } else {
         tracing::info!("maybe_refresh_existing_keys: full sync (no previous timestamp)");
         endpoint.to_string()
@@ -1101,7 +1079,7 @@ async fn maybe_refresh_existing_keys(
     let response = client
         .get(&url)
         .header("Accept", "application/json")
-        .header("Authorization", format!("Bearer {}", access_token))
+        .header("Authorization", format!("Bearer {access_token}"))
         .send()
         .await
         .map_err(|err| {
@@ -1147,7 +1125,7 @@ async fn wait_for_remote_cache_jitter() {
 fn remote_cache_is_fresh() -> bool {
     match EXISTING_KEYS_CACHE
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
     {
         Some(cache) => cache.expires_at > Instant::now(),
@@ -1184,7 +1162,7 @@ async fn cache_remote_keys(payload: ExistingKeysResponse, is_incremental: bool, 
     // Build new keys and hashes from payload
     let new_keys: HashSet<String> = payload.keys.iter().cloned().collect();
     let mut new_hashes: HashMap<String, Option<String>> = HashMap::new();
-    for item in payload.items.into_iter() {
+    for item in payload.items {
         new_hashes.insert(item.key.clone(), item.content_hash);
     }
     // Ensure keys from legacy `keys` field are present in hash map (with None if absent)
@@ -1196,7 +1174,7 @@ async fn cache_remote_keys(payload: ExistingKeysResponse, is_incremental: bool, 
         // Merge with existing cache
         let existing_guard = EXISTING_KEYS_CACHE
             .read()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         let (mut merged_keys, mut merged_hashes, _old_ts) = match existing_guard.as_ref() {
             Some(cache) => (
@@ -1244,7 +1222,7 @@ async fn cache_remote_keys(payload: ExistingKeysResponse, is_incremental: bool, 
     {
         let mut guard = EXISTING_KEYS_CACHE
             .write()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         *guard = Some(RemoteKeyCache {
             keys: final_keys.clone(),
             hashes: final_hashes.clone(),
@@ -1257,7 +1235,7 @@ async fn cache_remote_keys(payload: ExistingKeysResponse, is_incremental: bool, 
     // Use spawn_blocking to avoid blocking the async executor on std::fs I/O.
     let cache_root_buf = cache_root.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        save_persistent_cache(&cache_root_buf, &final_keys, &final_hashes, final_sync_ts)
+        save_persistent_cache(&cache_root_buf, &final_keys, &final_hashes, final_sync_ts);
     })
     .await
     .unwrap_or_else(|e| tracing::warn!("save_persistent_cache task panicked: {e:?}"));
@@ -1268,48 +1246,51 @@ async fn cache_remote_keys(payload: ExistingKeysResponse, is_incremental: bool, 
 fn register_remote_key(key: &str, hash: Option<&str>) {
     let mut guard = EXISTING_KEYS_CACHE
         .write()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-    match guard.as_mut() {
-        Some(cache) => {
-            cache.keys.insert(key.to_string());
-            // Always update hash, don't use or_insert which preserves existing values
-            cache
-                .hashes
-                .insert(key.to_string(), hash.map(|s| s.to_string()));
-            if cache.expires_at <= Instant::now() {
-                cache.expires_at =
-                    Instant::now() + Duration::from_secs(REMOTE_KEYS_CACHE_FALLBACK_SECS);
-            }
+    if let Some(cache) = guard.as_mut() {
+        cache.keys.insert(key.to_string());
+        // Always update hash, don't use or_insert which preserves existing values
+        cache
+            .hashes
+            .insert(key.to_string(), hash.map(std::string::ToString::to_string));
+        if cache.expires_at <= Instant::now() {
+            cache.expires_at =
+                Instant::now() + Duration::from_secs(REMOTE_KEYS_CACHE_FALLBACK_SECS);
         }
-        None => {
-            let mut keys = HashSet::new();
-            let mut hashes = HashMap::new();
-            keys.insert(key.to_string());
-            hashes.insert(key.to_string(), hash.map(|s| s.to_string()));
-            *guard = Some(RemoteKeyCache {
-                keys,
-                hashes,
-                expires_at: Instant::now() + Duration::from_secs(REMOTE_KEYS_CACHE_FALLBACK_SECS),
-                last_sync_timestamp: None,
-            });
-        }
+    } else {
+        let mut keys = HashSet::new();
+        let mut hashes = HashMap::new();
+        keys.insert(key.to_string());
+        hashes.insert(key.to_string(), hash.map(std::string::ToString::to_string));
+        *guard = Some(RemoteKeyCache {
+            keys,
+            hashes,
+            expires_at: Instant::now() + Duration::from_secs(REMOTE_KEYS_CACHE_FALLBACK_SECS),
+            last_sync_timestamp: None,
+        });
     }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest = hasher.finalize();
-    digest.iter().map(|b| format!("{:02x}", b)).collect()
+    hex::encode(Sha256::digest(bytes))
 }
 
-fn remote_content_hash(key: &str) -> Option<Option<String>> {
-    EXISTING_KEYS_CACHE
+enum RemoteHashLookup {
+    Missing,
+    UnknownHash,
+    KnownHash(String),
+}
+
+fn remote_content_hash(key: &str) -> RemoteHashLookup {
+    let guard = EXISTING_KEYS_CACHE
         .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .and_then(|cache| cache.hashes.get(key).cloned())
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.as_ref().and_then(|cache| cache.hashes.get(key)) {
+        Some(Some(hash)) => RemoteHashLookup::KnownHash(hash.clone()),
+        Some(None) => RemoteHashLookup::UnknownHash,
+        None => RemoteHashLookup::Missing,
+    }
 }
 
 // ==================== Persistent Cache Helpers ====================
@@ -1343,7 +1324,7 @@ fn parse_iso_to_millis(iso: &str) -> Option<u64> {
 fn get_last_sync_timestamp() -> Option<u64> {
     EXISTING_KEYS_CACHE
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .and_then(|cache| cache.last_sync_timestamp)
 }
@@ -1392,19 +1373,26 @@ fn load_persistent_cache(save_root: &Path) {
                         "Loaded persistent asset cache from disk"
                     );
 
-                    let mut guard = EXISTING_KEYS_CACHE
-                        .write()
-                        .unwrap_or_else(|e| e.into_inner());
+                    let populated = {
+                        let mut guard = EXISTING_KEYS_CACHE
+                            .write()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-                    // Only load if cache is empty (not already populated)
-                    if guard.is_none() {
-                        *guard = Some(RemoteKeyCache {
-                            keys,
-                            hashes: persisted.hashes,
-                            expires_at,
-                            last_sync_timestamp: persisted.last_sync_timestamp,
-                        });
+                        // Only load if cache is empty (not already populated)
+                        if guard.is_none() {
+                            *guard = Some(RemoteKeyCache {
+                                keys,
+                                hashes: persisted.hashes,
+                                expires_at,
+                                last_sync_timestamp: persisted.last_sync_timestamp,
+                            });
+                            true
+                        } else {
+                            false
+                        }
+                    };
 
+                    if populated {
                         if is_expired {
                             tracing::info!(
                                 "Persistent cache has expired; incremental sync will be triggered"
@@ -1445,7 +1433,7 @@ fn save_persistent_cache(
     // Get cache_expires_at from current in-memory cache
     let cache_expires_at = EXISTING_KEYS_CACHE
         .read()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .and_then(|cache| {
             // Only save expiry time if it's still in the future

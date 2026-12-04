@@ -27,6 +27,12 @@ pub struct InMemoryStorage {
     inner: Arc<Mutex<Option<Session>>>,
 }
 
+impl Default for InMemoryStorage {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl InMemoryStorage {
     pub fn new() -> Self {
         Self {
@@ -43,14 +49,12 @@ impl Storage for InMemoryStorage {
     }
 
     async fn save_session(&self, session: &Session) -> Result<(), AuthError> {
-        let mut guard = self.inner.lock().await;
-        *guard = Some(session.clone());
+        *self.inner.lock().await = Some(session.clone());
         Ok(())
     }
 
     async fn clear(&self) -> Result<(), AuthError> {
-        let mut guard = self.inner.lock().await;
-        *guard = None;
+        *self.inner.lock().await = None;
         Ok(())
     }
 }
@@ -103,7 +107,7 @@ impl Storage for FileStorage {
 
     async fn clear(&self) -> Result<(), AuthError> {
         match fs::remove_file(&self.path).await {
-            Ok(_) => Ok(()),
+            Ok(()) => Ok(()),
             Err(e) => {
                 if e.kind() == ErrorKind::NotFound {
                     Ok(())
@@ -165,7 +169,7 @@ impl MultiSessionStorage for MultiSessionFileStorage {
 
     async fn clear_multi_session(&self) -> Result<(), AuthError> {
         match fs::remove_file(&self.path).await {
-            Ok(_) => Ok(()),
+            Ok(()) => Ok(()),
             Err(e) => {
                 if e.kind() == ErrorKind::NotFound {
                     Ok(())

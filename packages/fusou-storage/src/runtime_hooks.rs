@@ -1,16 +1,14 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
-
-use once_cell::sync::OnceCell;
+use std::sync::{Arc, OnceLock};
 
 pub type DatasetIdResolverFn =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = String> + Send>> + Send + Sync>;
 
 pub type AuthPageLauncherFn = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
-static DATASET_ID_RESOLVER: OnceCell<DatasetIdResolverFn> = OnceCell::new();
-static AUTH_PAGE_LAUNCHER: OnceCell<AuthPageLauncherFn> = OnceCell::new();
+static DATASET_ID_RESOLVER: OnceLock<DatasetIdResolverFn> = OnceLock::new();
+static AUTH_PAGE_LAUNCHER: OnceLock<AuthPageLauncherFn> = OnceLock::new();
 
 pub fn set_dataset_id_resolver<F, Fut>(resolver: F) -> Result<(), &'static str>
 where

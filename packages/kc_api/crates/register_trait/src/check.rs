@@ -1,18 +1,32 @@
 use core::panic;
-use std::collections::HashMap;
+use std::collections::{hash_map, HashMap};
+use std::fs::File;
+use std::hash::BuildHasher;
+use std::io::Write;
+use std::path::Path;
 
-use crate::EnumFieldNumberSize;
-use crate::FieldSizeChecker;
-use crate::LogMapNumberSize;
-// use crate::TraitForRoot;
+use crate::{EnumFieldNumberSize, FieldSizeChecker, LogMapNumberSize};
 use serde_json::Value;
 
-use std::fs::File;
-use std::io::Write;
-// use std::path;
-// use std::path::PathBuf;
-
-use std::collections::hash_map;
+fn record_number_size(
+    log_map: &mut LogMapNumberSize,
+    key: (String, String, String),
+    val: i64,
+    bit_size: i64,
+    kind: EnumFieldNumberSize,
+) {
+    match log_map.entry(key) {
+        hash_map::Entry::Vacant(e) => {
+            e.insert(vec![val, val, bit_size, kind as i64]);
+        }
+        hash_map::Entry::Occupied(mut e) => {
+            let value = e.get_mut();
+            value[0] = value[0].min(val);
+            value[1] = value[1].max(val);
+            value[2] = value[2].max(bit_size);
+        }
+    }
+}
 
 impl<T> FieldSizeChecker for Vec<T>
 where
@@ -31,28 +45,23 @@ where
 {
     fn check_number(&self, log_map: &mut LogMapNumberSize, key: Option<(String, String, String)>) {
         if let Some(v) = self {
-            v.check_number(log_map, key.clone())
+            v.check_number(log_map, key);
         }
     }
 }
 
-impl<T, U> FieldSizeChecker for HashMap<T, U>
+impl<T, U, S: BuildHasher> FieldSizeChecker for HashMap<T, U, S>
 where
     T: FieldSizeChecker,
     U: FieldSizeChecker,
 {
     fn check_number(&self, log_map: &mut LogMapNumberSize, key: Option<(String, String, String)>) {
+        let key_for_keys = key
+            .as_ref()
+            .map(|(s, f, t)| (s.clone(), f.clone(), format!("key__{t}")));
         for (k, v) in self {
             v.check_number(log_map, key.clone());
-            k.check_number(
-                log_map,
-                (
-                    key.clone().unwrap().0,
-                    key.clone().unwrap().1,
-                    format!("key__{}", key.clone().unwrap().2),
-                )
-                    .into(),
-            );
+            k.check_number(log_map, key_for_keys.clone());
         }
     }
 }
@@ -68,19 +77,13 @@ impl FieldSizeChecker for i8 {
                 .rposition(|x| ((*self).unsigned_abs() & (1u8 << x)) != 0)
                 .unwrap_or(0) as i64
                 + 1i64;
-            if let hash_map::Entry::Vacant(e) = log_map.entry(key.clone()) {
-                e.insert(vec![
-                    *self as i64,
-                    *self as i64,
-                    bit_size,
-                    EnumFieldNumberSize::I8 as i64,
-                ]);
-            } else {
-                let value = log_map.get_mut(&key).unwrap();
-                value[0] = value[0].min(*self as i64);
-                value[1] = value[1].max(*self as i64);
-                value[2] = value[2].max(bit_size);
-            }
+            record_number_size(
+                log_map,
+                key,
+                i64::from(*self),
+                bit_size,
+                EnumFieldNumberSize::I8,
+            );
         }
     }
 }
@@ -92,19 +95,13 @@ impl FieldSizeChecker for i16 {
                 .rposition(|x| ((*self).unsigned_abs() & (1u16 << x)) != 0)
                 .unwrap_or(0) as i64
                 + 1i64;
-            if let hash_map::Entry::Vacant(e) = log_map.entry(key.clone()) {
-                e.insert(vec![
-                    *self as i64,
-                    *self as i64,
-                    bit_size,
-                    EnumFieldNumberSize::I16 as i64,
-                ]);
-            } else {
-                let value = log_map.get_mut(&key).unwrap();
-                value[0] = value[0].min(*self as i64);
-                value[1] = value[1].max(*self as i64);
-                value[2] = value[2].max(bit_size);
-            }
+            record_number_size(
+                log_map,
+                key,
+                i64::from(*self),
+                bit_size,
+                EnumFieldNumberSize::I16,
+            );
         }
     }
 }
@@ -116,19 +113,13 @@ impl FieldSizeChecker for i32 {
                 .rposition(|x| ((*self).unsigned_abs() & (1u32 << x)) != 0)
                 .unwrap_or(0) as i64
                 + 1i64;
-            if let hash_map::Entry::Vacant(e) = log_map.entry(key.clone()) {
-                e.insert(vec![
-                    *self as i64,
-                    *self as i64,
-                    bit_size,
-                    EnumFieldNumberSize::I32 as i64,
-                ]);
-            } else {
-                let value = log_map.get_mut(&key).unwrap();
-                value[0] = value[0].min(*self as i64);
-                value[1] = value[1].max(*self as i64);
-                value[2] = value[2].max(bit_size);
-            }
+            record_number_size(
+                log_map,
+                key,
+                i64::from(*self),
+                bit_size,
+                EnumFieldNumberSize::I32,
+            );
         }
     }
 }
@@ -138,21 +129,9 @@ impl FieldSizeChecker for i64 {
         if let Some(key) = key {
             let bit_size = (0usize..64)
                 .rposition(|x| ((*self).unsigned_abs() & (1u64 << x)) != 0)
-                .unwrap_or(0) as i64
-                + 1i64;
-            if let hash_map::Entry::Vacant(e) = log_map.entry(key.clone()) {
-                e.insert(vec![
-                    *self,
-                    *self,
-                    bit_size,
-                    EnumFieldNumberSize::I64 as i64,
-                ]);
-            } else {
-                let value = log_map.get_mut(&key).unwrap();
-                value[0] = value[0].min(*self);
-                value[1] = value[1].max(*self);
-                value[2] = value[2].max(bit_size);
-            }
+                .unwrap_or(0) as Self
+                + 1;
+            record_number_size(log_map, key, *self, bit_size, EnumFieldNumberSize::I64);
         }
     }
 }
@@ -169,19 +148,13 @@ impl FieldSizeChecker for u8 {
             let bit_size = (0usize..8)
                 .rposition(|x| (*self & (1u8 << x)) != 0)
                 .unwrap_or(0) as i64;
-            if let hash_map::Entry::Vacant(e) = log_map.entry(key.clone()) {
-                e.insert(vec![
-                    *self as i64,
-                    *self as i64,
-                    bit_size,
-                    EnumFieldNumberSize::U8 as i64,
-                ]);
-            } else {
-                let value = log_map.get_mut(&key).unwrap();
-                value[0] = value[0].min(*self as i64);
-                value[1] = value[1].max(*self as i64);
-                value[2] = value[2].max(bit_size);
-            }
+            record_number_size(
+                log_map,
+                key,
+                i64::from(*self),
+                bit_size,
+                EnumFieldNumberSize::U8,
+            );
         }
     }
 }
@@ -192,19 +165,13 @@ impl FieldSizeChecker for u16 {
             let bit_size = (0usize..16)
                 .rposition(|x| (*self & (1u16 << x)) != 0)
                 .unwrap_or(0) as i64;
-            if let hash_map::Entry::Vacant(e) = log_map.entry(key.clone()) {
-                e.insert(vec![
-                    *self as i64,
-                    *self as i64,
-                    bit_size,
-                    EnumFieldNumberSize::U16 as i64,
-                ]);
-            } else {
-                let value = log_map.get_mut(&key).unwrap();
-                value[0] = value[0].min(*self as i64);
-                value[1] = value[1].max(*self as i64);
-                value[2] = value[2].max(bit_size);
-            }
+            record_number_size(
+                log_map,
+                key,
+                i64::from(*self),
+                bit_size,
+                EnumFieldNumberSize::U16,
+            );
         }
     }
 }
@@ -215,19 +182,13 @@ impl FieldSizeChecker for u32 {
             let bit_size = (0usize..32)
                 .rposition(|x| (*self & (1u32 << x)) != 0)
                 .unwrap_or(0) as i64;
-            if let hash_map::Entry::Vacant(e) = log_map.entry(key.clone()) {
-                e.insert(vec![
-                    *self as i64,
-                    *self as i64,
-                    bit_size,
-                    EnumFieldNumberSize::U32 as i64,
-                ]);
-            } else {
-                let value = log_map.get_mut(&key).unwrap();
-                value[0] = value[0].min(*self as i64);
-                value[1] = value[1].max(*self as i64);
-                value[2] = value[2].max(bit_size);
-            }
+            record_number_size(
+                log_map,
+                key,
+                i64::from(*self),
+                bit_size,
+                EnumFieldNumberSize::U32,
+            );
         }
     }
 }
@@ -238,19 +199,13 @@ impl FieldSizeChecker for u64 {
             let bit_size = (0usize..64)
                 .rposition(|x| (*self & (1u64 << x)) != 0)
                 .unwrap_or(0) as i64;
-            if let hash_map::Entry::Vacant(e) = log_map.entry(key.clone()) {
-                e.insert(vec![
-                    *self as i64,
-                    *self as i64,
-                    bit_size,
-                    EnumFieldNumberSize::U64 as i64,
-                ]);
-            } else {
-                let value = log_map.get_mut(&key).unwrap();
-                value[0] = value[0].min(*self as i64);
-                value[1] = value[1].max(*self as i64);
-                value[2] = value[2].max(bit_size);
-            }
+            record_number_size(
+                log_map,
+                key,
+                *self as i64,
+                bit_size,
+                EnumFieldNumberSize::U64,
+            );
         }
     }
 }
@@ -273,9 +228,13 @@ impl FieldSizeChecker for uuid::Uuid {}
 
 //-------------------------------------------------------------------------
 
-pub fn write_log_check_field_size(log_path: String, log_map: &LogMapNumberSize) -> usize {
-    let mut file =
-        File::create(&log_path).unwrap_or_else(|_| panic!("\x1b[38;5;{}m can not create file\x1b[m ", 8));
+pub fn write_log_check_field_size(
+    log_path: impl AsRef<Path>,
+    log_map: &LogMapNumberSize,
+) -> usize {
+    let log_path = log_path.as_ref();
+    let mut file = File::create(log_path)
+        .unwrap_or_else(|_| panic!("\x1b[38;5;{}m can not create file\x1b[m ", 8));
 
     let local: chrono::DateTime<chrono::Local> = chrono::Local::now();
     writeln!(file, "check number size result [{local}]")
@@ -287,19 +246,21 @@ pub fn write_log_check_field_size(log_path: String, log_map: &LogMapNumberSize) 
     .unwrap_or_else(|_| panic!("\x1b[38;5;{}m cannot write.\x1b[m ", 8));
 
     let mut invalid_count = 0;
-    for ((struct_name, field_name, type_name), log) in log_map.iter() {
+    for ((struct_name, field_name, type_name), log) in log_map {
         let bit_size = log[2];
         let abs_size = log[3];
-        // let min_num = log[0];
         // check the int type is i32 or i64. others are invalid.
         let unmatch_sign_flag = abs_size % 2 == 0;
         let unmatch_range_flag = match abs_size {
-            x if x == EnumFieldNumberSize::U8 as i64 => true, // u8 is not supported in avro schema
-            x if x == EnumFieldNumberSize::U16 as i64 => true, // u16 is not supported in avro schema
-            x if x == EnumFieldNumberSize::U32 as i64 => true, // u32 is not supported in avro schema
-            x if x == EnumFieldNumberSize::U64 as i64 => true, // u64 is not supported in avro schema
-            x if x == EnumFieldNumberSize::I8 as i64 => true,  // i8 is not supported in avro schema
-            x if x == EnumFieldNumberSize::I16 as i64 => true, // i16 is not supported in avro schema
+            x if x == EnumFieldNumberSize::U8 as i64
+                || x == EnumFieldNumberSize::U16 as i64
+                || x == EnumFieldNumberSize::U32 as i64
+                || x == EnumFieldNumberSize::U64 as i64
+                || x == EnumFieldNumberSize::I8 as i64
+                || x == EnumFieldNumberSize::I16 as i64 =>
+            {
+                true
+            }
             x if x == EnumFieldNumberSize::I32 as i64 => bit_size > 31,
             x if x == EnumFieldNumberSize::I64 as i64 => bit_size > 63 || bit_size <= 31,
             _ => panic!("unknown size. not implemented"),
@@ -335,44 +296,10 @@ pub fn write_log_check_field_size(log_path: String, log_map: &LogMapNumberSize) 
             }
         }
     }
-    // file.write_all(format!("{:#?}", log_map).as_bytes())
-    //     .expect(&format!("\x1b[38;5;{}m cannot write.\x1b[m ", 8));
     println!(
         "\x1b[38;5;{}m some warnings are exist. check the log file({})\x1b[m ",
-        10, log_path
+        10,
+        log_path.display()
     );
     invalid_count
 }
-
-// pub fn simple_root_check_field_size<T>(target_path: String, pattren_str: String, log_path: String)
-// where
-//     T: TraitForRoot + FieldSizeChecker,
-// {
-//     let target = path::PathBuf::from(target_path);
-//     let files = target
-//         .read_dir()
-//         .expect(&format!("\x1b[38;5;{}m read_dir call failed\x1b[m ", 8));
-//     let file_list = files
-//         .map(|dir_entry| {
-//             let file_path = dir_entry.unwrap().path();
-//             // file_path.exists();
-//             return file_path;
-//         })
-//         .filter(|file_path| file_path.to_str().unwrap().ends_with(pattren_str.as_str()));
-
-//     custom_root_check_field_size::<T>(file_list, log_path);
-// }
-
-// pub fn custom_root_check_field_size<T>(file_list: impl Iterator<Item = PathBuf>, log_path: String)
-// where
-//     T: TraitForRoot + FieldSizeChecker,
-// {
-//     let log_map: LogMapNumberSize = T::check_number_size(file_list);
-
-//     if write_log_check_field_size(log_path.clone(), &log_map) > 0 {
-//         println!(
-//             "\x1b[38;5;{}m some warnings are exist. check the log file({})\x1b[m ",
-//             11, log_path
-//         );
-//     }
-// }

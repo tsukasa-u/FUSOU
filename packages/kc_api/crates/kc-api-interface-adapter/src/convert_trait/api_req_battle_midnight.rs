@@ -12,9 +12,7 @@ impl TraitForConvert for battle::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![
-            EmitData::Add(Add::Battle(battle)),
-        ])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }
 
@@ -23,8 +21,6 @@ impl TraitForConvert for sp_midnight::Res {
     fn convert(&self) -> Option<Vec<EmitData>> {
         let api_data = self.api_data.as_ref()?;
         let battle = InterfaceWrapper::<Battle>::from(api_data.clone()).unwrap();
-        Some(vec![
-            EmitData::Add(Add::Battle(battle)),
-        ])
+        Some(vec![EmitData::Add(Add::Battle(Box::new(battle)))])
     }
 }

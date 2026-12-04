@@ -131,10 +131,6 @@ pub async fn get_mst_useitems(window: tauri::Window) {
     let _ = window
         .app_handle()
         .emit_to("main", events::SET_KCS_MST_USE_ITEMS, data);
-    let meta = MstUseItemMetas::load();
-    let _ = window
-        .app_handle()
-        .emit_to("main", events::SET_KCS_MST_USE_ITEM_METAS, meta);
 }
 
 #[tauri::command]
@@ -185,7 +181,7 @@ pub async fn get_mst_missions(window: tauri::Window) {
         .emit_to("main", events::SET_KCS_MST_MISSIONS, data);
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, clippy::unused_async)]
 #[tauri::command]
 pub async fn show_splashscreen(window: tauri::Window) {
     // Show splashscreen
@@ -198,7 +194,7 @@ pub async fn show_splashscreen(window: tauri::Window) {
     }
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, clippy::unused_async)]
 #[tauri::command]
 pub async fn close_splashscreen(window: tauri::Window) {
     // Close splashscreen
@@ -335,7 +331,7 @@ pub async fn get_access_token(
     manager
         .get_access_token()
         .await
-        .map_err(|e| format!("Failed to get access token: {}", e))
+        .map_err(|e| format!("Failed to get access token: {e}"))
 }
 
 #[cfg(dev)]
@@ -345,24 +341,20 @@ pub async fn read_emit_file(window: tauri::Window, path: &str) -> Result<(), Str
 
     let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
 
-    let path_string = path.to_string();
-    let path_split_slash: Vec<&str> = path_string.split("/").collect();
-    let path_split_at: Vec<String> = path_split_slash[path_split_slash.len() - 1]
-        .split("@")
-        .map(|s| s.to_string())
-        .collect();
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    let path_split_at: Vec<&str> = file_name.split('@').collect();
     let formated_path = format!("/kcsapi/{}/{}", path_split_at[1], path_split_at[2]);
 
-    match path_split_at[0].as_str() {
-        s if s.ends_with("S") => {
-            if let Ok(emit_data_list) = struct_selector_response(formated_path, content) {
+    match path_split_at[0] {
+        s if s.ends_with('S') => {
+            if let Ok(emit_data_list) = struct_selector_response(&formated_path, &content) {
                 for emit_data_element in emit_data_list {
                     emit_data(window.app_handle(), emit_data_element);
                 }
             }
         }
-        s if s.ends_with("Q") => {
-            if let Ok(emit_data_list) = struct_selector_resquest(formated_path, content) {
+        s if s.ends_with('Q') => {
+            if let Ok(emit_data_list) = struct_selector_resquest(&formated_path, &content) {
                 for emit_data_element in emit_data_list {
                     emit_data(window.app_handle(), emit_data_element);
                 }
@@ -378,7 +370,7 @@ pub async fn read_emit_file(window: tauri::Window, path: &str) -> Result<(), Str
 pub async fn check_pac_server_health(_window: tauri::Window) -> Result<String, String> {
     match bidirectional_channel::check_health(get_pac_bidirectional_channel().clone_master()).await
     {
-        Ok(_) => Ok("PAC server is running".to_string()),
+        Ok(()) => Ok("PAC server is running".to_string()),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -388,7 +380,7 @@ pub async fn check_proxy_server_health(_window: tauri::Window) -> Result<String,
     match bidirectional_channel::check_health(get_proxy_bidirectional_channel().clone_master())
         .await
     {
-        Ok(_) => Ok("Proxy server is running".to_string()),
+        Ok(()) => Ok("Proxy server is running".to_string()),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -399,7 +391,7 @@ pub async fn launch_with_options(
     options: HashMap<String, i32>,
     auth_manager: tauri::State<'_, Arc<Mutex<AuthManager<FileStorage>>>>,
 ) -> Result<(), ()> {
-    sequence::launch::launch_with_options(window, options, auth_manager.inner().clone()).await
+    sequence::launch::launch_with_options(window, options, Arc::clone(auth_manager.inner())).await
 }
 
 #[tauri::command]
@@ -418,30 +410,27 @@ pub async fn check_open_window(window: tauri::Window, label: &str) -> Result<boo
 }
 
 #[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
 pub async fn get_app_theme(_window: tauri::Window) -> Result<String, ()> {
-    let theme = configs::get_user_configs_for_app()
-        .theme
-        .get_theme()
-        .to_string();
+    let theme = configs::get_user_configs_for_app().theme.get_theme();
     Ok(theme)
 }
 
 #[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
 pub async fn get_app_font(_window: tauri::Window) -> Result<String, ()> {
-    let font = configs::get_user_configs_for_app()
-        .font
-        .get_font_family()
-        .to_string();
+    let font = configs::get_user_configs_for_app().font.get_font_family();
     Ok(font)
 }
 
 #[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
 pub async fn get_kc_server_name(_window: tauri::Window) -> Result<String, ()> {
     let name = configs::get_user_configs_for_app()
         .connect_kc_server
         .get_kc_server_name()
-        .map(|s| s.to_string());
-    Ok(name.unwrap_or("".to_string()))
+        .unwrap_or_default();
+    Ok(name)
 }
 
 //--------------------------------------------------------------
@@ -452,12 +441,12 @@ pub fn set_update_page(app: &AppHandle) {
 
 #[tauri::command]
 pub async fn perform_snapshot_sync(
-    _window: tauri::Window,
+    window: tauri::Window,
     auth_manager: tauri::State<'_, Arc<Mutex<AuthManager<FileStorage>>>>,
 ) -> Result<serde_json::Value, String> {
     crate::storage::snapshot::perform_snapshot_sync_app(
-        _window.app_handle(),
-        auth_manager.inner().clone(),
+        window.app_handle(),
+        Arc::clone(auth_manager.inner()),
     )
     .await
 }
@@ -626,13 +615,13 @@ fn classify_pending_type(target_url: &str, context_raw: Option<&str>) -> String 
                 .filter(|v| !v.is_empty());
 
             match (provider, operation) {
-                (Some(provider), Some(operation)) => format!("{}_{}", provider, operation),
-                (Some(provider), None) => format!("{}_custom", provider),
+                (Some(provider), Some(operation)) => format!("{provider}_{operation}"),
+                (Some(provider), None) => format!("{provider}_custom"),
                 (None, Some(operation)) => {
                     if operation == "upload" {
                         let target = target_url.trim();
                         if !target.is_empty() && target != "localfs" {
-                            return format!("cloud_upload:{}", target);
+                            return format!("cloud_upload:{target}");
                         }
                     }
                     operation.to_string()
@@ -654,7 +643,7 @@ fn classify_by_target(target_url: &str) -> String {
     if target.starts_with("http://") || target.starts_with("https://") {
         return "http_upload".to_string();
     }
-    format!("cloud_upload:{}", target)
+    format!("cloud_upload:{target}")
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -753,9 +742,16 @@ pub fn get_all_logs() -> Vec<MessageVisitor> {
     crate::builder_setup::logger::get_all_logs_internal()
 }
 
+/// Enable or disable live `LOG_EVENT` streaming to the main WebView.
+#[tauri::command]
+pub fn set_log_stream_enabled(enabled: bool) {
+    crate::builder_setup::logger::set_log_stream_enabled(enabled);
+}
+
 /// Get user's provider refresh token from Supabase (provider_tokens table).
 /// Uses RLS (Row Level Security) via Authorization header for user identification.
 #[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::used_underscore_binding)] // Preserves Tauri IPC argument name
 pub async fn get_user_tokens(
     _provider_hint: String,
     auth_manager: tauri::State<'_, Arc<Mutex<AuthManager<FileStorage>>>>,
@@ -773,7 +769,7 @@ pub async fn get_user_tokens(
     manager
         .fetch_provider_token(provider)
         .await
-        .map_err(|e| format!("Failed to fetch provider token: {}", e))
+        .map_err(|e| format!("Failed to fetch provider token: {e}"))
 }
 
 #[cfg(dev)]

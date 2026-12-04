@@ -48,7 +48,7 @@ export class AvroOcfError extends Error {
   }
 }
 
-type Cursor = { offset: number };
+type Cursor = { offset: number; view?: DataView };
 type SchemaNode =
   | string
   | SchemaNode[]
@@ -81,25 +81,74 @@ const PRIMITIVE_TYPES = new Set([
   "bytes",
   "string",
 ]);
+const UTF8_DECODER = new TextDecoder();
 const FATAL_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const MAX_DEDUP_BLOCK_RECORDS = 4096;
+const MAX_DEDUP_BLOCK_BYTES = 512 * 1024;
 
 function fail(message: string): never {
   throw new AvroOcfError("CORRUPT_AVRO", message);
 }
 
 function readLong(bytes: Uint8Array, cursor: Cursor): number {
-  let raw = 0n;
+  let offset = cursor.offset;
+  const len = bytes.length;
+  if (offset >= len) {
+    throw new OcfHeaderError("Avro integer is truncated");
+  }
 
-  for (let index = 0; index < 10; index += 1) {
-    const byte = bytes[cursor.offset];
-    if (byte === undefined) {
+  let b = bytes[offset++]!;
+  if ((b & 0x80) === 0) {
+    cursor.offset = offset;
+    return (b >>> 1) ^ -(b & 1);
+  }
+
+  let acc = b & 0x7f;
+  if (offset >= len) {
+    cursor.offset = offset;
+    throw new OcfHeaderError("Avro integer is truncated");
+  }
+  b = bytes[offset++]!;
+  acc |= (b & 0x7f) << 7;
+  if ((b & 0x80) === 0) {
+    cursor.offset = offset;
+    return (acc >>> 1) ^ -(acc & 1);
+  }
+
+  if (offset >= len) {
+    cursor.offset = offset;
+    throw new OcfHeaderError("Avro integer is truncated");
+  }
+  b = bytes[offset++]!;
+  acc |= (b & 0x7f) << 14;
+  if ((b & 0x80) === 0) {
+    cursor.offset = offset;
+    return (acc >>> 1) ^ -(acc & 1);
+  }
+
+  if (offset >= len) {
+    cursor.offset = offset;
+    throw new OcfHeaderError("Avro integer is truncated");
+  }
+  b = bytes[offset++]!;
+  acc |= (b & 0x7f) << 21;
+  if ((b & 0x80) === 0) {
+    cursor.offset = offset;
+    return (acc >>> 1) ^ -(acc & 1);
+  }
+
+  let raw = BigInt(acc);
+  for (let index = 4; index < 10; index += 1) {
+    if (offset >= len) {
+      cursor.offset = offset;
       throw new OcfHeaderError("Avro integer is truncated");
     }
-    cursor.offset += 1;
-    raw |= BigInt(byte & 0x7f) << BigInt(index * 7);
+    b = bytes[offset++]!;
+    raw |= BigInt(b & 0x7f) << BigInt(index * 7);
 
-    if ((byte & 0x80) === 0) {
-      const decoded = raw % 2n === 0n ? raw / 2n : -(raw + 1n) / 2n;
+    if ((b & 0x80) === 0) {
+      cursor.offset = offset;
+      const decoded = (raw & 1n) === 0n ? raw >> 1n : -((raw + 1n) >> 1n);
       const value = Number(decoded);
       if (!Number.isSafeInteger(value)) {
         throw new OcfHeaderError("Avro integer is outside the safe range");
@@ -108,6 +157,7 @@ function readLong(bytes: Uint8Array, cursor: Cursor): number {
     }
   }
 
+  cursor.offset = offset;
   throw new OcfHeaderError("Avro integer is malformed");
 }
 
@@ -122,7 +172,7 @@ function readDataLong(bytes: Uint8Array, cursor: Cursor): number {
   }
 }
 
-function readBytes(bytes: Uint8Array, cursor: Cursor): Uint8Array {
+function readBytesView(bytes: Uint8Array, cursor: Cursor): Uint8Array {
   const length = readLong(bytes, cursor);
   if (length < 0 || !Number.isSafeInteger(length)) {
     throw new OcfHeaderError("Avro byte value has an invalid length");
@@ -132,9 +182,25 @@ function readBytes(bytes: Uint8Array, cursor: Cursor): Uint8Array {
   }
 
   const end = cursor.offset + length;
-  const value = bytes.slice(cursor.offset, end);
+  const value = bytes.subarray(cursor.offset, end);
   cursor.offset = end;
   return value;
+}
+
+function readBytes(bytes: Uint8Array, cursor: Cursor): Uint8Array {
+  const view = readBytesView(bytes, cursor);
+  return view.slice();
+}
+
+function readDataBytesView(bytes: Uint8Array, cursor: Cursor): Uint8Array {
+  try {
+    return readBytesView(bytes, cursor);
+  } catch (error) {
+    if (error instanceof OcfHeaderError) {
+      return fail(error.message);
+    }
+    throw error;
+  }
 }
 
 function readDataBytes(bytes: Uint8Array, cursor: Cursor): Uint8Array {
@@ -149,7 +215,7 @@ function readDataBytes(bytes: Uint8Array, cursor: Cursor): Uint8Array {
 }
 
 function readString(bytes: Uint8Array, cursor: Cursor): string {
-  return new TextDecoder().decode(readBytes(bytes, cursor));
+  return UTF8_DECODER.decode(readBytesView(bytes, cursor));
 }
 
 function readMetadata(bytes: Uint8Array, cursor: Cursor): Record<string, string> {
@@ -181,8 +247,8 @@ function readMetadata(bytes: Uint8Array, cursor: Cursor): Record<string, string>
 
     for (let index = 0; index < blockCount; index += 1) {
       const key = readString(bytes, cursor);
-      const value = readBytes(bytes, cursor);
-      metadata[key] = new TextDecoder().decode(value);
+      const value = readBytesView(bytes, cursor);
+      metadata[key] = UTF8_DECODER.decode(value);
       entryCount += 1;
     }
 
@@ -316,12 +382,17 @@ function readFloat(
   if (size > bytes.length - cursor.offset) {
     return fail("Avro floating-point value is truncated");
   }
-  const view = new DataView(
-    bytes.buffer,
-    bytes.byteOffset + cursor.offset,
-    size,
-  );
-  const value = size === 4 ? view.getFloat32(0, true) : view.getFloat64(0, true);
+  const view =
+    cursor.view ??
+    (cursor.view = new DataView(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength,
+    ));
+  const value =
+    size === 4
+      ? view.getFloat32(cursor.offset, true)
+      : view.getFloat64(cursor.offset, true);
   cursor.offset += size;
   return value;
 }
@@ -434,7 +505,7 @@ function readValue(
       case "bytes":
         return readDataBytes(bytes, cursor);
       case "string":
-        return new TextDecoder().decode(readDataBytes(bytes, cursor));
+        return UTF8_DECODER.decode(readDataBytesView(bytes, cursor));
       default:
         return fail(`Unknown Avro named type: ${schema}`);
     }
@@ -521,7 +592,8 @@ function readBlock(
   maxRecords: number | undefined,
   recordFilter: ((record: AvroJsonRecord) => boolean) | undefined,
   decodedRecords: { count: number },
-): AvroJsonRecord[] {
+  outRecords: AvroJsonRecord[],
+): void {
   const recordCount = readDataLong(bytes, cursor);
   if (!Number.isSafeInteger(recordCount) || recordCount <= 0) {
     return fail("Avro block record count is invalid");
@@ -538,7 +610,6 @@ function readBlock(
   const payloadEnd = cursor.offset + payloadSize;
   const payload = bytes.subarray(cursor.offset, payloadEnd);
   const payloadCursor: Cursor = { offset: 0 };
-  const records: AvroJsonRecord[] = [];
 
   for (let index = 0; index < recordCount; index += 1) {
     if (
@@ -568,7 +639,7 @@ function readBlock(
           "Avro decoded record count exceeds the configured limit",
         );
       }
-      records.push(record);
+      outRecords.push(record);
       decodedRecords.count += 1;
     }
   }
@@ -578,7 +649,6 @@ function readBlock(
   }
   assertSyncMarker(bytes, payloadEnd, syncMarker);
   cursor.offset = payloadEnd + syncMarker.length;
-  return records;
 }
 
 export type PreparedAvroDecoderContext = {
@@ -636,17 +706,16 @@ function decodeNullBody(
   const decodedRecords = { count: 0 };
 
   while (cursor.offset < body.length) {
-    records.push(
-      ...readBlock(
-        body,
-        cursor,
-        schema,
-        header.syncMarker,
-        named,
-        options.maxRecords,
-        options.recordFilter,
-        decodedRecords,
-      ),
+    readBlock(
+      body,
+      cursor,
+      schema,
+      header.syncMarker,
+      named,
+      options.maxRecords,
+      options.recordFilter,
+      decodedRecords,
+      records,
     );
   }
   return records;
@@ -654,22 +723,50 @@ function decodeNullBody(
 
 async function inflateRawAsync(compressed: Uint8Array, maxBytes?: number): Promise<Uint8Array> {
   const stream = new DecompressionStream("deflate-raw");
-  const input = new ArrayBuffer(compressed.byteLength);
-  new Uint8Array(input).set(compressed);
-  const reader = new Blob([input]).stream().pipeThrough(stream).getReader();
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+  const view =
+    compressed.buffer instanceof ArrayBuffer
+      ? (compressed as Uint8Array<ArrayBuffer>)
+      : new Uint8Array(compressed);
+
+  let writeError: unknown;
+  const writeDone = (async () => {
+    try {
+      await writer.write(view);
+      await writer.close();
+    } catch (error) {
+      writeError = error;
+    }
+  })();
 
   const chunks: Uint8Array[] = [];
   let totalLength = 0;
-  while (true) {
-    const result = await reader.read();
-    if (result.done) break;
-    chunks.push(result.value);
-    totalLength += result.value.length;
-    if (maxBytes !== undefined && totalLength > maxBytes) {
-      await reader.cancel();
-      throw new AvroOcfError("OUT_OF_MEMORY_GUARD", "Avro expanded bytes exceed the configured limit");
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      chunks.push(result.value);
+      totalLength += result.value.length;
+      if (maxBytes !== undefined && totalLength > maxBytes) {
+        await reader.cancel().catch(() => {});
+        await writeDone;
+        throw new AvroOcfError("OUT_OF_MEMORY_GUARD", "Avro expanded bytes exceed the configured limit");
+      }
     }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    await writeDone;
+    throw error;
   }
+
+  await writeDone;
+  if (writeError !== undefined) {
+    throw writeError;
+  }
+
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0]!;
 
   const output = new Uint8Array(totalLength);
   let offset = 0;
@@ -709,7 +806,7 @@ async function decodeDeflateBody(
 
     const compressedStart = blockCursor.offset;
     const compressedEnd = compressedStart + compressedSize;
-    const compressed = body.slice(compressedStart, compressedEnd);
+    const compressed = body.subarray(compressedStart, compressedEnd);
     assertSyncMarker(body, compressedEnd, header.syncMarker);
     const inflated = await inflateRawAsync(compressed,
       options.maxDecodedBytes === undefined ? undefined : options.maxDecodedBytes - decodedBytes);
@@ -926,7 +1023,7 @@ export function deduplicateAvroOcf(
   }
 
   const { schema, named } = resolveDecoderContext(header);
-  const body = avroBytes.slice(header.bodyOffset);
+  const body = avroBytes.subarray(header.bodyOffset);
   const cursor: Cursor = { offset: 0 };
   const seenKeys = new Set<string>();
   const uniqueSlices: Uint8Array[] = [];
@@ -990,50 +1087,88 @@ export function deduplicateAvroOcf(
     };
   }
 
-  let totalPayloadBytes = 0;
-  for (const slice of uniqueSlices) {
-    totalPayloadBytes += slice.byteLength;
-  }
+  const blocks: Array<{
+    countBytes: Uint8Array;
+    sizeBytes: Uint8Array;
+    payloadLength: number;
+    slices: Uint8Array[];
+    compressedPayload: Uint8Array | undefined;
+  }> = [];
 
-  const countBytes = encodeZigzagLong(seenKeys.size);
-  let compressedPayload: Uint8Array | undefined;
-  if (codec === "deflate" && deflateCodec) {
-    const rawPayload = new Uint8Array(totalPayloadBytes);
-    let payloadOffset = 0;
-    for (const slice of uniqueSlices) {
-      rawPayload.set(slice, payloadOffset);
-      payloadOffset += slice.byteLength;
+  let blockStart = 0;
+  while (blockStart < uniqueSlices.length) {
+    let blockRecords = 0;
+    let blockRawBytes = 0;
+    let blockEnd = blockStart;
+    while (blockEnd < uniqueSlices.length) {
+      const slice = uniqueSlices[blockEnd]!;
+      if (
+        blockRecords > 0 &&
+        (blockRecords >= MAX_DEDUP_BLOCK_RECORDS ||
+          blockRawBytes + slice.byteLength > MAX_DEDUP_BLOCK_BYTES)
+      ) {
+        break;
+      }
+      blockRecords += 1;
+      blockRawBytes += slice.byteLength;
+      blockEnd += 1;
     }
-    compressedPayload = deflateCodec.deflate(rawPayload);
-  }
-  const payloadLength = compressedPayload?.byteLength ?? totalPayloadBytes;
-  const sizeBytes = encodeZigzagLong(payloadLength);
-  const newBlockLength =
-    countBytes.byteLength +
-    sizeBytes.byteLength +
-    payloadLength +
-    header.syncMarker.length;
 
-  const result = new Uint8Array(header.bodyOffset + newBlockLength);
+    const slices = uniqueSlices.slice(blockStart, blockEnd);
+    let compressedPayload: Uint8Array | undefined;
+    if (codec === "deflate" && deflateCodec) {
+      const rawPayload = new Uint8Array(blockRawBytes);
+      let payloadOffset = 0;
+      for (const slice of slices) {
+        rawPayload.set(slice, payloadOffset);
+        payloadOffset += slice.byteLength;
+      }
+      compressedPayload = deflateCodec.deflate(rawPayload);
+    }
+
+    const payloadLength = compressedPayload?.byteLength ?? blockRawBytes;
+    blocks.push({
+      countBytes: encodeZigzagLong(blockRecords),
+      sizeBytes: encodeZigzagLong(payloadLength),
+      payloadLength,
+      slices,
+      compressedPayload,
+    });
+    blockStart = blockEnd;
+  }
+
+  let totalBodyLength = 0;
+  for (const block of blocks) {
+    totalBodyLength +=
+      block.countBytes.byteLength +
+      block.sizeBytes.byteLength +
+      block.payloadLength +
+      header.syncMarker.length;
+  }
+
+  const result = new Uint8Array(header.bodyOffset + totalBodyLength);
   result.set(avroBytes.subarray(0, header.bodyOffset), 0);
 
   let writeOffset = header.bodyOffset;
-  result.set(countBytes, writeOffset);
-  writeOffset += countBytes.byteLength;
-  result.set(sizeBytes, writeOffset);
-  writeOffset += sizeBytes.byteLength;
+  for (const block of blocks) {
+    result.set(block.countBytes, writeOffset);
+    writeOffset += block.countBytes.byteLength;
+    result.set(block.sizeBytes, writeOffset);
+    writeOffset += block.sizeBytes.byteLength;
 
-  if (compressedPayload) {
-    result.set(compressedPayload, writeOffset);
-    writeOffset += compressedPayload.byteLength;
-  } else {
-    for (const slice of uniqueSlices) {
-      result.set(slice, writeOffset);
-      writeOffset += slice.byteLength;
+    if (block.compressedPayload) {
+      result.set(block.compressedPayload, writeOffset);
+      writeOffset += block.compressedPayload.byteLength;
+    } else {
+      for (const slice of block.slices) {
+        result.set(slice, writeOffset);
+        writeOffset += slice.byteLength;
+      }
     }
-  }
 
-  result.set(header.syncMarker, writeOffset);
+    result.set(header.syncMarker, writeOffset);
+    writeOffset += header.syncMarker.length;
+  }
 
   return {
     deduplicatedOcf: result,
@@ -1055,9 +1190,10 @@ export function decodeAvroOcfToJson(
   options: {
     maxRecords?: number;
     recordFilter?: (record: AvroJsonRecord) => boolean;
+    parsedHeader?: OcfHeader;
   } = {},
 ): AvroJsonRecord[] {
-  const header = parseHeaderForDecoder(avroBytes);
+  const header = options.parsedHeader ?? parseHeaderForDecoder(avroBytes);
   const codec = header.codec ?? "null";
   if (codec !== "null") {
     throw new AvroOcfError(
@@ -1067,7 +1203,7 @@ export function decodeAvroOcfToJson(
   }
   return decodeNullBody(
     header,
-    avroBytes.slice(header.bodyOffset),
+    avroBytes.subarray(header.bodyOffset),
     options,
   );
 }
@@ -1081,7 +1217,7 @@ export async function decodeAvroOcfToJsonAsync(
   } = {},
 ): Promise<AvroJsonRecord[]> {
   const header = parseHeaderForDecoder(avroBytes);
-  const body = avroBytes.slice(header.bodyOffset);
+  const body = avroBytes.subarray(header.bodyOffset);
   const codec = header.codec ?? "null";
   if (codec === "null") return decodeNullBody(header, body, options);
   if (codec === "deflate") return decodeDeflateBody(header, body, options);
@@ -1303,7 +1439,7 @@ const AVRO_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function readStrictString(bytes: Uint8Array, cursor: Cursor): string {
-  const raw = readDataBytes(bytes, cursor);
+  const raw = readDataBytesView(bytes, cursor);
   try {
     return FATAL_UTF8_DECODER.decode(raw);
   } catch {
@@ -1359,7 +1495,7 @@ function validateStrictValue(
         readFloat(bytes, cursor, 8);
         return;
       case "bytes":
-        readDataBytes(bytes, cursor);
+        readDataBytesView(bytes, cursor);
         return;
       case "string":
         readStrictString(bytes, cursor);

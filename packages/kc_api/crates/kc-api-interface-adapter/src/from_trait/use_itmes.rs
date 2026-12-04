@@ -3,7 +3,7 @@ use kc_api_dto::endpoints as kcapi_main;
 use kc_api_interface::use_items::{PayItem, PayItems, UseItem, UseItems};
 use std::collections::HashMap;
 
-fn normalize_item_description(raw: String) -> String {
+fn normalize_item_description(raw: &str) -> String {
     raw.replace("<br />", "\n")
         .replace("<br/>", "\n")
         .replace("<br>", "\n")
@@ -78,7 +78,7 @@ impl From<kcapi_main::api_get_member::payitem::ApiData> for InterfaceWrapper<Pay
             payitem_id: pay_item.api_payitem_id.trim().parse::<i64>().unwrap_or(0),
             item_type: pay_item.api_type,
             name: pay_item.api_name,
-            description: normalize_item_description(pay_item.api_description),
+            description: normalize_item_description(&pay_item.api_description),
             price: pay_item.api_price,
             count: pay_item.api_count,
         })

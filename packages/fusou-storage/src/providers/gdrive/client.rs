@@ -5,10 +5,8 @@ use crate::runtime_hooks;
 use google_drive3::{
     hyper_rustls, hyper_util, yup_oauth2, yup_oauth2::authenticator::Authenticator, DriveHub,
 };
-use once_cell::sync::Lazy;
 use std::collections::HashMap;
-use std::sync::Mutex;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, Mutex, OnceLock};
 use tokio::sync::OnceCell;
 
 pub type DriveClient =
@@ -31,8 +29,8 @@ const SCOPES: &[&str; 1] = &["https://www.googleapis.com/auth/drive.file"];
     since = "0.4.0",
     note = "Google Drive support is deprecated. Use anonymous authentication instead."
 )]
-pub static CLOUD_PROVIDER_TOKENS: Lazy<Mutex<HashMap<String, UserAccessTokenInfo>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+pub static CLOUD_PROVIDER_TOKENS: LazyLock<Mutex<HashMap<String, UserAccessTokenInfo>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub static USER_GOOGLE_AUTH: OnceCell<
     Authenticator<hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>>,

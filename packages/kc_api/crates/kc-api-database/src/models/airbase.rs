@@ -35,10 +35,11 @@ pub struct AirBase {
 }
 
 impl AirBase {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::air_base::AirBase,
+        data: &kc_api_interface::air_base::AirBase,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
         base_no: Option<i64>,
@@ -47,27 +48,24 @@ impl AirBase {
         let _ = base_no;
 
         let new_plane_info = Uuid::new_v7(ts);
-        let result = data
-            .plane_info
-            .iter()
-            .enumerate()
-            .map(|(plane_info_index, plane_info)| {
-                PlaneInfo::new_ret_option(
-                    ts,
-                    new_plane_info,
-                    plane_info.clone(),
-                    table,
-                    env_uuid,
-                    plane_info_index,
-                )
-            })
-            .collect::<Vec<_>>();
-        let new_plane_info_wrap = match result.iter().all(|x| x.is_some()) {
-            true => Some(new_plane_info),
-            false => None,
-        };
+        let mut all_planes_ok = true;
+        for (plane_info_index, plane_info) in data.plane_info.iter().enumerate() {
+            if PlaneInfo::new_ret_option(
+                ts,
+                new_plane_info,
+                plane_info,
+                table,
+                env_uuid,
+                plane_info_index,
+            )
+            .is_none()
+            {
+                all_planes_ok = false;
+            }
+        }
+        let new_plane_info_wrap = all_planes_ok.then_some(new_plane_info);
 
-        let new_air_base = AirBase {
+        let new_air_base = Self {
             env_uuid,
             uuid,
             #[cfg(schema_since = "0.6.0")]
@@ -108,26 +106,23 @@ impl PlaneInfo {
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::air_base::PlaneInfo,
+        data: &kc_api_interface::air_base::PlaneInfo,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
         let slot_items = SlotItems::load();
-        let slot_item = match slot_items.slot_items.get(&data.slotid) {
-            Some(item) => item,
-            None => {
-                tracing::warn!("PlaneInfo::new: slot_item not found for id {}", data.slotid);
-                return None;
-            }
+        let Some(slot_item) = slot_items.slot_items.get(&data.slotid) else {
+            tracing::warn!("PlaneInfo::new: slot_item not found for id {}", data.slotid);
+            return None;
         };
 
         let new_slot_item = Uuid::new_v7(ts);
         let new_slot_item_wrap =
-            OwnSlotItem::new_ret_option(ts, new_slot_item, slot_item.clone(), table, env_uuid, 0)
+            OwnSlotItem::new_ret_option(ts, new_slot_item, slot_item, table, env_uuid, 0)
                 .map(|()| new_slot_item);
 
-        let new_plane_info: PlaneInfo = PlaneInfo {
+        let new_plane_info = Self {
             uuid,
             index: index as i32,
             env_uuid,

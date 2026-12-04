@@ -12,7 +12,11 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { AlertMessage } from "ui";
 
-import { location_route } from "../utility/location";
+import {
+  location_route,
+  navigateTo,
+  useOptionalNavigate,
+} from "../utility/location";
 import { isTauri } from "../utility/tauri";
 import { SettingsComponent } from "../components/settings/settings.tsx";
 import { LogViewerComponent } from "../components/logger/log-viewer.tsx";
@@ -67,6 +71,7 @@ const DEFAULT_SERVER_LIST: { [key: string]: string } = {
 
 export function StartPage(props: StartProps = {}) {
   createEffect(location_route);
+  const navigate = useOptionalNavigate();
 
   const [activeTab, setActiveTab] = createSignal<StartTabKey>("start");
   const isViewportLockedTab = () => activeTab() === "logs";
@@ -192,7 +197,7 @@ export function StartPage(props: StartProps = {}) {
       setIsLaunching(false);
     }
     if (launchSucceeded && options["open_app"] !== 0) {
-      window.location.href = "/app";
+      navigateTo("/app", navigate);
     }
   };
 
@@ -221,8 +226,9 @@ export function StartPage(props: StartProps = {}) {
       </div>
 
       {/* Start Tab */}
-      <div class={activeTab() === "start" ? "block" : "hidden"}>
-        <div class="bg-base-100 min-h-full">
+      <Show when={activeTab() === "start"}>
+        <div class="block">
+          <div class="bg-base-100 min-h-full">
           <div class="max-w-4xl mx-auto px-6 py-6 space-y-6">
             <header class="space-y-1">
               <h1 class="text-2xl font-bold tracking-tight">Launch Options</h1>
@@ -429,34 +435,35 @@ export function StartPage(props: StartProps = {}) {
             </section>
           </div>
         </div>
-      </div>
+        </div>
+      </Show>
 
       {/* Settings Tab (auth/runtime actions disabled before launch) */}
-      <div class={activeTab() === "settings" ? "block" : "hidden"}>
-        <div class="pt-0 pb-0 pl-0 bg-base-100">
-          <SettingsComponent mode="start" />
+      <Show when={activeTab() === "settings"}>
+        <div class="block">
+          <div class="pt-0 pb-0 pl-0 bg-base-100">
+            <SettingsComponent mode="start" />
+          </div>
         </div>
-      </div>
+      </Show>
 
       {/* Logs Tab */}
-      <div
-        class={
-          activeTab() === "logs"
-            ? "flex-1 min-h-0 flex flex-col bg-base-100"
-            : "hidden"
-        }
-      >
-        <div class="pt-0 pb-0 pl-0 bg-base-100 flex-1 min-h-0 flex flex-col">
-          <LogViewerComponent />
+      <Show when={activeTab() === "logs"}>
+        <div class="flex-1 min-h-0 flex flex-col bg-base-100">
+          <div class="pt-0 pb-0 pl-0 bg-base-100 flex-1 min-h-0 flex flex-col">
+            <LogViewerComponent />
+          </div>
         </div>
-      </div>
+      </Show>
 
       {/* Policy Tab */}
-      <div class={activeTab() === "policy" ? "block" : "hidden"}>
-        <div class="pt-0 pb-0 pl-0 bg-base-100">
-          <PolicyPanelComponent showBackLink={false} />
+      <Show when={activeTab() === "policy"}>
+        <div class="block">
+          <div class="pt-0 pb-0 pl-0 bg-base-100">
+            <PolicyPanelComponent showBackLink={false} />
+          </div>
         </div>
-      </div>
+      </Show>
     </div>
   );
 }

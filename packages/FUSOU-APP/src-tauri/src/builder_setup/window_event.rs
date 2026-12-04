@@ -33,9 +33,8 @@ struct Debouncer {
 impl Debouncer {
     fn new(debounce_duration: Duration) -> Self {
         let (sender, mut receiver) = mpsc::channel(1);
-        let callback: Arc<Mutex<Box<dyn FnMut() + Send + 'static>>> = Arc::new(Mutex::new(
-            Box::new(|| {}) as Box<dyn FnMut() + Send + 'static>,
-        ));
+        let noop: Box<dyn FnMut() + Send + 'static> = Box::new(|| {});
+        let callback: Arc<Mutex<Box<dyn FnMut() + Send + 'static>>> = Arc::new(Mutex::new(noop));
         let callback_clone = Arc::clone(&callback);
 
         task::spawn(async move {
@@ -95,6 +94,8 @@ pub fn window_event_handler(window: &tauri::Window, event: &tauri::WindowEvent) 
             "main" | "combined" => {
                 if let Err(e) = window.hide() {
                     tracing::warn!("failed to hide primary window on close request: {}", e);
+                } else {
+                    crate::window::host::on_primary_window_hidden(window.app_handle());
                 }
                 api.prevent_close();
             }
@@ -102,6 +103,7 @@ pub fn window_event_handler(window: &tauri::Window, event: &tauri::WindowEvent) 
                 if let Err(e) = window.close() {
                     tracing::warn!("failed to close external window: {}", e);
                 } else {
+                    crate::window::host::reset_separate_external_window_memory_state();
                     external::unregister_webview_key_fallback(window.label());
                 }
             }
@@ -113,17 +115,52 @@ pub fn window_event_handler(window: &tauri::Window, event: &tauri::WindowEvent) 
             }
             _ => {}
         },
+        tauri::WindowEvent::Focused(true) => match window.label() {
+            "main" | "combined" => {
+                crate::window::host::on_primary_window_shown(window.app_handle());
+            }
+            "external" => {
+                crate::window::host::on_separate_external_window_shown(window.app_handle());
+            }
+            _ => {}
+        },
         tauri::WindowEvent::Resized(size) => {
             if window.label() == crate::window::host::COMBINED_WINDOW_LABEL {
-                if size.width > 0 && size.height > 0 {
+                if size.width == 0 && size.height == 0 && window.is_minimized().unwrap_or(false) {
+                    crate::window::host::on_primary_window_hidden(window.app_handle());
+                } else if size.width > 0 && size.height > 0 {
+                    if window.is_visible().unwrap_or(false) {
+                        crate::window::host::on_primary_window_shown(window.app_handle());
+                    }
                     crate::window::combined::schedule_sync_combined_layout(window.app_handle(), 16);
                 }
                 return;
             }
+            if window.label() == crate::window::host::MAIN_WEBVIEW_LABEL {
+                if size.width == 0 && size.height == 0 && window.is_minimized().unwrap_or(false) {
+                    crate::window::host::on_primary_window_hidden(window.app_handle());
+                } else if size.width > 0
+                    && size.height > 0
+                    && window.is_visible().unwrap_or(false)
+                {
+                    crate::window::host::on_primary_window_shown(window.app_handle());
+                }
+                return;
+            }
+            if window.label() == crate::window::host::EXTERNAL_WEBVIEW_LABEL {
+                if size.width == 0 && size.height == 0 && window.is_minimized().unwrap_or(false) {
+                    crate::window::host::on_separate_external_window_hidden(window.app_handle());
+                } else if size.width > 0
+                    && size.height > 0
+                    && window.is_visible().unwrap_or(false)
+                {
+                    crate::window::host::on_separate_external_window_shown(window.app_handle());
+                }
+            }
             {
                 let mut ctx = LAST_RESIZE_CONTEXT
                     .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 *ctx = Some((window.clone(), *size));
             }
             #[cfg(target_os = "linux")]
@@ -143,7 +180,7 @@ fn trigger_resize_debouncer() {
 fn handle_external_resize() {
     let Some((window, size)) = LAST_RESIZE_CONTEXT
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take()
     else {
         return;
@@ -173,41 +210,37 @@ fn handle_external_resize() {
 
     let app_configs = configs::get_user_configs_for_app();
     let kc_window = &app_configs.kc_window;
-    let inner_winow_size_width = kc_window.get_default_inner_width() as f64;
-    let inner_winow_size_height = kc_window.get_default_inner_height() as f64;
+    let inner_winow_size_width = f64::from(kc_window.get_default_inner_width());
+    let inner_winow_size_height = f64::from(kc_window.get_default_inner_height());
 
     let target_size = {
         let mut size_before_guard = EXTERNAL_WINDOW_SIZE_BEFORE
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         let mut new_physical = size;
-        let expected_height_from_width = (size.width as f64 * inner_winow_size_height
+        let expected_height_from_width = (f64::from(size.width) * inner_winow_size_height
             / inner_winow_size_width
             + titlebar_physical)
             .round() as u32;
 
-        match *size_before_guard {
-            Some(size_before) => {
-                if size.width != size_before.width {
-                    new_physical.height = expected_height_from_width;
-                } else if size.height != size_before.height {
-                    let game_height = (size.height as f64 - titlebar_physical).max(1.0);
-                    new_physical.width = (game_height * inner_winow_size_width
-                        / inner_winow_size_height)
-                        .round() as u32;
-                } else {
-                    return;
-                }
+        if let Some(size_before) = *size_before_guard {
+            if size.width != size_before.width {
+                new_physical.height = expected_height_from_width;
+            } else if size.height != size_before.height {
+                let game_height = (f64::from(size.height) - titlebar_physical).max(1.0);
+                new_physical.width = (game_height * inner_winow_size_width
+                    / inner_winow_size_height)
+                    .round() as u32;
+            } else {
+                return;
             }
-            None => {
-                if size.height != expected_height_from_width {
-                    new_physical.height = expected_height_from_width;
-                } else {
-                    *size_before_guard = Some(size);
-                    return;
-                }
+        } else {
+            if size.height == expected_height_from_width {
+                *size_before_guard = Some(size);
+                return;
             }
+            new_physical.height = expected_height_from_width;
         }
 
         *size_before_guard = Some(new_physical);

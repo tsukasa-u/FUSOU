@@ -841,8 +841,7 @@ pub async fn save_app_configs(
         .iter()
         .filter(|key| {
             lookup_spec(key.as_str())
-                .map(|spec| spec.requires_restart)
-                .unwrap_or(true)
+                .is_none_or(|spec| spec.requires_restart)
         })
         .cloned()
         .collect();
@@ -905,8 +904,12 @@ fn collect_system_fonts_blocking() -> Vec<String> {
             if lpelfe.is_null() || lparam == 0 {
                 return 1;
             }
-            let set = &mut *(lparam as *mut BTreeSet<String>);
-            let face = &(*lpelfe).lfFaceName;
+            let (set, face) = unsafe {
+                (
+                    &mut *(lparam as *mut BTreeSet<String>),
+                    &(*lpelfe).lfFaceName,
+                )
+            };
             let len = face.iter().position(|&c| c == 0).unwrap_or(face.len());
             if let Ok(name) = String::from_utf16(&face[..len]) {
                 let trimmed = name.trim();
@@ -923,20 +926,20 @@ fn collect_system_fonts_blocking() -> Vec<String> {
             let hdc = GetDC(std::ptr::null_mut());
             if !hdc.is_null() {
                 let mut logfont: LOGFONTW = std::mem::zeroed();
-                logfont.lfCharSet = DEFAULT_CHARSET as u8;
+                logfont.lfCharSet = DEFAULT_CHARSET;
                 EnumFontFamiliesExW(
                     hdc,
-                    &logfont,
+                    &raw const logfont,
                     Some(enum_font_callback),
-                    (&mut fonts as *mut BTreeSet<String>) as LPARAM,
+                    (&raw mut fonts) as LPARAM,
                     0,
                 );
                 ReleaseDC(std::ptr::null_mut(), hdc);
             }
         }
         let mut list: Vec<String> = fonts.into_iter().collect();
-        list.sort_by_key(|name| name.to_lowercase());
-        return list;
+        list.sort_by_cached_key(|name| name.to_lowercase());
+        list
     }
 
     #[cfg(target_os = "linux")]
@@ -974,7 +977,7 @@ fn parse_fc_list_families(stdout: &str) -> Vec<String> {
         }
     }
     let mut list: Vec<String> = fonts.into_iter().collect();
-    list.sort_by_key(|name| name.to_lowercase());
+    list.sort_by_cached_key(|name| name.to_lowercase());
     list
 }
 
@@ -1060,15 +1063,13 @@ mod tests {
             default_keys.difference(&editable_keys).copied().collect();
         assert!(
             uncovered_in_toml.is_empty(),
-            "New or unmapped key(s) in packages/configs/configs.toml must be added to EDITABLE_CONFIG_SPECS and Settings UI: {:?}",
-            uncovered_in_toml
+            "New or unmapped key(s) in packages/configs/configs.toml must be added to EDITABLE_CONFIG_SPECS and Settings UI: {uncovered_in_toml:?}"
         );
 
         let stale_in_specs: Vec<&str> = editable_keys.difference(&default_keys).copied().collect();
         assert!(
             stale_in_specs.is_empty(),
-            "Key(s) listed in EDITABLE_CONFIG_SPECS no longer exist in packages/configs/configs.toml: {:?}",
-            stale_in_specs
+            "Key(s) listed in EDITABLE_CONFIG_SPECS no longer exist in packages/configs/configs.toml: {stale_in_specs:?}"
         );
     }
 
@@ -1080,10 +1081,9 @@ mod tests {
             assert!(!font.trim().is_empty(), "font entry should not be empty");
             assert!(
                 !font.starts_with('@'),
-                "vertical font variant '{}' should be filtered out",
-                font
+                "vertical font variant '{font}' should be filtered out"
             );
-            assert!(seen.insert(font.as_str()), "duplicate font entry '{}'", font);
+            assert!(seen.insert(font.as_str()), "duplicate font entry '{font}'");
         }
         #[cfg(windows)]
         assert!(

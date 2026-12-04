@@ -20,11 +20,12 @@ pub type OwnShipId = Uuid;
 pub type EnemyShipId = Uuid;
 pub type FriendShipId = Uuid;
 
-fn opt_stat_at<T: Copy>(values: &Option<Vec<T>>, idx: usize) -> Option<T> {
-    values.as_ref().and_then(|v| v.get(idx).copied())
+fn opt_stat_at<T: Copy>(values: Option<&[T]>, idx: usize) -> Option<T> {
+    values.and_then(|v| v.get(idx).copied())
 }
 
-fn opt_stat_i32(values: &Option<Vec<i64>>, idx: usize) -> Option<i32> {
+#[cfg(schema_since = "0.5.0")]
+fn opt_stat_i32(values: Option<&[i64]>, idx: usize) -> Option<i32> {
     opt_stat_at(values, idx).map(|v| v as i32)
 }
 
@@ -109,72 +110,52 @@ impl OwnShip {
         } else {
             Ships::load()
         };
-        let ship = match ships.ships.get(&data) {
-            Some(ship) => ship,
-            None => {
-                if data == -1 {
-                    tracing::debug!("OwnShip::new: empty slot for id {}", data);
-                } else {
-                    tracing::warn!("OwnShip::new: ship not found for id {}", data);
-                }
-                return None;
+        let Some(ship) = ships.ships.get(&data) else {
+            if data == -1 {
+                tracing::debug!("OwnShip::new: empty slot for id {data}");
+            } else {
+                tracing::warn!("OwnShip::new: ship not found for id {data}");
             }
+            return None;
         };
 
         let slot_item = SlotItems::load();
         let new_slot = Uuid::new_v7(ts);
-        let new_slot_result = ship.slot.clone().map(|slot| {
-            slot.iter()
-                .enumerate()
-                .map(|(slot_index, slot_id)| {
-                    let slot_item = match slot_item.slot_items.get(slot_id) {
-                        Some(item) => item,
-                        None => {
-                            if *slot_id <= 0 {
-                                tracing::debug!("OwnShip::new: empty slot_item for id {}", slot_id);
-                            } else {
-                                tracing::warn!("OwnShip::new: slot_item not found for id {}", slot_id);
-                            }
-                            return None;
-                        }
-                    };
-                    OwnSlotItem::new_ret_option(
-                        ts,
-                        new_slot,
-                        slot_item.clone(),
-                        table,
-                        env_uuid,
-                        slot_index,
-                    )
-                })
-                .collect::<Vec<_>>()
-        });
-        let new_slot_wrap = match new_slot_result {
-            Some(v) if v.iter().any(|x| x.is_some()) => Some(new_slot),
-            _ => None,
-        };
+        let mut has_slot = false;
+        if let Some(slot) = &ship.slot {
+            for (slot_index, slot_id) in slot.iter().enumerate() {
+                let Some(item) = slot_item.slot_items.get(slot_id) else {
+                    if *slot_id <= 0 {
+                        tracing::debug!("OwnShip::new: empty slot_item for id {slot_id}");
+                    } else {
+                        tracing::warn!("OwnShip::new: slot_item not found for id {slot_id}");
+                    }
+                    continue;
+                };
+                if OwnSlotItem::new_ret_option(ts, new_slot, item, table, env_uuid, slot_index)
+                    .is_some()
+                {
+                    has_slot = true;
+                }
+            }
+        }
+        let new_slot_wrap = has_slot.then_some(new_slot);
 
         let new_ex_slot = Uuid::new_v7(ts);
-        let new_ex_slot_result = ship.slot_ex.map(|slot_ex_id| {
-            let slot_item = match slot_item.slot_items.get(&slot_ex_id) {
-                Some(item) => item,
-                None => {
-                    if slot_ex_id <= 0 {
-                        tracing::debug!("OwnShip::new: empty slot_item for ex id {}", slot_ex_id);
-                    } else {
-                        tracing::warn!("OwnShip::new: slot_item not found for ex id {}", slot_ex_id);
-                    }
-                    return None;
+        let new_ex_slot_result = ship.slot_ex.and_then(|slot_ex_id| {
+            let Some(item) = slot_item.slot_items.get(&slot_ex_id) else {
+                if slot_ex_id <= 0 {
+                    tracing::debug!("OwnShip::new: empty slot_item for ex id {slot_ex_id}");
+                } else {
+                    tracing::warn!("OwnShip::new: slot_item not found for ex id {slot_ex_id}");
                 }
+                return None;
             };
-            OwnSlotItem::new_ret_option(ts, new_ex_slot, slot_item.clone(), table, env_uuid, 0)
+            OwnSlotItem::new_ret_option(ts, new_ex_slot, item, table, env_uuid, 0)
         });
-        let new_ex_slot_wrap = match new_ex_slot_result {
-            Some(v) if v.is_some() => Some(new_ex_slot),
-            _ => None,
-        };
+        let new_ex_slot_wrap = new_ex_slot_result.map(|()| new_ex_slot);
 
-        let new_data: OwnShip = OwnShip {
+        let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
@@ -187,8 +168,8 @@ impl OwnShip {
             slot: new_slot_wrap,
             onsolot: ship
                 .onslot
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             slot_ex: new_ex_slot_wrap,
             fuel: ship.fuel.map(|value| value as i32),
             bull: ship.bull.map(|value| value as i32),
@@ -198,65 +179,65 @@ impl OwnShip {
             #[cfg(schema_until = "0.5.0")]
             karyoku: ship
                 .karyoku
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            karyoku: opt_stat_i32(&ship.karyoku, 0),
+            karyoku: opt_stat_i32(ship.karyoku.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
             raisou: ship
                 .raisou
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            raisou: opt_stat_i32(&ship.raisou, 0),
+            raisou: opt_stat_i32(ship.raisou.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
             taiku: ship
                 .taiku
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            taiku: opt_stat_i32(&ship.taiku, 0),
+            taiku: opt_stat_i32(ship.taiku.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
             soukou: ship
                 .soukou
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            soukou: opt_stat_i32(&ship.soukou, 0),
+            soukou: opt_stat_i32(ship.soukou.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
             kaihi: ship
                 .kaihi
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            kaihi: opt_stat_i32(&ship.kaihi, 0),
+            kaihi: opt_stat_i32(ship.kaihi.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
             taisen: ship
                 .taisen
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            taisen: opt_stat_i32(&ship.taisen, 0),
+            taisen: opt_stat_i32(ship.taisen.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
             sakuteki: ship
                 .sakuteki
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            sakuteki: opt_stat_i32(&ship.sakuteki, 0),
+            sakuteki: opt_stat_i32(ship.sakuteki.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
             lucky: ship
                 .lucky
-                .clone()
-                .map(|values| values.into_iter().map(|value| value as i32).collect()),
+                .as_deref()
+                .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            lucky: opt_stat_i32(&ship.lucky, 0),
+            lucky: opt_stat_i32(ship.lucky.as_deref(), 0),
             sally_area: ship.sally_area.map(|value| value as i32),
             #[cfg(schema_since = "0.6.0")]
             sortie_tag_id: ship.sortie_tag_id.map(|value| value as i32),
             sp_effect_items: ship
                 .sp_effect_items
-                .clone()
+                .as_ref()
                 .map(|item| item.items.keys().map(|&key| key as i32).collect()),
         };
         table.own_ship.push(new_data);
@@ -299,6 +280,7 @@ pub type EnemyShipProps = (
     i32,              // mst_id
 );
 impl EnemyShip {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
@@ -310,27 +292,19 @@ impl EnemyShip {
         let (lv, nowhp, maxhp, slot_values, param_values, mst_ship_id) = data;
 
         let new_slot: Uuid = Uuid::new_v7(ts);
-        let result = slot_values.clone().map(|slot| {
-            slot.iter()
-                .enumerate()
-                .map(|(slot_id_index, slot_id)| {
-                    EnemySlotItem::new_ret_option(
-                        ts,
-                        new_slot,
-                        *slot_id,
-                        table,
-                        env_uuid,
-                        slot_id_index,
-                    )
-                })
-                .collect::<Vec<_>>()
-        });
-        let new_slot_wrap = match result {
-            Some(v) if v.iter().any(|x| x.is_some()) => Some(new_slot),
-            _ => None,
-        };
+        let mut has_slot = false;
+        if let Some(slot) = slot_values {
+            for (slot_id_index, slot_id) in slot.into_iter().enumerate() {
+                if EnemySlotItem::new_ret_option(ts, new_slot, slot_id, table, env_uuid, slot_id_index)
+                    .is_some()
+                {
+                    has_slot = true;
+                }
+            }
+        }
+        let new_slot_wrap = has_slot.then_some(new_slot);
 
-        let new_data: EnemyShip = EnemyShip {
+        let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
@@ -338,10 +312,10 @@ impl EnemyShip {
             nowhp,
             maxhp,
             slot: new_slot_wrap,
-            karyoku: opt_stat_at(&param_values, 0),
-            raisou: opt_stat_at(&param_values, 1),
-            taiku: opt_stat_at(&param_values, 2),
-            soukou: opt_stat_at(&param_values, 3),
+            karyoku: opt_stat_at(param_values.as_deref(), 0),
+            raisou: opt_stat_at(param_values.as_deref(), 1),
+            taiku: opt_stat_at(param_values.as_deref(), 2),
+            soukou: opt_stat_at(param_values.as_deref(), 3),
             mst_ship_id,
         };
         table.enemy_ship.push(new_data);
@@ -386,6 +360,7 @@ pub struct FriendShip {
 }
 
 impl FriendShip {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
@@ -397,27 +372,26 @@ impl FriendShip {
         let new_slot = Uuid::new_v7(ts);
         let (lv, nowhp, maxhp, slot_values, slotnum, param_values, mst_ship_id) = data;
 
-        let result = slot_values.clone().map(|slot| {
-            slot.iter()
-                .enumerate()
-                .map(|(slot_id_index, slot_id)| {
-                    FriendSlotItem::new_ret_option(
-                        ts,
-                        new_slot,
-                        *slot_id,
-                        table,
-                        env_uuid,
-                        slot_id_index,
-                    )
-                })
-                .collect::<Vec<_>>()
-        });
-        let new_slot_wrap = match result {
-            Some(v) if v.iter().any(|x| x.is_some()) => Some(new_slot),
-            _ => None,
-        };
+        let mut has_slot = false;
+        if let Some(slot) = slot_values {
+            for (slot_id_index, slot_id) in slot.into_iter().enumerate() {
+                if FriendSlotItem::new_ret_option(
+                    ts,
+                    new_slot,
+                    slot_id,
+                    table,
+                    env_uuid,
+                    slot_id_index,
+                )
+                .is_some()
+                {
+                    has_slot = true;
+                }
+            }
+        }
+        let new_slot_wrap = has_slot.then_some(new_slot);
 
-        let new_data: FriendShip = FriendShip {
+        let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
@@ -426,10 +400,10 @@ impl FriendShip {
             maxhp,
             slot: new_slot_wrap,
             slotnum,
-            karyoku: opt_stat_at(&param_values, 0),
-            raisou: opt_stat_at(&param_values, 1),
-            taiku: opt_stat_at(&param_values, 2),
-            soukou: opt_stat_at(&param_values, 3),
+            karyoku: opt_stat_at(param_values.as_deref(), 0),
+            raisou: opt_stat_at(param_values.as_deref(), 1),
+            taiku: opt_stat_at(param_values.as_deref(), 2),
+            soukou: opt_stat_at(param_values.as_deref(), 3),
             mst_ship_id,
         };
         table.friend_ship.push(new_data);
@@ -444,12 +418,12 @@ mod tests {
 
     #[test]
     fn opt_stat_at_handles_none_empty_and_short_vectors_without_panic() {
-        assert_eq!(opt_stat_at::<i32>(&None, 0), None);
-        assert_eq!(opt_stat_at::<i32>(&Some(vec![]), 0), None);
-        assert_eq!(opt_stat_at(&Some(vec![42]), 0), Some(42));
-        assert_eq!(opt_stat_at(&Some(vec![42]), 1), None);
-        assert_eq!(opt_stat_at(&Some(vec![10, 20, 30]), 2), Some(30));
-        assert_eq!(opt_stat_at(&Some(vec![10, 20, 30]), 3), None);
+        assert_eq!(opt_stat_at::<i32>(None, 0), None);
+        assert_eq!(opt_stat_at::<i32>(Some(&[]), 0), None);
+        assert_eq!(opt_stat_at(Some(&[42]), 0), Some(42));
+        assert_eq!(opt_stat_at(Some(&[42]), 1), None);
+        assert_eq!(opt_stat_at(Some(&[10, 20, 30]), 2), Some(30));
+        assert_eq!(opt_stat_at(Some(&[10, 20, 30]), 3), None);
     }
 
     #[test]

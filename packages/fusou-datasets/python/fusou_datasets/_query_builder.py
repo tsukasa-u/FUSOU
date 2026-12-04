@@ -91,18 +91,31 @@ class DatasetQuery:
         for f in self._filters:
             mask = f(result)
             result = result[mask]
-        
-        if self._sort_cols:
-            existing_sort_cols = [c for c in self._sort_cols if c in result.columns]
-            if existing_sort_cols:
-                result = result.sort_values(by=existing_sort_cols, ascending=self._sort_ascending)
-        
-        if self._columns:
-            existing_cols = [c for c in self._columns if c in result.columns]
-            result = result[existing_cols]
-            
+
+        existing_cols = (
+            [c for c in self._columns if c in result.columns]
+            if self._columns
+            else None
+        )
+        existing_sort_cols = (
+            [c for c in self._sort_cols if c in result.columns]
+            if self._sort_cols
+            else []
+        )
+
+        # Project down to only output + sort columns BEFORE sorting to avoid copying unused columns.
+        if existing_cols is not None:
+            needed_cols = list(dict.fromkeys(existing_cols + existing_sort_cols))
+            result = result[needed_cols]
+
+        if existing_sort_cols:
+            result = result.sort_values(by=existing_sort_cols, ascending=self._sort_ascending)
+
         if self._limit_n is not None:
             result = result.head(self._limit_n)
+
+        if existing_cols is not None and list(result.columns) != existing_cols:
+            result = result[existing_cols]
             
         return result.reset_index(drop=True)
 

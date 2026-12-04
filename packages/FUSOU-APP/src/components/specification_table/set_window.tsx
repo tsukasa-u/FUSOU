@@ -1,5 +1,5 @@
 import type { Accessor, JSX, Setter } from "solid-js";
-import { For, Match, Show, Switch } from "solid-js";
+import { For, Match, onCleanup, Show, Switch } from "solid-js";
 import type { SetStoreFunction } from "solid-js/store";
 import IconDownArrow from "../../icons/down_arrow";
 import IconUpArrow from "../../icons/up_arrow";
@@ -565,12 +565,28 @@ export const search_name_window = (
 ) => {
   const modalId = `${modal_prefix}_search_name`;
   let searchInputRef: HTMLInputElement | undefined;
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
   const isNameFiltered = () =>
     Object.values(check_name).findIndex((value) => !value) != -1;
 
+  const flushSearch = (value: string) => {
+    if (searchDebounceTimer !== undefined) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = undefined;
+    }
+    cal_search_name(value);
+  };
+
+  onCleanup(() => {
+    if (searchDebounceTimer !== undefined) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = undefined;
+    }
+  });
+
   const clearSearch = (focusInput: boolean) => {
     set_search_name("");
-    cal_search_name("");
+    flushSearch("");
     if (focusInput) searchInputRef?.focus();
   };
 
@@ -616,11 +632,17 @@ export const search_name_window = (
             onInput={(e) => {
               const next = e.currentTarget.value;
               set_search_name(next);
-              cal_search_name(next);
+              if (searchDebounceTimer !== undefined) {
+                clearTimeout(searchDebounceTimer);
+              }
+              searchDebounceTimer = setTimeout(() => {
+                searchDebounceTimer = undefined;
+                cal_search_name(next);
+              }, 150);
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
-                cal_search_name(search_name());
+                flushSearch(search_name());
               }
             }}
           />
@@ -641,7 +663,7 @@ export const search_name_window = (
             title="Search"
             class="btn btn-ghost btn-xs btn-square h-6 w-6 min-h-0 shrink-0 text-base-content/70 hover:text-base-content"
             onClick={() => {
-              cal_search_name(search_name());
+              flushSearch(search_name());
             }}
           >
             <svg

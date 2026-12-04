@@ -242,9 +242,8 @@ export function DeckComponent(props: DeckPortProps) {
 
     const states: JSX.Element[] = [];
     ship_list().forEach((ship) => {
-      const mst_ship = mst_ship_list().find(
-        (mst_ship) => mst_ship.id == ship.ship_id,
-      );
+      const mst_ship =
+        ship.ship_id != null ? mst_ships.mst_ships[ship.ship_id] : undefined;
       if (mst_ship) {
         states.push(
           set_fuel_bullet_state(

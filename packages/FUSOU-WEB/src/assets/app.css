@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source not "../stories/**";
+@source not "../../.storybook/**";
 @plugin "daisyui" {
   themes:
     light --default,

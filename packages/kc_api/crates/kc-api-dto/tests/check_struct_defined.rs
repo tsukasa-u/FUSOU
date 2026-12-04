@@ -36,31 +36,26 @@ fn collect_registered_structs() -> HashSet<String, RandomState> {
     registered
 }
 
-pub fn check_struct_defined(target_path: String) {
-    let files = register_trait::test::get_cached_test_data_files(&target_path);
+pub fn check_struct_defined(target_path: &str) {
+    let files = register_trait::test::get_cached_test_data_files(target_path);
     let mut books = HashSet::<String>::new();
     for file_path in files {
-        let file_name = match file_path.file_name().and_then(|n| n.to_str()) {
-            Some(n) => n,
-            None => continue,
+        let Some(file_name) = file_path.file_name().and_then(|n| n.to_str()) else {
+            continue;
         };
-        let file_path_splited: Vec<&str> = file_name.split("@").collect();
+        let file_path_splited: Vec<&str> = file_name.split('@').collect();
         let mut iter = file_path_splited.iter();
-        if iter.next().map(|s| s.ends_with("S")).unwrap_or(false) {
+        if iter.next().is_some_and(|s| s.ends_with('S')) {
             let mut book = Vec::<String>::new();
-            loop {
-                let element = iter.next();
-                match element {
-                    None => break,
-                    Some(&i) => {
-                        if i.ends_with(".json") {
-                            book.push(i.replace(".json", ""));
-                            break;
-                        } else {
-                            book.push(i.to_string());
-                        }
-                    }
+            for &i in iter {
+                if let Some(stem) = i
+                    .strip_suffix(".json")
+                    .or_else(|| i.strip_suffix(".JSON"))
+                {
+                    book.push(stem.to_string());
+                    break;
                 }
+                book.push(i.to_string());
             }
             let s: String = book.join("/");
             books.insert(s);
@@ -73,13 +68,14 @@ pub fn check_struct_defined(target_path: String) {
     let diff_not_in_data = cfg_hash_set.difference(&books);
 
     let content = diff.clone().collect::<HashSet<&String, RandomState>>();
+    let diff_count = content.len();
 
     let mut file = File::create("./tests/struct_defined.log").unwrap();
     file.write_all(
         format!(
             "unregistered struct ({}/{})\n",
-            diff.clone().count(),
-            books.clone().len()
+            diff_count,
+            books.len()
         )
         .as_bytes(),
     )
@@ -87,12 +83,12 @@ pub fn check_struct_defined(target_path: String) {
     file.write_all(format!("{content:#?}\n").as_bytes())
         .expect("write failed");
 
-    file.write_all("\n".as_bytes()).expect("write failed");
+    file.write_all(b"\n").expect("write failed");
     file.write_all(
         format!(
             "registered struct ({}/{})\n",
-            cfg_hash_set.clone().len(),
-            books.clone().len()
+            cfg_hash_set.len(),
+            books.len()
         )
         .as_bytes(),
     )
@@ -100,12 +96,12 @@ pub fn check_struct_defined(target_path: String) {
     file.write_all(format!("{cfg_hash_set:#?}\n").as_bytes())
         .expect("write failed");
 
-    file.write_all("\n".as_bytes()).expect("write failed");
+    file.write_all(b"\n").expect("write failed");
     file.write_all(
         format!(
             "struct not in test data ({}/{})\n",
             diff_not_in_data.clone().count(),
-            cfg_hash_set.clone().len()
+            cfg_hash_set.len()
         )
         .as_bytes(),
     )
@@ -113,13 +109,18 @@ pub fn check_struct_defined(target_path: String) {
     file.write_all(format!("{diff_not_in_data:#?}\n").as_bytes())
         .expect("write failed");
 
-    file.write_all("\n".as_bytes()).expect("write failed");
-    file.write_all(format!("all struct ({})\n", cfg_hash_set.clone().len()).as_bytes())
+    file.write_all(b"\n").expect("write failed");
+    file.write_all(format!("all struct ({})\n", cfg_hash_set.len()).as_bytes())
         .expect("write failed");
     file.write_all(format!("{cfg_hash_set:#?}\n").as_bytes())
         .expect("write failed");
 
-    if diff.clone().count() > 0 {
-        panic!("\x1b[38;5;{}m There are some not implemented struct for test response data ({}/{}) {:#?}\x1b[m", 8, diff.clone().count(), books.len(), content);
-    }
+    assert!(
+        diff_count == 0,
+        "\x1b[38;5;{}m There are some not implemented struct for test response data ({}/{}) {:#?}\x1b[m",
+        8,
+        diff_count,
+        books.len(),
+        content
+    );
 }

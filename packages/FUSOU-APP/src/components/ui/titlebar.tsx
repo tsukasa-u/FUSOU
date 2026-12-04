@@ -156,12 +156,20 @@ export function CustomTitlebar(props: Props) {
       return;
     }
 
+    let disposed = false;
+
     if (isTauri()) {
       listen<ScreenshotStatus>("fusou-screenshot-status", (event) => {
-        setIsCapturing(event.payload === "started");
+        if (!disposed) {
+          setIsCapturing(event.payload === "started");
+        }
       })
         .then((fn) => {
-          unlistenScreenshotStatus = fn;
+          if (disposed) {
+            fn();
+          } else {
+            unlistenScreenshotStatus = fn;
+          }
         })
         .catch((err) => {
           console.warn("Failed to listen for screenshot status:", err);
@@ -189,9 +197,14 @@ export function CustomTitlebar(props: Props) {
     }
 
     onCleanup(() => {
-      if (unlistenScreenshotStatus) unlistenScreenshotStatus();
+      disposed = true;
+      if (unlistenScreenshotStatus) {
+        unlistenScreenshotStatus();
+        unlistenScreenshotStatus = undefined;
+      }
       if (volumeDebounceTimer !== null) {
         clearTimeout(volumeDebounceTimer);
+        volumeDebounceTimer = null;
       }
     });
   });

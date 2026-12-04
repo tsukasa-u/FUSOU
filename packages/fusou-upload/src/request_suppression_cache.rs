@@ -59,14 +59,14 @@ impl LocalRequestSuppressionCache {
         let file_path = file_path.into();
         if let Some(parent) = file_path.parent() {
             fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create cache parent directory: {}", e))?;
+                .map_err(|e| format!("failed to create cache parent directory: {e}"))?;
         }
 
         {
             let mut guard = self
                 .persistence_file
                 .write()
-                .unwrap_or_else(|e| e.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             *guard = Some(file_path.clone());
         }
 
@@ -78,7 +78,7 @@ impl LocalRequestSuppressionCache {
     pub fn rotate_scope(&self, new_scope: Option<&str>) -> bool {
         let next = new_scope.map(str::to_string);
         let changed = {
-            let mut guard = self.scope.write().unwrap_or_else(|e| e.into_inner());
+            let mut guard = self.scope.write().unwrap_or_else(std::sync::PoisonError::into_inner);
             let changed = *guard != next;
             if changed {
                 self.entries.clear();
@@ -130,7 +130,7 @@ impl LocalRequestSuppressionCache {
         let now_ms = Self::now_epoch_millis();
         let mut entries = Vec::new();
 
-        for item in self.entries.iter() {
+        for item in &self.entries {
             if item.expires_at <= now {
                 continue;
             }
@@ -148,7 +148,7 @@ impl LocalRequestSuppressionCache {
             scope: self
                 .scope
                 .read()
-                .unwrap_or_else(|e| e.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             entries,
         }
@@ -164,7 +164,7 @@ impl LocalRequestSuppressionCache {
     fn read_persistence_path(&self) -> Option<PathBuf> {
         self.persistence_file
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
@@ -174,12 +174,12 @@ impl LocalRequestSuppressionCache {
         }
 
         let content = fs::read_to_string(file_path)
-            .map_err(|e| format!("failed to read suppression cache file: {}", e))?;
+            .map_err(|e| format!("failed to read suppression cache file: {e}"))?;
         let parsed: PersistedState = serde_json::from_str(&content)
-            .map_err(|e| format!("failed to parse suppression cache file: {}", e))?;
+            .map_err(|e| format!("failed to parse suppression cache file: {e}"))?;
 
         {
-            let mut scope_guard = self.scope.write().unwrap_or_else(|e| e.into_inner());
+            let mut scope_guard = self.scope.write().unwrap_or_else(std::sync::PoisonError::into_inner);
             *scope_guard = parsed.scope;
         }
 
@@ -211,7 +211,7 @@ impl LocalRequestSuppressionCache {
         let now_ms = Self::now_epoch_millis();
         let mut entries = Vec::new();
 
-        for item in self.entries.iter() {
+        for item in &self.entries {
             if item.expires_at <= now {
                 continue;
             }
@@ -226,14 +226,14 @@ impl LocalRequestSuppressionCache {
         let scope = self
             .scope
             .read()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
 
         let payload = PersistedState { scope, entries };
         let json = serde_json::to_string_pretty(&payload)
-            .map_err(|e| format!("failed to serialize suppression cache: {}", e))?;
+            .map_err(|e| format!("failed to serialize suppression cache: {e}"))?;
         fs::write(path, json)
-            .map_err(|e| format!("failed to write suppression cache file: {}", e))?;
+            .map_err(|e| format!("failed to write suppression cache file: {e}"))?;
         Ok(())
     }
 }

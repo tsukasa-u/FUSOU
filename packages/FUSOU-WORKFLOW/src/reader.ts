@@ -19,13 +19,13 @@
  * - Hot + Cold (multi-block, parallel): < 500ms
  */
 
-import { detectCompressionCodec } from "./utils/compression";
 import {
-  parseAllDeflateAvroBlocks,
-  parseAllNullAvroBlocks,
+  decodeAvroDataBlocksWithContext,
   getAvroHeaderLengthFromPrefix,
-  parseDeflateAvroBlock,
-  parseNullAvroBlock,
+  getAvroRecordPrimaryKey,
+  parseOcfHeader,
+  prepareAvroDecoderContext,
+  type AvroJsonRecord,
 } from "@fusou/compaction-core";
 import { computeSchemaFingerprint } from "./avro-builders.js";
 import { fetchHotData as fetchTursoHotData, BufferLogRecord } from "./db";
@@ -86,11 +86,13 @@ interface BlockIndex {
 
 type JsonRecord = Record<string, unknown>;
 
-function validateRecords(records: unknown[]): JsonRecord[] {
-  return records.flatMap((record) => {
+function appendValidatedRecords(target: JsonRecord[], records: unknown[]): void {
+  for (const record of records) {
     const parsed = JsonRecordSchema.safeParse(record);
-    return parsed.success ? [parsed.data] : [];
-  });
+    if (parsed.success) {
+      target.push(parsed.data);
+    }
+  }
 }
 
 function recordTimestamp(record: JsonRecord): number {
@@ -127,28 +129,17 @@ async function fetchHotData(env: Env, params: QueryParams): Promise<JsonRecord[]
     const data = toUint8Array(row.data);
 
     try {
-      // Parse Avro OCF header to get schema and codec info
-      const headerLen = getAvroHeaderLengthFromPrefix(data);
-      const header = data.slice(0, headerLen);
-      const body = data.slice(headerLen);
-
-      // Detect codec and deserialize accordingly
-      const codec = detectCompressionCodec(header);
-
+      // Parse Avro OCF header once and slice body zero-copy
+      const header = parseOcfHeader(data);
+      const body = data.subarray(header.bodyOffset);
       if (body.length === 0) {
         // Empty OCF (no data blocks)
         continue;
       }
 
-      if (codec === "deflate") {
-        // FIXED: Parse ALL deflate-compressed blocks (not just the first one)
-        const records = await parseAllDeflateAvroBlocks(header, body);
-        allRecords.push(...validateRecords(records));
-      } else {
-        // FIXED: Parse ALL uncompressed blocks (not just the first one)
-        const records = parseAllNullAvroBlocks(header, body);
-        allRecords.push(...validateRecords(records));
-      }
+      const context = prepareAvroDecoderContext(header);
+      const records = await decodeAvroDataBlocksWithContext(context, body);
+      appendValidatedRecords(allRecords, records);
     } catch (err) {
       console.error(
         `[Reader] Failed to parse Hot data row ${row.id}:`,
@@ -313,8 +304,10 @@ async function parseSchemaFingerprintFromHeader(
   }
 }
 
+let cachedBundledFingerprints: FingerprintVersionMap | null = null;
+
 function loadSchemaFingerprintMap(env: Env): FingerprintVersionMap {
-  // Priority: env var override > bundled fingerprints.json
+  // Priority: env var override > cached bundled fingerprints.json
   if (env.TABLE_FINGERPRINTS_JSON) {
     try {
       const parsed = FingerprintVersionMapSchema.safeParse(
@@ -325,9 +318,11 @@ function loadSchemaFingerprintMap(env: Env): FingerprintVersionMap {
       // Fall through to bundled
     }
   }
-  // Use bundled fingerprints (imported at build time from configs/fingerprints.json)
-  const parsedBundled = FingerprintVersionMapSchema.safeParse(bundledFingerprints);
-  return parsedBundled.success ? parsedBundled.data : {};
+  if (!cachedBundledFingerprints) {
+    const parsedBundled = FingerprintVersionMapSchema.safeParse(bundledFingerprints);
+    cachedBundledFingerprints = parsedBundled.success ? parsedBundled.data : {};
+  }
+  return cachedBundledFingerprints;
 }
 
 async function validateHeaderTableVersion(
@@ -355,27 +350,8 @@ async function validateHeaderTableVersion(
 }
 
 /**
- * Deserialize Avro data block(s) to JSON records
- * FIXED: Uses multi-block parsers to handle OCF files with multiple data blocks.
- * Previously only parsed the first block, silently dropping records from subsequent blocks.
- */
-async function deserializeAvroBlock(
-  header: Uint8Array,
-  dataBlock: Uint8Array,
-): Promise<unknown[]> {
-  const codec = detectCompressionCodec(header);
-  if (codec === "deflate") {
-    // FIXED: Use multi-block parser for deflate codec
-    return await parseAllDeflateAvroBlocks(header, dataBlock);
-  }
-  // FIXED: Use multi-block parser for null/none codec
-  return parseAllNullAvroBlocks(header, dataBlock);
-}
-
-/**
- * Merge Hot and Cold data, deduplicate by content hash
- * Note: Deduplication uses JSON stringification for simplicity
- * For production, consider using a more robust hash function
+ * Fetch Cold data from R2 via Range requests, reusing a single prepared Avro decoder
+ * context per file across all blocks.
  */
 async function fetchColdData(
   r2: R2Bucket,
@@ -385,23 +361,26 @@ async function fetchColdData(
 ): Promise<JsonRecord[]> {
   if (indexes.length === 0) return [];
 
-  // Group by file to cache headers
+  // Group by file to cache headers and decoder contexts
   const fileGroups = new Map<string, BlockIndex[]>();
   for (const idx of indexes) {
-    if (!fileGroups.has(idx.file_path)) {
-      fileGroups.set(idx.file_path, []);
+    let list = fileGroups.get(idx.file_path);
+    if (!list) {
+      list = [];
+      fileGroups.set(idx.file_path, list);
     }
-    fileGroups.get(idx.file_path)!.push(idx);
+    list.push(idx);
   }
 
-  // Fetch all blocks in parallel
   const allRecords: JsonRecord[] = [];
 
   for (const [filePath, blocks] of fileGroups.entries()) {
-    // Fetch header once per file
+    // Fetch header once per file and build reusable decoder context once
     const header = await fetchAvroHeader(r2, filePath);
-    // Optional: verify header codec matches index expectation, if provided
-    const headerCodec = detectCompressionCodec(header);
+    const decoderContext = prepareAvroDecoderContext(header);
+    const rawHeaderCodec = decoderContext.header.codec;
+    const headerCodec =
+      rawHeaderCodec && rawHeaderCodec !== "null" ? rawHeaderCodec : null;
 
     // Schema namespace/fingerprint validation (per file, using file's own table_version)
     const fileTableVersion = blocks[0]?.table_version; // All blocks in a file share the same version
@@ -412,8 +391,8 @@ async function fetchColdData(
       tableName,
     );
 
-    // Fetch all blocks for this file in parallel
-    const blockPromises = blocks.map((block) => {
+    // Validate codec consistency before starting R2 fetches so no partial requests leak on mismatch
+    for (const block of blocks) {
       if (
         block.compression_codec &&
         headerCodec &&
@@ -423,23 +402,25 @@ async function fetchColdData(
           `Compression codec mismatch for ${filePath}: header=${headerCodec}, index=${block.compression_codec}`,
         );
       }
-      return fetchColdBlock(
+    }
+
+    // Fetch all blocks for this file in parallel
+    const blockPromises = blocks.map((block) =>
+      fetchColdBlock(
         r2,
         filePath,
         block.start_byte,
         block.length,
         block.compression_codec,
-      );
-    });
+      ),
+    );
 
     const blockBuffers = await Promise.all(blockPromises);
-    // Deserialize each block (codec-aware)
-    const parsePromises = blockBuffers.map((buf) =>
-      deserializeAvroBlock(header, buf),
+    const parsedBlocks = await Promise.all(
+      blockBuffers.map((buf) => decodeAvroDataBlocksWithContext(decoderContext, buf)),
     );
-    const parsedBlocks = await Promise.all(parsePromises);
     for (const recs of parsedBlocks) {
-      allRecords.push(...validateRecords(recs));
+      appendValidatedRecords(allRecords, recs);
     }
   }
 
@@ -449,28 +430,21 @@ async function fetchColdData(
 function mergeAndDeduplicate(
   hotRecords: JsonRecord[],
   coldRecords: JsonRecord[],
+  tableName: string,
 ): JsonRecord[] {
-  // Combine
-  const combined = [...coldRecords, ...hotRecords];
+  // Deduplicate by Avro primary key, letting newer Hot records overwrite older Cold records
+  // (consistent with snapshot_generator.ts), then sort chronologically.
+  const byKey = new Map<string, JsonRecord>();
 
-  // Sort by timestamp
-  combined.sort((a, b) => recordTimestamp(a) - recordTimestamp(b));
-
-  // Deduplicate by content hash (not just timestamp)
-  // This prevents losing records with same timestamp but different content
-  const seen = new Set<string>();
-  const deduplicated: JsonRecord[] = [];
-
-  for (const record of combined) {
-    // Create a simple hash from record content
-    // In production, use a proper hash function (e.g., SHA-256)
-    const hash = JSON.stringify(record) ?? "";
-    if (!seen.has(hash)) {
-      seen.add(hash);
-      deduplicated.push(record);
-    }
+  for (const record of coldRecords) {
+    byKey.set(getAvroRecordPrimaryKey(tableName, record as AvroJsonRecord), record);
+  }
+  for (const record of hotRecords) {
+    byKey.set(getAvroRecordPrimaryKey(tableName, record as AvroJsonRecord), record);
   }
 
+  const deduplicated = [...byKey.values()];
+  deduplicated.sort((a, b) => recordTimestamp(a) - recordTimestamp(b));
   return deduplicated;
 }
 
@@ -543,23 +517,27 @@ export async function handleRead(
       const filePath = firstIndex.file_path;
       const blocks = indexes.filter((i) => i.file_path === filePath);
       const header = await fetchAvroHeader(env.BATTLE_DATA_BUCKET, filePath);
-      const blockPromises = blocks.map((b) =>
-        fetchColdBlock(
-          env.BATTLE_DATA_BUCKET,
-          filePath,
-          b.start_byte,
-          b.length,
-          b.compression_codec,
-        ),
-      );
-      const buffers = await Promise.all(blockPromises);
+      let blockIdx = -1;
       const readable = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(header);
-          for (const buf of buffers) {
-            controller.enqueue(buf);
+        async pull(controller) {
+          if (blockIdx === -1) {
+            blockIdx = 0;
+            controller.enqueue(header);
+            return;
           }
-          controller.close();
+          if (blockIdx >= blocks.length) {
+            controller.close();
+            return;
+          }
+          const b = blocks[blockIdx++]!;
+          const buf = await fetchColdBlock(
+            env.BATTLE_DATA_BUCKET,
+            filePath,
+            b.start_byte,
+            b.length,
+            b.compression_codec,
+          );
+          controller.enqueue(buf);
         },
       });
       const headers = new Headers({
@@ -570,13 +548,12 @@ export async function handleRead(
       return new Response(readable, { status: 200, headers });
     }
 
-    // Step 1: Fetch Hot data (fast, always fresh)
-    const hotRecords = await fetchHotData(env, params);
-    console.log(`Hot records: ${hotRecords.length}`);
-
-    // Step 2: Fetch Cold indexes (fast D1 query)
-    const coldIndexes = await fetchColdIndexes(env.BATTLE_INDEX_DB, params);
-    console.log(`Cold indexes: ${coldIndexes.length}`);
+    // Step 1 & 2: Fetch Hot data and Cold indexes in parallel
+    const [hotRecords, coldIndexes] = await Promise.all([
+      fetchHotData(env, params),
+      fetchColdIndexes(env.BATTLE_INDEX_DB, params),
+    ]);
+    console.log(`Hot records: ${hotRecords.length}, Cold indexes: ${coldIndexes.length}`);
 
     // Detect mixed table versions
     const uniqueVersions = new Set(coldIndexes.map((idx) => normalizeTableVersion(idx.table_version)));
@@ -599,7 +576,7 @@ export async function handleRead(
     console.log(`Cold records: ${coldRecords.length}`);
 
     // Step 4: Merge and deduplicate
-    const mergedRecords = mergeAndDeduplicate(hotRecords, coldRecords);
+    const mergedRecords = mergeAndDeduplicate(hotRecords, coldRecords, params.table_name);
 
     // Step 5: Return with caching headers
     const headers = new Headers({

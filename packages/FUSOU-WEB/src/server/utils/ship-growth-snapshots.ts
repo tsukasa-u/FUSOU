@@ -117,19 +117,61 @@ export async function compressJsonToBrotli(data: unknown): Promise<Uint8Array> {
   return new Uint8Array(compressed.buffer, compressed.byteOffset, compressed.byteLength);
 }
 
-/**
- * Decompresses Brotli binary buffer into parsed JSON object.
- */
-export async function decompressBrotliToJson<T>(data: ArrayBuffer | Uint8Array): Promise<T> {
-  const buf = data instanceof Uint8Array ? Buffer.from(data) : Buffer.from(data);
+function isLikelyPlainJsonBytes(buf: Uint8Array): boolean {
+  for (let i = 0; i < buf.byteLength; i++) {
+    const b = buf[i];
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+    return b === 0x7b || b === 0x5b; // '{' or '['
+  }
+  return false;
+}
+
+async function decompressBrotliToText(data: ArrayBuffer | Uint8Array): Promise<string> {
+  const buf =
+    data instanceof Uint8Array
+      ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+      : Buffer.from(data);
+  if (buf.byteLength === 0) {
+    throw new SyntaxError("Empty ship-growth snapshot");
+  }
   if (buf.byteLength > MAX_SHIP_GROWTH_JSON_BYTES) {
     throw new Error("Ship-growth snapshot exceeds the 16 MiB input limit");
   }
   // Legacy snapshots can contain plain JSON under a .br key.
-  try {
-    return JSON.parse(buf.toString("utf-8")) as T;
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+  if (isLikelyPlainJsonBytes(buf)) {
+    const text = buf.toString("utf-8");
+    try {
+      JSON.parse(text);
+      return text;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  const decoded = await brotliDecompressAsync(buf, { maxOutputLength: MAX_SHIP_GROWTH_JSON_BYTES });
+  return decoded.toString("utf-8");
+}
+
+/**
+ * Decompresses Brotli binary buffer into parsed JSON object.
+ */
+export async function decompressBrotliToJson<T>(data: ArrayBuffer | Uint8Array): Promise<T> {
+  const buf =
+    data instanceof Uint8Array
+      ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+      : Buffer.from(data);
+  if (buf.byteLength === 0) {
+    throw new SyntaxError("Empty ship-growth snapshot");
+  }
+  if (buf.byteLength > MAX_SHIP_GROWTH_JSON_BYTES) {
+    throw new Error("Ship-growth snapshot exceeds the 16 MiB input limit");
+  }
+  // Legacy snapshots can contain plain JSON under a .br key.
+  if (isLikelyPlainJsonBytes(buf)) {
+    try {
+      return JSON.parse(buf.toString("utf-8")) as T;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
   }
   const decoded = await brotliDecompressAsync(buf, { maxOutputLength: MAX_SHIP_GROWTH_JSON_BYTES });
   return JSON.parse(decoded.toString("utf-8")) as T;
@@ -143,25 +185,60 @@ export async function decompressBrotliToJson<T>(data: ArrayBuffer | Uint8Array):
  * Cloudflare CDN handles edge gzip/br compression automatically for plain JSON responses.
  */
 export async function serveShipGrowthSnapshot(
-  _c: Context,
+  c: Context,
   r2Obj: R2ObjectBody,
   cacheControl = "public, max-age=3600, stale-while-revalidate=86400",
 ): Promise<Response> {
+  const etag = r2Obj.httpEtag;
+  const ifNoneMatch = c.req?.header?.("If-None-Match");
+  if (etag && ifNoneMatch) {
+    const tags = ifNoneMatch
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean);
+    if (tags.includes("*") || tags.includes(etag) || tags.includes(`W/${etag}`)) {
+      if (r2Obj.body && typeof r2Obj.body.cancel === "function") {
+        await r2Obj.body.cancel().catch(() => {});
+      }
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": cacheControl,
+          "X-FUSOU-Cache": "SNAPSHOT-HIT",
+          "X-FUSOU-Data-Source": "R2-SNAPSHOT",
+        },
+      });
+    }
+  }
+
   const headers = new Headers();
   headers.set("Content-Type", "application/json; charset=utf-8");
   headers.set("Cache-Control", cacheControl);
   headers.set("X-FUSOU-Cache", "SNAPSHOT-HIT");
   headers.set("X-FUSOU-Data-Source", "R2-SNAPSHOT");
-  if (r2Obj.httpEtag) {
-    headers.set("ETag", r2Obj.httpEtag);
+  if (etag) {
+    headers.set("ETag", etag);
   }
 
   if (r2Obj.size > MAX_SHIP_GROWTH_JSON_BYTES) {
+    if (r2Obj.body && typeof r2Obj.body.cancel === "function") {
+      await r2Obj.body.cancel().catch(() => {});
+    }
     throw new Error("Ship-growth snapshot exceeds the 16 MiB input limit");
   }
-  const value = z.looseObject({ ok: z.literal(true) })
-    .parse(await decompressBrotliToJson<unknown>(await r2Obj.arrayBuffer()));
-  return new Response(JSON.stringify(value), { status: 200, headers });
+
+  const jsonText = await decompressBrotliToText(await r2Obj.arrayBuffer());
+  const parsed: unknown = JSON.parse(jsonText);
+  if (
+    parsed === null ||
+    typeof parsed !== "object" ||
+    Array.isArray(parsed) ||
+    (parsed as { ok?: unknown }).ok !== true
+  ) {
+    throw new Error("Ship-growth snapshot payload missing ok: true");
+  }
+  return new Response(jsonText, { status: 200, headers });
 }
 
 /**

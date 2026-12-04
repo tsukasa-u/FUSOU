@@ -33,3 +33,6 @@ epoch_20250627 = [
 	"kc-api-interface/epoch_20250627",
 	"kc-api-parser/epoch_20250627",
 ]
+
+[lints]
+workspace = true

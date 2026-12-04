@@ -47,9 +47,56 @@ let fusouIsMuted = Boolean(window.__fusouInitialMuted);
 /* =========================================================================
  * Web Audio API & HTML5 Media Interception (Windows WebView2 Volume Control)
  * Must be installed immediately before any game scripts run.
+ * Uses WeakRef + FinalizationRegistry so completed/discarded Audio & GainNode
+ * instances are never pinned in memory.
  * ========================================================================= */
-const activeFusouGainNodes = new Set();
-const activeFusouMediaElements = new Set();
+const createWeakRegistry = () => {
+  const hasWeakRef = typeof WeakRef === "function";
+  const itemToRef = new WeakMap();
+  const refs = new Set();
+  const finalizer =
+    hasWeakRef && typeof FinalizationRegistry === "function"
+      ? new FinalizationRegistry((ref) => {
+          refs.delete(ref);
+        })
+      : null;
+
+  return {
+    add(item) {
+      if (!item || typeof item !== "object") return;
+      if (itemToRef.has(item)) return;
+      const entry = hasWeakRef ? new WeakRef(item) : item;
+      itemToRef.set(item, entry);
+      refs.add(entry);
+      if (finalizer) {
+        try {
+          finalizer.register(item, entry, entry);
+        } catch (_) {}
+      }
+    },
+    forEachAlive(fn) {
+      for (const entry of refs) {
+        const value = hasWeakRef ? entry.deref() : entry;
+        if (!value) {
+          refs.delete(entry);
+          continue;
+        }
+        if (fn(value) === false) {
+          refs.delete(entry);
+          itemToRef.delete(value);
+          if (finalizer) {
+            try {
+              finalizer.unregister(entry);
+            } catch (_) {}
+          }
+        }
+      }
+    },
+  };
+};
+
+const activeFusouGainNodes = createWeakRegistry();
+const activeFusouMediaElements = createWeakRegistry();
 let nativeMediaVolumeDescriptor = null;
 
 try {
@@ -294,8 +341,11 @@ const applyVolumeToPage = (volume, muted) => {
 
   // 1. Web Audio API Master Gain Nodes
   if (enableAudioInterception) {
-    activeFusouGainNodes.forEach((gainNode) => {
+    activeFusouGainNodes.forEachAlive((gainNode) => {
       try {
+        if (gainNode.context && gainNode.context.state === "closed") {
+          return false;
+        }
         try {
           gainNode.gain.setValueAtTime(
             effectiveVolume,
@@ -303,11 +353,13 @@ const applyVolumeToPage = (volume, muted) => {
           );
         } catch (_) {}
         gainNode.gain.value = effectiveVolume;
-      } catch (_) {}
+      } catch (_) {
+        return false;
+      }
     });
 
     // 2. Tracked HTML5 Media Elements (including in-memory new Audio() instances)
-    activeFusouMediaElements.forEach(applyToMedia);
+    activeFusouMediaElements.forEachAlive(applyToMedia);
   }
 
   // 3. DOM HTMLMediaElements (<audio>, <video>)
@@ -348,10 +400,19 @@ const applyVolumeToPage = (volume, muted) => {
   } catch (_) {}
 };
 
+// Apply volume once DOM/resources finish loading instead of polling every second.
+// All Web Audio contexts and HTMLMediaElements are already intercepted synchronously at creation/play.
 if (enableAudioInterception) {
-  setInterval(() => {
-    applyVolumeToPage(fusouCurrentVolume, fusouIsMuted);
-  }, 1000);
+  window.addEventListener(
+    "DOMContentLoaded",
+    () => applyVolumeToPage(fusouCurrentVolume, fusouIsMuted),
+    { once: true }
+  );
+  window.addEventListener(
+    "load",
+    () => applyVolumeToPage(fusouCurrentVolume, fusouIsMuted),
+    { once: true }
+  );
 }
 
 if (!isTop) {
@@ -359,6 +420,13 @@ if (!isTop) {
   // SUBFRAME EXECUTION PATH (osapi.dmm.com / KanColle kcs2 / index.php)
   // =========================================================================
   let hasSyncedVolumeFromTop = false;
+  let syncTimer = null;
+  const stopSyncTimer = () => {
+    if (syncTimer !== null) {
+      clearInterval(syncTimer);
+      syncTimer = null;
+    }
+  };
 
   // Message listener for cross-frame coordination in subframe
   window.addEventListener("message", (e) => {
@@ -381,19 +449,26 @@ if (!isTop) {
     // Handle volume change broadcast from parent/top
     if (data.type === "fusou-set-volume") {
       hasSyncedVolumeFromTop = true;
+      stopSyncTimer();
       applyVolumeToPage(data.volume, data.muted);
 
-      // Relay downward to all nested child frames (e.g. osapi.dmm.com -> kcs2)
+      // Relay downward once per unique child frame (e.g. osapi.dmm.com -> kcs2)
+      const relayed = new Set();
       try {
         const len = window.frames ? window.frames.length : 0;
         for (let i = 0; i < len; i++) {
-          safePostMessage(window.frames[i], data);
+          const child = window.frames[i];
+          if (child && !relayed.has(child)) {
+            relayed.add(child);
+            safePostMessage(child, data);
+          }
         }
       } catch (_) {}
       try {
         if (typeof document.querySelectorAll === "function") {
           document.querySelectorAll("iframe").forEach((f) => {
-            if (f && f.contentWindow) {
+            if (f && f.contentWindow && !relayed.has(f.contentWindow)) {
+              relayed.add(f.contentWindow);
               safePostMessage(f.contentWindow, data);
             }
           });
@@ -418,29 +493,35 @@ if (!isTop) {
     }
   });
 
-  // Register this subframe with top window and fetch current volume
+  // Register this subframe with top window and fetch current volume once.
+  // Stops retrying immediately after the first sync (or after max attempts) to avoid
+  // an infinite cross-frame postMessage loop.
+  let syncAttempts = 0;
+  const MAX_SYNC_ATTEMPTS = 12;
+
   const syncWithTop = () => {
+    if (hasSyncedVolumeFromTop || syncAttempts >= MAX_SYNC_ATTEMPTS) {
+      stopSyncTimer();
+      return;
+    }
+    syncAttempts += 1;
     try {
       if (window.top && window.top !== window) {
         safePostMessage(window.top, { type: "fusou-register-frame" });
-        safePostMessage(window.top, { type: "fusou-get-volume" });
       }
       if (
         window.parent &&
         window.parent !== window &&
         window.parent !== window.top
       ) {
-        safePostMessage(window.parent, { type: "fusou-register-frame" });
         safePostMessage(window.parent, { type: "fusou-get-volume" });
       }
     } catch (_) {}
   };
   syncWithTop();
-  const regTimer = setInterval(syncWithTop, 1500);
-  setTimeout(() => {
-    clearInterval(regTimer);
-    setInterval(syncWithTop, 5000);
-  }, 30000);
+  if (!hasSyncedVolumeFromTop) {
+    syncTimer = setInterval(syncWithTop, 1000);
+  }
 
   // Forward keyboard shortcuts from subframe to top window
   const forwardShortcut = (action) => {
@@ -526,15 +607,16 @@ function requestNativeShortcut(action) {
 // Set of direct window proxies for all child/nested frames (maintained by top window)
 const registeredFusouFrames = new Set();
 
-function postMessageRecursive(win, msg, depth = 0) {
-  if (!win || depth > 6) return;
+function postMessageRecursive(win, msg, visited, depth = 0) {
+  if (!win || depth > 6 || visited.has(win)) return;
+  visited.add(win);
   safePostMessage(win, msg);
 
   try {
     const len = win.frames ? win.frames.length : 0;
     for (let i = 0; i < len; i++) {
       try {
-        postMessageRecursive(win.frames[i], msg, depth + 1);
+        postMessageRecursive(win.frames[i], msg, visited, depth + 1);
       } catch (_) {}
     }
   } catch (_) {}
@@ -545,7 +627,7 @@ function postMessageRecursive(win, msg, depth = 0) {
       iframes.forEach((frame) => {
         try {
           if (frame && frame.contentWindow) {
-            postMessageRecursive(frame.contentWindow, msg, depth + 1);
+            postMessageRecursive(frame.contentWindow, msg, visited, depth + 1);
           }
         } catch (_) {}
       });
@@ -554,28 +636,33 @@ function postMessageRecursive(win, msg, depth = 0) {
 }
 
 function broadcastToAllFrames(msg) {
+  const visited = new Set([window]);
   registeredFusouFrames.forEach((frameProxy) => {
     try {
       if (frameProxy && frameProxy.closed) {
         registeredFusouFrames.delete(frameProxy);
         return;
       }
-      safePostMessage(frameProxy, msg);
+      if (frameProxy && !visited.has(frameProxy)) {
+        visited.add(frameProxy);
+        safePostMessage(frameProxy, msg);
+      }
     } catch (_) {
       registeredFusouFrames.delete(frameProxy);
     }
   });
-  postMessageRecursive(window, msg);
+  try {
+    const len = window.frames ? window.frames.length : 0;
+    for (let i = 0; i < len; i++) {
+      try {
+        postMessageRecursive(window.frames[i], msg, visited, 1);
+      } catch (_) {}
+    }
+  } catch (_) {}
   try {
     const gameFrame = document.getElementById("game_frame");
     if (gameFrame && gameFrame.contentWindow) {
-      safePostMessage(gameFrame.contentWindow, msg);
-      try {
-        const subLen = gameFrame.contentWindow.frames ? gameFrame.contentWindow.frames.length : 0;
-        for (let i = 0; i < subLen; i++) {
-          safePostMessage(gameFrame.contentWindow.frames[i], msg);
-        }
-      } catch (_) {}
+      postMessageRecursive(gameFrame.contentWindow, msg, visited, 1);
     }
   } catch (_) {}
 }
@@ -666,6 +753,7 @@ const TITLEBAR_HEIGHT = isDocked ? 0 : 32;
 let oldUrl = "";
 let isInitialized = false;
 let areShortcutsBound = false;
+let titlebarAbortController = null;
 let dockedResizeEdges = { top: false, bottom: true, left: true, right: false };
 
 const FUSOU_LOGO_SVG = `
@@ -1596,10 +1684,19 @@ const injectTitlebar = () => {
     window.__fusouSetVolume(fusouCurrentVolume, fusouIsMuted);
   };
 
+  if (titlebarAbortController) {
+    titlebarAbortController.abort();
+  }
+  titlebarAbortController =
+    typeof AbortController === "function" ? new AbortController() : null;
+  const windowListenerOpts = titlebarAbortController
+    ? { signal: titlebarAbortController.signal }
+    : undefined;
+
   slider.addEventListener("mousedown", startDrag);
   slider.addEventListener("touchstart", startDrag, { passive: true });
-  window.addEventListener("mouseup", stopDrag);
-  window.addEventListener("touchend", stopDrag);
+  window.addEventListener("mouseup", stopDrag, windowListenerOpts);
+  window.addEventListener("touchend", stopDrag, windowListenerOpts);
 
   slider.oninput = (e) => {
     isUserDraggingSlider = true;
@@ -1776,13 +1873,28 @@ const applyLayout = () => {
   }
 };
 
+let layoutFramePending = false;
+const scheduleApplyLayout = () => {
+  if (layoutFramePending) return;
+  layoutFramePending = true;
+  const run = () => {
+    layoutFramePending = false;
+    applyLayout();
+  };
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(run);
+  } else {
+    setTimeout(run, 16);
+  }
+};
+
 const observer = new MutationObserver(() => {
   if (oldUrl !== location.href) {
     window.dispatchEvent(new CustomEvent("urlChange"));
     oldUrl = location.href;
   }
 
-  applyLayout();
+  scheduleApplyLayout();
 });
 
 const initialize = () => {

@@ -2,12 +2,12 @@ use apache_avro::{from_value, AvroSchema, Error, Reader};
 use register_trait::TraitForDecode;
 use serde::Deserialize;
 
-pub fn decode<T>(datas: Vec<u8>) -> Result<Vec<T>, Error>
+pub fn decode<T>(datas: &[u8]) -> Result<Vec<T>, Error>
 where
     T: TraitForDecode + AvroSchema + for<'de> Deserialize<'de>,
 {
     let schema = T::get_schema();
-    let reader = Reader::with_schema(&schema, &datas[..])?;
+    let reader = Reader::with_schema(&schema, datas)?;
     let mut result = Vec::new();
 
     for record_res in reader {
@@ -42,13 +42,12 @@ mod tests {
         writer
             .append(Value::Record(vec![("value".to_owned(), Value::Long(42))]))
             .unwrap();
-        let encoded = writer.into_inner().unwrap();
-        let decoded = decode::<DecodeTestRecord>(encoded.clone()).unwrap();
+        let mut encoded = writer.into_inner().unwrap();
+        let decoded = decode::<DecodeTestRecord>(&encoded).unwrap();
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].value, 42);
 
-        let mut corrupted = encoded;
-        *corrupted.last_mut().unwrap() ^= 0xff;
-        assert!(decode::<DecodeTestRecord>(corrupted).is_err());
+        *encoded.last_mut().unwrap() ^= 0xff;
+        assert!(decode::<DecodeTestRecord>(&encoded).is_err());
     }
 }

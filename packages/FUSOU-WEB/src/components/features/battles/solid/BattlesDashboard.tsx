@@ -4,10 +4,13 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  ErrorBoundary,
+  lazy,
   on,
   onCleanup,
   onMount,
   Show,
+  Suspense,
   Match,
   Switch,
   For,
@@ -23,14 +26,14 @@ import { ActiveFilterChips, type FilterChipItem } from "@/components/common/soli
 import BattleSearchFilterBar from "./BattleSearchFilterBar";
 import type { MasterDataJsonResponse } from "@/features/simulator/api-response-schemas";
 
-// We'll lazy load or dynamically import the sub-panels to keep bundle size manageable if needed,
-// but for SPA we can just import them directly.
-import BattlesListPanel from "../../stats/solid/BattlesListPanel";
-import BattleMapFlowPanel from "../../map-flow/solid/BattleMapFlowPanel";
-import BattleDetailPanel, {
-  type BattleDetailLoadStatus,
-} from "../../battle-detail/solid/BattleDetailPanel";
-import BattleDropsPanel from "../../drops/solid/BattleDropsPanel"; // New component
+import type { BattleDetailLoadStatus } from "../../battle-detail/solid/BattleDetailPanel";
+import { LoadingState } from "@/components/common/solid/LoadingState";
+
+// Code-split heavy battle sub-panels so only the active tab is downloaded & evaluated.
+const BattlesListPanel = lazy(() => import("../../stats/solid/BattlesListPanel"));
+const BattleMapFlowPanel = lazy(() => import("../../map-flow/solid/BattleMapFlowPanel"));
+const BattleDetailPanel = lazy(() => import("../../battle-detail/solid/BattleDetailPanel"));
+const BattleDropsPanel = lazy(() => import("../../drops/solid/BattleDropsPanel"));
 import BattleTabs from "./BattleTabs"; // We'll create this Solid component
 import BattleDataSettingsModal from "./BattleDataSettingsModal";
 import BattleFilterSettingsModal from "./BattleFilterSettingsModal";
@@ -1104,28 +1107,41 @@ export default function BattlesDashboard(props: {
         </Show>
 
         <div class="mt-4">
-          <Switch>
-            <Match when={activeTab() === "list"}>
-              <BattlesListPanel dashboardState={dashboardState} />
-            </Match>
-            <Match when={activeTab() === "map-flow"}>
-              <BattleMapFlowPanel dashboardState={dashboardState} />
-            </Match>
-            <Match when={activeTab() === "detail"}>
-              <BattleDetailPanel
-                battleId={selectedDetailId()}
-                battleIndex={selectedBattleIndex()}
-                datasetId={selectedDatasetId()}
-                repository={repository}
-                periods={periods()}
-                onBattleIndexChange={(index) => setSelectedBattleIndex(index)}
-                onLoadStatusChange={setDetailLoadStatus}
-              />
-            </Match>
-            <Match when={activeTab() === "drops"}>
-              <BattleDropsPanel dashboardState={dashboardState} />
-            </Match>
-          </Switch>
+          <ErrorBoundary
+            fallback={(_err, reset) => (
+              <div class="alert alert-error flex items-center justify-between gap-4">
+                <span>パネルの読み込みに失敗しました。通信環境を確認して再試行してください。</span>
+                <button type="button" class="btn btn-sm" onClick={reset}>
+                  再読み込み
+                </button>
+              </div>
+            )}
+          >
+            <Suspense fallback={<LoadingState message="パネルを読み込み中..." />}>
+              <Switch>
+                <Match when={activeTab() === "list"}>
+                  <BattlesListPanel dashboardState={dashboardState} />
+                </Match>
+                <Match when={activeTab() === "map-flow"}>
+                  <BattleMapFlowPanel dashboardState={dashboardState} />
+                </Match>
+                <Match when={activeTab() === "detail"}>
+                  <BattleDetailPanel
+                    battleId={selectedDetailId()}
+                    battleIndex={selectedBattleIndex()}
+                    datasetId={selectedDatasetId()}
+                    repository={repository}
+                    periods={periods()}
+                    onBattleIndexChange={(index) => setSelectedBattleIndex(index)}
+                    onLoadStatusChange={setDetailLoadStatus}
+                  />
+                </Match>
+                <Match when={activeTab() === "drops"}>
+                  <BattleDropsPanel dashboardState={dashboardState} />
+                </Match>
+              </Switch>
+            </Suspense>
+          </ErrorBoundary>
         </div>
       <BattleDataSettingsModal
           ref={(element) => {

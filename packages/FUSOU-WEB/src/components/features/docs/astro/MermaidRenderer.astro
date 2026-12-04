@@ -1,10 +1,19 @@
 <script type="module" is:inline>
-  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-
-  mermaid.initialize({ startOnLoad: false });
-
+  let mermaidPromise = null;
   let isRendering = false;
-  let renderScheduled = false;
+
+  async function loadMermaid() {
+    if (!mermaidPromise) {
+      mermaidPromise = import(
+        "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs"
+      ).then((mod) => {
+        const mermaid = mod.default;
+        mermaid.initialize({ startOnLoad: false });
+        return mermaid;
+      });
+    }
+    return mermaidPromise;
+  }
 
   async function renderPendingDiagrams() {
     if (isRendering) return;
@@ -18,6 +27,7 @@
 
     isRendering = true;
     try {
+      const mermaid = await loadMermaid();
       for (const diagram of diagrams) {
         try {
           await mermaid.run({ nodes: [diagram] });
@@ -29,15 +39,12 @@
       }
     } finally {
       isRendering = false;
-      scheduleRender();
     }
   }
 
   function scheduleRender() {
-    if (renderScheduled) return;
-    renderScheduled = true;
+    if (!document.querySelector("pre.mermaid")) return;
     requestAnimationFrame(() => {
-      renderScheduled = false;
       void renderPendingDiagrams();
     });
   }
@@ -50,8 +57,5 @@
     scheduleRender();
   }
 
-  new MutationObserver(scheduleRender).observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-  });
+  document.addEventListener("astro:page-load", scheduleRender);
 </script>

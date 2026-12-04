@@ -10,8 +10,7 @@ import "../../css/divider.css";
 import { isTauri, safeTauriListen } from "../../utility/tauri";
 import { APP_EVENTS } from "../../utility/app_events";
 import { invoke } from "@tauri-apps/api/core";
-import { VList } from "virtua/solid";
-import { createStore } from "solid-js/store";
+import { VList, type VListHandle } from "virtua/solid";
 
 export type LogEntry = {
   datetime: string;
@@ -24,110 +23,261 @@ export type LogViewerProps = {
   initialLogs?: LogEntry[];
 };
 
-export function LogViewerComponent(props: LogViewerProps = {}) {
-  type MessageVisitor = {
-    datetime: string;
-    level: string;
-    target: string;
-    metadata: string;
-    message?: string;
-    method?: string;
-    uri?: string;
-    status?: string;
-    content_type?: string;
-  };
+const MAX_UI_LOGS = 2000;
+const LIVE_LOG_FLUSH_MS = 80;
+const SCROLL_BOTTOM_MARGIN_PX = 8;
+const NEAR_BOTTOM_THRESHOLD_PX = 200;
 
-  const [logStore, setLogStore] = createStore<LogEntry[]>(
-    props.initialLogs ? [...props.initialLogs] : [],
+const PALETTE = [
+  "bg-info/15 text-info",
+  "bg-success/15 text-success",
+  "bg-error/15 text-error",
+  "bg-warning/15 text-warning",
+  "bg-primary/15 text-primary",
+  "bg-accent/15 text-accent",
+] as const;
+
+const WELL_KNOWN_TARGETS: Record<string, string> = {
+  runtime: "bg-base-300 text-base-content/80",
+  network: "bg-info/15 text-info",
+  storage: "bg-success/15 text-success",
+  api: "bg-primary/15 text-primary",
+};
+
+const LEVEL_BADGE_MAP: Record<string, string> = {
+  TRACE: "bg-base-300 text-base-content/80",
+  DEBUG: "bg-info/20 text-info",
+  INFO: "bg-success/20 text-success",
+  WARN: "bg-warning/20 text-warning",
+  ERROR: "bg-error/20 text-error",
+};
+
+function targetBadgeClass(target: string): string {
+  if (target in WELL_KNOWN_TARGETS) return WELL_KNOWN_TARGETS[target];
+  let h = 0;
+  for (let i = 0; i < target.length; i++) {
+    h = (h * 31 + target.charCodeAt(i)) | 0;
+  }
+  return PALETTE[Math.abs(h) % PALETTE.length];
+}
+
+function levelBadgeClass(level: string): string {
+  return LEVEL_BADGE_MAP[level] ?? "bg-base-300 text-base-content/80";
+}
+
+type MessageVisitor = {
+  datetime?: string;
+  level?: string;
+  target?: string;
+  metadata?: string;
+  message?: string;
+  method?: string;
+  uri?: string;
+  status?: string;
+  content_type?: string;
+};
+
+function processMessagePayload(payload: MessageVisitor): string {
+  let message = payload.message ?? "";
+  if (payload.content_type) {
+    message = message
+      ? `${message} (${payload.content_type})`
+      : `(${payload.content_type})`;
+  }
+  if (payload.method && payload.uri) {
+    message = `[${payload.method}] ${payload.uri} ${message}`;
+  } else if (payload.status && payload.uri) {
+    message = `[${payload.status}] ${payload.uri} ${message}`;
+  }
+  return message;
+}
+
+function toLogEntry(payload: MessageVisitor): LogEntry {
+  return {
+    datetime: payload.datetime || "",
+    level: payload.level || "",
+    target: payload.target || "",
+    message: processMessagePayload(payload),
+  };
+}
+
+function sameLogEntry(a: LogEntry, b: LogEntry): boolean {
+  return (
+    a.datetime === b.datetime &&
+    a.level === b.level &&
+    a.target === b.target &&
+    a.message === b.message
+  );
+}
+
+function mergeSnapshotWithPending(
+  snapshot: LogEntry[],
+  pending: LogEntry[],
+): LogEntry[] {
+  if (pending.length === 0) return snapshot;
+  const maxOverlap = Math.min(snapshot.length, pending.length);
+  let overlap = 0;
+  for (let len = maxOverlap; len > 0; len--) {
+    let matches = true;
+    const snapStart = snapshot.length - len;
+    for (let i = 0; i < len; i++) {
+      if (!sameLogEntry(snapshot[snapStart + i], pending[i])) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      overlap = len;
+      break;
+    }
+  }
+  const tail = overlap > 0 ? pending.slice(overlap) : pending;
+  if (tail.length === 0) return snapshot;
+  const combined = [...snapshot, ...tail];
+  return combined.length > MAX_UI_LOGS
+    ? combined.slice(-MAX_UI_LOGS)
+    : combined;
+}
+
+export function LogViewerComponent(props: LogViewerProps = {}) {
+  const [logs, setLogs] = createSignal<LogEntry[]>(
+    props.initialLogs ? props.initialLogs.slice(-MAX_UI_LOGS) : [],
   );
   const [isLoading, setIsLoading] = createSignal(false);
 
   // UI state for search and filters
   const [search, setSearch] = createSignal("");
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  let autoScrollRafId: number | undefined;
+  let checkScrollRafId: number | undefined;
+  let pendingLogs: LogEntry[] = [];
+  let isReloading = false;
+  let disposed = false;
 
   const handleSearchInput = (value: string) => {
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
+      searchTimer = undefined;
       setSearch(value);
     }, 250);
   };
 
-  onCleanup(() => {
-    if (searchTimer) clearTimeout(searchTimer);
-  });
   const [levelFilter, setLevelFilter] = createSignal<string>("ALL");
   const [targetFilter, setTargetFilter] = createSignal<string>("ALL");
-  const [showScrollButton, setShowScrollButton] = createSignal(true);
+  const [showScrollButton, setShowScrollButton] = createSignal(false);
   const [copyStatus, setCopyStatus] = createSignal<string>("");
 
-  // Scroll behavior tuning constants
-  // Small margin to tolerate minor layout shifts when judging "at bottom".
-  const SCROLL_BOTTOM_MARGIN_PX = 8;
-  // If remaining scroll distance is below this threshold, treat as near bottom
-  // and auto-scroll on new logs.
-  const NEAR_BOTTOM_THRESHOLD_PX = 200;
-  // Extra padding to ensure reaching absolute bottom with virtualized lists.
-  const EXTRA_SCROLL_PADDING_PX = 400;
+  let listContainer: HTMLDivElement | undefined;
+  let searchInput: HTMLInputElement | undefined;
+  let vlistHandle: VListHandle | undefined;
+  let isNearBottom = true;
 
-  const MAX_ITERATIONS = 10;
+  const updateScrollButtonVisibility = () => {
+    if (!vlistHandle) return;
+    const remaining =
+      vlistHandle.scrollSize -
+      vlistHandle.viewportSize -
+      vlistHandle.scrollOffset;
+    isNearBottom = remaining < NEAR_BOTTOM_THRESHOLD_PX;
+    setShowScrollButton(remaining > SCROLL_BOTTOM_MARGIN_PX);
+  };
 
-  // Load all logs from backend on mount
-  onMount(() => reloadLogs());
+  const scheduleScrollCheck = () => {
+    if (checkScrollRafId !== undefined || typeof requestAnimationFrame === "undefined") {
+      return;
+    }
+    checkScrollRafId = requestAnimationFrame(() => {
+      checkScrollRafId = undefined;
+      if (!disposed) {
+        updateScrollButtonVisibility();
+      }
+    });
+  };
 
-  // Derive unique targets from the store for the target filter dropdown
+  const flushPendingLogs = () => {
+    flushTimer = undefined;
+    if (disposed || isReloading || pendingLogs.length === 0) return;
+    const batch = pendingLogs;
+    pendingLogs = [];
+    setLogs((prev) => {
+      const total = prev.length + batch.length;
+      if (total <= MAX_UI_LOGS) {
+        return [...prev, ...batch];
+      }
+      const drop = total - MAX_UI_LOGS;
+      if (drop >= prev.length) {
+        return batch.slice(-MAX_UI_LOGS);
+      }
+      return [...prev.slice(drop), ...batch];
+    });
+  };
+
+  const enqueueLogEntry = (payload: MessageVisitor) => {
+    if (disposed) return;
+    pendingLogs.push(toLogEntry(payload));
+    if (pendingLogs.length > MAX_UI_LOGS) {
+      pendingLogs = pendingLogs.slice(-MAX_UI_LOGS);
+    }
+    if (!isReloading && !flushTimer) {
+      flushTimer = setTimeout(flushPendingLogs, LIVE_LOG_FLUSH_MS);
+    }
+  };
+
+  // Reload all logs in a single state replacement (avoids O(N^2) per-entry updates)
+  const reloadLogs = async () => {
+    if (!isTauri() || isReloading) return;
+    isReloading = true;
+    setIsLoading(true);
+    pendingLogs = [];
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+    }
+    try {
+      const allLogs = await invoke<MessageVisitor[]>("get_all_logs");
+      if (disposed) return;
+      const bounded =
+        allLogs.length > MAX_UI_LOGS
+          ? allLogs.slice(-MAX_UI_LOGS)
+          : allLogs;
+      const inFlightPending = pendingLogs;
+      pendingLogs = [];
+      setLogs(mergeSnapshotWithPending(bounded.map(toLogEntry), inFlightPending));
+    } catch (error) {
+      console.error("Failed to reload logs:", error);
+    } finally {
+      isReloading = false;
+      if (!disposed) {
+        setIsLoading(false);
+        if (pendingLogs.length > 0 && !flushTimer) {
+          flushTimer = setTimeout(flushPendingLogs, LIVE_LOG_FLUSH_MS);
+        }
+        scheduleScrollCheck();
+      }
+    }
+  };
+
   const uniqueTargets = createMemo(() => {
     const set = new Set<string>();
-    for (const e of logStore) set.add(e.target || "");
-    return Array.from(set).filter((t) => t !== "");
+    for (const e of logs()) {
+      if (e.target) set.add(e.target);
+    }
+    return Array.from(set);
   });
 
-  // Theme-adaptive semantic palette and deterministic assignment for targets
-  const palette = [
-    "bg-info/15 text-info",
-    "bg-success/15 text-success",
-    "bg-error/15 text-error",
-    "bg-warning/15 text-warning",
-    "bg-primary/15 text-primary",
-    "bg-accent/15 text-accent",
-  ];
-
-  function targetBadgeClass(target: string) {
-    const wellKnown: Record<string, string> = {
-      runtime: "bg-base-300 text-base-content/80",
-      network: "bg-info/15 text-info",
-      storage: "bg-success/15 text-success",
-      api: "bg-primary/15 text-primary",
-    };
-    if (target in wellKnown) return wellKnown[target];
-    // fallback deterministic hash
-    let h = 0;
-    for (let i = 0; i < target.length; i++)
-      h = (h * 31 + target.charCodeAt(i)) | 0;
-    const idx = Math.abs(h) % palette.length;
-    return palette[idx];
-  }
-
-  // Theme-adaptive DaisyUI semantic color mapping for log levels
-  function levelBadgeClass(level: string) {
-    const map: Record<string, string> = {
-      TRACE: "bg-base-300 text-base-content/80",
-      DEBUG: "bg-info/20 text-info",
-      INFO: "bg-success/20 text-success",
-      WARN: "bg-warning/20 text-warning",
-      ERROR: "bg-error/20 text-error",
-    };
-    return map[level] ?? "bg-base-300 text-base-content/80";
-  }
-
-  // Compute filtered logs based on search and filters
   const filteredLogs = createMemo(() => {
+    const all = logs();
+    const level = levelFilter();
+    const target = targetFilter();
     const q = search().trim().toLowerCase();
-    return logStore.filter((entry) => {
-      if (levelFilter() !== "ALL" && entry.level !== levelFilter())
-        return false;
-      if (targetFilter() !== "ALL" && entry.target !== targetFilter())
-        return false;
+    if (level === "ALL" && target === "ALL" && q === "") {
+      return all;
+    }
+    return all.filter((entry) => {
+      if (level !== "ALL" && entry.level !== level) return false;
+      if (target !== "ALL" && entry.target !== target) return false;
       if (!q) return true;
       return (
         entry.message.toLowerCase().includes(q) ||
@@ -137,160 +287,31 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
     });
   });
 
-  // Helper function to process message payload
-  const processMessagePayload = (payload: MessageVisitor): string => {
-    let message = payload.message ?? "";
-    if (payload.content_type) {
-      message += ` (${payload.content_type}) ${message}`;
-    }
-    if (payload.method && payload.uri) {
-      message = `[${payload.method}] ${payload.uri} ${message}`;
-    } else if (payload.status && payload.uri) {
-      message = `[${payload.status}] ${payload.uri} ${message}`;
-    }
-    return message;
-  };
-
-  // Helper function to add log entry to store
-  const addLogEntry = (payload: MessageVisitor) => {
-    const message = processMessagePayload(payload);
-    setLogStore(logStore.length, {
-      datetime: payload.datetime || "",
-      level: payload.level || "",
-      target: payload.target || "",
-      message,
-    });
-  };
-
-  // Helper function to reload all logs
-  const reloadLogs = async () => {
-    if (!isTauri()) return;
-    setIsLoading(true);
-    try {
-      const allLogs = await invoke<MessageVisitor[]>("get_all_logs");
-      setLogStore([]);
-      allLogs.forEach(addLogEntry);
-    } catch (error) {
-      console.error("Failed to reload logs:", error);
-    } finally {
-      setIsLoading(false);
-      setTimeout(checkScrollPosition, 200);
-    }
-  };
-
-  // Helper function to clear all filters
   const clearFilters = () => {
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = undefined;
+    }
+    if (searchInput) {
+      searchInput.value = "";
+    }
     setSearch("");
     setLevelFilter("ALL");
     setTargetFilter("ALL");
   };
 
-  // Reference to the list container so we can auto-scroll to bottom on new logs
-  let listContainer: HTMLDivElement | undefined;
-  let vlistScrollElement: HTMLElement | undefined;
-
-  // Handle scroll to detect if user is at bottom (element-based)
-  const handleScroll = () => {
-    const scrollElement = vlistScrollElement || findScrollElement();
-    if (!scrollElement) return;
-
-    const { scrollTop, scrollHeight, clientHeight } = scrollElement;
-    const maxScroll = scrollHeight - clientHeight;
-    const remaining = maxScroll - scrollTop;
-
-    // If remaining scroll is within margin, we're at bottom
-    const isAtBottom = remaining <= SCROLL_BOTTOM_MARGIN_PX;
-    setShowScrollButton(!isAtBottom);
-  };
-
-  // Find the actual scrollable element
-  const findScrollElement = (): HTMLElement | null => {
-    if (!listContainer) return null;
-
-    // VList creates a scrollable div inside - find it by checking all children
-    const walkElements = (el: Element): HTMLElement | null => {
-      if (el instanceof HTMLElement) {
-        const style = window.getComputedStyle(el);
-        const isScrollable =
-          (style.overflow === "auto" ||
-            style.overflow === "scroll" ||
-            style.overflowY === "auto" ||
-            style.overflowY === "scroll") &&
-          el.scrollHeight > el.clientHeight;
-
-        if (isScrollable) {
-          el.removeEventListener("scroll", handleScroll);
-          el.addEventListener("scroll", handleScroll, { passive: true });
-          return el;
-        }
-      }
-
-      for (const child of Array.from(el.children)) {
-        const found = walkElements(child);
-        if (found) return found;
-      }
-      return null;
-    };
-
-    const found = walkElements(listContainer);
-    if (found) {
-      vlistScrollElement = found;
-      return found;
-    }
-
-    return listContainer;
-  };
-
-  // Check initial scroll position after mount
-  const checkScrollPosition = () => {
-    handleScroll();
-  };
-
-  // Scroll to bottom function - handles virtualized list by scrolling in stages
   const scrollToBottom = () => {
-    if (!listContainer) return;
-
-    const scrollElement = findScrollElement();
-    if (!scrollElement) {
-      return;
-    }
-
-    // Function to scroll and check if we need to continue
-    const scrollStep = (iteration: number) => {
-      const { scrollTop, scrollHeight, clientHeight } = scrollElement;
-      const maxScroll = scrollHeight - clientHeight;
-      const remaining = maxScroll - scrollTop;
-
-      // If we're within threshold of bottom, we're done
-      if (remaining <= SCROLL_BOTTOM_MARGIN_PX) {
-        setTimeout(() => checkScrollPosition(), 100);
-        return;
-      }
-
-      if (iteration > MAX_ITERATIONS) {
-        setTimeout(() => checkScrollPosition(), 100);
-        return;
-      }
-
-      // Scroll to current max
-      scrollElement.scrollTo({
-        top: maxScroll + EXTRA_SCROLL_PADDING_PX,
-        behavior: iteration === 1 ? "smooth" : "auto", // Smooth only first time
-      });
-
-      // Wait for layout update and continue
-      setTimeout(() => scrollStep(iteration + 1), 150);
-    };
-
-    scrollStep(1);
+    const list = filteredLogs();
+    if (!vlistHandle || list.length === 0) return;
+    isNearBottom = true;
+    vlistHandle.scrollToIndex(list.length - 1, { align: "end", smooth: true });
+    scheduleScrollCheck();
   };
 
-  // Copy all visible logs to clipboard
   const copyLogsToClipboard = async () => {
     if (copyStatus() !== "") return;
 
-    const logs = filteredLogs();
-    const text = logs
+    const text = filteredLogs()
       .map(
         (entry) =>
           `${entry.datetime} [${entry.level}] [${entry.target}] ${entry.message}`,
@@ -299,67 +320,100 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
 
     try {
       await navigator.clipboard.writeText(text);
-      // Show transient copied feedback
+      if (disposed) return;
       setCopyStatus("Copied");
-      setTimeout(() => setCopyStatus(""), 1400);
-      console.log("Logs copied to clipboard");
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyTimer = undefined;
+        setCopyStatus("");
+      }, 1400);
     } catch (error) {
+      if (disposed) return;
       setCopyStatus("Failed");
-      setTimeout(() => setCopyStatus(""), 2000);
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyTimer = undefined;
+        setCopyStatus("");
+      }, 2000);
       console.error("Failed to copy logs:", error);
     }
   };
 
-  // Auto-scroll to the latest log when filteredLogs grows
+  // Coalesced auto-scroll when filteredLogs grows and user is near the bottom
   createEffect(() => {
     const len = filteredLogs().length;
-    // run after DOM updates
-    setTimeout(() => {
-      try {
-        const scrollElement = vlistScrollElement || findScrollElement();
-        if (scrollElement) {
-          // Check if already at bottom before auto-scrolling
-          const { scrollTop, scrollHeight, clientHeight } = scrollElement;
-          const isNearBottom =
-            scrollHeight - scrollTop - clientHeight < NEAR_BOTTOM_THRESHOLD_PX;
-          if (isNearBottom) {
-            // Add extra padding to ensure we reach the absolute bottom
-            scrollElement.scrollTop =
-              scrollElement.scrollHeight + EXTRA_SCROLL_PADDING_PX;
-          }
-          // Re-evaluate button visibility shortly after content settles
-          setTimeout(checkScrollPosition, SCROLL_BOTTOM_MARGIN_PX * 25);
-        }
-      } catch (_e) {
-        // ignore
+    if (len === 0 || !isNearBottom) {
+      scheduleScrollCheck();
+      return;
+    }
+    if (typeof requestAnimationFrame === "undefined") return;
+    if (autoScrollRafId !== undefined) {
+      cancelAnimationFrame(autoScrollRafId);
+    }
+    autoScrollRafId = requestAnimationFrame(() => {
+      autoScrollRafId = undefined;
+      if (disposed || !vlistHandle) return;
+      const currentLen = filteredLogs().length;
+      if (currentLen > 0 && isNearBottom) {
+        vlistHandle.scrollToIndex(currentLen - 1, { align: "end" });
       }
-    }, 0);
-    return len;
+      updateScrollButtonVisibility();
+    });
   });
 
-  createEffect(() => {
-    const unlisten_data = safeTauriListen<MessageVisitor>(
+  onMount(() => {
+    let resizeObserver: ResizeObserver | undefined;
+    if (listContainer && typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        scheduleScrollCheck();
+      });
+      resizeObserver.observe(listContainer);
+    }
+
+    const unlistenLogEvent = safeTauriListen<MessageVisitor>(
       APP_EVENTS.LogEvent,
-      // eslint-disable-next-line solid/reactivity
       (event) => {
-        addLogEntry(event.payload);
+        enqueueLogEntry(event.payload);
+      },
+      () => {
+        if (disposed) return;
+        void invoke("set_log_stream_enabled", { enabled: true })
+          .then(() => {
+            if (disposed) {
+              void invoke("set_log_stream_enabled", { enabled: false }).catch(
+                () => {},
+              );
+              return;
+            }
+            void reloadLogs();
+          })
+          .catch(() => {
+            if (!disposed) {
+              void reloadLogs();
+            }
+          });
       },
     );
 
-    onCleanup(unlisten_data);
-  });
+    if (!isTauri()) {
+      scheduleScrollCheck();
+    }
 
-  // Sync scroll-to-bottom button visibility when container size changes (e.g., toolbar wrapping)
-  onMount(() => {
-    if (!listContainer || typeof ResizeObserver === "undefined") return;
-    const resizeObserver = new ResizeObserver(() => {
-      checkScrollPosition();
-    });
-    resizeObserver.observe(listContainer);
     onCleanup(() => {
-      resizeObserver.disconnect();
-      listContainer?.removeEventListener("scroll", handleScroll);
-      vlistScrollElement?.removeEventListener("scroll", handleScroll);
+      disposed = true;
+      unlistenLogEvent();
+      resizeObserver?.disconnect();
+      if (searchTimer) clearTimeout(searchTimer);
+      if (copyTimer) clearTimeout(copyTimer);
+      if (flushTimer) clearTimeout(flushTimer);
+      if (autoScrollRafId !== undefined) cancelAnimationFrame(autoScrollRafId);
+      if (checkScrollRafId !== undefined) cancelAnimationFrame(checkScrollRafId);
+      pendingLogs = [];
+      if (isTauri()) {
+        void invoke("set_log_stream_enabled", { enabled: false }).catch(
+          () => {},
+        );
+      }
     });
   });
 
@@ -368,6 +422,9 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
       <div class="flex flex-wrap items-center gap-2 shrink-0">
         <div class="mx-2 py-1 text-sm shrink-0">Log Table</div>
         <input
+          ref={(el) => {
+            searchInput = el;
+          }}
           class="input input-sm flex-1 min-w-[min(200px,100%)] max-w-md"
           placeholder="Search messages, target, datetime..."
           onInput={(e) =>
@@ -419,14 +476,6 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
         <div
           ref={(el) => {
             listContainer = el as HTMLDivElement;
-            // Attach scroll listener to the outer container and do initial check
-            setTimeout(() => {
-              listContainer?.removeEventListener("scroll", handleScroll);
-              listContainer?.addEventListener("scroll", handleScroll, {
-                passive: true,
-              });
-              checkScrollPosition();
-            }, 100);
           }}
           class="absolute inset-0 rounded-box border-base-300 border flex flex-col overflow-hidden bg-base-100"
         >
@@ -440,7 +489,12 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
           </div>
           <div class="flex-1 min-h-0">
             <VList
+              ref={(handle) => {
+                vlistHandle = handle;
+                scheduleScrollCheck();
+              }}
               data={filteredLogs()}
+              onScroll={updateScrollButtonVisibility}
               style={{
                 height: "100%",
               }}
@@ -502,7 +556,7 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
             </button>
           )}
           <button
-            class={`btn btn-circle shadow-lg btn-secondary`}
+            class="btn btn-circle shadow-lg btn-secondary"
             onClick={copyLogsToClipboard}
             title={
               copyStatus() === "Copied"
@@ -511,7 +565,6 @@ export function LogViewerComponent(props: LogViewerProps = {}) {
                   ? "Copy failed"
                   : "Copy logs to clipboard"
             }
-            // disabled={copyStatus() === 'Copied'}
             aria-live="polite"
           >
             {copyStatus() === "Copied" ? (

@@ -27,10 +27,10 @@ import {
   CompletedCompactionRunRowSchema,
   TableVersionRowSchema,
 } from "../schemas/internal-compaction";
-import { parseOcfHeader } from "../../features/avro/ocf-header";
 import { createEnvContext } from "../utils";
 import { verifyInternalToken } from "../utils/internal-auth";
 import { getLatestAllowedPeriodTag } from "../utils/period-tags";
+import { fetchR2AvroBlockStream } from "../utils/r2-avro-block";
 
 const app = new Hono<{ Bindings: Bindings }>();
 
@@ -50,10 +50,6 @@ function isTier(value: unknown): value is CompactionTier {
     value === "weekly" ||
     value === "period"
   );
-}
-
-function getAvroHeaderLengthFromPrefix(buffer: Uint8Array): number {
-  return parseOcfHeader(buffer).bodyOffset;
 }
 
 app.post("/list-source-blocks", async (c) => {
@@ -434,32 +430,28 @@ app.post("/fetch-block-ocf", async (c) => {
     return c.json({ error: "length is invalid" }, 400);
   }
 
-  const prefixObject = await bucket.get(filePath, {
-    range: { offset: 0, length: startByte },
-  });
-  if (!prefixObject?.body) {
-    return c.json({ error: "header range not found" }, 404);
+  const blockResult = await fetchR2AvroBlockStream(
+    bucket,
+    filePath,
+    startByte,
+    length,
+  );
+  if (!blockResult.ok) {
+    return c.json(
+      {
+        error:
+          blockResult.reason === "header_not_found"
+            ? "header range not found"
+            : "data range not found",
+      },
+      404,
+    );
   }
 
-  const dataObject = await bucket.get(filePath, {
-    range: { offset: startByte, length },
-  });
-  if (!dataObject?.body) {
-    return c.json({ error: "data range not found" }, 404);
-  }
-
-  const prefixBytes = new Uint8Array(await prefixObject.arrayBuffer());
-  const headerLength = getAvroHeaderLengthFromPrefix(prefixBytes);
-  const headerBytes = prefixBytes.slice(0, headerLength);
-  const dataBytes = new Uint8Array(await dataObject.arrayBuffer());
-  const combined = new Uint8Array(headerBytes.byteLength + dataBytes.byteLength);
-  combined.set(headerBytes, 0);
-  combined.set(dataBytes, headerBytes.byteLength);
-
-  return new Response(combined, {
+  return new Response(blockResult.stream, {
     headers: {
       "Content-Type": "application/avro",
-      "Content-Length": String(combined.byteLength),
+      "Content-Length": String(blockResult.contentLength),
     },
   });
 });

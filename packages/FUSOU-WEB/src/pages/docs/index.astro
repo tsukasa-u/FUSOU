@@ -4,6 +4,8 @@ import DocsLayout from "@/layouts/DocsLayout.astro";
 import { compareSegments } from "@/utils/page_sorter";
 import { isLocalDev } from "@/utils/localDocs";
 
+export const prerender = true;
+
 const rawPosts = await getCollection("docs");
 
 const normalizeSlug = (value: unknown) =>

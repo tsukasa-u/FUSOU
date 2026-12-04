@@ -18,13 +18,28 @@ from ._config import _config
 from ._exceptions import FusouDatasetsError
 
 
+def _file_signature(f: Dict[str, Any]) -> str:
+    """Compute a stable signature string for a single remote partition file entry."""
+    return (
+        f"{f.get('id')}:{f.get('size')}:{f.get('record_count')}:"
+        f"{f.get('table_version')}:{f.get('content_hash', f.get('sha256', ''))}"
+    )
+
+
+def _compute_file_signatures(files: list) -> Dict[str, str]:
+    """Return mapping of string file id -> signature for incremental cache diffing."""
+    sigs: Dict[str, str] = {}
+    for f in files:
+        fid = f.get("id")
+        if fid is not None:
+            sigs[str(fid)] = _file_signature(f)
+    return sigs
+
+
 def _compute_files_hash(files: list) -> str:
     """Compute SHA-256 hash from file metadata and content hashes for robust cache validation."""
     sorted_files = sorted(files, key=lambda f: f.get("id", ""))
-    hash_input = "|".join(
-        f"{f.get('id')}:{f.get('size')}:{f.get('record_count')}:{f.get('table_version')}:{f.get('content_hash', f.get('sha256', ''))}"
-        for f in sorted_files
-    )
+    hash_input = "|".join(_file_signature(f) for f in sorted_files)
     return hashlib.sha256(hash_input.encode()).hexdigest()
 
 
@@ -95,6 +110,7 @@ def _save_to_cache(table: str, period_tag: str, table_version: str, df: pd.DataF
         # Save manifest
         manifest = {
             "hash": current_hash,
+            "file_signatures": _compute_file_signatures(files),
             "period_tag": period_tag,
             "table_version": table_version,
             "split": split,

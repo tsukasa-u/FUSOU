@@ -1,0 +1,20 @@
+# Clippy configuration for kc_api workspace
+# Reference: https://doc.rust-lang.org/clippy/configuration.html
+
+msrv = "1.82"
+
+# Enforce API efficiency lints across internal workspace crates.
+avoid-breaking-exported-api = false
+
+# Value vs. reference passing thresholds (bytes)
+trivial-copy-size-limit = 16
+pass-by-value-size-limit = 128
+
+# Stack allocation / type size thresholds (bytes)
+too-large-for-stack = 200
+enum-variant-size-threshold = 200
+array-size-threshold = 16384
+future-size-threshold = 16384
+
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true

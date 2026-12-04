@@ -256,6 +256,32 @@ app.get("/synergy-data", async (c) => {
       );
     }
 
+    // Early conditional 304 check BEFORE downloading & decompressing the ~1.5 MB R2 payload.
+    const ifNoneMatch = c.req.header("If-None-Match");
+    const ifNoneMatchTags = ifNoneMatch
+      ? ifNoneMatch
+          .split(",")
+          .map((v) => v.trim())
+          .filter(Boolean)
+      : null;
+    const matchesIfNoneMatch = (candidateEtag: string) =>
+      Boolean(
+        ifNoneMatchTags &&
+          (ifNoneMatchTags.includes("*") ||
+            ifNoneMatchTags.includes(candidateEtag) ||
+            ifNoneMatchTags.includes(`W/${candidateEtag}`)),
+      );
+    const earlyEtag = `"${manifest.content_hash}"`;
+    if (matchesIfNoneMatch(earlyEtag)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: earlyEtag,
+          "Cache-Control": "public, max-age=300",
+        },
+      });
+    }
+
     const loadValidatedPayload = async (
       candidate: CompletedSynergyManifestRow,
     ): Promise<{
@@ -368,21 +394,14 @@ app.get("/synergy-data", async (c) => {
     const etag = `"${manifest.content_hash}"`;
 
     // Conditional request support: return 304 when client already has this content hash.
-    const ifNoneMatch = c.req.header("If-None-Match");
-    if (ifNoneMatch) {
-      const tags = ifNoneMatch
-        .split(",")
-        .map((v) => v.trim())
-        .filter(Boolean);
-      if (tags.includes("*") || tags.includes(etag)) {
-        return new Response(null, {
-          status: 304,
-          headers: {
-            ETag: etag,
-            "Cache-Control": "public, max-age=300",
-          },
-        });
-      }
+    if (matchesIfNoneMatch(etag)) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: etag,
+          "Cache-Control": "public, max-age=300",
+        },
+      });
     }
 
     return new Response(resolved.decodedBytes as unknown as BodyInit, {

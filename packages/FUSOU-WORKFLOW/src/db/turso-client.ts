@@ -117,16 +117,27 @@ export async function bulkInsertActive(
         await tx.commit();
         return { insertedCount: 0 };
       }
-      for (const record of records) {
+      for (let i = 0; i < records.length; i += INSERT_CHUNK_SIZE) {
+        const chunk = records.slice(i, i + INSERT_CHUNK_SIZE);
+        const placeholders = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(",");
+        const args: Array<string | number | Uint8Array | null> = [];
+        for (const record of chunk) {
+          args.push(
+            record.dataset_id,
+            record.table_name,
+            record.period_tag,
+            normalizeTableVersion(record.table_version),
+            record.timestamp,
+            normalizeBlob(record.data),
+            record.uploaded_by ?? null,
+            record.trust_tag ?? null,
+          );
+        }
         await tx.execute({
           sql: `INSERT INTO buffer_logs_active
             (dataset_id, table_name, period_tag, table_version, timestamp, data, uploaded_by, trust_tag)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            record.dataset_id, record.table_name, record.period_tag,
-            normalizeTableVersion(record.table_version), record.timestamp,
-            normalizeBlob(record.data), record.uploaded_by ?? null, record.trust_tag ?? null,
-          ],
+            VALUES ${placeholders}`,
+          args,
         });
       }
       await tx.execute({

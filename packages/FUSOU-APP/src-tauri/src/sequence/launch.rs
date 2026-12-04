@@ -47,9 +47,6 @@ fn track_running_task(
     })
 }
 
-#[cfg(any(not(dev), check_release))]
-use tracing_unwrap::ResultExt;
-
 pub async fn launch_with_options(
     window: tauri::Window,
     options: HashMap<String, i32>,
@@ -61,7 +58,7 @@ pub async fn launch_with_options(
     {
         name.clone()
     } else {
-        String::from("")
+        String::new()
     };
     let _proxy_addr = {
         if let Some(&flag) = options.get("run_proxy_server") {
@@ -83,12 +80,9 @@ pub async fn launch_with_options(
                             .expect_or_log("failed to convert str")
                             .to_string();
 
-                        let period_tag = match supabase::get_period_tag().await {
-                            Some(tag) => tag,
-                            None => {
-                                tracing::warn!("kc-period tag could not be determined; using fallback directory for local proxy storage (cloud upload is suspended)");
-                                "unknown-period".to_string()
-                            }
+                        let period_tag = if let Some(tag) = supabase::get_period_tag().await { tag } else {
+                            tracing::warn!("kc-period tag could not be determined; using fallback directory for local proxy storage (cloud upload is suspended)");
+                            "unknown-period".to_string()
                         };
 
                         #[cfg(dev)]
@@ -150,7 +144,7 @@ pub async fn launch_with_options(
                                 ca_path,
                                 window.app_handle(),
                                 Some(file_prefix),
-                                auth_manager.clone(),
+                                Arc::clone(&auth_manager),
                             )
                             .await;
                             match started {

@@ -1010,6 +1010,9 @@ export function decodeCombosForDisplay(
     free_pool_with_replacement?: boolean;
     free_pick_count?: number;
     items?: number[];
+    combos_bin?: Uint8Array;
+    combos_u16_bin?: Uint16Array;
+    combos_u32_bin?: Uint32Array;
     combos_b64?: string;
     combos_u16_b64?: string;
     combos_u32_b64?: string;
@@ -1076,8 +1079,10 @@ export function decodeCombosForDisplay(
       };
       pick(0, []);
     }
-  } else if (rule.combos_b64 && rule.items) {
-    const buf = Uint8Array.from(atob(rule.combos_b64), (c) => c.charCodeAt(0));
+  } else if ((rule.combos_bin || rule.combos_b64) && rule.items) {
+    const buf =
+      rule.combos_bin ??
+      Uint8Array.from(atob(rule.combos_b64!), (c) => c.charCodeAt(0));
     const totalCount = buf.length / comboSize;
     for (let ci = 0; ci < totalCount; ci++) {
       const combo: number[] = [];
@@ -1096,9 +1101,19 @@ export function decodeCombosForDisplay(
       }
       if (combo.length === comboSize) result.push(combo);
     }
-  } else if (rule.combos_u16_b64 && rule.items) {
-    const raw = Uint8Array.from(atob(rule.combos_u16_b64), (c) => c.charCodeAt(0));
-    const buf = new Uint16Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 2));
+  } else if ((rule.combos_u16_bin || rule.combos_u16_b64) && rule.items) {
+    const buf =
+      rule.combos_u16_bin ??
+      (() => {
+        const raw = Uint8Array.from(atob(rule.combos_u16_b64!), (c) =>
+          c.charCodeAt(0),
+        );
+        return new Uint16Array(
+          raw.buffer,
+          raw.byteOffset,
+          Math.floor(raw.byteLength / 2),
+        );
+      })();
     const totalCount = buf.length / comboSize;
     for (let ci = 0; ci < totalCount; ci++) {
       const combo: number[] = [];
@@ -1117,9 +1132,19 @@ export function decodeCombosForDisplay(
       }
       if (combo.length === comboSize) result.push(combo);
     }
-  } else if (rule.combos_u32_b64 && rule.items) {
-    const raw = Uint8Array.from(atob(rule.combos_u32_b64), (c) => c.charCodeAt(0));
-    const buf = new Uint32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4));
+  } else if ((rule.combos_u32_bin || rule.combos_u32_b64) && rule.items) {
+    const buf =
+      rule.combos_u32_bin ??
+      (() => {
+        const raw = Uint8Array.from(atob(rule.combos_u32_b64!), (c) =>
+          c.charCodeAt(0),
+        );
+        return new Uint32Array(
+          raw.buffer,
+          raw.byteOffset,
+          Math.floor(raw.byteLength / 4),
+        );
+      })();
     const totalCount = buf.length / comboSize;
     for (let ci = 0; ci < totalCount; ci++) {
       const combo: number[] = [];

@@ -1,3 +1,5 @@
+#![allow(clippy::wildcard_imports)]
+
 pub mod api_dmm_payment;
 pub mod api_get_member;
 pub mod api_port;

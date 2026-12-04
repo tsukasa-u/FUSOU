@@ -12,7 +12,7 @@ import {
   Show,
   Switch,
 } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createStore, reconcile } from "solid-js/store";
 
 import "../../css/divider.css";
 import "../../css/specification_table.css";
@@ -111,22 +111,22 @@ export function ShipListComponent() {
     [key: string]: boolean;
   }>({});
   createEffect(() => {
-    const check_stype: { [key: string]: boolean } = {};
+    const next_stype: { [key: string]: boolean } = {};
     Object.entries(mst_stypes.mst_stypes).forEach(([, stype]) => {
-      check_stype[stype!.name] = true;
+      next_stype[stype!.name] = true;
     });
-    set_check_stype(check_stype);
+    set_check_stype(reconcile(next_stype));
   });
 
   const [check_name, set_check_name] = createStore<{ [key: number]: boolean }>(
     {},
   );
   createEffect(() => {
-    const check_name: { [key: number]: boolean } = {};
+    const next_name: { [key: number]: boolean } = {};
     Object.entries(ships.ships).forEach(([ship_id]) => {
-      check_name[Number(ship_id)] = true;
+      next_name[Number(ship_id)] = true;
     });
-    set_check_name(check_name);
+    set_check_name(reconcile(next_name));
   });
 
   const [search_name, set_search_name] = createSignal("");
@@ -161,122 +161,126 @@ export function ShipListComponent() {
     return _a - _b;
   };
 
-  const sort_fn = (a: string | number, b: string | number) => {
-    const a_ship = ships.ships[Number(a)];
-    const b_ship = ships.ships[Number(b)];
-    const a_ship_id = a_ship?.ship_id ?? 0;
-    const b_ship_id = b_ship?.ship_id ?? 0;
-    if (a_ship && b_ship) {
-      if (set_sort() == "Default") {
-        return additional_sort_fn(a_ship_id, b_ship_id, a_ship_id, b_ship_id);
-      } else if (set_sort() == "Level") {
-        return additional_sort_fn(
-          a_ship.lv ?? 0,
-          b_ship.lv ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Durability") {
-        return additional_sort_fn(
-          a_ship.maxhp ?? 0,
-          b_ship.maxhp ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Firepower") {
-        return additional_sort_fn(
-          a_ship.karyoku?.[0] ?? 0,
-          b_ship.karyoku?.[0] ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Torpedo") {
-        return additional_sort_fn(
-          a_ship.raisou?.[0] ?? 0,
-          b_ship.raisou?.[0] ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Anti-Air") {
-        return additional_sort_fn(
-          a_ship.taiku?.[0] ?? 0,
-          b_ship.taiku?.[0] ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Speed") {
-        return additional_sort_fn(
-          a_ship.soku ?? 0,
-          b_ship.soku ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Armor") {
-        return additional_sort_fn(
-          a_ship.soukou?.[0] ?? 0,
-          b_ship.soukou?.[0] ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Evasion") {
-        return additional_sort_fn(
-          a_ship.kaihi?.[0] ?? 0,
-          b_ship.kaihi?.[0] ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Anti-Submarine") {
-        return additional_sort_fn(
-          a_ship.taisen?.[0] ?? 0,
-          b_ship.taisen?.[0] ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Luck") {
-        return additional_sort_fn(
-          a_ship.lucky?.[0] ?? 0,
-          b_ship.lucky?.[0] ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Aircraft installed") {
-        if (a_ship.ship_id && b_ship.ship_id) {
-          const a_mst_ship = mst_ships.mst_ships[a_ship.ship_id];
-          const b_mst_ship = mst_ships.mst_ships[b_ship.ship_id];
+  const create_sort_fn =
+    (sortKey: string) => (a: string | number, b: string | number) => {
+      const a_ship = ships.ships[Number(a)];
+      const b_ship = ships.ships[Number(b)];
+      const a_ship_id = a_ship?.ship_id ?? 0;
+      const b_ship_id = b_ship?.ship_id ?? 0;
+      if (a_ship && b_ship) {
+        if (sortKey == "Default") {
+          return additional_sort_fn(a_ship_id, b_ship_id, a_ship_id, b_ship_id);
+        } else if (sortKey == "Level") {
           return additional_sort_fn(
-            a_mst_ship?.maxeq?.reduce((a, b) => a + b, 0) ?? 0,
-            b_mst_ship?.maxeq?.reduce((a, b) => a + b, 0) ?? 0,
+            a_ship.lv ?? 0,
+            b_ship.lv ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Durability") {
+          return additional_sort_fn(
+            a_ship.maxhp ?? 0,
+            b_ship.maxhp ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Firepower") {
+          return additional_sort_fn(
+            a_ship.karyoku?.[0] ?? 0,
+            b_ship.karyoku?.[0] ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Torpedo") {
+          return additional_sort_fn(
+            a_ship.raisou?.[0] ?? 0,
+            b_ship.raisou?.[0] ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Anti-Air") {
+          return additional_sort_fn(
+            a_ship.taiku?.[0] ?? 0,
+            b_ship.taiku?.[0] ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Speed") {
+          return additional_sort_fn(
+            a_ship.soku ?? 0,
+            b_ship.soku ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Armor") {
+          return additional_sort_fn(
+            a_ship.soukou?.[0] ?? 0,
+            b_ship.soukou?.[0] ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Evasion") {
+          return additional_sort_fn(
+            a_ship.kaihi?.[0] ?? 0,
+            b_ship.kaihi?.[0] ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Anti-Submarine") {
+          return additional_sort_fn(
+            a_ship.taisen?.[0] ?? 0,
+            b_ship.taisen?.[0] ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Luck") {
+          return additional_sort_fn(
+            a_ship.lucky?.[0] ?? 0,
+            b_ship.lucky?.[0] ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Aircraft installed") {
+          if (a_ship.ship_id && b_ship.ship_id) {
+            const a_mst_ship = mst_ships.mst_ships[a_ship.ship_id];
+            const b_mst_ship = mst_ships.mst_ships[b_ship.ship_id];
+            return additional_sort_fn(
+              a_mst_ship?.maxeq?.reduce((x, y) => x + y, 0) ?? 0,
+              b_mst_ship?.maxeq?.reduce((x, y) => x + y, 0) ?? 0,
+              a_ship_id,
+              b_ship_id,
+            );
+          }
+        } else if (sortKey == "Reconnaissance") {
+          return additional_sort_fn(
+            a_ship.sakuteki?.[0] ?? 0,
+            b_ship.sakuteki?.[0] ?? 0,
+            a_ship_id,
+            b_ship_id,
+          );
+        } else if (sortKey == "Range") {
+          return additional_sort_fn(
+            a_ship.leng ?? 0,
+            b_ship.leng ?? 0,
             a_ship_id,
             b_ship_id,
           );
         }
-      } else if (set_sort() == "Reconnaissance") {
-        return additional_sort_fn(
-          a_ship.sakuteki?.[0] ?? 0,
-          b_ship.sakuteki?.[0] ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
-      } else if (set_sort() == "Range") {
-        return additional_sort_fn(
-          a_ship.leng ?? 0,
-          b_ship.leng ?? 0,
-          a_ship_id,
-          b_ship_id,
-        );
       }
-    }
-    return 0;
-  };
+      return 0;
+    };
 
   const sorted_ship_keys = createMemo<string[]>(() => {
+    if (set_categorize()) return [];
     const keys = Object.keys(ships.ships);
-    const sorted_keys = keys.sort(sort_fn);
+    const comparator = create_sort_fn(set_sort());
+    const sorted_keys = keys.sort(comparator);
     if (!set_order()) return sorted_keys.reverse();
     else return sorted_keys;
   });
 
   const categorized_ships_keys = createMemo(() => {
+    if (!set_categorize()) return {} as { [key: string]: number[] };
     const categorized_ships_keys: { [key: string]: number[] } = {};
     Object.entries(mst_stypes.mst_stypes).forEach(([, stype]) => {
       if (stype) categorized_ships_keys[stype.name] = [];
@@ -291,10 +295,12 @@ export function ShipListComponent() {
       }
     });
 
+    const comparator = create_sort_fn(set_sort());
+    const reverseOrder = !set_order();
     Object.values(mst_stypes.mst_stypes).forEach((stype) => {
       categorized_ships_keys[stype!.name] =
-        categorized_ships_keys[stype!.name].sort(sort_fn);
-      if (!set_order())
+        categorized_ships_keys[stype!.name].sort(comparator);
+      if (reverseOrder)
         categorized_ships_keys[stype!.name] =
           categorized_ships_keys[stype!.name].reverse();
     });
@@ -332,12 +338,10 @@ export function ShipListComponent() {
     };
 
     const ret: { [key: number]: boolean } = {};
-    (set_order()
-      ? Object.keys(ships.ships)
-      : Object.keys(ships.ships).reverse()
-    ).forEach((ship_id) => {
+    const shipDataSet = store_ship_data_set();
+    Object.keys(ships.ships).forEach((ship_id) => {
       ret[Number(ship_id)] = (() => {
-        const data_set = store_ship_data_set()[Number(ship_id)];
+        const data_set = shipDataSet[Number(ship_id)];
         const ship = data_set.ship;
         const mst_ship = data_set.mst_ship;
         if (ship) {

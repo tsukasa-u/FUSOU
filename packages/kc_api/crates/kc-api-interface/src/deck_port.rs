@@ -1,11 +1,11 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub static KCS_BASIC: Lazy<Mutex<Basic>> = Lazy::new(|| Mutex::new(Basic { member_id: String::new() }));
+pub static KCS_BASIC: LazyLock<Mutex<Basic>> = LazyLock::new(|| Mutex::new(Basic { member_id: String::new() }));
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "port.ts")]
@@ -25,14 +25,14 @@ impl Basic {
     }
 }
 
-pub static KCS_DECKS: Lazy<Mutex<DeckPorts>> = Lazy::new(|| {
+pub static KCS_DECKS: LazyLock<Mutex<DeckPorts>> = LazyLock::new(|| {
     Mutex::new(DeckPorts {
         deck_ports: HashMap::new(),
         combined_flag: None,
     })
 });
 
-pub static KCS_DECKS_RESTORE: Lazy<Mutex<DeckPorts>> = Lazy::new(|| {
+pub static KCS_DECKS_RESTORE: LazyLock<Mutex<DeckPorts>> = LazyLock::new(|| {
     Mutex::new(DeckPorts {
         deck_ports: HashMap::new(),
         combined_flag: None,

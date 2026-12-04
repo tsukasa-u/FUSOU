@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::env;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
@@ -44,9 +45,10 @@ fn generate_app_events() {
             event_names.insert(value.clone()),
             "duplicate app event name defined for key {key}"
         );
-        generated.push_str(&format!(
-            "#[allow(dead_code)]\npub const {constant_name}: &str = {value:?};\n"
-        ));
+        let _ = writeln!(
+            generated,
+            "#[allow(dead_code)]\npub const {constant_name}: &str = {value:?};"
+        );
     }
 
     let output_path = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR must be set by Cargo"))

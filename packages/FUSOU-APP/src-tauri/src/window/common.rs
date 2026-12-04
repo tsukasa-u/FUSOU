@@ -1,9 +1,9 @@
 use tauri::{Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
 
 /// Configure standard frameless, transparent, undecorated window properties
-pub fn configure_frameless_window<'a, R: Runtime, M: Manager<R>>(
-    builder: WebviewWindowBuilder<'a, R, M>,
-) -> WebviewWindowBuilder<'a, R, M> {
+pub fn configure_frameless_window<R: Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'_, R, M>,
+) -> WebviewWindowBuilder<'_, R, M> {
     builder
         .decorations(false)
         .transparent(true)
@@ -15,7 +15,7 @@ pub fn configure_frameless_window<'a, R: Runtime, M: Manager<R>>(
 pub fn setup_frameless_window(window: &WebviewWindow) {
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
-        let hwnd_ptr = hwnd.0 as *mut std::ffi::c_void;
+        let hwnd_ptr = hwnd.0.cast::<std::ffi::c_void>();
         apply_windows_rounded_corners_hwnd(hwnd_ptr, window.label());
         apply_windows_taskbar_icon_hwnd(hwnd_ptr, window.label());
     }
@@ -28,7 +28,7 @@ pub fn setup_frameless_window(window: &WebviewWindow) {
 pub fn setup_combined_parent_window(window: &tauri::Window) {
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
-        let hwnd_ptr = hwnd.0 as *mut std::ffi::c_void;
+        let hwnd_ptr = hwnd.0.cast::<std::ffi::c_void>();
         apply_windows_rounded_corners_hwnd(hwnd_ptr, window.label());
         apply_windows_clip_children_hwnd(hwnd_ptr, window.label());
         apply_windows_taskbar_icon_hwnd(hwnd_ptr, window.label());
@@ -45,11 +45,169 @@ pub fn setup_combined_parent_window(window: &tauri::Window) {
 pub fn refresh_window_taskbar_icon(window: &tauri::Window) {
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
-        apply_windows_taskbar_icon_hwnd(hwnd.0 as *mut std::ffi::c_void, window.label());
+        apply_windows_taskbar_icon_hwnd(hwnd.0.cast::<std::ffi::c_void>(), window.label());
     }
     #[cfg(not(windows))]
     {
         let _ = window;
+    }
+}
+
+/// Hints WebView2 to trim or restore memory via `ICoreWebView2_19::SetMemoryUsageTargetLevel`.
+///
+/// Per Microsoft Learn guidance, do NOT combine this API with `suspend_webview` / `resume_webview`
+/// on the same WebView instance.
+pub fn set_webview_memory_usage_target(webview: &tauri::Webview, low: bool) {
+    #[cfg(windows)]
+    {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows_core::Interface;
+
+        let label = webview.label().to_string();
+        let target = if low {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+
+        let _ = webview.with_webview(move |platform_wv| {
+            let controller = platform_wv.controller();
+            let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+                return;
+            };
+            if let Ok(wv19) = core.cast::<ICoreWebView2_19>() {
+                if let Err(err) = unsafe { wv19.SetMemoryUsageTargetLevel(target) } {
+                    tracing::debug!(
+                        webview = %label,
+                        low,
+                        "WebView2 SetMemoryUsageTargetLevel failed: {}",
+                        err
+                    );
+                } else {
+                    tracing::debug!(
+                        webview = %label,
+                        low,
+                        "updated WebView2 memory usage target level"
+                    );
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (webview, low);
+    }
+}
+
+#[cfg(windows)]
+static WEBVIEW_SUSPEND_EPOCH: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static WEBVIEW_SHOULD_SUSPEND: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Suspends a non-essential WebView2 instance (e.g. titlebar chrome) using
+/// `ICoreWebView2_3::TrySuspend` after hiding its native controller.
+///
+/// Guards against hide->show and hide->show->hide races using both an atomic
+/// generation counter and desired-state flag so a delayed `TrySuspend` callback
+/// only restores visibility when the latest desired state is resumed, and never
+/// leaves a freshly restored WebView hidden or suspended.
+///
+/// Per Microsoft Learn guidance, do NOT combine this API with `set_webview_memory_usage_target`
+/// on the same WebView instance.
+pub fn suspend_webview(webview: &tauri::Webview) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering;
+        use webview2_com::{
+            Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler,
+        };
+        use windows_core::Interface;
+
+        WEBVIEW_SHOULD_SUSPEND.store(true, Ordering::Release);
+        let expected_epoch = WEBVIEW_SUSPEND_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |platform_wv| {
+            if WEBVIEW_SUSPEND_EPOCH.load(Ordering::Acquire) != expected_epoch
+                || !WEBVIEW_SHOULD_SUSPEND.load(Ordering::Acquire)
+            {
+                return;
+            }
+            let controller = platform_wv.controller();
+            // WebView2 requires IsVisible == FALSE before TrySuspend can succeed.
+            let _ = unsafe { controller.SetIsVisible(false) };
+            let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+                return;
+            };
+            if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+                let label_cb = label.clone();
+                let controller_cb = controller;
+                let wv3_cb = wv3.clone();
+                let handler =
+                    TrySuspendCompletedHandler::create(Box::new(move |status, is_successful| {
+                        tracing::debug!(
+                            webview = %label_cb,
+                            status = ?status,
+                            is_successful,
+                            "WebView2 TrySuspend completed"
+                        );
+                        // Only undo visibility/suspension if the latest desired state is visible.
+                        // Checking desired state prevents an earlier hide's late callback from
+                        // resuming a WebView that was hidden again in a subsequent hide->show->hide.
+                        if !WEBVIEW_SHOULD_SUSPEND.load(Ordering::Acquire) {
+                            let _ = unsafe { controller_cb.SetIsVisible(true) };
+                            let _ = unsafe { wv3_cb.Resume() };
+                        }
+                        Ok(())
+                    }));
+                if let Err(err) = unsafe { wv3.TrySuspend(&handler) } {
+                    tracing::debug!(webview = %label, "WebView2 TrySuspend failed: {}", err);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = webview;
+    }
+}
+
+/// Resumes a previously suspended WebView2 instance and restores controller visibility.
+pub fn resume_webview(webview: &tauri::Webview) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering;
+        use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+        use windows_core::Interface;
+
+        WEBVIEW_SHOULD_SUSPEND.store(false, Ordering::Release);
+        let expected_epoch = WEBVIEW_SUSPEND_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
+        let label = webview.label().to_string();
+        let _ = webview.with_webview(move |platform_wv| {
+            if WEBVIEW_SUSPEND_EPOCH.load(Ordering::Acquire) != expected_epoch
+                || WEBVIEW_SHOULD_SUSPEND.load(Ordering::Acquire)
+            {
+                return;
+            }
+            let controller = platform_wv.controller();
+            let _ = unsafe { controller.SetIsVisible(true) };
+            let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+                return;
+            };
+            if let Ok(wv3) = core.cast::<ICoreWebView2_3>() {
+                if let Err(err) = unsafe { wv3.Resume() } {
+                    tracing::debug!(webview = %label, "WebView2 Resume failed: {}", err);
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = webview;
     }
 }
 
@@ -73,7 +231,7 @@ fn select_ico_entry(ico_bytes: &[u8], desired_size: u32) -> Option<&[u8]> {
         if entry_offset + 16 > ico_bytes.len() {
             break;
         }
-        let raw_w = ico_bytes[entry_offset] as u32;
+        let raw_w = u32::from(ico_bytes[entry_offset]);
         let width = if raw_w == 0 { 256 } else { raw_w };
         let bytes_in_res = u32::from_le_bytes([
             ico_bytes[entry_offset + 8],
@@ -99,7 +257,7 @@ fn select_ico_entry(ico_bytes: &[u8], desired_size: u32) -> Option<&[u8]> {
         } else {
             10_000 + (desired_size - width)
         };
-        if best.map(|(best_score, _)| score < best_score).unwrap_or(true) {
+        if best.is_none_or(|(best_score, _)| score < best_score) {
             best = Some((score, slice));
         }
     }
@@ -308,36 +466,37 @@ fn apply_windows_rounded_corners_hwnd(hwnd_ptr: *mut std::ffi::c_void, label: &s
         ) -> i32;
     }
 
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+
     unsafe {
         // 1. Force dark mode frame so DWM compositing uses black/dark fallback instead of white
-        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
         let dark_mode = 1i32;
         let res_dark = DwmSetWindowAttribute(
             hwnd_ptr,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark_mode as *const _ as *const std::ffi::c_void,
+            (&raw const dark_mode).cast::<std::ffi::c_void>(),
             std::mem::size_of_val(&dark_mode) as u32,
         );
 
         // 2. Prevent DWM from drawing opaque white corner buffers behind our transparent CSS corners
-        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-        const DWMWCP_DONOTROUND: u32 = 1;
         let preference = DWMWCP_DONOTROUND;
         let res_corner = DwmSetWindowAttribute(
             hwnd_ptr,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            &preference as *const _ as *const std::ffi::c_void,
+            (&raw const preference).cast::<std::ffi::c_void>(),
             std::mem::size_of_val(&preference) as u32,
         );
 
         // 3. Remove DWM default white border outline
-        const DWMWA_BORDER_COLOR: u32 = 34;
-        const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
         let border_color = DWMWA_COLOR_NONE;
         let res_border = DwmSetWindowAttribute(
             hwnd_ptr,
             DWMWA_BORDER_COLOR,
-            &border_color as *const _ as *const std::ffi::c_void,
+            (&raw const border_color).cast::<std::ffi::c_void>(),
             std::mem::size_of_val(&border_color) as u32,
         );
 

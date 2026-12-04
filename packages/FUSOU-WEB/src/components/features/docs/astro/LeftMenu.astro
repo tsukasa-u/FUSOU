@@ -1,7 +1,11 @@
 ---
-import { getCollection } from "astro:content";
+import { getCollection, type CollectionEntry } from "astro:content";
 import { compareSegments } from "@/utils/page_sorter";
 import { isLocalDev, isLocalOnlyDoc, getAllLocalDocs } from "@/utils/localDocs";
+
+interface Props {
+  allDocs?: CollectionEntry<"docs">[];
+}
 
 const isLocal = isLocalDev();
 const currentPath = Astro.url.pathname.replace(/\/$/, "");
@@ -10,7 +14,7 @@ const isCurrentPageLocal = isLocalOnlyDoc(currentPath) || currentPath === "/docs
 // ==========================================
 // 1. 公開ドキュメント (Public Docs) のツリー生成
 // ==========================================
-const rawPosts = await getCollection("docs");
+const rawPosts = Astro.props.allDocs ?? (await getCollection("docs"));
 
 const normalizeSlug = (value: unknown) =>
   (typeof value === "string" ? value : "")

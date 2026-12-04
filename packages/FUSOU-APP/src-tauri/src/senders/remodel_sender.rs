@@ -6,7 +6,6 @@ use fusou_upload::{
 };
 use kc_api::database::models::remodel::{RemodelDetailUpload, RemodelSlotListUpload};
 use kc_api::interface::remodel::{RemodelDetail, RemodelSlotList};
-use once_cell::sync::OnceCell;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-static REMODEL_SENDER: OnceCell<Arc<RemodelSender>> = OnceCell::new();
+static REMODEL_SENDER: std::sync::OnceLock<Arc<RemodelSender>> = std::sync::OnceLock::new();
 const REMODEL_INGEST_SCHEMA_VERSION: i32 = 1;
 
 enum RemodelPacket {
@@ -43,7 +42,7 @@ impl RemodelSender {
         auth_manager: Arc<AuthManager<FileStorage>>,
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-        cache_root_dir: PathBuf,
+        cache_root_dir: &std::path::Path,
     ) -> Self {
         Self::new_with_local_root(
             ingest_endpoint,
@@ -63,13 +62,13 @@ impl RemodelSender {
         auth_manager: Arc<AuthManager<FileStorage>>,
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-        cache_root_dir: PathBuf,
+        cache_root_dir: &std::path::Path,
     ) -> Self {
-        let cache_file = cache_file_path(&cache_root_dir);
+        let cache_file = cache_file_path(cache_root_dir);
         let local_sink = if allow_data_to_local {
             Some(LocalJsonlSink::new(
                 custom_local_root,
-                local_cache_file_path(&cache_root_dir),
+                local_cache_file_path(cache_root_dir),
                 crate::storage::common::remodel_jsonl_relative_path(),
                 "remodel",
             ))
@@ -334,8 +333,7 @@ impl RemodelSender {
         let evt = Self::event_type(packet);
         let timestamp_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_millis() as i64);
 
         if self.local_sink.is_some() {
             match self
@@ -394,7 +392,7 @@ pub fn start(
     auth_manager: Arc<AuthManager<FileStorage>>,
     pending_store: Arc<PendingStore>,
     retry_service: Arc<UploadRetryService>,
-    cache_root_dir: PathBuf,
+    cache_root_dir: &std::path::Path,
 ) {
     if ingest_endpoint.is_none() && !allow_data_to_local {
         return;
@@ -421,7 +419,7 @@ pub fn start(
 
 pub fn enqueue_slotlist(data: RemodelSlotList) {
     if let Some(sender) = REMODEL_SENDER.get() {
-        let sender = sender.clone();
+        let sender = Arc::clone(sender);
         let seq = sender.allocate_seq();
         tokio::spawn(async move {
             sender.submit(seq, RemodelPacket::SlotList(data)).await;
@@ -431,7 +429,7 @@ pub fn enqueue_slotlist(data: RemodelSlotList) {
 
 pub fn enqueue_detail(data: RemodelDetail) {
     if let Some(sender) = REMODEL_SENDER.get() {
-        let sender = sender.clone();
+        let sender = Arc::clone(sender);
         let seq = sender.allocate_seq();
         tokio::spawn(async move {
             sender.submit(seq, RemodelPacket::Detail(data)).await;
@@ -473,8 +471,8 @@ mod tests {
             Arc::new(FileStorage::new(temp_dir.join("session.json"))),
         ));
         let retry_service = Arc::new(UploadRetryService::new(
-            pending_store.clone(),
-            auth_manager.clone(),
+            Arc::clone(&pending_store),
+            Arc::clone(&auth_manager),
             None,
         ));
 
@@ -485,7 +483,7 @@ mod tests {
             auth_manager,
             pending_store,
             retry_service,
-            temp_dir.join("cache"),
+            &temp_dir.join("cache"),
         ))
     }
 
@@ -536,20 +534,21 @@ mod tests {
         let sender = make_test_sender(&temp_dir, true);
 
         let slot1 = sample_slotlist(1, 101);
-        sender
-            .clone()
+        Arc::clone(&sender)
             .submit(0, RemodelPacket::SlotList(slot1.clone()))
             .await;
-        sender.clone().submit(1, RemodelPacket::SlotList(slot1)).await;
+        Arc::clone(&sender)
+            .submit(1, RemodelPacket::SlotList(slot1))
+            .await;
 
         let detail1 = sample_detail(Some(0));
-        sender
-            .clone()
+        Arc::clone(&sender)
             .submit(2, RemodelPacket::Detail(detail1.clone()))
             .await;
-        sender.clone().submit(3, RemodelPacket::Detail(detail1)).await;
+        Arc::clone(&sender)
+            .submit(3, RemodelPacket::Detail(detail1))
+            .await;
         sender
-            .clone()
             .submit(4, RemodelPacket::Detail(sample_detail(Some(6))))
             .await;
 
@@ -585,7 +584,6 @@ mod tests {
             std::env::temp_dir().join(format!("fusou-remodel-disabled-test-{}", Uuid::new_v4()));
         let sender = make_test_sender(&temp_dir, false);
         sender
-            .clone()
             .submit(0, RemodelPacket::SlotList(sample_slotlist(1, 101)))
             .await;
 

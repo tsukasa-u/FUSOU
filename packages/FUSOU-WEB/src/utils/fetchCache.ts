@@ -156,14 +156,34 @@ function shouldCacheResponseBody(url: string, bodyText: string): boolean {
 }
 
 function estimateSizeBytes(text: string): number {
-  return new TextEncoder().encode(text).byteLength;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 function deleteCacheEntry(key: string): boolean {
   const entry = responseCache.get(key);
   if (!entry) return false;
   responseCache.delete(key);
-  _totalCacheBytes -= entry.sizeBytes;
+  _totalCacheBytes =
+    responseCache.size === 0 ? 0 : Math.max(0, _totalCacheBytes - entry.sizeBytes);
   return true;
 }
 
@@ -179,12 +199,10 @@ function evictStaleEntries(): void {
     responseCache.size > MAX_CACHE_ENTRIES ||
     _totalCacheBytes > MAX_TOTAL_CACHE_BYTES
   ) {
-    const sorted = [...responseCache.entries()].sort(
-      (a, b) => a[1].storedAt - b[1].storedAt,
-    );
-    const oldest = sorted[0];
-    if (!oldest) break;
-    deleteCacheEntry(oldest[0]);
+    // Map preserves LRU insertion/access order; oldest entry is always first.
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    deleteCacheEntry(oldestKey);
   }
 }
 
@@ -200,9 +218,17 @@ function buildResponse(entry: CacheEntry | IdbCacheRecord): Response {
 }
 
 function storeMemoryEntry(key: string, entry: CacheEntry): void {
+  const normalizedSize =
+    Number.isFinite(entry.sizeBytes) && entry.sizeBytes >= 0
+      ? entry.sizeBytes
+      : estimateSizeBytes(entry.body);
+  const normalizedEntry =
+    normalizedSize === entry.sizeBytes
+      ? entry
+      : { ...entry, sizeBytes: normalizedSize };
   deleteCacheEntry(key);
-  responseCache.set(key, entry);
-  _totalCacheBytes += entry.sizeBytes;
+  responseCache.set(key, normalizedEntry);
+  _totalCacheBytes += normalizedEntry.sizeBytes;
   evictStaleEntries();
 }
 
@@ -293,6 +319,9 @@ export async function cachedFetch(
   if (!forceReload) {
     const cached = responseCache.get(cacheKey);
     if (cached && isFresh(cached, effectiveTtl)) {
+      // Promote hit to most-recently-used position in O(1)
+      responseCache.delete(cacheKey);
+      responseCache.set(cacheKey, cached);
       return buildResponse(cached);
     }
   }

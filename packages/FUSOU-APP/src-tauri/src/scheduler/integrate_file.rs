@@ -12,28 +12,18 @@ pub fn start_scheduler(pending_store: Arc<PendingStore>, retry_service: Arc<Uplo
 
     let scheduler_cron = db_config.get_integration_schedule_cron();
 
-    let pending_store_clone = pending_store.clone();
-    let retry_service_clone = retry_service.clone();
-
     tokio::spawn(async move {
         // Initialize storage service and check if any provider supports integration.
-        match StorageService::get_instance(pending_store_clone.clone(), retry_service_clone.clone())
-            .await
-        {
-            Some(service) => {
-                if !service.any_provider_supports_integration() {
-                    tracing::info!("No providers support integration; scheduler will not start");
-                    return;
-                }
-            }
-            None => {
-                tracing::info!("No storage providers initialized; scheduler will not start");
+        if let Some(service) = StorageService::get_instance(Arc::clone(&pending_store), Arc::clone(&retry_service))
+            .await {
+            if !service.any_provider_supports_integration() {
+                tracing::info!("No providers support integration; scheduler will not start");
                 return;
             }
+        } else {
+            tracing::info!("No storage providers initialized; scheduler will not start");
+            return;
         }
-
-        let pending_store_for_job = pending_store_clone.clone();
-        let retry_service_for_job = retry_service_clone.clone();
 
         let job = match JobBuilder::new()
             .with_timezone(chrono_tz::Asia::Tokyo)
@@ -42,19 +32,19 @@ pub fn start_scheduler(pending_store: Arc<PendingStore>, retry_service: Arc<Uplo
         {
             Ok(builder) => match builder
                 .with_run_async(Box::new(move |uuid, mut l| {
-                    let pending_store = pending_store_for_job.clone();
-                    let retry_service = retry_service_for_job.clone();
+                    let pending_store = Arc::clone(&pending_store);
+                    let retry_service = Arc::clone(&retry_service);
                     Box::pin(async move {
                         let next_tick = l.next_tick_for_job(uuid).await;
                         match next_tick {
                             Ok(Some(ts)) => {
-                                tracing::info!("Storage integration job running at {:?}", ts);
+                                tracing::info!("Storage integration job running at {ts:?}");
                                 integrate::integrate_port_table(pending_store, retry_service);
                             }
                             _ => {
                                 tracing::warn!(
                                     "Could not get next tick for storage integration job"
-                                )
+                                );
                             }
                         }
                     })
@@ -63,12 +53,12 @@ pub fn start_scheduler(pending_store: Arc<PendingStore>, retry_service: Arc<Uplo
             {
                 Ok(job) => job,
                 Err(e) => {
-                    tracing::error!("Failed to build job: {}", e);
+                    tracing::error!("Failed to build job: {e}");
                     return;
                 }
             },
             Err(e) => {
-                tracing::error!("Failed to create job builder: {}", e);
+                tracing::error!("Failed to create job builder: {e}");
                 return;
             }
         };
@@ -90,7 +80,7 @@ pub fn start_scheduler(pending_store: Arc<PendingStore>, retry_service: Arc<Uplo
         // Is this necessary?
         setup_default_crypto_provider();
 
-        let mut slave = get_scheduler_integrate_bidirectional_channel().clone_slave();
+        let slave = get_scheduler_integrate_bidirectional_channel().clone_slave();
         loop {
             tokio::select! {
                 recv_msg = slave.recv() => {

@@ -278,6 +278,9 @@ export function createSpecTableScrollController(
         resizeObserver.observe(nextVlist.firstElementChild);
       }
     }
+    // Once the VList container is bound, disconnect the MutationObserver so virtual row
+    // recycling during scrolling does not re-trigger querySelector on every frame.
+    mutationObserver?.disconnect();
     syncFromVlist();
   };
 
@@ -307,19 +310,19 @@ export function createSpecTableScrollController(
   const bindVListWrapper = (wrapper: HTMLDivElement) => {
     wrapperEl = wrapper;
     mutationObserver?.disconnect();
-    // Re-bind if Solid or a child list update ever replaces the .specification-vlist node.
-    mutationObserver = new MutationObserver(() => {
-      const current = wrapper.querySelector(
-        ".specification-vlist",
-      ) as HTMLDivElement | null;
-      if (current !== attachedVlist) {
-        attachCurrentVlist();
-      }
-    });
-    mutationObserver.observe(wrapper, { childList: true, subtree: true });
-
     attachCurrentVlist();
-    queueMicrotask(attachCurrentVlist);
+    if (!attachedVlist) {
+      mutationObserver = new MutationObserver(() => {
+        const current = wrapper.querySelector(
+          ".specification-vlist",
+        ) as HTMLDivElement | null;
+        if (current && current !== attachedVlist) {
+          attachCurrentVlist();
+        }
+      });
+      mutationObserver.observe(wrapper, { childList: true, subtree: true });
+    }
+    queueMicrotask(ensureConnectedVlist);
   };
 
   const applyHorizontalDelta = (delta: number) => {

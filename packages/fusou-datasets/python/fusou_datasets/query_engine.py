@@ -146,12 +146,39 @@ def _resolve_cached_file(
 def _prepare_for_merge(df: pd.DataFrame, join_col: str) -> pd.DataFrame:
     """
     If join_col contains lists or arrays, explode the column so pandas merge can operate on individual items.
+    Scans sequentially until the first non-null value to avoid allocating a full dropna() copy
+    and remain safe even when df has duplicate index labels from prior explode() calls.
     """
     if join_col in df.columns:
-        sample = df[join_col].dropna()
-        if len(sample) > 0 and isinstance(sample.iloc[0], (list, tuple, np.ndarray)):
-            return df.explode(join_col)
+        series = df[join_col]
+        if (
+            pd.api.types.is_numeric_dtype(series.dtype)
+            or pd.api.types.is_bool_dtype(series.dtype)
+            or pd.api.types.is_datetime64_any_dtype(series.dtype)
+        ):
+            return df
+        for val in series:
+            if isinstance(val, (list, tuple, np.ndarray)):
+                return df.explode(join_col)
+            if val is not None and not (isinstance(val, float) and np.isnan(val)):
+                try:
+                    if not bool(pd.isna(val)):
+                        break
+                except (TypeError, ValueError):
+                    break
     return df
+
+
+def _read_parquet_projected(path: Path, columns: Optional[List[str]] = None) -> pd.DataFrame:
+    """Read Parquet with column projection pushdown, falling back to full read if needed."""
+    if columns:
+        try:
+            return pd.read_parquet(path, columns=columns)
+        except Exception:
+            # Fallback if a custom mock doesn't accept `columns=` or if parquet schema
+            # requires prefix-matching / lacks an optional column.
+            pass
+    return pd.read_parquet(path)
 
 
 def query(
@@ -233,7 +260,16 @@ def query(
                 if rev not in edges_to_merge:
                     edges_to_merge.append(edge)
 
-    # 3. Check which tables are missing from cache
+    # 3. Compute per-table required columns (requested columns + join keys) for Parquet pushdown
+    required_cols_by_table: Dict[str, Set[str]] = {t: set() for t in all_required_tables}
+    for t, cols in col_map.items():
+        for col in cols:
+            required_cols_by_table[t].add(str(col))
+    for (t1, c1, t2, c2) in edges_to_merge:
+        required_cols_by_table[t1].add(c1)
+        required_cols_by_table[t2].add(c2)
+
+    # Check which tables are missing from cache and read only projected columns
     missing_tables = []
     cached_data: Dict[str, pd.DataFrame] = {}
     cache_path = Path(cache_dir)
@@ -241,7 +277,8 @@ def query(
     for table in sorted(list(all_required_tables)):
         data_file = _resolve_cached_file(cache_path, table, period_tag, table_version, split=split)
         if data_file is not None and data_file.exists():
-            cached_data[table] = pd.read_parquet(data_file)
+            projected = sorted(required_cols_by_table[table]) if required_cols_by_table[table] else None
+            cached_data[table] = _read_parquet_projected(data_file, columns=projected)
         else:
             missing_tables.append(table)
     
@@ -253,9 +290,9 @@ def query(
             "[INFO] After loading, run your query again."
         )
 
-    # 4. Execute joins using cached data
+    # 4. Execute joins using cached data, releasing each table right after merge to bound peak RAM
     print(f"Querying from cache: {base_table}")
-    main_df = cached_data[base_table]
+    main_df = cached_data.pop(base_table)
     merged_tables = {base_table}
     
     while len(merged_tables) < len(all_required_tables) or edges_to_merge:
@@ -265,14 +302,14 @@ def query(
             if t1 in merged_tables and t2 not in merged_tables:
                 print(f"Joining {t2} on {c1}={c2}...")
                 main_df = _prepare_for_merge(main_df, c1)
-                df2 = _prepare_for_merge(cached_data[t2], c2)
+                df2 = _prepare_for_merge(cached_data.pop(t2), c2)
                 main_df = pd.merge(main_df, df2, left_on=c1, right_on=c2, how="inner", suffixes=("", f"_{t2}"))
                 merged_tables.add(t2)
                 progress = True
             elif t2 in merged_tables and t1 not in merged_tables:
                 print(f"Joining {t1} on {c2}={c1}...")
                 main_df = _prepare_for_merge(main_df, c2)
-                df1 = _prepare_for_merge(cached_data[t1], c1)
+                df1 = _prepare_for_merge(cached_data.pop(t1), c1)
                 main_df = pd.merge(main_df, df1, left_on=c2, right_on=c1, how="inner", suffixes=("", f"_{t1}"))
                 merged_tables.add(t1)
                 progress = True

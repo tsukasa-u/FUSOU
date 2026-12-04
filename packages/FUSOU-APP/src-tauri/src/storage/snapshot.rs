@@ -52,11 +52,11 @@ fn canonicalize_json(value: &serde_json::Value) -> serde_json::Value {
         Value::Object(map) => {
             let mut btree: std::collections::BTreeMap<String, Value> =
                 std::collections::BTreeMap::new();
-            for (k, v) in map.iter() {
+            for (k, v) in map {
                 btree.insert(k.clone(), canonicalize_json(v));
             }
             let mut ordered = Map::new();
-            for (k, v) in btree.into_iter() {
+            for (k, v) in btree {
                 ordered.insert(k, v);
             }
             Value::Object(ordered)
@@ -81,9 +81,7 @@ pub async fn perform_snapshot_sync_app(
         return Err(msg);
     }
 
-    let snapshot_url = if let Some(explicit) = app_configs.asset_sync.get_snapshot_endpoint() {
-        explicit
-    } else {
+    let Some(snapshot_url) = app_configs.asset_sync.get_snapshot_endpoint() else {
         tracing::error!("Snapshot endpoint not configured");
         return Err("Snapshot endpoint not configured".to_string());
     };
@@ -93,7 +91,7 @@ pub async fn perform_snapshot_sync_app(
     let payload_bytes = match serde_json::to_vec(&payload_data) {
         Ok(b) => b,
         Err(e) => {
-            let msg = format!("Failed to serialize payload: {}", e);
+            let msg = format!("Failed to serialize payload: {e}");
             tracing::error!("{}", msg);
             return Err(msg);
         }
@@ -139,7 +137,7 @@ pub async fn perform_snapshot_sync_app(
         &client,
         &manager,
         request,
-        pending_store.as_deref().map(|s| s.as_ref()),
+        pending_store.as_deref().map(std::convert::AsRef::as_ref),
     )
     .await
     {
@@ -162,7 +160,7 @@ pub async fn perform_snapshot_sync_app(
                     "Session expired. Please continue authentication from FUSOU-WEB.",
                 );
             } else {
-                notify::show(app, "Snapshot sync failed", &format!("Upload error: {}", e));
+                notify::show(app, "Snapshot sync failed", &format!("Upload error: {e}"));
             }
             tracing::error!(error = %e, "Snapshot upload failed");
             Err(e)

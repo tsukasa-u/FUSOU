@@ -30,33 +30,33 @@ pub enum UploadError {
 impl UploadError {
     /// Check if this is an authentication failure
     pub fn is_auth_error(&self) -> bool {
-        matches!(self, UploadError::AuthenticationError { .. })
+        matches!(self, Self::AuthenticationError { .. })
     }
 }
 
 impl std::fmt::Display for UploadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            UploadError::AuthenticationError {
+            Self::AuthenticationError {
                 status_code,
                 message,
             } => {
-                write!(f, "Authentication error ({}): {}", status_code, message)
+                write!(f, "Authentication error ({status_code}): {message}")
             }
-            UploadError::ClientError {
+            Self::ClientError {
                 status_code,
                 message,
             } => {
-                write!(f, "Client error ({}): {}", status_code, message)
+                write!(f, "Client error ({status_code}): {message}")
             }
-            UploadError::ServerError {
+            Self::ServerError {
                 status_code,
                 message,
             } => {
-                write!(f, "Server error ({}): {}", status_code, message)
+                write!(f, "Server error ({status_code}): {message}")
             }
-            UploadError::TransportError(msg) => write!(f, "{}", msg),
-            UploadError::Conflict => write!(f, "Resource already exists (409)"),
+            Self::TransportError(msg) => write!(f, "{msg}"),
+            Self::Conflict => write!(f, "Resource already exists (409)"),
         }
     }
 }
@@ -103,23 +103,22 @@ impl Uploader {
             return input.to_string();
         }
         let trimmed = input.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || trimmed.chars().nth(6).is_none() {
             return "********".to_string();
         }
-        let chars: Vec<char> = trimmed.chars().collect();
-        if chars.len() <= 6 {
-            return "********".to_string();
+        let mut masked = String::with_capacity(12);
+        for ch in trimmed.chars().take(3) {
+            masked.push(ch);
         }
-        let head: String = chars.iter().take(3).collect();
-        let tail: String = chars
-            .iter()
-            .rev()
-            .take(2)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("{}****{}", head, tail)
+        masked.push_str("****");
+        let mut tail = ['\0'; 2];
+        for (slot, ch) in tail.iter_mut().rev().zip(trimmed.chars().rev()) {
+            *slot = ch;
+        }
+        for ch in tail {
+            masked.push(ch);
+        }
+        masked
     }
 
     fn compute_content_hash(data: &[u8]) -> String {
@@ -213,25 +212,25 @@ impl Uploader {
     pub async fn upload(
         client: &Client,
         auth_manager: &AuthManager<FileStorage>,
-        request: UploadRequest<'_>,
+        mut request: UploadRequest<'_>,
         pending_store: Option<&PendingStore>,
     ) -> Result<UploadResult, String> {
         tracing::info!("upload event started");
         let content_hash = Self::compute_content_hash(&request.data);
-        let result = Self::perform_upload(client, auth_manager, &request).await;
+        let result = Self::perform_upload(client, auth_manager, &request, &content_hash).await;
 
         if result.is_err() {
             let mut queued_pending = false;
             let mut pending_already_exists = false;
             if let Some(store) = pending_store {
                 let context_json = serde_json::to_string(&request.context).unwrap_or_default();
-                let mut pending_headers = request.headers.clone();
-                pending_headers
+                request
+                    .headers
                     .entry("content-hash".to_string())
                     .or_insert(content_hash);
                 match store.save_pending(
                     request.endpoint,
-                    &pending_headers,
+                    &request.headers,
                     &request.data,
                     Some(context_json),
                 ) {
@@ -272,29 +271,28 @@ impl Uploader {
             }
         }
 
-        result.map_err(|e| e.into())
+        result.map_err(std::convert::Into::into)
     }
 
     async fn perform_upload(
         client: &Client,
         auth_manager: &AuthManager<FileStorage>,
         request: &UploadRequest<'_>,
+        content_hash: &str,
     ) -> Result<UploadResult, UploadError> {
-        let content_hash = Self::compute_content_hash(&request.data);
-
         // Merge content_hash into handshake_body
         let mut handshake_body = request.handshake_body.clone();
         if let Some(obj) = handshake_body.as_object_mut() {
             obj.insert(
                 "content_hash".to_string(),
-                serde_json::Value::String(content_hash),
+                serde_json::Value::String(content_hash.to_string()),
             );
         }
 
         // 1. Handshake (JSON body)
         // Serialize JSON manually to avoid automatic Content-Type header from .json()
         let handshake_json = serde_json::to_vec(&handshake_body).map_err(|e| {
-            UploadError::TransportError(format!("Failed to serialize handshake: {}", e))
+            UploadError::TransportError(format!("Failed to serialize handshake: {e}"))
         })?;
 
         let mut handshake_req = client
@@ -304,7 +302,7 @@ impl Uploader {
 
         // Add custom headers (excluding Content-Type to avoid duplicates)
         for (k, v) in &request.headers {
-            if k.to_lowercase() != "content-type" {
+            if !k.eq_ignore_ascii_case("content-type") {
                 handshake_req = handshake_req.header(k, v);
             }
         }
@@ -320,36 +318,33 @@ impl Uploader {
                 .ok()
                 .flatten();
 
-            match loaded {
-                Some(token) => {
-                    // Check expiry and only use non-expired local token.
-                    // Refresh is handled by the dedicated auth bootstrap pipeline.
-                    let now = chrono::Utc::now();
-                    let one_day = chrono::Duration::days(1);
-                    if token.expires_at <= now {
-                        tracing::warn!(
-                            dataset_id = %Self::mask_identifier(dataset_id),
-                            "dataset_token is expired; skipping token header and waiting for auth bootstrap"
-                        );
-                        None
-                    } else if token.expires_at <= now + one_day {
-                        tracing::info!(
-                            dataset_id = %Self::mask_identifier(dataset_id),
-                            "dataset_token expiring soon; uploader will use existing token without inline refresh"
-                        );
-                        Some(token)
-                    } else {
-                        Some(token)
-                    }
-                }
-                None => {
-                    // No token on disk/cache. Keep uploader auth side-effect free in v2 mode.
-                    tracing::info!(
-                        "no dataset_token found for {}; waiting for auth bootstrap",
-                        Self::mask_identifier(dataset_id)
+            if let Some(token) = loaded {
+                // Check expiry and only use non-expired local token.
+                // Refresh is handled by the dedicated auth bootstrap pipeline.
+                let now = chrono::Utc::now();
+                let one_day = chrono::Duration::days(1);
+                if token.expires_at <= now {
+                    tracing::warn!(
+                        dataset_id = %Self::mask_identifier(dataset_id),
+                        "dataset_token is expired; skipping token header and waiting for auth bootstrap"
                     );
                     None
+                } else if token.expires_at <= now + one_day {
+                    tracing::info!(
+                        dataset_id = %Self::mask_identifier(dataset_id),
+                        "dataset_token expiring soon; uploader will use existing token without inline refresh"
+                    );
+                    Some(token)
+                } else {
+                    Some(token)
                 }
+            } else {
+                // No token on disk/cache. Keep uploader auth side-effect free in v2 mode.
+                tracing::info!(
+                    "no dataset_token found for {}; waiting for auth bootstrap",
+                    Self::mask_identifier(dataset_id)
+                );
+                None
             }
         } else {
             None
@@ -371,7 +366,7 @@ impl Uploader {
         let resp = handshake_req
             .send()
             .await
-            .map_err(|e| UploadError::TransportError(format!("Handshake network error: {}", e)))?;
+            .map_err(|e| UploadError::TransportError(format!("Handshake network error: {e}")))?;
 
         if resp.status() == StatusCode::CONFLICT {
             return Ok(UploadResult::Skipped);
@@ -397,7 +392,7 @@ impl Uploader {
         }
 
         let handshake_res: HandshakeResponse = resp.json().await.map_err(|e| {
-            UploadError::TransportError(format!("Invalid handshake response: {}", e))
+            UploadError::TransportError(format!("Invalid handshake response: {e}"))
         })?;
 
         // 2. Upload (binary body)
@@ -431,7 +426,7 @@ impl Uploader {
         let upload_resp = upload_req
             .send()
             .await
-            .map_err(|e| UploadError::TransportError(format!("Upload network error: {}", e)))?;
+            .map_err(|e| UploadError::TransportError(format!("Upload network error: {e}")))?;
 
         if upload_resp.status() == StatusCode::CONFLICT {
             return Ok(UploadResult::Skipped);
@@ -548,7 +543,7 @@ mod tests {
             assert!(headers1.contains("authorization: bearer test-bearer-jwt\r\n"));
             assert!(headers1.contains("x-custom-trace: trace-1\r\n"));
             let hs: serde_json::Value = serde_json::from_slice(&body1).unwrap();
-            assert!(hs["content_hash"].as_str().unwrap().len() == 64);
+            assert_eq!(hs["content_hash"].as_str().unwrap().len(), 64);
 
             let hs_resp = serde_json::json!({
                 "uploadUrl": format!("http://{}/api/upload/binary", addr),
@@ -584,7 +579,7 @@ mod tests {
 
         let client = Client::new();
         let pending_store = PendingStore::new(pending_dir);
-        let endpoint = format!("http://{}/api/upload", addr);
+        let endpoint = format!("http://{addr}/api/upload");
 
         let mut headers = HashMap::new();
         headers.insert("X-Custom-Trace".to_string(), "trace-1".to_string());

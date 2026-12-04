@@ -1,16 +1,16 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub(crate) static KCS_USE_ITEMS: Lazy<Mutex<UseItems>> = Lazy::new(|| {
+pub(crate) static KCS_USE_ITEMS: LazyLock<Mutex<UseItems>> = LazyLock::new(|| {
     Mutex::new(UseItems {
         use_items: HashMap::new(),
     })
 });
-pub(crate) static KCS_PAY_ITEMS: Lazy<Mutex<PayItems>> = Lazy::new(|| {
+pub(crate) static KCS_PAY_ITEMS: LazyLock<Mutex<PayItems>> = LazyLock::new(|| {
     Mutex::new(PayItems {
         pay_items: HashMap::new(),
     })

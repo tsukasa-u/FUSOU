@@ -182,98 +182,98 @@ function App() {
           </div>
         </div>
 
-        <div class={activeTab() === "fleet" ? "block" : "hidden"}>
-          <div class="p-0 h-full">
-            <ul class="menu menu-xs bg-base-100 w-full pl-0 flex pt-0">
-              <Show when={uiConfig.fleet_tab.show_materials}>
-                <MaterialsComponent />
-              </Show>
-              <Show when={uiConfig.fleet_tab.show_fleets}>
-                <DecksComponent />
-              </Show>
-              <Show when={uiConfig.fleet_tab.show_repair_docks}>
-                <NDocksComponent />
-              </Show>
-              <Show when={uiConfig.fleet_tab.show_air_bases}>
-                <AirBasesComponent />
-              </Show>
-              <Show when={uiConfig.fleet_tab.show_battles}>
-                <BattlesComponent />
-              </Show>
-              <div class="min-h-min min-w-min" />
-            </ul>
+        <Show when={activeTab() === "fleet"}>
+          <div class="block">
+            <div class="p-0 h-full">
+              <ul class="menu menu-xs bg-base-100 w-full pl-0 flex pt-0">
+                <Show when={uiConfig.fleet_tab.show_materials}>
+                  <MaterialsComponent />
+                </Show>
+                <Show when={uiConfig.fleet_tab.show_fleets}>
+                  <DecksComponent />
+                </Show>
+                <Show when={uiConfig.fleet_tab.show_repair_docks}>
+                  <NDocksComponent />
+                </Show>
+                <Show when={uiConfig.fleet_tab.show_air_bases}>
+                  <AirBasesComponent />
+                </Show>
+                <Show when={uiConfig.fleet_tab.show_battles}>
+                  <BattlesComponent />
+                </Show>
+                <div class="min-h-min min-w-min" />
+              </ul>
+            </div>
           </div>
-        </div>
+        </Show>
 
-        <div
-          class={
-            activeTab() === "ship"
-              ? "flex-1 min-h-0 flex flex-col bg-base-100"
-              : "hidden"
-          }
-        >
-          <div class="pt-0 pb-0 pl-0 bg-base-100 flex-1 min-h-0 flex flex-col">
-            <ShipListComponent />
+        <Show when={activeTab() === "ship"}>
+          <div class="flex-1 min-h-0 flex flex-col bg-base-100">
+            <div class="pt-0 pb-0 pl-0 bg-base-100 flex-1 min-h-0 flex flex-col">
+              <ShipListComponent />
+            </div>
           </div>
-        </div>
+        </Show>
 
-        <div
-          class={
-            activeTab() === "equip"
-              ? "flex-1 min-h-0 flex flex-col bg-base-100"
-              : "hidden"
-          }
-        >
-          <div class="pt-0 pb-0 pl-0 bg-base-100 flex-1 min-h-0 flex flex-col">
-            <EquipmentListComponent />
+        <Show when={activeTab() === "equip"}>
+          <div class="flex-1 min-h-0 flex flex-col bg-base-100">
+            <div class="pt-0 pb-0 pl-0 bg-base-100 flex-1 min-h-0 flex flex-col">
+              <EquipmentListComponent />
+            </div>
           </div>
-        </div>
+        </Show>
 
-        <div class={activeTab() === "item" ? "block" : "hidden"}>
-          <div class="p-0 h-full">
-            <ul class="menu menu-xs bg-base-100 w-full pl-0 flex pt-0">
-              <ItemsComponent />
-            </ul>
+        <Show when={activeTab() === "item"}>
+          <div class="block">
+            <div class="p-0 h-full">
+              <ul class="menu menu-xs bg-base-100 w-full pl-0 flex pt-0">
+                <ItemsComponent />
+              </ul>
+            </div>
           </div>
-        </div>
+        </Show>
 
-        <div class={activeTab() === "quest" ? "block" : "hidden"}>
-          <div class="p-0 h-full">
-            <ul class="menu menu-xs bg-base-100 w-full pl-0 flex pt-0">
-              <QuestsComponent />
-            </ul>
+        <Show when={activeTab() === "quest"}>
+          <div class="block">
+            <div class="p-0 h-full">
+              <ul class="menu menu-xs bg-base-100 w-full pl-0 flex pt-0">
+                <QuestsComponent />
+              </ul>
+            </div>
           </div>
-        </div>
+        </Show>
 
-        <div class={activeTab() === "data_collection" ? "block" : "hidden"}>
-          <div class="pt-0 pb-0 pl-0 bg-base-100">
-            <DataCollectionStatusComponent />
+        <Show when={activeTab() === "data_collection"}>
+          <div class="block">
+            <div class="pt-0 pb-0 pl-0 bg-base-100">
+              <DataCollectionStatusComponent />
+            </div>
           </div>
-        </div>
+        </Show>
 
-        <div class={activeTab() === "settings" ? "block" : "hidden"}>
-          <div class="pt-0 pb-0 pl-0 bg-base-100">
-            <SettingsComponent />
+        <Show when={activeTab() === "settings"}>
+          <div class="block">
+            <div class="pt-0 pb-0 pl-0 bg-base-100">
+              <SettingsComponent />
+            </div>
           </div>
-        </div>
+        </Show>
 
-        <div
-          class={
-            activeTab() === "logs"
-              ? "flex-1 min-h-0 flex flex-col bg-base-100"
-              : "hidden"
-          }
-        >
-          <div class="pt-0 pb-0 pl-0 bg-base-100 flex-1 min-h-0 flex flex-col">
-            <LogViewerComponent />
+        <Show when={activeTab() === "logs"}>
+          <div class="flex-1 min-h-0 flex flex-col bg-base-100">
+            <div class="pt-0 pb-0 pl-0 bg-base-100 flex-1 min-h-0 flex flex-col">
+              <LogViewerComponent />
+            </div>
           </div>
-        </div>
+        </Show>
 
-        <div class={activeTab() === "policy" ? "block" : "hidden"}>
-          <div class="pt-0 pb-0 pl-0 bg-base-100">
-            <PolicyPanelComponent />
+        <Show when={activeTab() === "policy"}>
+          <div class="block">
+            <div class="pt-0 pb-0 pl-0 bg-base-100">
+              <PolicyPanelComponent />
+            </div>
           </div>
-        </div>
+        </Show>
       </div>
     </AppProviders>
   );

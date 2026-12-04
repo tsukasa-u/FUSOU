@@ -25,3 +25,6 @@ epoch_20250627 = [
 	"kc-api-interface-adapter/epoch_20250627",
 	"kc-api-dto/epoch_20250627",
 ]
+
+[lints]
+workspace = true

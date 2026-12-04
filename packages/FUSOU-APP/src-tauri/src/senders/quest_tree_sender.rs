@@ -6,7 +6,6 @@ use fusou_upload::{
 };
 use kc_api::database::models::quest::{QuestIngestEvent, QuestIngestSnapshot};
 use kc_api::interface::quest::{QuestEvent, Quests};
-use once_cell::sync::OnceCell;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,7 +20,7 @@ enum QuestPacket {
     Snapshot(Quests),
 }
 
-static QUEST_TREE_SENDER: OnceCell<Arc<QuestTreeSender>> = OnceCell::new();
+static QUEST_TREE_SENDER: std::sync::OnceLock<Arc<QuestTreeSender>> = std::sync::OnceLock::new();
 
 pub struct QuestTreeSender {
     ingest_endpoint: Option<String>,
@@ -43,7 +42,7 @@ impl QuestTreeSender {
         auth_manager: Arc<AuthManager<FileStorage>>,
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-        cache_root_dir: PathBuf,
+        cache_root_dir: &std::path::Path,
     ) -> Self {
         Self::new_with_local_root(
             ingest_endpoint,
@@ -63,13 +62,13 @@ impl QuestTreeSender {
         auth_manager: Arc<AuthManager<FileStorage>>,
         pending_store: Arc<PendingStore>,
         retry_service: Arc<UploadRetryService>,
-        cache_root_dir: PathBuf,
+        cache_root_dir: &std::path::Path,
     ) -> Self {
-        let cache_file = cache_file_path(&cache_root_dir);
+        let cache_file = cache_file_path(cache_root_dir);
         let local_sink = if allow_data_to_local {
             Some(LocalJsonlSink::new(
                 custom_local_root,
-                local_cache_file_path(&cache_root_dir),
+                local_cache_file_path(cache_root_dir),
                 crate::storage::common::quest_tree_jsonl_relative_path(),
                 "quest_tree",
             ))
@@ -388,7 +387,7 @@ pub fn start(
     auth_manager: Arc<AuthManager<FileStorage>>,
     pending_store: Arc<PendingStore>,
     retry_service: Arc<UploadRetryService>,
-    cache_root_dir: PathBuf,
+    cache_root_dir: &std::path::Path,
 ) {
     if ingest_endpoint.is_none() && !allow_data_to_local {
         return;
@@ -415,7 +414,7 @@ pub fn start(
 
 pub fn enqueue(event: QuestEvent) {
     if let Some(sender) = QUEST_TREE_SENDER.get() {
-        let sender = sender.clone();
+        let sender = Arc::clone(sender);
         let seq = sender.allocate_seq();
         tokio::spawn(async move {
             sender.submit(seq, QuestPacket::Event(event)).await;
@@ -432,7 +431,7 @@ pub fn enqueue_snapshot(snapshot: Quests) {
         return;
     }
     if let Some(sender) = QUEST_TREE_SENDER.get() {
-        let sender = sender.clone();
+        let sender = Arc::clone(sender);
         let seq = sender.allocate_seq();
         tokio::spawn(async move {
             sender.submit(seq, QuestPacket::Snapshot(snapshot)).await;
@@ -475,8 +474,8 @@ mod tests {
             Arc::new(FileStorage::new(temp_dir.join("session.json"))),
         ));
         let retry_service = Arc::new(UploadRetryService::new(
-            pending_store.clone(),
-            auth_manager.clone(),
+            Arc::clone(&pending_store),
+            Arc::clone(&auth_manager),
             None,
         ));
 
@@ -487,7 +486,7 @@ mod tests {
             auth_manager,
             pending_store,
             retry_service,
-            temp_dir.join("cache"),
+            &temp_dir.join("cache"),
         ))
     }
 
@@ -529,8 +528,7 @@ mod tests {
         let temp_dir = std::env::temp_dir().join(format!("fusou-quest-local-test-{}", Uuid::new_v4()));
         let sender = make_test_sender(&temp_dir, true);
 
-        sender
-            .clone()
+        Arc::clone(&sender)
             .submit(
                 0,
                 QuestPacket::Event(QuestEvent {
@@ -542,17 +540,19 @@ mod tests {
             .await;
 
         let snap_v1 = sample_snapshot(0, 201, "Quest A");
-        sender.clone().submit(1, QuestPacket::Snapshot(snap_v1.clone())).await;
+        Arc::clone(&sender)
+            .submit(1, QuestPacket::Snapshot(snap_v1.clone()))
+            .await;
         // Identical tab-0 snapshot should be deduplicated by local suppression cache.
-        sender.clone().submit(2, QuestPacket::Snapshot(snap_v1)).await;
+        Arc::clone(&sender)
+            .submit(2, QuestPacket::Snapshot(snap_v1))
+            .await;
         // Non-All tab snapshot should be skipped cleanly.
-        sender
-            .clone()
+        Arc::clone(&sender)
             .submit(3, QuestPacket::Snapshot(sample_snapshot(1, 202, "Tab 1")))
             .await;
         // Changed tab-0 snapshot should be appended.
         sender
-            .clone()
             .submit(4, QuestPacket::Snapshot(sample_snapshot(0, 202, "Quest B")))
             .await;
 
@@ -590,7 +590,6 @@ mod tests {
         let sender = make_test_sender(&temp_dir, false);
 
         sender
-            .clone()
             .submit(
                 0,
                 QuestPacket::Event(QuestEvent {

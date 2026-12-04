@@ -1,17 +1,48 @@
 
+const UTF8_DECODER = new TextDecoder("utf-8");
+
+function isLikelyPlainJsonBuffer(buf: Uint8Array): boolean {
+  for (let i = 0; i < buf.byteLength; i++) {
+    const b = buf[i];
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+    return b === 0x7b || b === 0x5b; // '{' or '['
+  }
+  return false;
+}
+
+function etagMatchesIfNoneMatch(
+  ifNoneMatch: string | undefined,
+  etag: string | null | undefined,
+): boolean {
+  if (!ifNoneMatch || !etag) return false;
+  const trimmed = ifNoneMatch.trim();
+  if (trimmed === "*") return true;
+  const normalize = (value: string) =>
+    value.trim().replace(/^W\//i, "").replace(/^"+|"+$/g, "");
+  const target = normalize(etag);
+  if (!target) return false;
+  return trimmed.split(",").some((candidate) => normalize(candidate) === target);
+}
+
 async function decompressSnapshotPayload(arrayBuf: ArrayBuffer): Promise<string> {
   const buf = Buffer.from(arrayBuf);
-  try {
+  if (buf.byteLength === 0) {
+    throw new SyntaxError("Empty snapshot payload");
+  }
+  if (isLikelyPlainJsonBuffer(buf)) {
     const text = buf.toString("utf-8");
-    JSON.parse(text);
-    return text;
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+    try {
+      JSON.parse(text);
+      return text;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
   }
   const decompressed = await brotliDecompressAsync(buf);
-  const text = decompressed.toString("utf-8");
-  JSON.parse(text);
-  return text;
+  if (!isLikelyPlainJsonBuffer(decompressed)) {
+    throw new SyntaxError("Decompressed snapshot payload is not valid JSON");
+  }
+  return decompressed.toString("utf-8");
 }
 
 async function getSnapshotObject(bucket: R2Bucket, compressedKey: string) {
@@ -20,11 +51,15 @@ async function getSnapshotObject(bucket: R2Bucket, compressedKey: string) {
 }
 
 async function buildSnapshotResponse(
-  _c: Context,
-  arrayBuf: ArrayBuffer,
+  c: Context,
+  snapshotObj: {
+    arrayBuffer: () => Promise<ArrayBuffer>;
+    httpEtag?: string | null | undefined;
+    body?: { cancel?: () => Promise<void> } | null | undefined;
+  },
   cacheControl: string,
-  etag?: string | null,
 ): Promise<Response> {
+  const etag = snapshotObj.httpEtag;
   const headers = new Headers();
   headers.set("Content-Type", "application/json");
   headers.set("Cache-Control", cacheControl);
@@ -32,9 +67,13 @@ async function buildSnapshotResponse(
   headers.set("X-FUSOU-Data-Source", "R2-SNAPSHOT");
   if (etag) {
     headers.set("ETag", etag);
+    if (etagMatchesIfNoneMatch(c.req.header("if-none-match"), etag)) {
+      await snapshotObj.body?.cancel?.().catch(() => {});
+      return new Response(null, { status: 304, headers });
+    }
   }
 
-  const payloadText = await decompressSnapshotPayload(arrayBuf);
+  const payloadText = await decompressSnapshotPayload(await snapshotObj.arrayBuffer());
   return new Response(payloadText, { headers });
 }
 
@@ -138,7 +177,11 @@ export async function resolveSnapshotPeriodTag(
 import { Hono, type Context } from "hono";
 import type { D1Database, KVNamespace, R2Bucket } from "@cloudflare/workers-types";
 import { promisify } from "node:util";
-import { brotliDecompress, brotliCompress } from "node:zlib";
+import {
+  brotliDecompress,
+  brotliCompress,
+  constants as zlibConstants,
+} from "node:zlib";
 import type { Bindings } from "../types";
 import { CORS_HEADERS, MAX_UPLOAD_BYTES } from "../constants";
 import { createEnvContext, getEnv, timingSafeEqual, safeWaitUntil } from "../utils";
@@ -368,6 +411,7 @@ async function fetchMasterDataJsonDirect(
 
     const MAX_AVRO_BYTES = 50 * 1024 * 1024;
     if (r2Object.size > MAX_AVRO_BYTES) {
+      await r2Object.body?.cancel?.().catch(() => {});
       throw new Error(`Master data object too large: ${r2Object.size} bytes`);
     }
 
@@ -375,7 +419,7 @@ async function fetchMasterDataJsonDirect(
     let decodedRecords: BattleRecord[] | null = null;
     const isAvroOcf = avroBytes.length >= 4 && avroBytes[0] === 0x4f && avroBytes[1] === 0x62 && avroBytes[2] === 0x6a && avroBytes[3] === 0x01;
     if (!isAvroOcf) {
-      decodedRecords = parseBattleJsonRecords(JSON.parse(new TextDecoder("utf-8").decode(avroBytes)));
+      decodedRecords = parseBattleJsonRecords(JSON.parse(UTF8_DECODER.decode(avroBytes)));
     } else {
       decodedRecords = parseBattleJsonRecords(
         decodeAvroOcfToJson(avroBytes),
@@ -437,12 +481,15 @@ async function fetchWeaponIconFramesDirect(
       throw new Error("Sprite atlas not found");
     }
     const atlasRaw = new Uint8Array(await r2Object.arrayBuffer());
-    try {
-      return parseJsonObjectText(new TextDecoder().decode(atlasRaw));
-    } catch {
-      const decompressed = await brotliDecompressAsync(atlasRaw);
-      return parseJsonObjectText(decompressed.toString("utf8"));
+    if (isLikelyPlainJsonBuffer(atlasRaw)) {
+      try {
+        return parseJsonObjectText(UTF8_DECODER.decode(atlasRaw));
+      } catch {
+        // Fall through to Brotli decompression if payload starts with '{'/'[' coincidentally
+      }
     }
+    const decompressed = await brotliDecompressAsync(atlasRaw);
+    return parseJsonObjectText(decompressed.toString("utf8"));
   })();
 
   weaponIconBucketCache.set(bucket, {
@@ -3163,7 +3210,7 @@ app.get("/global/overview", async (c) => {
     );
   }
 
-  return await buildSnapshotResponse(c, await snapshotObj.arrayBuffer(), cacheControl, snapshotObj.httpEtag);
+  return await buildSnapshotResponse(c, snapshotObj, cacheControl);
 });
 
 app.get("/global/drops", async (c) => {
@@ -3224,7 +3271,7 @@ app.get("/global/drops", async (c) => {
     );
   }
 
-  return await buildSnapshotResponse(c, await snapshotObj.arrayBuffer(), cacheControl, snapshotObj.httpEtag);
+  return await buildSnapshotResponse(c, snapshotObj, cacheControl);
 });
 
 
@@ -4077,6 +4124,29 @@ app.post("/internal/rebuild-detail-snapshots", async (c) => {
     ? [requestedPeriodTag]
     : await getDynamicSnapshotPeriodTags(bucket, kv);
   const weaponIconFramesPayload = await fetchWeaponIconFramesDirect(c);
+  const masterDataByPeriod = new Map<
+    string,
+    Promise<
+      [
+        Awaited<ReturnType<typeof fetchMasterDataJsonDirect>>,
+        Awaited<ReturnType<typeof fetchMasterDataJsonDirect>>,
+      ]
+    >
+  >();
+  const getMasterDataForPeriod = (period: string) => {
+    let cached = masterDataByPeriod.get(period);
+    if (!cached) {
+      cached = Promise.all([
+        fetchMasterDataJsonDirect(c, "mst_ship", period),
+        fetchMasterDataJsonDirect(c, "mst_slotitem", period),
+      ]).catch((err) => {
+        masterDataByPeriod.delete(period);
+        throw err;
+      });
+      masterDataByPeriod.set(period, cached);
+    }
+    return cached;
+  };
 
   let totalSortiesProcessed = 0;
   let totalBattlesGenerated = 0;
@@ -4105,10 +4175,8 @@ app.post("/internal/rebuild-detail-snapshots", async (c) => {
           throw new Error("Sortie snapshot has no raw tables");
         }
         const effectivePeriod = bundle.period_tag || tag;
-        const [mstShipPayload, mstSlotItemPayload] = await Promise.all([
-          fetchMasterDataJsonDirect(c, "mst_ship", effectivePeriod),
-          fetchMasterDataJsonDirect(c, "mst_slotitem", effectivePeriod),
-        ]);
+        const [mstShipPayload, mstSlotItemPayload] =
+          await getMasterDataForPeriod(effectivePeriod);
 
         const battles = Array.isArray(bundle.tables["battle"]) ? bundle.tables["battle"] : [];
         const resolvedBattlesMap: Record<string, unknown> = {};
@@ -4170,7 +4238,15 @@ app.post("/internal/rebuild-detail-snapshots", async (c) => {
 
         bundle.battles = resolvedBattlesMap;
         const updatedBundleStr = JSON.stringify(bundle);
-        const compressedBundle = await brotliCompressAsync(Buffer.from(updatedBundleStr, "utf-8"));
+        const compressedBundle = await brotliCompressAsync(
+          Buffer.from(updatedBundleStr, "utf-8"),
+          {
+            params: {
+              [zlibConstants.BROTLI_PARAM_QUALITY]: 5,
+              [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+            },
+          },
+        );
         await bucket.put(envKey, compressedBundle, {
           httpMetadata: {
             contentType: "application/json",

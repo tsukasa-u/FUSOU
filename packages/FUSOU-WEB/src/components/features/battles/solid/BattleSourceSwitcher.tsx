@@ -14,14 +14,10 @@ import {
   requestLocalDirectoryPermission,
   type LocalDirectoryPermissionState,
 } from "@/features/battles/local-directory/permissions";
-import {
-  scanLocalDirectoryHandle,
-  scanLocalFileList,
-  ManifestScanError,
-  type ManifestScanProgress,
-  type ManifestScanResult,
+import type {
+  ManifestScanProgress,
+  ManifestScanResult,
 } from "@/features/battles/local-directory/manifest-scanner";
-import { LocalAvroBattleRepository } from "@/features/battles/repository/local-avro-battle-repository";
 import { R2BattleRepository } from "@/features/battles/repository/r2-battle-repository";
 import {
   DEFAULT_LOCAL_AVRO_LOAD_LIMITS,
@@ -72,13 +68,24 @@ function loadLocalLimits(): LocalAvroLoadLimits {
 }
 
 function localScanErrorMessage(error: unknown): string {
-  if (error instanceof ManifestScanError) {
-    if (error.code === "FILE_TOO_LARGE") return "AVROファイルがサイズ上限を超えています。";
-    if (error.code === "FILE_LIMIT_EXCEEDED") return "AVROファイル数が上限を超えています。";
-    if (error.code === "MANIFEST_SIZE_EXCEEDED") return "AVROデータの合計サイズが上限を超えています。";
-    if (error.code === "PERMISSION_DENIED") return "ローカルAVROへの読み取り権限が失われました。";
-  }
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  if (code === "FILE_TOO_LARGE") return "AVROファイルがサイズ上限を超えています。";
+  if (code === "FILE_LIMIT_EXCEEDED") return "AVROファイル数が上限を超えています。";
+  if (code === "MANIFEST_SIZE_EXCEEDED") return "AVROデータの合計サイズが上限を超えています。";
+  if (code === "PERMISSION_DENIED") return "ローカルAVROへの読み取り権限が失われました。";
   return "ローカルAVROの確認に失敗しました。";
+}
+
+async function createLocalAvroRepository(
+  manifest: ManifestScanResult["manifest"],
+): Promise<BattleDataRepository> {
+  const { LocalAvroBattleRepository } = await import(
+    "@/features/battles/repository/local-avro-battle-repository"
+  );
+  return new LocalAvroBattleRepository(manifest);
 }
 
 export default function BattleSourceSwitcher() {
@@ -159,14 +166,22 @@ export default function BattleSourceSwitcher() {
     setError(null);
     setScanProgress(null);
     try {
+      const { scanLocalDirectoryHandle } = await import(
+        "@/features/battles/local-directory/manifest-scanner"
+      );
       const result = await scanLocalDirectoryHandle(handle, {
         limits,
         onProgress: setScanProgress,
       });
       if (disposed || generation !== operationGeneration) return;
+      const nextRepo = await createLocalAvroRepository(result.manifest);
+      if (disposed || generation !== operationGeneration) {
+        void nextRepo.dispose();
+        return;
+      }
       setStoredHandle(handle);
       setScanResult(result);
-      replaceRepository(new LocalAvroBattleRepository(result.manifest));
+      replaceRepository(nextRepo);
       setLocalStatus("ready");
     } catch (cause) {
       if (disposed || generation !== operationGeneration) return;
@@ -175,18 +190,23 @@ export default function BattleSourceSwitcher() {
     }
   };
 
-  const applyPickerResult = (picked: LocalPickerResult) => {
+  const applyPickerResult = async (picked: LocalPickerResult, generation: number) => {
+    const nextRepo = await createLocalAvroRepository(picked.scan.manifest);
+    if (disposed || generation !== operationGeneration) {
+      void nextRepo.dispose();
+      return;
+    }
     const sourceChanged = source() !== "local-avro";
     setSource("local-avro");
     if (rememberSource()) persistSourcePreference("local-avro");
     syncSourceQuery("local-avro", sourceChanged);
-    setLocalStatus("ready");
     setScanResult(picked.scan);
     if (picked.kind === "file-list") {
       setStoredHandle(null);
       setPermission("unsupported");
     }
-    replaceRepository(new LocalAvroBattleRepository(picked.scan.manifest));
+    replaceRepository(nextRepo);
+    setLocalStatus("ready");
   };
 
   const rescanFileList = async (
@@ -198,12 +218,15 @@ export default function BattleSourceSwitcher() {
     setError(null);
     setScanProgress(null);
     try {
+      const { scanLocalFileList } = await import(
+        "@/features/battles/local-directory/manifest-scanner"
+      );
       const result = await scanLocalFileList(files, {
         limits,
         onProgress: setScanProgress,
       });
       if (disposed || generation !== operationGeneration) return;
-      applyPickerResult({ kind: "file-list", scan: result });
+      await applyPickerResult({ kind: "file-list", scan: result }, generation);
     } catch (cause) {
       if (disposed || generation !== operationGeneration) return;
       setLocalStatus("error");
@@ -222,7 +245,7 @@ export default function BattleSourceSwitcher() {
         setPermission("granted");
         setStoredHandle(picked.handle);
       }
-      applyPickerResult(picked);
+      await applyPickerResult(picked, generation);
     } catch (cause) {
       if (disposed || generation !== operationGeneration) return;
       if (cause instanceof DOMException && cause.name === "AbortError") {
@@ -306,8 +329,21 @@ export default function BattleSourceSwitcher() {
       cachedLimits.maxManifestBytes !== currentLimits.maxManifestBytes ||
       cachedLimits.maxQueryRecords !== currentLimits.maxQueryRecords;
     if (cachedScan && !limitsChanged) {
-      setLocalStatus("ready");
-      replaceRepository(new LocalAvroBattleRepository(cachedScan.manifest));
+      setLocalStatus("scanning");
+      void createLocalAvroRepository(cachedScan.manifest)
+        .then((nextRepo) => {
+          if (disposed || generation !== operationGeneration) {
+            void nextRepo.dispose();
+            return;
+          }
+          replaceRepository(nextRepo);
+          setLocalStatus("ready");
+        })
+        .catch((cause) => {
+          if (disposed || generation !== operationGeneration) return;
+          setLocalStatus("error");
+          setError(localScanErrorMessage(cause));
+        });
       return;
     }
     const handle = storedHandle();

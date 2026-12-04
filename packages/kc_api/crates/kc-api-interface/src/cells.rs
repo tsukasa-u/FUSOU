@@ -1,4 +1,4 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -7,9 +7,9 @@ use super::battle::{AirDamage, Battle};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub static KCS_CELLS_INDEX: Lazy<Mutex<Vec<i64>>> = Lazy::new(|| Mutex::new(Vec::new()));
-pub static KCS_SORTIE_DECK_ID: Lazy<Mutex<Option<i64>>> = Lazy::new(|| Mutex::new(None));
-pub static KCS_CELLS: Lazy<Mutex<Cells>> = Lazy::new(|| {
+pub static KCS_CELLS_INDEX: LazyLock<Mutex<Vec<i64>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+pub static KCS_SORTIE_DECK_ID: LazyLock<Mutex<Option<i64>>> = LazyLock::new(|| Mutex::new(None));
+pub static KCS_CELLS: LazyLock<Mutex<Cells>> = LazyLock::new(|| {
     Mutex::new(Cells {
         maparea_id: 0,
         mapinfo_no: 0,
@@ -53,7 +53,7 @@ impl Cells {
 
     pub fn restore(&self) {
         let mut cells = KCS_CELLS.lock().unwrap();
-        *cells = self.clone();
+        cells.clone_from(self);
     }
 
     pub fn reset() {

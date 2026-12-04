@@ -5,10 +5,10 @@ use hudsucker::{
     rcgen::{CertificateParams, KeyPair},
     rustls::crypto::aws_lc_rs,
     tokio_tungstenite::tungstenite::Message,
-    *,
+    HttpHandler, HttpContext, Body, RequestOrResponse, WebSocketHandler, WebSocketContext, hyper_util, rustls, Proxy,
 };
 use std::{net::SocketAddr, time::Duration};
-use tracing::*;
+use tracing::error;
 
 async fn shutdown_signal() {
     tokio::signal::ctrl_c()
@@ -36,29 +36,27 @@ impl HttpHandler for LogHandler {
         // let _res = decode_response(res).unwrap();
 
         let collected = body.collect().await.unwrap();
-        let body = collected.to_bytes().clone();
+        let body = collected.to_bytes();
         let full_body = http_body_util::Full::from(body.clone());
         let _body_vec = body.to_vec();
-        if !body.is_empty() {
+        if body.is_empty() {
+            println!("No body");
+        } else {
             // println!("{:?}", body.slice(0..10));
             println!("{:?}", part.headers);
-        } else {
-            println!("No body");
         }
 
         // let reconstructed_body = Body::from(collected);
         let reconstructed_body = hudsucker::Body::from(full_body);
 
-        let reconstructed_response = Response::from_parts(part, reconstructed_body);
-        // let reconstructed_response = Response::from_parts(part, body);
-        return reconstructed_response;
+        Response::from_parts(part, reconstructed_body)
         // res
     }
 }
 
 impl WebSocketHandler for LogHandler {
     async fn handle_message(&mut self, _ctx: &WebSocketContext, msg: Message) -> Option<Message> {
-        println!("{:?}", msg);
+        println!("{msg:?}");
         Some(msg)
     }
 }

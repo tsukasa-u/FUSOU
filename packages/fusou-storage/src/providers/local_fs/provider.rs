@@ -48,6 +48,7 @@ impl LocalFileSystemProvider {
 
     /// Get the integration batch size for LocalFS
     /// LocalFS uses integration_batch_size from config (default 500)
+    #[allow(clippy::unused_self)]
     pub fn get_integration_batch_size(&self) -> i32 {
         configs::get_user_configs_for_app()
             .database
@@ -61,19 +62,16 @@ impl LocalFileSystemProvider {
     }
 
     fn queue_local_write_retry(&self, file_path: &Path, bytes: &[u8], _error_msg: &str) {
-        let pending_save = self.pending_store.clone();
-        let retry = self.retry_service.clone();
+        let pending_save = Arc::clone(&self.pending_store);
+        let retry = Arc::clone(&self.retry_service);
         let path = file_path.to_string_lossy().to_string();
-        let relative_path = match file_path.strip_prefix(&self.root) {
-            Ok(rel) => rel.to_string_lossy().to_string(),
-            Err(_) => {
-                tracing::warn!(
-                    file_path = %file_path.display(),
-                    root = %self.root.display(),
-                    "local fs write failed outside configured root; skipping pending retry"
-                );
-                return;
-            }
+        let relative_path = if let Ok(rel) = file_path.strip_prefix(&self.root) { rel.to_string_lossy().to_string() } else {
+            tracing::warn!(
+                file_path = %file_path.display(),
+                root = %self.root.display(),
+                "local fs write failed outside configured root; skipping pending retry"
+            );
+            return;
         };
         let data = bytes.to_vec();
 
@@ -126,12 +124,9 @@ impl StorageProvider for LocalFileSystemProvider {
 
             for (table_name, bytes) in get_all_get_data_tables(table) {
                 let file_path = master_dir.join(generate_master_data_filename(table_name));
-                let relative = match file_path.strip_prefix(&self.root) {
-                    Ok(r) => r.to_string_lossy().to_string(),
-                    Err(_) => {
-                        tracing::error!("master data path outside root; skipping");
-                        continue;
-                    }
+                let relative = if let Ok(r) = file_path.strip_prefix(&self.root) { r.to_string_lossy().to_string() } else {
+                    tracing::error!("master data path outside root; skipping");
+                    continue;
                 };
                 let dir = Arc::clone(&self.root_dir);
                 let data = bytes.to_vec();
@@ -172,12 +167,9 @@ impl StorageProvider for LocalFileSystemProvider {
                 let table_dir = path_layout::table_dir(&self.root, period_tag, maparea_id, mapinfo_no, table_name);
                 Self::ensure_dir(&table_dir).await?;
                 let file_path = table_dir.join(&file_name);
-                let relative = match file_path.strip_prefix(&self.root) {
-                    Ok(r) => r.to_string_lossy().to_string(),
-                    Err(_) => {
-                        tracing::error!("port table path outside root; skipping");
-                        continue;
-                    }
+                let relative = if let Ok(r) = file_path.strip_prefix(&self.root) { r.to_string_lossy().to_string() } else {
+                    tracing::error!("port table path outside root; skipping");
+                    continue;
                 };
                 let dir = Arc::clone(&self.root_dir);
                 let data = bytes.to_vec();
@@ -292,16 +284,13 @@ impl StorageProvider for LocalFileSystemProvider {
                     }
 
                     // Integrate using common utility
-                    match integrate_by_table_name(table_name, file_contents) {
+                    match integrate_by_table_name(table_name, &file_contents) {
                         Ok(content) if !content.is_empty() => {
                             // Write integrated file
                             let integrated_path = table_dir.join(&file_name);
-                            let relative = match integrated_path.strip_prefix(&self.root) {
-                                Ok(r) => r.to_string_lossy().to_string(),
-                                Err(_) => {
-                                    tracing::error!("integrated path outside root; skipping");
-                                    continue;
-                                }
+                            let relative = if let Ok(r) = integrated_path.strip_prefix(&self.root) { r.to_string_lossy().to_string() } else {
+                                tracing::error!("integrated path outside root; skipping");
+                                continue;
                             };
                             let dir = Arc::clone(&self.root_dir);
                             root_validator::write_at_relative_async(dir, relative, content)

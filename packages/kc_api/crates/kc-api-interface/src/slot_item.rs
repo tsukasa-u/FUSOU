@@ -1,11 +1,11 @@
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub(crate) static KCS_SLOT_ITEMS: Lazy<Mutex<SlotItems>> = Lazy::new(|| {
+pub(crate) static KCS_SLOT_ITEMS: LazyLock<Mutex<SlotItems>> = LazyLock::new(|| {
     Mutex::new(SlotItems {
         slot_items: HashMap::new(),
     })

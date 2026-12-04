@@ -1,7 +1,6 @@
 use fusou_auth::DeviceKey;
 use kc_api::interface::deck_port::Basic;
 use std::fs;
-use std::io::Read;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,12 +42,12 @@ fn load_auth_attempt_flag() -> (bool, Option<String>) {
         if let Ok(data) = serde_json::from_str::<serde_json::Value>(&content) {
             let attempted = data
                 .get("attempted")
-                .and_then(|v| v.as_bool())
+                .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
             let member_id = data
                 .get("last_member_id")
                 .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
+                .map(std::string::ToString::to_string);
             return (attempted, member_id);
         }
     }
@@ -56,7 +55,7 @@ fn load_auth_attempt_flag() -> (bool, Option<String>) {
 }
 
 /// Persist the auth attempt flag to disk for multi-device consistency.
-fn save_auth_attempt_flag(attempted: bool, member_id: &Option<String>) {
+fn save_auth_attempt_flag(attempted: bool, member_id: Option<&str>) {
     let flag_path = get_ROAMING_DIR().join("fusou-auth-attempt.json");
     let data = serde_json::json!({
         "attempted": attempted,
@@ -143,11 +142,8 @@ pub async fn get_user_env_id() -> String {
             let file_path = file_path_binding.as_path();
 
             if fs::exists(file_path).expect_or_log("failed to check the file existence") {
-                let mut file = fs::File::open(file_path).expect_or_log("file not found");
-                let mut contents = String::new();
-                file.read_to_string(&mut contents)
-                    .expect_or_log("something went wrong reading the file");
-                contents
+                fs::read_to_string(file_path)
+                    .expect_or_log("something went wrong reading the file")
             } else {
                 let mut file = fs::File::create(file_path).expect_or_log("failed to create file.");
 
@@ -160,7 +156,7 @@ pub async fn get_user_env_id() -> String {
         .clone()
 }
 
-pub async fn get_user_member_id() -> String {
+pub fn get_user_member_id() -> String {
     let basic = Basic::load();
     basic.member_id
 }
@@ -168,7 +164,7 @@ pub async fn get_user_member_id() -> String {
 pub async fn resolve_dataset_id_for_current_member(
     auth_manager: &fusou_auth::AuthManager<fusou_auth::FileStorage>,
 ) -> Option<String> {
-    let api_member_id = get_user_member_id().await;
+    let api_member_id = get_user_member_id();
     if api_member_id.trim().is_empty() {
         auth_manager.set_active_api_member_id(None);
         return None;
@@ -233,7 +229,7 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
     }
 
     // api_member_id を取得
-    let api_member_id = get_user_member_id().await;
+    let api_member_id = get_user_member_id();
     if api_member_id.is_empty() {
         tracing::warn!("member_id is empty, skipping anonymous auth");
         return;
@@ -245,7 +241,7 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
     let Some(auth_manager_state) = auth_manager_state else {
         tracing::warn!("AuthManager not available, skipping anonymous auth");
         ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-        save_auth_attempt_flag(false, &None);
+        save_auth_attempt_flag(false, None);
         return;
     };
     let auth_manager_clone = {
@@ -254,7 +250,7 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
     };
     auth_manager_clone.set_active_api_member_id(Some(&api_member_id));
 
-    let current_member_id = get_user_member_id().await;
+    let current_member_id = get_user_member_id();
     if current_member_id != api_member_id {
         auth_manager_clone.set_active_api_member_id(Some(&current_member_id));
         return;
@@ -271,8 +267,7 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
     };
     let member_id_changed = last_member_id
         .as_deref()
-        .map(|last| last != api_member_id)
-        .unwrap_or(false);
+        .is_some_and(|last| last != api_member_id);
 
     // Use disk state for first check (multi-device consistency)
     if disk_attempted {
@@ -282,7 +277,7 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
                 // actually usable. If token is expired or missing, allow re-auth.
                 let session_still_valid = check_session_usable(app).await;
                 if session_still_valid {
-                    let current_member_id = get_user_member_id().await;
+                    let current_member_id = get_user_member_id();
                     if current_member_id == api_member_id {
                         tracing::debug!("anonymous auth already attempted for this member_id (from disk) and token is valid, skipping");
                         return;
@@ -292,17 +287,17 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
                 }
                 tracing::info!("session expired or missing despite auth flag; allowing re-auth");
                 ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-                save_auth_attempt_flag(false, &Some(api_member_id.clone()));
+                save_auth_attempt_flag(false, Some(&api_member_id));
             } else {
                 tracing::info!("member_id changed, resetting anonymous auth flag for new game");
                 ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-                save_auth_attempt_flag(false, &None);
+                save_auth_attempt_flag(false, None);
             }
         } else {
             // Disk flag is true but last_member_id not set, reset and allow re-auth
             tracing::info!("auth flag set but last_member_id missing; resetting flag");
             ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-            save_auth_attempt_flag(false, &None);
+            save_auth_attempt_flag(false, None);
         }
     }
 
@@ -314,9 +309,9 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
 
     tracing::info!("Starting background anonymous authentication");
 
-    if member_id_changed && get_user_member_id().await != api_member_id {
+    if member_id_changed && get_user_member_id() != api_member_id {
         ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-        save_auth_attempt_flag(false, &None);
+        save_auth_attempt_flag(false, None);
         return;
     }
 
@@ -325,21 +320,21 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
         Err(e) => {
             tracing::error!("Failed to load/create device key: {}", e);
             ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-            save_auth_attempt_flag(false, &None);
+            save_auth_attempt_flag(false, None);
             return;
         }
     };
 
     if member_id_changed {
-        if get_user_member_id().await != api_member_id {
+        if get_user_member_id() != api_member_id {
             ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-            save_auth_attempt_flag(false, &None);
+            save_auth_attempt_flag(false, None);
             return;
         }
         if let Err(e) = device_key.clear_device_id().await {
             tracing::error!("Failed to reset device identity for member switch: {}", e);
             ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-            save_auth_attempt_flag(false, &None);
+            save_auth_attempt_flag(false, None);
             return;
         }
     }
@@ -369,12 +364,12 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
         if let Err(e) = device_key.clear_device_id().await {
             tracing::error!("Failed to clear unbound device identity: {}", e);
             ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-            save_auth_attempt_flag(false, &None);
+            save_auth_attempt_flag(false, None);
             return;
         }
     }
 
-    let current_member_id = get_user_member_id().await;
+    let current_member_id = get_user_member_id();
     if current_member_id != api_member_id {
         auth_manager_clone.set_active_api_member_id(Some(&current_member_id));
         ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
@@ -387,7 +382,7 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
         .await
     {
         Ok(dataset_token) => {
-            let current_member_id = get_user_member_id().await;
+            let current_member_id = get_user_member_id();
             if current_member_id != api_member_id {
                 auth_manager_clone.set_active_api_member_id(Some(&current_member_id));
                 let _ = auth_manager_clone
@@ -407,14 +402,14 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
             if let Err(e) = auth_manager_clone.save_dataset_token(&dataset_token).await {
                 tracing::error!("Failed to save dataset_token: {}", e);
                 ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-                save_auth_attempt_flag(false, &None);
+                save_auth_attempt_flag(false, None);
             } else {
                 {
                     let mut guard = LAST_AUTHENTICATED_MEMBER_ID.lock().unwrap();
                     *guard = Some(api_member_id.clone());
                 }
                 // Persist flag to disk for multi-device consistency only after the token is saved.
-                save_auth_attempt_flag(true, &Some(api_member_id.clone()));
+                save_auth_attempt_flag(true, Some(&api_member_id));
                 tracing::info!("dataset_token obtained and stored");
             }
         }
@@ -423,7 +418,7 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
 
             // Reset flag on failure to allow future attempts (e.g., when network becomes available)
             ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
-            save_auth_attempt_flag(false, &None);
+            save_auth_attempt_flag(false, None);
 
             // Notify user that they can manually trigger social auth
             crate::notify::show(

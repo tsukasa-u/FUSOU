@@ -296,54 +296,60 @@ export function computeSuppressedEquipIds(
         const freeOverlap = rule.free_pool.filter((id: number) => equippedSet.has(id)).length;
         if (freeOverlap >= neededFree) isActive = true;
       }
-    } else if (rule.combos_b64 && rule.items) {
-      let buf = _combosB64Cache.get(rule);
-      if (!buf) {
+    } else if ((rule.combos_bin || rule.combos_b64) && rule.items) {
+      let buf = rule.combos_bin ?? _combosB64Cache.get(rule);
+      if (!buf && rule.combos_b64) {
         buf = Uint8Array.from(atob(rule.combos_b64), (c) => c.charCodeAt(0));
         _combosB64Cache.set(rule, buf);
       }
-      const count = buf.length / comboSize;
-      outer: for (let ci = 0; ci < count; ci++) {
-        const base = ci * comboSize;
-        const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
-        if (!comboIds) continue outer;
-        if (hasEnoughItems(itemCountMap, comboIds)) {
-          isActive = true;
-          break outer;
+      if (buf) {
+        const count = buf.length / comboSize;
+        outer: for (let ci = 0; ci < count; ci++) {
+          const base = ci * comboSize;
+          const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
+          if (!comboIds) continue outer;
+          if (hasEnoughItems(itemCountMap, comboIds)) {
+            isActive = true;
+            break outer;
+          }
         }
       }
-    } else if (rule.combos_u16_b64 && rule.items) {
-      let buf = _combosU16B64Cache.get(rule);
-      if (!buf) {
+    } else if ((rule.combos_u16_bin || rule.combos_u16_b64) && rule.items) {
+      let buf = rule.combos_u16_bin ?? _combosU16B64Cache.get(rule);
+      if (!buf && rule.combos_u16_b64) {
         const raw = Uint8Array.from(atob(rule.combos_u16_b64), (c) => c.charCodeAt(0));
         buf = new Uint16Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 2));
         _combosU16B64Cache.set(rule, buf);
       }
-      const count = buf.length / comboSize;
-      outer: for (let ci = 0; ci < count; ci++) {
-        const base = ci * comboSize;
-        const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
-        if (!comboIds) continue outer;
-        if (hasEnoughItems(itemCountMap, comboIds)) {
-          isActive = true;
-          break outer;
+      if (buf) {
+        const count = buf.length / comboSize;
+        outer: for (let ci = 0; ci < count; ci++) {
+          const base = ci * comboSize;
+          const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
+          if (!comboIds) continue outer;
+          if (hasEnoughItems(itemCountMap, comboIds)) {
+            isActive = true;
+            break outer;
+          }
         }
       }
-    } else if (rule.combos_u32_b64 && rule.items) {
-      let buf = _combosU32B64Cache.get(rule);
-      if (!buf) {
+    } else if ((rule.combos_u32_bin || rule.combos_u32_b64) && rule.items) {
+      let buf = rule.combos_u32_bin ?? _combosU32B64Cache.get(rule);
+      if (!buf && rule.combos_u32_b64) {
         const raw = Uint8Array.from(atob(rule.combos_u32_b64), (c) => c.charCodeAt(0));
         buf = new Uint32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4));
         _combosU32B64Cache.set(rule, buf);
       }
-      const count = buf.length / comboSize;
-      outer: for (let ci = 0; ci < count; ci++) {
-        const base = ci * comboSize;
-        const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
-        if (!comboIds) continue outer;
-        if (hasEnoughItems(itemCountMap, comboIds)) {
-          isActive = true;
-          break outer;
+      if (buf) {
+        const count = buf.length / comboSize;
+        outer: for (let ci = 0; ci < count; ci++) {
+          const base = ci * comboSize;
+          const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
+          if (!comboIds) continue outer;
+          if (hasEnoughItems(itemCountMap, comboIds)) {
+            isActive = true;
+            break outer;
+          }
         }
       }
     } else if (rule.combos) {
@@ -636,6 +642,9 @@ export function computeEquipBonuses(
       free_pool_with_replacement?: boolean;
       free_pick_count?: number;
       items?: number[];
+      combos_bin?: Uint8Array;
+      combos_u16_bin?: Uint16Array;
+      combos_u32_bin?: Uint32Array;
       combos_b64?: string;
       combos_u16_b64?: string;
       combos_u32_b64?: string;
@@ -730,23 +739,25 @@ export function computeEquipBonuses(
           applyRuleContribution(rule.synergy, times, rule.exclusive_group);
         }
       }
-    } else if (rule.combos_b64 && rule.items) {
-      let buf = _combosB64Cache.get(rule);
-      if (!buf) {
+    } else if ((rule.combos_bin || rule.combos_b64) && rule.items) {
+      let buf = rule.combos_bin ?? _combosB64Cache.get(rule);
+      if (!buf && rule.combos_b64) {
         buf = Uint8Array.from(atob(rule.combos_b64), (c) => c.charCodeAt(0));
         _combosB64Cache.set(rule, buf);
       }
-      const count = buf.length / comboSize;
-      outer: for (let ci = 0; ci < count; ci++) {
-        const base = ci * comboSize;
-        const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
-        if (!comboIds) continue outer;
-        if (!hasEnoughItems(itemCountMap, comboIds)) continue outer;
-        applyRuleContribution(rule.synergy, 1, rule.exclusive_group);
+      if (buf) {
+        const count = buf.length / comboSize;
+        outer: for (let ci = 0; ci < count; ci++) {
+          const base = ci * comboSize;
+          const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
+          if (!comboIds) continue outer;
+          if (!hasEnoughItems(itemCountMap, comboIds)) continue outer;
+          applyRuleContribution(rule.synergy, 1, rule.exclusive_group);
+        }
       }
-    } else if (rule.combos_u16_b64 && rule.items) {
-      let buf = _combosU16B64Cache.get(rule);
-      if (!buf) {
+    } else if ((rule.combos_u16_bin || rule.combos_u16_b64) && rule.items) {
+      let buf = rule.combos_u16_bin ?? _combosU16B64Cache.get(rule);
+      if (!buf && rule.combos_u16_b64) {
         const raw = Uint8Array.from(atob(rule.combos_u16_b64), (c) =>
           c.charCodeAt(0),
         );
@@ -757,17 +768,19 @@ export function computeEquipBonuses(
         );
         _combosU16B64Cache.set(rule, buf);
       }
-      const count = buf.length / comboSize;
-      outer: for (let ci = 0; ci < count; ci++) {
-        const base = ci * comboSize;
-        const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
-        if (!comboIds) continue outer;
-        if (!hasEnoughItems(itemCountMap, comboIds)) continue outer;
-        applyRuleContribution(rule.synergy, 1, rule.exclusive_group);
+      if (buf) {
+        const count = buf.length / comboSize;
+        outer: for (let ci = 0; ci < count; ci++) {
+          const base = ci * comboSize;
+          const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
+          if (!comboIds) continue outer;
+          if (!hasEnoughItems(itemCountMap, comboIds)) continue outer;
+          applyRuleContribution(rule.synergy, 1, rule.exclusive_group);
+        }
       }
-    } else if (rule.combos_u32_b64 && rule.items) {
-      let buf = _combosU32B64Cache.get(rule);
-      if (!buf) {
+    } else if ((rule.combos_u32_bin || rule.combos_u32_b64) && rule.items) {
+      let buf = rule.combos_u32_bin ?? _combosU32B64Cache.get(rule);
+      if (!buf && rule.combos_u32_b64) {
         const raw = Uint8Array.from(atob(rule.combos_u32_b64), (c) =>
           c.charCodeAt(0),
         );
@@ -778,13 +791,15 @@ export function computeEquipBonuses(
         );
         _combosU32B64Cache.set(rule, buf);
       }
-      const count = buf.length / comboSize;
-      outer: for (let ci = 0; ci < count; ci++) {
-        const base = ci * comboSize;
-        const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
-        if (!comboIds) continue outer;
-        if (!hasEnoughItems(itemCountMap, comboIds)) continue outer;
-        applyRuleContribution(rule.synergy, 1, rule.exclusive_group);
+      if (buf) {
+        const count = buf.length / comboSize;
+        outer: for (let ci = 0; ci < count; ci++) {
+          const base = ci * comboSize;
+          const comboIds = decodeIndexedCombo(rule.items, buf, base, comboSize);
+          if (!comboIds) continue outer;
+          if (!hasEnoughItems(itemCountMap, comboIds)) continue outer;
+          applyRuleContribution(rule.synergy, 1, rule.exclusive_group);
+        }
       }
     } else if (rule.combos) {
       for (const combo of rule.combos) {

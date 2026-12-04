@@ -79,7 +79,7 @@ impl<T: IntoI32> IntoI32 for Option<T> {
     type Output = Option<T::Output>;
 
     fn into_i32(self) -> Self::Output {
-        self.map(|value| value.into_i32())
+        self.map(IntoI32::into_i32)
     }
 }
 
@@ -87,7 +87,15 @@ impl<T: IntoI32> IntoI32 for Vec<T> {
     type Output = Vec<T::Output>;
 
     fn into_i32(self) -> Self::Output {
-        self.into_iter().map(|value| value.into_i32()).collect()
+        self.into_iter().map(IntoI32::into_i32).collect()
+    }
+}
+
+impl<T: Copy + IntoI32> IntoI32 for &[T] {
+    type Output = Vec<T::Output>;
+
+    fn into_i32(self) -> Self::Output {
+        self.iter().copied().map(IntoI32::into_i32).collect()
     }
 }
 
@@ -100,7 +108,7 @@ fn resolve_airbase_uuid_from_base_no(
     base_no: i64,
 ) -> Option<AirBaseId> {
     let air_bases = AirBases::load();
-    let air_base = air_bases.bases.get(&base_no.to_string())?.clone();
+    let air_base = air_bases.bases.get(&base_no.to_string())?;
     dedup.new_ret_uuid("airbase", base_no, ts, |new_uuid| {
         AirBase::new_ret_option(ts, new_uuid, air_base, table, env_uuid, Some(base_no))
     })
@@ -184,21 +192,22 @@ pub struct DestructionBattle {
 
 #[cfg(schema_since = "0.5.1")]
 impl DestructionBattle {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::unnecessary_wraps)]
+    #[cfg_attr(schema_since = "0.6.0", allow(clippy::needless_pass_by_ref_mut))]
     pub fn new_ret_option(
-        _ts: uuid::Timestamp,
+        ts: uuid::Timestamp,
         uuid: Uuid,
         data: kc_api_interface::cells::DestructionBattle,
-        _table: &mut PortTable,
-        _dedup: &mut DedupCache,
+        table: &mut PortTable,
+        #[cfg_attr(schema_since = "0.6.0", allow(unused_variables))] dedup: &mut DedupCache,
         env_uuid: EnvInfoId,
         index: usize,
         cell_no: i64,
     ) -> Option<()> {
-        let e_deck_uuid = Uuid::new_v7(_ts);
+        let e_deck_uuid = Uuid::new_v7(ts);
         let e_deck_ids =
-            EnemyDeck::new_ret_option_from_destruction(_ts, e_deck_uuid, &data, _table, env_uuid)
-                .map(|_| e_deck_uuid);
+            EnemyDeck::new_ret_option_from_destruction(ts, e_deck_uuid, &data, table, env_uuid)
+                .map(|()| e_deck_uuid);
         let f_airbase_nos = (!data.f_maxhps.is_empty()).then(|| {
             (1..=data.f_maxhps.len())
                 .map(|base_no| base_no as i32)
@@ -211,21 +220,21 @@ impl DestructionBattle {
                 .iter()
                 .map(|base_no| {
                     resolve_airbase_uuid_from_base_no(
-                        _ts,
-                        _table,
-                        _dedup,
+                        ts,
+                        table,
+                        dedup,
                         env_uuid,
-                        *base_no as i64,
+                        i64::from(*base_no),
                     )
                 })
                 .collect::<Vec<_>>()
         });
         #[cfg(schema_since = "0.6.0")]
-        let f_airbase_base_nos = f_airbase_nos.clone();
+        let f_airbase_base_nos = f_airbase_nos;
         let (_, squadron_planes) =
-            flatten_map_squadron_plane(data.air_base_attack.map_squadron_plane.clone());
+            flatten_map_squadron_plane(data.air_base_attack.map_squadron_plane);
 
-        let new_data = DestructionBattle {
+        let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
@@ -263,7 +272,7 @@ impl DestructionBattle {
             lost_kind: data.lost_kind as i32,
         };
 
-        _table.destruction_battle.push(new_data);
+        table.destruction_battle.push(new_data);
         Some(())
     }
 }
@@ -292,32 +301,32 @@ impl HougekiList {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        if data.iter().all(|x| x.is_none()) {
+        if data.iter().all(Option::is_none) {
             return None;
         }
 
         let new_hougeki = Uuid::new_v7(ts);
-        let result = data
-            .iter()
+        let has_any = data
+            .into_iter()
             .enumerate()
-            .map(|(hougeki_index, hougeki)| match hougeki {
-                Some(hougeki) => Hougeki::new_ret_option(
-                    ts,
-                    new_hougeki,
-                    hougeki.clone(),
-                    table,
-                    env_uuid,
-                    hougeki_index,
-                ),
-                None => None,
-            })
-            .collect::<Vec<_>>();
-        let new_hougeki_wrap = match result.iter().any(|x| x.is_some()) {
-            true => Some(new_hougeki),
-            false => None,
-        };
+            .fold(false, |has_any, (hougeki_index, hougeki)| match hougeki {
+                Some(hougeki) => {
+                    has_any
+                        | Hougeki::new_ret_option(
+                            ts,
+                            new_hougeki,
+                            hougeki,
+                            table,
+                            env_uuid,
+                            hougeki_index,
+                        )
+                        .is_some()
+                }
+                None => has_any,
+            });
+        let new_hougeki_wrap = has_any.then_some(new_hougeki);
 
-        let new_data = HougekiList {
+        let new_data = Self {
             env_uuid,
             uuid,
             hougeki: new_hougeki_wrap,
@@ -359,45 +368,40 @@ pub struct Hougeki {
 }
 
 impl Hougeki {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::battle::Hougeki,
+        mut data: kc_api_interface::battle::Hougeki,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
         let data_len = data.at_list.len();
-        (0..data_len).for_each(|i| {
-            let new_data = Hougeki {
+        table.hougeki.reserve(data_len);
+        for i in 0..data_len {
+            let new_data = Self {
                 env_uuid,
                 uuid,
                 index_1: index as i32,
                 index_2: i as i32,
                 at: data.at_list[i] as i32,
                 at_type: data.at_type[i] as i32,
-                df: data.df_list[i].clone().into_i32(),
-                cl: data.cl_list[i].clone().into_i32(),
-                damage: data.damage[i].clone().into_i32(),
+                df: data.df_list[i].as_slice().into_i32(),
+                cl: data.cl_list[i].as_slice().into_i32(),
+                damage: data.damage[i].as_slice().into_i32(),
                 at_eflag: data.at_eflag[i] as i32,
-                si: data.si_list[i].clone().into_i32(),
-                protect_flag: data.protect_flag[i].clone(),
-                f_now_hps: data.f_now_hps[i].clone().into_i32(),
-                e_now_hps: data.e_now_hps[i].clone().into_i32(),
+                si: data.si_list[i].as_slice().into_i32(),
+                protect_flag: std::mem::take(&mut data.protect_flag[i]),
+                f_now_hps: data.f_now_hps[i].as_slice().into_i32(),
+                e_now_hps: data.e_now_hps[i].as_slice().into_i32(),
             };
 
             table.hougeki.push(new_data);
-        });
+        }
 
         Some(())
     }
-
-    // pub fn encode(data: Vec<HougekiList>) -> Result<Vec<u8>, apache_avro::Error> {
-    //     let schema = HougekiList::get_schema();
-    //     let mut writer = Writer::with_codec(&schema, Vec::new_ret_option(), Codec::Deflate);
-    //     writer.append_ser(data)?;
-    //     writer.into_inner()
-    // }
 }
 
 #[derive(
@@ -424,12 +428,14 @@ impl MidnightHougekiList {
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::battle::Battle,
+        midnight_hougeki: Option<kc_api_interface::battle::MidnightHougeki>,
+        midnight_flare_pos: Option<&[i64]>,
+        midnight_touchplane: Option<&[i64]>,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
         let new_midnight_hougeki = Uuid::new_v7(ts);
-        let result = data.midnight_hougeki.and_then(|midnight_hougeki| {
+        let new_midnight_hougeki_wrap = midnight_hougeki.and_then(|midnight_hougeki| {
             MidnightHougeki::new_ret_option(
                 ts,
                 new_midnight_hougeki,
@@ -437,41 +443,18 @@ impl MidnightHougekiList {
                 table,
                 env_uuid,
             )
-            .map(|_| new_midnight_hougeki)
+            .map(|()| new_midnight_hougeki)
         });
-        let new_midnight_hougeki_wrap = result.map(|_| new_midnight_hougeki);
 
-        let new_data = MidnightHougekiList {
+        let new_data = Self {
             env_uuid,
             uuid,
-            f_flare_pos: data.midnight_flare_pos.as_ref().and_then(|pos| {
-                if pos[0] == -1 {
-                    None
-                } else {
-                    Some(pos[0] as i32)
-                }
-            }),
-            f_touch_plane: data.midnight_touchplane.as_ref().and_then(|plane| {
-                if plane[0] == -1 {
-                    None
-                } else {
-                    Some(plane[0] as i32)
-                }
-            }),
-            e_flare_pos: data.midnight_flare_pos.as_ref().and_then(|pos| {
-                if pos[1] == -1 {
-                    None
-                } else {
-                    Some(pos[1] as i32)
-                }
-            }),
-            e_touch_plane: data.midnight_touchplane.as_ref().and_then(|plane| {
-                if plane[1] == -1 {
-                    None
-                } else {
-                    Some(plane[1] as i32)
-                }
-            }),
+            f_flare_pos: midnight_flare_pos.and_then(|pos| (pos[0] != -1).then_some(pos[0] as i32)),
+            f_touch_plane: midnight_touchplane
+                .and_then(|plane| (plane[0] != -1).then_some(plane[0] as i32)),
+            e_flare_pos: midnight_flare_pos.and_then(|pos| (pos[1] != -1).then_some(pos[1] as i32)),
+            e_touch_plane: midnight_touchplane
+                .and_then(|plane| (plane[1] != -1).then_some(plane[1] as i32)),
             midnight_hougeki: new_midnight_hougeki_wrap,
         };
 
@@ -519,49 +502,35 @@ impl MidnightHougeki {
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::battle::MidnightHougeki,
+        mut data: kc_api_interface::battle::MidnightHougeki,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let ret = match data.at_list {
-            Some(_) => {
-                let data_len = data.at_list.clone().unwrap().len();
-                (0..data_len).for_each(|i| {
-                    let new_data = MidnightHougeki {
-                        env_uuid,
-                        uuid,
-                        index: i as i32,
-                        at: data.at_list.clone().map(|values| values[i] as i32),
-                        df: data
-                            .df_list
-                            .clone()
-                            .map(|values| values[i].clone().into_i32()),
-                        cl: data
-                            .cl_list
-                            .clone()
-                            .map(|values| values[i].clone().into_i32()),
-                        damage: data
-                            .damage
-                            .clone()
-                            .map(|values| values[i].clone().into_i32()),
-                        at_eflag: data.at_eflag.clone().map(|values| values[i] as i32),
-                        si: data
-                            .si_list
-                            .clone()
-                            .map(|values| values[i].clone().into_i32()),
-                        protect_flag: data.protect_flag.clone().map(|x| x[i].clone()),
-                        f_now_hps: Some(data.f_now_hps.clone()[i].clone().into_i32()),
-                        e_now_hps: Some(data.e_now_hps.clone()[i].clone().into_i32()),
-                    };
+        let at_list = data.at_list.as_deref()?;
+        table.midnight_hougeki.reserve(at_list.len());
+        for (i, &at) in at_list.iter().enumerate() {
+            let new_data = Self {
+                env_uuid,
+                uuid,
+                index: i as i32,
+                at: Some(at as i32),
+                df: data.df_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                cl: data.cl_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                damage: data.damage.as_deref().map(|v| v[i].as_slice().into_i32()),
+                at_eflag: data.at_eflag.as_deref().map(|values| values[i] as i32),
+                si: data.si_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                protect_flag: data
+                    .protect_flag
+                    .as_deref_mut()
+                    .map(|x| std::mem::take(&mut x[i])),
+                f_now_hps: Some(data.f_now_hps[i].as_slice().into_i32()),
+                e_now_hps: Some(data.e_now_hps[i].as_slice().into_i32()),
+            };
 
-                    table.midnight_hougeki.push(new_data);
-                });
-                return Some(());
-            }
-            None => None,
-        };
+            table.midnight_hougeki.push(new_data);
+        }
 
-        ret
+        Some(())
     }
 }
 
@@ -591,9 +560,9 @@ impl OpeningTaisenList {
     ) -> Option<()> {
         let new_opening_taisen = Uuid::new_v7(ts);
         let result = OpeningTaisen::new_ret_option(ts, new_opening_taisen, data, table, env_uuid);
-        let new_opening_taisen_wrap = result.map(|_| new_opening_taisen);
+        let new_opening_taisen_wrap = result.map(|()| new_opening_taisen);
 
-        let new_data = OpeningTaisenList {
+        let new_data = Self {
             env_uuid,
             uuid,
             opening_taisen: new_opening_taisen_wrap,
@@ -634,33 +603,35 @@ pub struct OpeningTaisen {
 }
 
 impl OpeningTaisen {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::battle::OpeningTaisen,
+        mut data: kc_api_interface::battle::OpeningTaisen,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let data_len = data.at_list.clone().len();
-        (0..data_len).for_each(|i| {
-            let new_data = OpeningTaisen {
+        let data_len = data.at_list.len();
+        table.opening_taisen.reserve(data_len);
+        for i in 0..data_len {
+            let new_data = Self {
                 env_uuid,
                 uuid,
                 index: i as i32,
-                at: data.at_list.clone()[i] as i32,
-                at_type: data.at_type.clone()[i] as i32,
-                df: data.df_list.clone()[i].clone().into_i32(),
-                cl: data.cl_list.clone()[i].clone().into_i32(),
-                damage: data.damage.clone()[i].clone().into_i32(),
-                at_eflag: data.at_eflag.clone()[i] as i32,
-                si: data.si_list.clone()[i].clone().into_i32(),
-                protect_flag: data.protect_flag.clone()[i].clone(),
-                f_now_hps: data.f_now_hps.clone()[i].clone().into_i32(),
-                e_now_hps: data.e_now_hps.clone()[i].clone().into_i32(),
+                at: data.at_list[i] as i32,
+                at_type: data.at_type[i] as i32,
+                df: data.df_list[i].as_slice().into_i32(),
+                cl: data.cl_list[i].as_slice().into_i32(),
+                damage: data.damage[i].as_slice().into_i32(),
+                at_eflag: data.at_eflag[i] as i32,
+                si: data.si_list[i].as_slice().into_i32(),
+                protect_flag: std::mem::take(&mut data.protect_flag[i]),
+                f_now_hps: data.f_now_hps[i].as_slice().into_i32(),
+                e_now_hps: data.e_now_hps[i].as_slice().into_i32(),
             };
 
             table.opening_taisen.push(new_data);
-        });
+        }
 
         Some(())
     }
@@ -692,6 +663,7 @@ pub struct ClosingRaigeki {
 }
 
 impl ClosingRaigeki {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
@@ -699,11 +671,11 @@ impl ClosingRaigeki {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let new_data = ClosingRaigeki {
+        let new_data = Self {
             env_uuid,
             uuid,
-            f_dam: data.fdam.clone().into_i32(),
-            e_dam: data.edam.clone().into_i32(),
+            f_dam: data.fdam.into_i32(),
+            e_dam: data.edam.into_i32(),
             f_rai: data.frai.into_iter().map(|value| value as i32).collect(),
             e_rai: data.erai.into_iter().map(|value| value as i32).collect(),
             f_cl: data.fcl.into_iter().map(|value| value as i32).collect(),
@@ -754,6 +726,7 @@ pub struct OpeningRaigeki {
 }
 
 impl OpeningRaigeki {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
@@ -761,20 +734,20 @@ impl OpeningRaigeki {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let new_data = OpeningRaigeki {
+        let new_data = Self {
             env_uuid,
             uuid,
-            f_dam: data.fdam.clone().into_i32(),
-            e_dam: data.edam.clone().into_i32(),
+            f_dam: data.fdam.into_i32(),
+            e_dam: data.edam.into_i32(),
             f_rai: data
                 .frai_list_items
                 .into_iter()
-                .map(|value| value.into_i32())
+                .map(IntoI32::into_i32)
                 .collect(),
             e_rai: data
                 .erai_list_items
                 .into_iter()
-                .map(|value| value.into_i32())
+                .map(IntoI32::into_i32)
                 .collect(),
             f_cl: data
                 .fcl_list
@@ -830,34 +803,32 @@ impl OpeningAirAttackList {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        if data.iter().all(|x| x.is_none()) {
+        if data.iter().all(Option::is_none) {
             return None;
         }
 
         let new_opening_air_attack = Uuid::new_v7(ts);
-        let result = data
-            .iter()
-            .enumerate()
-            .map(
-                |(opening_air_attack_index, opening_air_attack)| match opening_air_attack {
-                    Some(opening_air_attack) => OpeningAirAttack::new_ret_option(
-                        ts,
-                        new_opening_air_attack,
-                        opening_air_attack.clone(),
-                        table,
-                        env_uuid,
-                        opening_air_attack_index,
-                    ),
-                    None => None,
-                },
-            )
-            .collect::<Vec<_>>();
-        let new_opening_air_attack_wrap = match result.iter().any(|x| x.is_some()) {
-            true => Some(new_opening_air_attack),
-            false => None,
-        };
+        let has_any = data.into_iter().enumerate().fold(
+            false,
+            |has_any, (opening_air_attack_index, opening_air_attack)| match opening_air_attack {
+                Some(opening_air_attack) => {
+                    has_any
+                        | OpeningAirAttack::new_ret_option(
+                            ts,
+                            new_opening_air_attack,
+                            opening_air_attack,
+                            table,
+                            env_uuid,
+                            opening_air_attack_index,
+                        )
+                        .is_some()
+                }
+                None => has_any,
+            },
+        );
+        let new_opening_air_attack_wrap = has_any.then_some(new_opening_air_attack);
 
-        let new_data = OpeningAirAttackList {
+        let new_data = Self {
             env_uuid,
             uuid,
             opening_air_attack: new_opening_air_attack_wrap,
@@ -935,6 +906,7 @@ pub struct OpeningAirAttack {
 }
 
 impl OpeningAirAttack {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
@@ -943,7 +915,11 @@ impl OpeningAirAttack {
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
-        let new_data = OpeningAirAttack {
+        let (airfire_idx, airfire_use_item) = match data.air_fire {
+            Some(fire) => (Some(fire.idx as i32), Some(fire.use_item.into_i32())),
+            None => (None, None),
+        };
+        let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
@@ -956,12 +932,7 @@ impl OpeningAirAttack {
             f_rai_flag: data.f_damage.rai_flag.into_i32(),
             f_bak_flag: data.f_damage.bak_flag.into_i32(),
             f_protect_flag: data.f_damage.protect_flag,
-            f_now_hps: data
-                .f_damage
-                .now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
+            f_now_hps: data.f_damage.now_hps.into_i32(),
             e_plane_from: data.e_damage.plane_from.into_i32(),
             e_touch_plane: data.e_damage.touch_plane.into_i32(),
             e_loss_plane1: data.e_damage.loss_plane1 as i32,
@@ -971,19 +942,9 @@ impl OpeningAirAttack {
             e_rai_flag: data.e_damage.rai_flag.into_i32(),
             e_bak_flag: data.e_damage.bak_flag.into_i32(),
             e_protect_flag: data.e_damage.protect_flag,
-            e_now_hps: data
-                .e_damage
-                .now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
-            airfire_idx: data.air_fire.clone().map(|fire| fire.idx as i32),
-            airfire_use_item: data.air_fire.clone().map(|fire| {
-                fire.use_item
-                    .into_iter()
-                    .map(|value| value as i32)
-                    .collect()
-            }),
+            e_now_hps: data.e_damage.now_hps.into_i32(),
+            airfire_idx,
+            airfire_use_item,
             air_superiority: data.air_superiority.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
             f_sprite_fly_count: data.f_sprite_fly_count.map(|value| value as i32),
@@ -1051,28 +1012,25 @@ impl AirBaseAirAttackList {
         env_uuid: EnvInfoId,
     ) -> Option<()> {
         let new_air_base_air_attack = Uuid::new_v7(ts);
-        let result = data
-            .attacks
-            .iter()
-            .enumerate()
-            .map(|(air_base_air_attack_index, air_base_air_attack)| {
-                AirBaseAirAttack::new_ret_option(
-                    ts,
-                    new_air_base_air_attack,
-                    air_base_air_attack.clone(),
-                    table,
-                    dedup,
-                    env_uuid,
-                    air_base_air_attack_index,
-                )
-            })
-            .collect::<Vec<_>>();
-        let new_air_base_air_attack_wrap = match result.iter().any(|x| x.is_some()) {
-            true => Some(new_air_base_air_attack),
-            false => None,
-        };
+        let has_any = data.attacks.into_iter().enumerate().fold(
+            false,
+            |has_any, (air_base_air_attack_index, air_base_air_attack)| {
+                has_any
+                    | AirBaseAirAttack::new_ret_option(
+                        ts,
+                        new_air_base_air_attack,
+                        air_base_air_attack,
+                        table,
+                        dedup,
+                        env_uuid,
+                        air_base_air_attack_index,
+                    )
+                    .is_some()
+            },
+        );
+        let new_air_base_air_attack_wrap = has_any.then_some(new_air_base_air_attack);
 
-        let new_data = AirBaseAirAttackList {
+        let new_data = Self {
             env_uuid,
             uuid,
             air_base_air_attack: new_air_base_air_attack_wrap,
@@ -1154,23 +1112,25 @@ pub struct AirBaseAirAttack {
 }
 
 impl AirBaseAirAttack {
+    #[allow(clippy::unnecessary_wraps)]
+    #[cfg_attr(schema_since = "0.6.0", allow(clippy::needless_pass_by_ref_mut))]
     pub fn new_ret_option(
-        _ts: uuid::Timestamp,
+        #[cfg_attr(schema_since = "0.6.0", allow(unused_variables))] ts: uuid::Timestamp,
         uuid: Uuid,
         data: kc_api_interface::battle::AirBaseAirAttack,
-        _table: &mut PortTable,
-        _dedup: &mut DedupCache,
+        table: &mut PortTable,
+        #[cfg_attr(schema_since = "0.6.0", allow(unused_variables))] dedup: &mut DedupCache,
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
         #[cfg(schema_until = "0.6.0")]
         let new_airbase_id =
-            resolve_airbase_uuid_from_base_no(_ts, _table, _dedup, env_uuid, data.base_id);
+            resolve_airbase_uuid_from_base_no(ts, table, dedup, env_uuid, data.base_id);
 
         #[cfg(schema_since = "0.6.0")]
         let new_airbase_base_no = (data.base_id > 0).then_some(data.base_id as i32);
 
-        let new_data = AirBaseAirAttack {
+        let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
@@ -1245,7 +1205,7 @@ impl AirBaseAirAttack {
             e_sprite_non_normal_count: data.e_sprite_non_normal_count.map(|v| v as i32),
         };
 
-        _table.airbase_airattack.push(new_data);
+        table.airbase_airattack.push(new_data);
 
         Some(())
     }
@@ -1316,6 +1276,7 @@ pub struct AirBaseAssult {
 }
 
 impl AirBaseAssult {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
@@ -1325,22 +1286,12 @@ impl AirBaseAssult {
         env_uuid: EnvInfoId,
     ) -> Option<()> {
         #[cfg(schema_since = "0.6.0")]
-        let base_nos = {
+        let new_airbase_base_nos = {
             let base_count = data.squadron_count.len().max(1);
-            (1..=base_count)
-                .map(|base_no| base_no as i64)
-                .collect::<Vec<_>>()
+            Some((1..=base_count).map(|base_no| base_no as i32).collect())
         };
 
-        #[cfg(schema_since = "0.6.0")]
-        let new_airbase_base_nos = (!base_nos.is_empty()).then_some(
-            base_nos
-                .iter()
-                .map(|base_no| *base_no as i32)
-                .collect::<Vec<_>>(),
-        );
-
-        let new_data = AirBaseAssult {
+        let new_data = Self {
             env_uuid,
             uuid,
             squadron_plane: data
@@ -1482,6 +1433,7 @@ pub struct CarrierBaseAssault {
 }
 
 impl CarrierBaseAssault {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
@@ -1489,7 +1441,7 @@ impl CarrierBaseAssault {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let new_data = CarrierBaseAssault {
+        let new_data = Self {
             env_uuid,
             uuid,
             f_plane_from: data.f_damage.plane_from.into_i32(),
@@ -1613,45 +1565,34 @@ impl SupportHourai {
     ) -> Option<()> {
         let decks = load_decks_prefer_cache();
         let deck = decks.deck_ports.get(&data.deck_id)?;
-
-        match deck.ship.clone() {
-            Some(ship) if !ship.is_empty() => { /* do nothing */ }
-            _ => return None,
-        }
+        let ship_ids = deck.ship.as_deref().filter(|ship| !ship.is_empty())?;
 
         let ships = load_ships_prefer_cache();
 
-        let new_f_now_hps = deck
-            .ship
-            .clone()
-            .unwrap()
+        let new_f_now_hps = ship_ids
             .iter()
             .map(|ship_id| {
-                match ships.ships.get(ship_id) {
-                    Some(ship) => ship.nowhp,
-                    None => Some(0),
-                }
-                .unwrap_or(0) as i32
+                ships
+                    .ships
+                    .get(ship_id)
+                    .and_then(|ship| ship.nowhp)
+                    .unwrap_or(0) as i32
             })
             .collect();
 
-        // let new_deck_id = SupportDeck::new_ret_option(deck.clone(), table, env_uuid)?;
+        let deck_len = ship_ids.len();
 
-        let deck_len = deck.ship.clone().unwrap().len();
-        let new_vec_0 = vec![0i32; deck_len];
-        let new_vec_false = vec![false; deck_len];
-
-        let new_data = SupportHourai {
+        let new_data = Self {
             env_uuid,
             uuid,
-            f_cl: new_vec_0.clone(),
-            f_damage: new_vec_0,
-            f_protect_flag: new_vec_false,
+            f_cl: vec![0i32; deck_len],
+            f_damage: vec![0i32; deck_len],
+            f_protect_flag: vec![false; deck_len],
             f_now_hps: new_f_now_hps,
-            e_cl: data.cl_list.into_iter().map(|value| value as i32).collect(),
-            e_damage: data.damage.iter().map(|x| (*x) as i32).collect(),
+            e_cl: data.cl_list.into_i32(),
+            e_damage: data.damage.into_i32(),
             e_protect_flag: data.protect_flag,
-            e_now_hps: data.now_hps.into_iter().map(|value| value as i32).collect(),
+            e_now_hps: data.now_hps.into_i32(),
         };
 
         table.support_hourai.push(new_data);
@@ -1695,43 +1636,34 @@ impl NightSupportHourai {
     ) -> Option<()> {
         let decks = load_decks_prefer_cache();
         let deck = decks.deck_ports.get(&data.deck_id)?;
-
-        match deck.ship.clone() {
-            Some(ship) if !ship.is_empty() => {}
-            _ => return None,
-        }
+        let ship_ids = deck.ship.as_deref().filter(|ship| !ship.is_empty())?;
 
         let ships = load_ships_prefer_cache();
 
-        let new_f_now_hps = deck
-            .ship
-            .clone()
-            .unwrap()
+        let new_f_now_hps = ship_ids
             .iter()
             .map(|ship_id| {
-                match ships.ships.get(ship_id) {
-                    Some(ship) => ship.nowhp,
-                    None => Some(0),
-                }
-                .unwrap_or(0) as i32
+                ships
+                    .ships
+                    .get(ship_id)
+                    .and_then(|ship| ship.nowhp)
+                    .unwrap_or(0) as i32
             })
             .collect();
 
-        let deck_len = deck.ship.clone().unwrap().len();
-        let new_vec_0 = vec![0i32; deck_len];
-        let new_vec_false = vec![false; deck_len];
+        let deck_len = ship_ids.len();
 
-        let new_data = NightSupportHourai {
+        let new_data = Self {
             env_uuid,
             uuid,
-            f_cl: new_vec_0.clone(),
-            f_damage: new_vec_0,
-            f_protect_flag: new_vec_false,
+            f_cl: vec![0i32; deck_len],
+            f_damage: vec![0i32; deck_len],
+            f_protect_flag: vec![false; deck_len],
             f_now_hps: new_f_now_hps,
-            e_cl: data.cl_list.into_iter().map(|value| value as i32).collect(),
-            e_damage: data.damage.iter().map(|x| (*x) as i32).collect(),
+            e_cl: data.cl_list.into_i32(),
+            e_damage: data.damage.into_i32(),
             e_protect_flag: data.protect_flag,
-            e_now_hps: data.now_hps.into_iter().map(|value| value as i32).collect(),
+            e_now_hps: data.now_hps.into_i32(),
         };
 
         table.night_support_hourai.push(new_data);
@@ -1794,14 +1726,10 @@ impl SupportAirattack {
         uuid: Uuid,
         data: kc_api_interface::battle::SupportAiratack,
         env_uuid: EnvInfoId,
-    ) -> Option<SupportAirattack> {
+    ) -> Option<Self> {
         let decks = load_decks_prefer_cache();
         let deck = decks.deck_ports.get(&data.deck_id)?;
-
-        let ship_ids = match deck.ship.clone() {
-            Some(ship_ids) if !ship_ids.is_empty() => ship_ids,
-            _ => return None,
-        };
+        let ship_ids = deck.ship.as_deref().filter(|ship_ids| !ship_ids.is_empty())?;
 
         let ships = load_ships_prefer_cache();
 
@@ -1819,7 +1747,7 @@ impl SupportAirattack {
         let f_damage = data.f_damage;
         let e_damage = data.e_damage;
 
-        Some(SupportAirattack {
+        Some(Self {
             env_uuid,
             uuid,
             f_plane_from: f_damage.plane_from.into_i32(),
@@ -1874,28 +1802,13 @@ impl SupportAirattack {
 
     #[cfg(schema_since = "0.6.0")]
     pub fn new_ret_option_night(
-        ts: uuid::Timestamp,
+        _ts: uuid::Timestamp,
         uuid: Uuid,
         data: kc_api_interface::battle::SupportAiratack,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let support_airatack = kc_api_interface::battle::SupportAiratack {
-            deck_id: data.deck_id,
-            ship_id: data.ship_id,
-            f_damage: data.f_damage,
-            e_damage: data.e_damage,
-            f_sprite_fly_count: data.f_sprite_fly_count,
-            e_sprite_fly_count: data.e_sprite_fly_count,
-            f_sprite_crash_count: data.f_sprite_crash_count,
-            e_sprite_crash_count: data.e_sprite_crash_count,
-            f_sprite_damage_count: data.f_sprite_damage_count,
-            e_sprite_damage_count: data.e_sprite_damage_count,
-            f_sprite_non_normal_count: data.f_sprite_non_normal_count,
-            e_sprite_non_normal_count: data.e_sprite_non_normal_count,
-        };
-        let _ = ts;
-        let new_data = Self::build_record(uuid, support_airatack, env_uuid)?;
+        let new_data = Self::build_record(uuid, data, env_uuid)?;
         table.night_support_airattack.push(new_data);
         Some(())
     }
@@ -1932,13 +1845,20 @@ impl FriendlySupportHouraiList {
 
         let result =
             FriendlySupportHourai::new_ret_option(ts, new_hourai_list, hougeki, table, env_uuid);
-        let new_hourai_list_wrap = result.map(|_| new_hourai_list);
+        let new_hourai_list_wrap = result.map(|()| new_hourai_list);
 
-        let flare_pos: Vec<i32> = flare_pos.into_i32();
-        let new_f_flare_pos = flare_pos.get(0).copied().filter(|value| *value != -1);
-        let new_e_flare_pos = flare_pos.get(1).copied().filter(|value| *value != -1);
+        let new_f_flare_pos = flare_pos
+            .first()
+            .copied()
+            .filter(|&value| value != -1)
+            .map(|value| value as i32);
+        let new_e_flare_pos = flare_pos
+            .get(1)
+            .copied()
+            .filter(|&value| value != -1)
+            .map(|value| value as i32);
 
-        let new_data = FriendlySupportHouraiList {
+        let new_data = Self {
             env_uuid,
             uuid,
             f_flare_pos: new_f_flare_pos,
@@ -1988,49 +1908,35 @@ impl FriendlySupportHourai {
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::battle::MidnightHougeki,
+        mut data: kc_api_interface::battle::MidnightHougeki,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let ret = match data.at_list {
-            Some(_) => {
-                let data_len = data.at_list.clone().unwrap().len();
-                (0..data_len).for_each(|i| {
-                    let new_data = FriendlySupportHourai {
-                        env_uuid,
-                        uuid,
-                        index: i as i32,
-                        at: data.at_list.clone().map(|values| values[i] as i32),
-                        df: data
-                            .df_list
-                            .clone()
-                            .map(|values| values[i].clone().into_i32()),
-                        cl: data
-                            .cl_list
-                            .clone()
-                            .map(|values| values[i].clone().into_i32()),
-                        damage: data
-                            .damage
-                            .clone()
-                            .map(|values| values[i].clone().into_i32()),
-                        at_eflag: data.at_eflag.clone().map(|values| values[i] as i32),
-                        si: data
-                            .si_list
-                            .clone()
-                            .map(|values| values[i].clone().into_i32()),
-                        protect_flag: data.protect_flag.clone().map(|x| x[i].clone()),
-                        f_now_hps: Some(data.f_now_hps.clone()[i].clone().into_i32()),
-                        e_now_hps: Some(data.e_now_hps.clone()[i].clone().into_i32()),
-                    };
+        let at_list = data.at_list.as_deref()?;
+        table.friendly_support_hourai.reserve(at_list.len());
+        for (i, &at) in at_list.iter().enumerate() {
+            let new_data = Self {
+                env_uuid,
+                uuid,
+                index: i as i32,
+                at: Some(at as i32),
+                df: data.df_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                cl: data.cl_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                damage: data.damage.as_deref().map(|v| v[i].as_slice().into_i32()),
+                at_eflag: data.at_eflag.as_deref().map(|values| values[i] as i32),
+                si: data.si_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                protect_flag: data
+                    .protect_flag
+                    .as_deref_mut()
+                    .map(|x| std::mem::take(&mut x[i])),
+                f_now_hps: Some(data.f_now_hps[i].as_slice().into_i32()),
+                e_now_hps: Some(data.e_now_hps[i].as_slice().into_i32()),
+            };
 
-                    table.friendly_support_hourai.push(new_data);
-                });
-                Some(())
-            }
-            None => None,
-        };
+            table.friendly_support_hourai.push(new_data);
+        }
 
-        ret
+        Some(())
     }
 }
 
@@ -2059,6 +1965,7 @@ pub struct BattleResult {
 
 #[cfg(schema_since = "0.5.0")]
 impl BattleResult {
+    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
@@ -2074,7 +1981,7 @@ impl BattleResult {
                 .collect::<Vec<i32>>()
         });
 
-        let new_data = BattleResult {
+        let new_data = Self {
             env_uuid,
             uuid,
             win_rank: data.win_rank,
@@ -2171,60 +2078,67 @@ impl Battle {
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        data: kc_api_interface::battle::Battle,
+        mut data: kc_api_interface::battle::Battle,
         table: &mut PortTable,
         dedup: &mut DedupCache,
         env_uuid: EnvInfoId,
         index: usize,
     ) {
+        // Borrow fields needed by EnemyDeck before moving remaining fields out of `data`.
+        let new_e_deck_id = {
+            let uuid = Uuid::new_v7(ts);
+            EnemyDeck::new_ret_option(ts, uuid, &data, table, env_uuid).map(|()| uuid)
+        };
+
         let new_battle_order: Vec<i32> = data
-            .clone()
             .battle_order
+            .take()
             .map(|order| {
                 order
                     .into_iter()
-                    .map(|battle_type| {
-                        let value: i64 = battle_type.into();
-                        value as i32
-                    })
+                    .map(|battle_type| battle_type.phase_key() as i32)
                     .collect()
             })
             .unwrap_or_default();
 
         #[cfg(schema_until = "0.5.0")]
-        let new_f_deck_id = data.clone().deck_id.and_then(|deck_id| {
+        let new_f_deck_id = data.deck_id.and_then(|deck_id| {
             dedup.new_ret_uuid("own_deck", deck_id, ts, |uuid| {
                 let cache = true;
                 OwnDeck::new_ret_option(ts, uuid, deck_id, table, env_uuid, cache)
             })
         });
-        let new_e_deck_id = {
-            let uuid = Uuid::new_v7(ts);
-            EnemyDeck::new_ret_option(ts, uuid, data.clone(), table, env_uuid).map(|_| uuid)
-        };
+
+        let friendly_force_attack = data.friendly_force_attack.take();
         let new_friend_deck_id = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .friendly_force_attack
+            friendly_force_attack
+                .as_ref()
                 .and_then(|attack| {
-                    FriendDeck::new_ret_option(ts, uuid, attack.fleet_info, table, env_uuid)
+                    FriendDeck::new_ret_option(ts, uuid, &attack.fleet_info, table, env_uuid)
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
+
+        let support_attack = data.support_attack.take();
+        #[cfg(schema_since = "0.5.0")]
+        let night_support_attack = data.night_support_attack.take();
         let new_support_deck_id = {
-            let support_deck_source = data.clone().support_attack.and_then(|attack| {
+            let support_deck_source = support_attack.as_ref().and_then(|attack| {
                 attack
                     .support_airatack
+                    .as_ref()
                     .map(|air| air.deck_id)
-                    .or(attack.support_hourai.map(|hourai| hourai.deck_id))
+                    .or_else(|| attack.support_hourai.as_ref().map(|hourai| hourai.deck_id))
             });
             #[cfg(schema_since = "0.5.0")]
             let support_deck_source = support_deck_source.or_else(|| {
-                data.clone().night_support_attack.and_then(|attack| {
+                night_support_attack.as_ref().and_then(|attack| {
                     attack
                         .airatack
+                        .as_ref()
                         .map(|air| air.deck_id)
-                        .or(attack.hourai.map(|hourai| hourai.deck_id))
+                        .or_else(|| attack.hourai.as_ref().map(|hourai| hourai.deck_id))
                 })
             });
 
@@ -2235,77 +2149,76 @@ impl Battle {
                 })
             })
         };
+
         let new_air_base_assault = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .air_base_assault
+            data.air_base_assault
+                .take()
                 .and_then(|assult| {
                     AirBaseAssult::new_ret_option(ts, uuid, assult, table, dedup, env_uuid)
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
         let new_carrier_base_assault = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .carrier_base_assault
+            data.carrier_base_assault
+                .take()
                 .and_then(|assult| {
                     CarrierBaseAssault::new_ret_option(ts, uuid, assult, table, env_uuid)
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
         let new_air_base_air_attacks = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .air_base_air_attacks
+            data.air_base_air_attacks
+                .take()
                 .and_then(|attacks| {
                     AirBaseAirAttackList::new_ret_option(ts, uuid, attacks, table, dedup, env_uuid)
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
         let new_opening_air_attack = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .opening_air_attack
+            data.opening_air_attack
+                .take()
                 .and_then(|attack| {
                     OpeningAirAttackList::new_ret_option(ts, uuid, attack, table, env_uuid)
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
+        };
+
+        let (support_hourai_data, support_airattack_data) = match support_attack {
+            Some(attack) => (attack.support_hourai, attack.support_airatack),
+            None => (None, None),
         };
         let new_support_hourai = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .support_attack
-                .clone()
-                .and_then(|attack| {
-                    attack.support_hourai.and_then(|hourai| {
-                        SupportHourai::new_ret_option(ts, uuid, hourai, table, env_uuid)
-                    })
-                })
-                .map(|_| uuid)
+            support_hourai_data
+                .and_then(|hourai| SupportHourai::new_ret_option(ts, uuid, hourai, table, env_uuid))
+                .map(|()| uuid)
         };
         let new_support_airattack = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .support_attack
-                .clone()
-                .and_then(|attack| {
-                    attack.support_airatack.and_then(|airattack| {
-                        SupportAirattack::new_ret_option(ts, uuid, airattack, table, env_uuid)
-                    })
+            support_airattack_data
+                .and_then(|airattack| {
+                    SupportAirattack::new_ret_option(ts, uuid, airattack, table, env_uuid)
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
+        };
+
+        #[cfg(schema_since = "0.6.0")]
+        let (night_support_hourai_data, night_support_airattack_data) = match night_support_attack {
+            Some(attack) => (attack.hourai, attack.airatack),
+            None => (None, None),
         };
         #[cfg(schema_since = "0.6.0")]
         let new_night_support_hourai = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .night_support_attack
-                .and_then(|attack| {
-                    attack.hourai.and_then(|hourai| {
-                        NightSupportHourai::new_ret_option(ts, uuid, hourai, table, env_uuid)
-                    })
+            night_support_hourai_data
+                .and_then(|hourai| {
+                    NightSupportHourai::new_ret_option(ts, uuid, hourai, table, env_uuid)
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
         #[cfg(all(schema_since = "0.5.0", schema_until = "0.6.0"))]
         let new_night_support_hourai = None;
@@ -2313,136 +2226,130 @@ impl Battle {
         #[cfg(schema_since = "0.6.0")]
         let new_night_support_airattack = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .night_support_attack
-                .and_then(|attack| {
-                    attack.airatack.and_then(|airattack| {
-                        SupportAirattack::new_ret_option_night(ts, uuid, airattack, table, env_uuid)
-                    })
+            night_support_airattack_data
+                .and_then(|airattack| {
+                    SupportAirattack::new_ret_option_night(ts, uuid, airattack, table, env_uuid)
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
         #[cfg(all(schema_since = "0.5.0", schema_until = "0.6.0"))]
         let new_night_support_airattack = None;
+
         let new_opening_taisen = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .opening_taisen
+            data.opening_taisen
+                .take()
                 .map(|taisen| OpeningTaisenList::new_ret_option(ts, uuid, taisen, table, env_uuid))
                 .map(|_| uuid)
         };
         let new_opening_raigeki = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .opening_raigeki
+            data.opening_raigeki
+                .take()
                 .map(|raigeki| OpeningRaigeki::new_ret_option(ts, uuid, raigeki, table, env_uuid))
                 .map(|_| uuid)
         };
         let new_hougeki = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .hougeki
+            data.hougeki
+                .take()
                 .and_then(|hougeki| HougekiList::new_ret_option(ts, uuid, hougeki, table, env_uuid))
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
         let new_closing_raigeki = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .closing_raigeki
+            data.closing_raigeki
+                .take()
                 .map(|raigeki| ClosingRaigeki::new_ret_option(ts, uuid, raigeki, table, env_uuid))
                 .map(|_| uuid)
         };
         let new_friendly_force_attack = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .friendly_force_attack
+            friendly_force_attack
                 .and_then(|attack| {
                     attack.support_hourai.and_then(|hourai| {
                         FriendlySupportHouraiList::new_ret_option(ts, uuid, hourai, table, env_uuid)
                     })
                 })
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
         let new_midnight_hougeki = {
             let uuid = Uuid::new_v7(ts);
-            MidnightHougekiList::new_ret_option(ts, uuid, data.clone(), table, env_uuid)
-                .map(|_| uuid)
+            MidnightHougekiList::new_ret_option(
+                ts,
+                uuid,
+                data.midnight_hougeki.take(),
+                data.midnight_flare_pos.as_deref(),
+                data.midnight_touchplane.as_deref(),
+                table,
+                env_uuid,
+            )
+            .map(|()| uuid)
         };
+
         #[cfg(schema_since = "0.6.0")]
-        let new_f_nowhps = data.clone().f_nowhps;
+        let new_f_nowhps = data.f_nowhps;
         #[cfg(schema_until = "0.6.0")]
         let new_f_nowhps = data
-            .clone()
             .f_nowhps
             .map(|v| v.into_iter().map(|x| x.unwrap_or(-1)).collect::<Vec<i64>>());
 
         #[cfg(schema_since = "0.6.0")]
-        let new_e_nowhps = data.clone().e_nowhps;
+        let new_e_nowhps = data.e_nowhps;
         #[cfg(schema_until = "0.6.0")]
         let new_e_nowhps = data
-            .clone()
             .e_nowhps
             .map(|v| v.into_iter().map(|x| x.unwrap_or(-1)).collect::<Vec<i64>>());
 
         #[cfg(schema_since = "0.6.0")]
-        let new_midnight_f_nowhps = data.clone().midnight_f_nowhps;
+        let new_midnight_f_nowhps = data.midnight_f_nowhps;
         #[cfg(schema_until = "0.6.0")]
         let new_midnight_f_nowhps = data
-            .clone()
             .midnight_f_nowhps
             .map(|v| v.into_iter().map(|x| x.unwrap_or(-1)).collect::<Vec<i64>>());
 
         #[cfg(schema_since = "0.6.0")]
-        let new_midnight_e_nowhps = data.clone().midnight_e_nowhps;
+        let new_midnight_e_nowhps = data.midnight_e_nowhps;
         #[cfg(schema_until = "0.6.0")]
         let new_midnight_e_nowhps = data
-            .clone()
             .midnight_e_nowhps
             .map(|v| v.into_iter().map(|x| x.unwrap_or(-1)).collect::<Vec<i64>>());
+
         #[cfg(schema_since = "0.5.0")]
         let new_battle_result = {
             let uuid = Uuid::new_v7(ts);
-            data.clone()
-                .battle_result
+            data.battle_result
+                .take()
                 .and_then(|result| BattleResult::new_ret_option(ts, uuid, result, table, env_uuid))
-                .map(|_| uuid)
+                .map(|()| uuid)
         };
 
-        let new_data = Battle {
+        let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
             battle_order: new_battle_order,
-            timestamp: data.clone().timestamp,
-            midnight_timestamp: data.clone().midnight_timestamp,
-            cell_id: data.clone().cell_id as i32,
+            timestamp: data.timestamp,
+            midnight_timestamp: data.midnight_timestamp,
+            cell_id: data.cell_id as i32,
             #[cfg(schema_until = "0.5.0")]
             f_deck_id: new_f_deck_id,
             e_deck_id: new_e_deck_id,
             friend_deck_id: new_friend_deck_id,
             support_deck_id: new_support_deck_id,
-            f_formation: data.clone().formation.map(|formation| formation[0] as i32),
-            e_formation: data.clone().formation.map(|formation| formation[1] as i32),
-            f_total_damages: data.clone().f_total_damages.map(|values| values.into_i32()),
-            e_total_damages: data.clone().e_total_damages.map(|values| values.into_i32()),
-            friend_total_damages: data
-                .clone()
-                .friend_total_damages
-                .map(|values| values.into_i32()),
-            midnight_f_total_damages: data
-                .clone()
-                .midnight_f_total_damages
-                .map(|values| values.into_i32()),
-            midnight_e_total_damages: data
-                .clone()
-                .midnight_e_total_damages
-                .map(|values| values.into_i32()),
-            f_reconnaissance: data.clone().reconnaissance.map(|recon| recon[0] as i32),
-            e_reconnaissance: data.clone().reconnaissance.map(|recon| recon[1] as i32),
-            f_escape_idx: data.clone().escape_idx.map(|values| values.into_i32()),
-            smoke_type: data.clone().smoke_type.map(|value| value as i32),
-            f_combat_ration: data.clone().combat_ration.map(|values| values.into_i32()),
-            balloon_flag: data.clone().balloon_flag.map(|value| value as i32),
+            f_formation: data.formation.as_deref().map(|formation| formation[0] as i32),
+            e_formation: data.formation.as_deref().map(|formation| formation[1] as i32),
+            f_total_damages: data.f_total_damages.into_i32(),
+            e_total_damages: data.e_total_damages.into_i32(),
+            friend_total_damages: data.friend_total_damages.into_i32(),
+            midnight_f_total_damages: data.midnight_f_total_damages.into_i32(),
+            midnight_e_total_damages: data.midnight_e_total_damages.into_i32(),
+            f_reconnaissance: data.reconnaissance.as_deref().map(|recon| recon[0] as i32),
+            e_reconnaissance: data.reconnaissance.as_deref().map(|recon| recon[1] as i32),
+            f_escape_idx: data.escape_idx.into_i32(),
+            smoke_type: data.smoke_type.map(|value| value as i32),
+            f_combat_ration: data.combat_ration.into_i32(),
+            balloon_flag: data.balloon_flag.map(|value| value as i32),
             air_base_assault: new_air_base_assault,
             carrier_base_assault: new_carrier_base_assault,
             air_base_air_attacks: new_air_base_air_attacks,
@@ -2459,10 +2366,10 @@ impl Battle {
             closing_raigeki: new_closing_raigeki,
             friendly_force_attack: new_friendly_force_attack,
             midnight_hougeki: new_midnight_hougeki,
-            f_nowhps: new_f_nowhps.map(|values| values.into_i32()),
-            e_nowhps: new_e_nowhps.map(|values| values.into_i32()),
-            midnight_f_nowhps: new_midnight_f_nowhps.map(|values| values.into_i32()),
-            midnight_e_nowhps: new_midnight_e_nowhps.map(|values| values.into_i32()),
+            f_nowhps: new_f_nowhps.into_i32(),
+            e_nowhps: new_e_nowhps.into_i32(),
+            midnight_f_nowhps: new_midnight_f_nowhps.into_i32(),
+            midnight_e_nowhps: new_midnight_e_nowhps.into_i32(),
             #[cfg(schema_since = "0.5.0")]
             battle_result: new_battle_result,
         };

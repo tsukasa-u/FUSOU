@@ -61,3 +61,6 @@ required-features = ["full"]
 # Optional: Override uuid for WASM target to include js feature
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1.19", features = ["v4", "v7", "js"] }
+
+[lints]
+workspace = true

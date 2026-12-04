@@ -16,6 +16,8 @@
     "hooks:install": "node scripts/setup-git-hooks.mjs",
     "sync:rust-artifacts": "node scripts/sync-rust-artifacts.mjs",
     "check:rust-artifacts": "node scripts/sync-rust-artifacts.mjs --check",
+    "clippy": "cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --manifest-path packages/kc_api/Cargo.toml --workspace --all-targets -- -D warnings",
+    "clippy:fix": "cargo clippy --fix --workspace --all-targets && cargo clippy --fix --manifest-path packages/kc_api/Cargo.toml --workspace --all-targets",
     "env.encrypt": "dotenvx encrypt -fk ./packages/.env.keys -f ./packages/FUSOU-WEB/.env -f ./packages/FUSOU-APP/src-tauri/.env -f ./packages/FUSOU-APP/.env -f ./packages/fusou-auth/.env -f ./packages/FUSOU-WORKFLOW/.env -f ./packages/fusou-compaction-trigger/.env",
     "env.decrypt": "dotenvx decrypt -fk ./packages/.env.keys -f ./packages/FUSOU-WEB/.env -f ./packages/FUSOU-APP/src-tauri/.env -f ./packages/FUSOU-APP/.env -f ./packages/fusou-auth/.env -f ./packages/FUSOU-WORKFLOW/.env -f ./packages/fusou-compaction-trigger/.env",
     "env.ls": "dotenvx ls",

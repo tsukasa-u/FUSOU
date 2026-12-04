@@ -1,6 +1,6 @@
 #[cfg(dev)]
-use std::path::PathBuf;
-use std::{env, fs, sync::Mutex, time};
+use std::{env, path::PathBuf};
+use std::{fs, sync::Mutex, time};
 
 use tauri::{
     menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
@@ -65,7 +65,7 @@ impl AppShutdownController {
     }
 }
 
-fn setup_deep_link(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+fn setup_deep_link(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
     app.deep_link().register_all()?;
 
@@ -78,8 +78,9 @@ fn setup_deep_link(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
+#[allow(clippy::unnecessary_wraps)] // Returns Err on release builds when resource/app_data dir lookup fails
 pub fn set_paths(
-    #[allow(unused_variables)] app: &mut tauri::App,
+    #[allow(unused_variables)] app: &tauri::App,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(dev)]
     let _ = RESOURCES_DIR.set(Mutex::new(PathBuf::from(format!(
@@ -107,7 +108,7 @@ pub fn set_paths(
     #[cfg(any(not(dev), check_release))]
     match app.path().app_data_dir() {
         Ok(path) => {
-            let _ = ROAMING_DIR.set(Mutex::new(path.clone()));
+            let _ = ROAMING_DIR.set(Mutex::new(path));
         }
         Err(e) => {
             tracing::error!("Failed to get app_data_dir: {}", e);
@@ -117,10 +118,7 @@ pub fn set_paths(
     Ok(())
 }
 
-fn configure_autostart(
-    app: &mut tauri::App,
-    autostart_allowed: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn configure_autostart(app: &tauri::App, autostart_allowed: bool) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         if autostart_allowed {
@@ -134,12 +132,10 @@ fn configure_autostart(
             }
         }
     }
-
-    Ok(())
 }
 
 fn setup_tray(
-    app: &mut tauri::App,
+    app: &tauri::App,
     shutdown_tx: mpsc::Sender<ShutdownSignal>,
     autostart_allowed: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -224,9 +220,6 @@ fn setup_tray(
         MenuItemBuilder::with_id("force-local-sign-out".to_string(), "Force Local Sign Out")
             .build(app)?;
 
-    #[cfg(dev)]
-    let _advanced_menu_dev_ready = true;
-
     let danger_ope_sub_menu = SubmenuBuilder::new(app, "Danger Zone")
         .item(&danger_ope_sub_menu_title)
         .item(&proxy_serve_shutdown)
@@ -304,9 +297,7 @@ fn setup_tray(
                 crate::window::host::show_primary_window(app);
             }
         })
-        .on_menu_event({
-            let shutdown_tx = shutdown_tx.clone();
-            move |tray, event| {
+        .on_menu_event(move |tray, event| {
                 match event.id().as_ref() {
                     #[cfg(dev)]
                     "open-debug-window" => match tray.get_webview_window("debug") {
@@ -334,7 +325,7 @@ fn setup_tray(
                         tauri::async_runtime::spawn(async move {
                             let channel = get_proxy_bidirectional_channel().clone_master();
                             match request_shutdown(channel).await {
-                                Ok(_) => {
+                                Ok(()) => {
                                     notify::show(
                                         &app_handle,
                                         "Proxy Server",
@@ -357,7 +348,7 @@ fn setup_tray(
                         tauri::async_runtime::spawn(async move {
                             let channel = get_pac_bidirectional_channel().clone_master();
                             match request_shutdown(channel).await {
-                                Ok(_) => {
+                                Ok(()) => {
                                     notify::show(
                                         &app_handle,
                                         "PAC Server",
@@ -513,10 +504,10 @@ fn setup_tray(
                             return;
                         }
                         let auth_manager = app_handle.state::<Arc<Mutex<AuthManager<FileStorage>>>>();
-                        let manager = { auth_manager.lock().unwrap_or_else(|e| e.into_inner()).clone() };
+                        let manager = { auth_manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() };
 
                         let app_handle_clone = app_handle.clone();
-                        let auth_manager_clone = auth_manager.inner().clone();
+                        let auth_manager_clone = Arc::clone(auth_manager.inner());
 
                         tauri::async_runtime::spawn(async move {
                             let mut has_dataset_token = crate::util::resolve_dataset_id_for_current_member(&manager)
@@ -530,7 +521,7 @@ fn setup_tray(
                                 let refreshed_manager = {
                                     auth_manager_clone
                                         .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                                         .clone()
                                 };
                                 has_dataset_token = crate::util::resolve_dataset_id_for_current_member(&refreshed_manager)
@@ -554,8 +545,10 @@ fn setup_tray(
                         });
                     }
                     "intergrate_file" => {
-                        let pending_store = tray.app_handle().state::<Arc<PendingStore>>().inner().clone();
-                        let retry_service = tray.app_handle().state::<Arc<UploadRetryService>>().inner().clone();
+                        let pending_store =
+                            Arc::clone(tray.app_handle().state::<Arc<PendingStore>>().inner());
+                        let retry_service =
+                            Arc::clone(tray.app_handle().state::<Arc<UploadRetryService>>().inner());
                         integrate::integrate_port_table(pending_store, retry_service);
                     }
                     "check-update" => {
@@ -565,7 +558,7 @@ fn setup_tray(
                     "check-session-health" => {
                         let app_handle = tray.app_handle().clone();
                         let auth_manager = app_handle.state::<Arc<Mutex<AuthManager<FileStorage>>>>();
-                        let manager = { auth_manager.lock().unwrap_or_else(|e| e.into_inner()).clone() };
+                        let manager = { auth_manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() };
 
                         tauri::async_runtime::spawn(async move {
                             match manager.peek_session().await {
@@ -612,7 +605,7 @@ fn setup_tray(
                                     notify::show(
                                         &app_handle,
                                         "Session Check Error",
-                                        &format!("Failed to check session: {}", e)
+                                        &format!("Failed to check session: {e}")
                                     );
                                 }
                             }
@@ -621,11 +614,11 @@ fn setup_tray(
                     "force-local-sign-out" => {
                         let app_handle = tray.app_handle().clone();
                         let auth_manager = app_handle.state::<Arc<Mutex<AuthManager<FileStorage>>>>();
-                        let manager = { auth_manager.lock().unwrap_or_else(|e| e.into_inner()).clone() };
+                        let manager = { auth_manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() };
 
                         tauri::async_runtime::spawn(async move {
                             match manager.clear().await {
-                                Ok(_) => {
+                                Ok(()) => {
                                     notify::show(
                                         &app_handle,
                                         "Local Sign Out",
@@ -641,7 +634,7 @@ fn setup_tray(
                                     notify::show(
                                         &app_handle,
                                         "Sign Out Error",
-                                        &format!("Failed to clear session: {}", e)
+                                        &format!("Failed to clear session: {e}")
                                     );
                                 }
                             }
@@ -659,15 +652,19 @@ fn setup_tray(
                         } else {
                             let window = tray.get_webview_window("external");
                             match window {
-                                Some(window) => match window.is_visible() {
-                                    Ok(true) => {}
-                                    Ok(false) => {
+                                Some(window) => {
+                                    if let Ok(false) = window.is_visible() {
                                         if let Err(e) = window.show() {
                                             tracing::error!("Failed to show external window: {}", e);
                                         }
                                     }
-                                    _ => {}
-                                },
+                                    if window.is_minimized().unwrap_or(false) {
+                                        let _ = window.unminimize();
+                                    }
+                                    crate::window::host::on_separate_external_window_shown(
+                                        tray.app_handle(),
+                                    );
+                                }
                                 None => {
                                     external::create_external_window(tray.app_handle());
                                 }
@@ -676,8 +673,7 @@ fn setup_tray(
                     }
                     _ => {}
                 }
-            }
-        })
+            })
         .build(app)?;
 
     Ok(())
@@ -708,7 +704,7 @@ fn notify_startup(app: &tauri::App) {
     );
 }
 
-pub fn setup_discord() -> Result<(), Box<dyn std::error::Error>> {
+pub fn setup_discord() {
     discord::connect();
     // discord::set_activity("experimental implementation", "playing KanColle with FUSOU");
     discord::set_activity_button(
@@ -717,7 +713,6 @@ pub fn setup_discord() -> Result<(), Box<dyn std::error::Error>> {
         "Visit GitHub Repository",
         "https://github.com/tsukasa-u/FUSOU",
     );
-    Ok(())
 }
 
 pub fn setup_configs() -> Result<(), Box<dyn std::error::Error>> {
@@ -736,7 +731,7 @@ pub fn setup_configs() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-pub fn setup_init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+pub fn setup_init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<ShutdownSignal>(1);
     app.manage(AppShutdownController {
         tx: shutdown_tx.clone(),
@@ -750,24 +745,24 @@ pub fn setup_init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
     // early enough for PendingStore/AuthManager construction. Do not call it again here.
     logger::setup(app);
     #[cfg(any(not(dev), check_release))]
-    setup_updater(app)?;
+    setup_updater(app);
     setup_deep_link(app)?;
     setup_configs()?;
     let autostart_allowed = configs::get_user_configs_for_app()
         .autostart
         .get_enable_autostart();
-    configure_autostart(app, autostart_allowed)?;
+    configure_autostart(app, autostart_allowed);
     setup_tray(app, shutdown_tx, autostart_allowed)?;
     if configs::get_user_configs_for_app()
         .discord
         .get_enable_discord_integration()
     {
-        setup_discord()?;
+        setup_discord();
     }
     notify_startup(app);
 
-    let pending_store = app.state::<Arc<PendingStore>>().inner().clone();
-    let retry_service = app.state::<Arc<UploadRetryService>>().inner().clone();
+    let pending_store = Arc::clone(app.state::<Arc<PendingStore>>().inner());
+    let retry_service = Arc::clone(app.state::<Arc<UploadRetryService>>().inner());
     scheduler::integrate_file::start_scheduler(pending_store, retry_service);
 
     let proxy_bidirectional_channel_master_clone = get_proxy_bidirectional_channel().clone_master();
@@ -785,13 +780,10 @@ pub fn setup_init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
                 tracing::info!("Received Ctrl+C, shutting down.");
             }
             signal = shutdown_rx.recv() => {
-                match signal {
-                    Some(sig) => {
-                        tracing::info!("Received shutdown signal: {:?}", sig);
-                        intent = sig;
-                    }
-                    None => tracing::info!("Shutdown channel closed, exiting."),
-                }
+                if let Some(sig) = signal {
+                    tracing::info!("Received shutdown signal: {:?}", sig);
+                    intent = sig;
+                } else { tracing::info!("Shutdown channel closed, exiting.") }
             }
         }
         // is it needed to add select! for timeout?

@@ -41,14 +41,13 @@ use kc_api_interface::mst_use_item::{MstUseItem, MstUseItems};
 use register_trait::FieldSizeChecker;
 use uuid::Uuid;
 
-fn collect_values_sorted_by_key<K, V>(map: &std::collections::HashMap<K, V>) -> Vec<V>
+fn collect_values_sorted_by_key<K, V>(map: std::collections::HashMap<K, V>) -> Vec<V>
 where
     K: Ord,
-    V: Clone,
 {
-    let mut pairs: Vec<(&K, &V)> = map.iter().collect();
+    let mut pairs: Vec<(K, V)> = map.into_iter().collect();
     pairs.sort_by(|(ka, _), (kb, _)| ka.cmp(kb));
-    pairs.into_iter().map(|(_, value)| value.clone()).collect()
+    pairs.into_iter().map(|(_, value)| value).collect()
 }
 
 // Import DATABASE_TABLE_VERSION from schema_version module
@@ -89,7 +88,7 @@ impl<K: Copy + Ord + 'static> TableEncode<K> {
     }
 
     pub fn get(&self, variant: K) -> Option<&[u8]> {
-        self.entries.get(&variant).map(|v| v.as_slice())
+        self.entries.get(&variant).map(Vec::as_slice)
     }
 
     /// Convenience: returns an empty slice when `variant` is absent.
@@ -97,8 +96,7 @@ impl<K: Copy + Ord + 'static> TableEncode<K> {
     pub fn get_or_empty(&self, variant: K) -> &[u8] {
         self.entries
             .get(&variant)
-            .map(|v| v.as_slice())
-            .unwrap_or(&[])
+            .map_or(&[], Vec::as_slice)
     }
 
     pub fn contains(&self, variant: K) -> bool {
@@ -236,7 +234,7 @@ macro_rules! define_port_table_schema {
                 match variant {
                     $(
                         $(#[$meta])*
-                        PortTableEnum::$variant => $crate::encode::encode(self.$field.clone()),
+                        PortTableEnum::$variant => $crate::encode::encode(&self.$field),
                     )+
                 }
             }
@@ -288,6 +286,7 @@ macro_rules! define_get_data_table_schema {
         )+
     ) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[allow(clippy::enum_variant_names)]
         pub enum GetDataTableEnum {
             $(
                 $(#[$meta])*
@@ -381,7 +380,7 @@ macro_rules! define_get_data_table_schema {
                 match variant {
                     $(
                         $(#[$meta])*
-                        GetDataTableEnum::$variant => $crate::encode::encode(self.$field.clone()),
+                        GetDataTableEnum::$variant => $crate::encode::encode(&self.$field),
                     )+
                 }
             }
@@ -446,8 +445,8 @@ pub static PORT_TABLE_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyL
 impl FromStr for PortTableEnum {
     type Err = ();
 
-    fn from_str(input: &str) -> Result<PortTableEnum, Self::Err> {
-        PortTableEnum::variants()
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        Self::variants()
             .iter()
             .copied()
             .find(|variant| variant.table_name() == input)
@@ -460,30 +459,30 @@ impl PortTable {
         interface_cells: kc_api_interface::cells::Cells,
         user_env: UserEnv,
         timestamp: i64,
-    ) -> PortTable {
-        let mut table = PortTable::default();
+    ) -> Self {
+        let mut table = Self::default();
         let mut dedup = crate::dedup::DedupCache::new();
         let timestamp_context = uuid::ContextV7::new().with_additional_precision();
         let ts: uuid::Timestamp =
             uuid::Timestamp::from_unix(&timestamp_context, timestamp as u64, 0);
         let env_uuid = EnvInfo::new_ret_uuid(ts, (user_env, timestamp), &mut table);
+        let maparea_id = interface_cells.maparea_id;
+        let mapinfo_no = interface_cells.mapinfo_no;
+        let battles_len = interface_cells.battles.len();
         {
             let uuid = Uuid::new_v7(ts);
             Cells::new_ret_option(
                 ts,
                 uuid,
-                interface_cells.clone(),
+                interface_cells,
                 &mut table,
                 &mut dedup,
                 env_uuid,
-            )
-        };
+            );
+        }
         tracing::debug!(
-            "PortTable::new created with {} cells, maparea_id={}, mapinfo_no={}, battles={}",
+            "PortTable::new created with {} cells, maparea_id={maparea_id}, mapinfo_no={mapinfo_no}, battles={battles_len}",
             table.cells.len(),
-            interface_cells.maparea_id,
-            interface_cells.mapinfo_no,
-            interface_cells.battles.len()
         );
         table
     }
@@ -559,8 +558,8 @@ pub static GET_DATA_TABLE_NAMES: std::sync::LazyLock<Vec<String>> =
 impl FromStr for GetDataTableEnum {
     type Err = ();
 
-    fn from_str(input: &str) -> Result<GetDataTableEnum, Self::Err> {
-        GetDataTableEnum::variants()
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        Self::variants()
             .iter()
             .copied()
             .find(|variant| variant.table_name() == input)
@@ -570,29 +569,29 @@ impl FromStr for GetDataTableEnum {
 
 impl GetDataTable {
     #[allow(clippy::new_without_default)]
-    pub fn new() -> GetDataTable {
-        let mst_ship = collect_values_sorted_by_key(&MstShips::load().mst_ships);
-        let mst_slot_item = collect_values_sorted_by_key(&MstSlotItems::load().mst_slot_items);
+    pub fn new() -> Self {
+        let mst_ship = collect_values_sorted_by_key(MstShips::load().mst_ships);
+        let mst_slot_item = collect_values_sorted_by_key(MstSlotItems::load().mst_slot_items);
         let mst_equip_exslot_ship =
-            collect_values_sorted_by_key(&MstEquipExslotShips::load().mst_equip_ships);
+            collect_values_sorted_by_key(MstEquipExslotShips::load().mst_equip_ships);
         let mst_equip_exslot =
-            collect_values_sorted_by_key(&MstEquipExslots::load().mst_equip_exslots);
+            collect_values_sorted_by_key(MstEquipExslots::load().mst_equip_exslots);
         let mst_equip_limit_exslot =
-            collect_values_sorted_by_key(&MstEquipLimitExslots::load().mst_equip_limit_exslots);
+            collect_values_sorted_by_key(MstEquipLimitExslots::load().mst_equip_limit_exslots);
         let mst_slot_item_equip_type =
-            collect_values_sorted_by_key(&MstSlotItemEquipTypes::load().mst_slotitem_equip_types);
-        let mst_equip_ship = collect_values_sorted_by_key(&MstEquipShips::load().mst_equip_ships);
-        let mst_stype = collect_values_sorted_by_key(&MstStypes::load().mst_stypes);
-        let mst_use_item = collect_values_sorted_by_key(&MstUseItems::load().mst_use_items);
-        let mst_ship_graph = collect_values_sorted_by_key(&MstShipGraphs::load().mst_ship_graphs);
-        let mst_map_area = collect_values_sorted_by_key(&MstMapAreas::load().mst_map_areas);
-        let mst_map_info = collect_values_sorted_by_key(&MstMapInfos::load().mst_map_infos);
+            collect_values_sorted_by_key(MstSlotItemEquipTypes::load().mst_slotitem_equip_types);
+        let mst_equip_ship = collect_values_sorted_by_key(MstEquipShips::load().mst_equip_ships);
+        let mst_stype = collect_values_sorted_by_key(MstStypes::load().mst_stypes);
+        let mst_use_item = collect_values_sorted_by_key(MstUseItems::load().mst_use_items);
+        let mst_ship_graph = collect_values_sorted_by_key(MstShipGraphs::load().mst_ship_graphs);
+        let mst_map_area = collect_values_sorted_by_key(MstMapAreas::load().mst_map_areas);
+        let mst_map_info = collect_values_sorted_by_key(MstMapInfos::load().mst_map_infos);
         let mst_ship_upgrade =
-            collect_values_sorted_by_key(&MstShipUpgrades::load().mst_ship_upgrades);
+            collect_values_sorted_by_key(MstShipUpgrades::load().mst_ship_upgrades);
         #[cfg(schema_since = "0.6.1")]
-        let mst_mission = collect_values_sorted_by_key(&MstMissions::load().mst_missions);
+        let mst_mission = collect_values_sorted_by_key(MstMissions::load().mst_missions);
 
-        GetDataTable {
+        Self {
             mst_ship,
             mst_slot_item,
             mst_equip_exslot_ship,
@@ -696,13 +695,11 @@ mod schema_invariants {
             let name = v.table_name();
             assert!(
                 !name.is_empty(),
-                "PortTableEnum::{:?} has empty table_name",
-                v
+                "PortTableEnum::{v:?} has empty table_name"
             );
             assert!(
                 seen.insert(name),
-                "duplicate PortTableEnum table_name: {}",
-                name
+                "duplicate PortTableEnum table_name: {name}"
             );
         }
         assert_eq!(seen.len(), PortTableEnum::variants().len());
@@ -715,13 +712,11 @@ mod schema_invariants {
             let name = v.table_name();
             assert!(
                 !name.is_empty(),
-                "GetDataTableEnum::{:?} has empty table_name",
-                v
+                "GetDataTableEnum::{v:?} has empty table_name"
             );
             assert!(
                 seen.insert(name),
-                "duplicate GetDataTableEnum table_name: {}",
-                name
+                "duplicate GetDataTableEnum table_name: {name}"
             );
         }
         assert_eq!(seen.len(), GetDataTableEnum::variants().len());
@@ -772,12 +767,11 @@ mod schema_invariants {
             assert_eq!(
                 table.record_count_for_variant(v),
                 0,
-                "default PortTable should have 0 records for {:?}",
-                v
+                "default PortTable should have 0 records for {v:?}"
             );
             table
                 .encode_for_variant(v)
-                .unwrap_or_else(|e| panic!("encode_for_variant({:?}) failed: {}", v, e));
+                .unwrap_or_else(|e| panic!("encode_for_variant({v:?}) failed: {e}"));
         }
     }
 
@@ -790,12 +784,11 @@ mod schema_invariants {
             assert_eq!(
                 table.record_count_for_variant(v),
                 0,
-                "default GetDataTable should have 0 records for {:?}",
-                v
+                "default GetDataTable should have 0 records for {v:?}"
             );
             table
                 .encode_for_variant(v)
-                .unwrap_or_else(|e| panic!("encode_for_variant({:?}) failed: {}", v, e));
+                .unwrap_or_else(|e| panic!("encode_for_variant({v:?}) failed: {e}"));
         }
     }
 
@@ -809,8 +802,8 @@ mod schema_invariants {
         map_b.insert(1, "one");
         map_b.insert(2, "two");
 
-        let values_a = collect_values_sorted_by_key(&map_a);
-        let values_b = collect_values_sorted_by_key(&map_b);
+        let values_a = collect_values_sorted_by_key(map_a);
+        let values_b = collect_values_sorted_by_key(map_b);
 
         assert_eq!(values_a, values_b);
         assert_eq!(values_a, vec!["one", "two"]);

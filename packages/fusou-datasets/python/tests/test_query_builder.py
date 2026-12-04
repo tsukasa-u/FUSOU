@@ -57,3 +57,12 @@ def test_query_to_dataframe(sample_df):
     df = q.to_dataframe()
     assert isinstance(df, pd.DataFrame)
     assert len(df) == 2
+
+
+def test_query_select_duplicate_columns_with_non_selected_sort(sample_df):
+    q = DatasetQuery(sample_df).select("name", "name").sort_by("lv", ascending=False).limit(2)
+    df = q.to_pandas()
+    assert list(df.columns) == ["name", "name"]
+    assert df.iloc[:, 0].tolist() == ["Murakumo", "Miyuki"]
+    assert df.iloc[:, 1].tolist() == ["Murakumo", "Miyuki"]
+

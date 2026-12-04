@@ -12,7 +12,7 @@ import {
   Show,
   Switch,
 } from "solid-js";
-import { createStore } from "solid-js/store";
+import { createStore, reconcile } from "solid-js/store";
 
 import { get_data_set_equip } from "../../utility/get_data_set.tsx";
 
@@ -106,16 +106,16 @@ export function EquipmentListComponent() {
           _check_equip_types[mst_slotitem_equip_types.name] = true;
       },
     );
-    set_check_equip_types(_check_equip_types);
+    set_check_equip_types(reconcile(_check_equip_types));
   });
 
   const [check_name, set_check_name] = createStore<CheckName>({});
   createEffect(() => {
-    const check_name: CheckName = {};
+    const next_name: CheckName = {};
     Object.entries(slot_items.slot_items).forEach(([slot_item_id]) => {
-      check_name[Number(slot_item_id)] = true;
+      next_name[Number(slot_item_id)] = true;
     });
-    set_check_name(check_name);
+    set_check_name(reconcile(next_name));
   });
 
   const [search_name, set_search_name] = createSignal("");
@@ -151,123 +151,127 @@ export function EquipmentListComponent() {
     return _a - _b;
   };
 
-  const sort_fn = (a: string | number, b: string | number) => {
-    const a_equip = slot_items.slot_items[Number(a)];
-    const b_equip = slot_items.slot_items[Number(b)];
-    if (a_equip == undefined || b_equip == undefined) return 0;
-    const a_mst_equip = mst_slot_items.mst_slot_items[a_equip.slotitem_id];
-    const b_mst_equip = mst_slot_items.mst_slot_items[b_equip.slotitem_id];
-    if (a_mst_equip == undefined || b_mst_equip == undefined) return 0;
-    if (set_sort() == "Default")
-      return additional_sort_fn(
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Level")
-      return additional_sort_fn(
-        a_equip.level,
-        b_equip.level,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Firepower")
-      return additional_sort_fn(
-        a_mst_equip.houg,
-        b_mst_equip.houg,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Torpedo")
-      return additional_sort_fn(
-        a_mst_equip.raig,
-        b_mst_equip.raig,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Anti-Air")
-      return additional_sort_fn(
-        a_mst_equip.tyku,
-        b_mst_equip.tyku,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Armor")
-      return additional_sort_fn(
-        a_mst_equip.souk,
-        b_mst_equip.souk,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Evasion")
-      return additional_sort_fn(
-        a_mst_equip.houm,
-        b_mst_equip.houm,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Anti-Submarine")
-      return additional_sort_fn(
-        a_mst_equip.tais,
-        b_mst_equip.tais,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Reconnaissance")
-      return additional_sort_fn(
-        a_mst_equip.saku,
-        b_mst_equip.saku,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Proficiency")
-      return additional_sort_fn(
-        a_equip.alv ?? 0,
-        b_equip.alv ?? 0,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Bomb")
-      return additional_sort_fn(
-        a_mst_equip.baku,
-        b_mst_equip.baku,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Anti-Bomber")
-      return additional_sort_fn(
-        a_mst_equip.taibaku,
-        b_mst_equip.taibaku,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Interception")
-      return additional_sort_fn(
-        a_mst_equip.geigeki,
-        b_mst_equip.geigeki,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    if (set_sort() == "Distance")
-      return additional_sort_fn(
-        a_mst_equip.distance ?? 0,
-        b_mst_equip.distance ?? 0,
-        a_mst_equip.sortno,
-        b_mst_equip.sortno,
-      );
-    return 0;
-  };
+  const create_sort_fn =
+    (sortKey: string) => (a: string | number, b: string | number) => {
+      const a_equip = slot_items.slot_items[Number(a)];
+      const b_equip = slot_items.slot_items[Number(b)];
+      if (a_equip == undefined || b_equip == undefined) return 0;
+      const a_mst_equip = mst_slot_items.mst_slot_items[a_equip.slotitem_id];
+      const b_mst_equip = mst_slot_items.mst_slot_items[b_equip.slotitem_id];
+      if (a_mst_equip == undefined || b_mst_equip == undefined) return 0;
+      if (sortKey == "Default")
+        return additional_sort_fn(
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Level")
+        return additional_sort_fn(
+          a_equip.level,
+          b_equip.level,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Firepower")
+        return additional_sort_fn(
+          a_mst_equip.houg,
+          b_mst_equip.houg,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Torpedo")
+        return additional_sort_fn(
+          a_mst_equip.raig,
+          b_mst_equip.raig,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Anti-Air")
+        return additional_sort_fn(
+          a_mst_equip.tyku,
+          b_mst_equip.tyku,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Armor")
+        return additional_sort_fn(
+          a_mst_equip.souk,
+          b_mst_equip.souk,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Evasion")
+        return additional_sort_fn(
+          a_mst_equip.houm,
+          b_mst_equip.houm,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Anti-Submarine")
+        return additional_sort_fn(
+          a_mst_equip.tais,
+          b_mst_equip.tais,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Reconnaissance")
+        return additional_sort_fn(
+          a_mst_equip.saku,
+          b_mst_equip.saku,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Proficiency")
+        return additional_sort_fn(
+          a_equip.alv ?? 0,
+          b_equip.alv ?? 0,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Bomb")
+        return additional_sort_fn(
+          a_mst_equip.baku,
+          b_mst_equip.baku,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Anti-Bomber")
+        return additional_sort_fn(
+          a_mst_equip.taibaku,
+          b_mst_equip.taibaku,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Interception")
+        return additional_sort_fn(
+          a_mst_equip.geigeki,
+          b_mst_equip.geigeki,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      if (sortKey == "Distance")
+        return additional_sort_fn(
+          a_mst_equip.distance ?? 0,
+          b_mst_equip.distance ?? 0,
+          a_mst_equip.sortno,
+          b_mst_equip.sortno,
+        );
+      return 0;
+    };
 
   const sorted_equip_keys = createMemo(() => {
+    if (set_categorize()) return [];
     const keys = Object.keys(slot_items.slot_items);
-    const sorted_keys = keys.sort(sort_fn);
+    const comparator = create_sort_fn(set_sort());
+    const sorted_keys = keys.sort(comparator);
     if (!set_order()) sorted_keys.reverse();
     return sorted_keys;
   });
 
   const categorized_equips_keys = createMemo(() => {
     const categorized_equips_keys: { [key: string]: number[] } = {};
+    if (!set_categorize()) return categorized_equips_keys;
     if (Object.keys(mst_slot_items.mst_slot_items).length == 0)
       return categorized_equips_keys;
     if (
@@ -298,12 +302,14 @@ export function EquipmentListComponent() {
       }
     });
 
+    const comparator = create_sort_fn(set_sort());
+    const reverseOrder = !set_order();
     Object.values(mst_slot_items_equip_types.mst_slotitem_equip_types).forEach(
       (equip_types) => {
         if (equip_types) {
           categorized_equips_keys[equip_types.name] =
-            categorized_equips_keys[equip_types.name].sort(sort_fn);
-          if (!set_order())
+            categorized_equips_keys[equip_types.name].sort(comparator);
+          if (reverseOrder)
             categorized_equips_keys[equip_types.name] =
               categorized_equips_keys[equip_types.name].reverse();
         }
@@ -329,12 +335,10 @@ export function EquipmentListComponent() {
     if (Object.keys(slot_items.slot_items).length == 0) return ret;
     if (Object.keys(check_equip_types).length == 0) return ret;
 
-    (set_order()
-      ? Object.keys(slot_items.slot_items)
-      : Object.keys(slot_items.slot_items).reverse()
-    ).forEach((equip_id) => {
+    const equipDataSet = store_equip_data_set();
+    Object.keys(slot_items.slot_items).forEach((equip_id) => {
       ret[Number(equip_id)] = (() => {
-        const data_set = store_equip_data_set()[Number(equip_id)];
+        const data_set = equipDataSet[Number(equip_id)];
         const slot_item = data_set.slot_item;
         const mst_slot_item = data_set.mst_slot_item;
         if (slot_item && mst_slot_item) {

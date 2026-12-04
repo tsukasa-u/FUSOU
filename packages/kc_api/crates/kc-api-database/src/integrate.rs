@@ -4,16 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{decode, encode};
 
-pub fn integrate<T>(datas: Vec<Vec<u8>>) -> Result<Vec<u8>, Error>
+pub fn integrate<T>(datas: &[Vec<u8>]) -> Result<Vec<u8>, Error>
 where
     T: TraitForEncode + TraitForDecode + AvroSchema + Serialize + for<'de> Deserialize<'de>,
 {
-    let decode_result = datas
-        .into_iter()
-        .map(|data| decode::decode::<T>(data))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut merged_data = Vec::new();
+    for data in datas {
+        merged_data.extend(decode::decode::<T>(data)?);
+    }
 
-    let merged_data = decode_result.into_iter().flatten().collect::<Vec<T>>();
-
-    encode::encode::<T>(merged_data)
+    encode::encode::<T>(&merged_data)
 }

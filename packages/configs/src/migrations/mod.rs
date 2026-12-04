@@ -146,6 +146,7 @@ fn migrate_config_with_steps(
 mod tests {
     use super::*;
 
+    #[allow(clippy::unnecessary_wraps)]
     fn record_legacy_migration(
         _document: &mut toml_edit::DocumentMut,
         changes: &mut Vec<&'static str>,
@@ -154,6 +155,7 @@ mod tests {
         Ok(())
     }
 
+    #[allow(clippy::unnecessary_wraps)]
     fn record_next_migration(
         _document: &mut toml_edit::DocumentMut,
         changes: &mut Vec<&'static str>,

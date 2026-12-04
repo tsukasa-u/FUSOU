@@ -35,8 +35,8 @@ pub enum RootValidatorError {
 impl std::fmt::Display for RootValidatorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RootValidatorError::Io(e) => write!(f, "root_validator I/O error: {e}"),
-            RootValidatorError::InvalidPath(msg) => write!(f, "root_validator invalid path: {msg}"),
+            Self::Io(e) => write!(f, "root_validator I/O error: {e}"),
+            Self::InvalidPath(msg) => write!(f, "root_validator invalid path: {msg}"),
         }
     }
 }
@@ -45,7 +45,7 @@ impl std::error::Error for RootValidatorError {}
 
 impl From<std::io::Error> for RootValidatorError {
     fn from(e: std::io::Error) -> Self {
-        RootValidatorError::Io(e)
+        Self::Io(e)
     }
 }
 
@@ -60,9 +60,7 @@ impl From<std::io::Error> for RootValidatorError {
 /// parameter so callers can pass it explicitly; the default fallback is
 /// computed inside this function.
 pub fn resolve_root(output_directory: Option<String>) -> PathBuf {
-    output_directory
-        .map(PathBuf::from)
-        .unwrap_or_else(default_root_directory)
+    output_directory.map_or_else(default_root_directory, PathBuf::from)
 }
 
 /// Convenience wrapper that reads configuration internally.

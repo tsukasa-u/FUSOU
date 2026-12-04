@@ -209,10 +209,7 @@ export default defineConfig({
         "react/jsx-runtime",
         "react/jsx-dev-runtime",
         "@astrojs/react/client.js",
-        "hono",
-        "hono/logger",
         "@xyflow/react",
-        "elkjs/lib/elk.bundled.js",
         "zustand",
         "zustand/traditional",
         "use-sync-external-store/shim/with-selector",
@@ -220,7 +217,6 @@ export default defineConfig({
         "astro/app/manifest",
         "astro/assets/services/noop",
       ],
-      exclude: ["solid-chartjs"],
     },
     ssr: {
       external: ["node:fs/promises", "node:path", "node:url", "node:crypto"],

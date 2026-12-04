@@ -12,12 +12,11 @@ use crate::uploader::{UploadContext, UploadRequest, Uploader};
 use configs::get_user_configs;
 use fusou_auth::{AuthManager, FileStorage};
 
+pub type RetryFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<(), Box<dyn std::error::Error>>> + Send + 'a>>;
+
 pub trait RetryHandler: Send + Sync {
-    fn handle<'a>(
-        &'a self,
-        context: &'a serde_json::Value,
-        data: &'a [u8],
-    ) -> Pin<Box<dyn Future<Output = Result<(), Box<dyn std::error::Error>>> + Send + 'a>>;
+    fn handle<'a>(&'a self, context: &'a serde_json::Value, data: &'a [u8]) -> RetryFuture<'a>;
 }
 
 pub struct UploadRetryService {
@@ -83,7 +82,7 @@ impl UploadRetryService {
 
     /// Get a clone of the underlying AuthManager used for retries
     pub fn auth_manager(&self) -> Arc<AuthManager<FileStorage>> {
-        self.auth_manager.clone()
+        Arc::clone(&self.auth_manager)
     }
 
     pub fn is_running(&self) -> bool {
@@ -108,7 +107,7 @@ impl UploadRetryService {
         }
 
         let _running_guard = RunningFlagGuard {
-            is_running: self.is_running.clone(),
+            is_running: Arc::clone(&self.is_running),
         };
 
         let configs = get_user_configs();
@@ -139,7 +138,7 @@ impl UploadRetryService {
 
         let retry_result = Self::retry_one(
             &self.store,
-            &mut meta,
+            &meta,
             &client,
             &self.auth_manager,
             self.custom_handler.as_deref(),
@@ -168,6 +167,7 @@ impl UploadRetryService {
         }
     }
 
+    #[allow(clippy::unused_async)]
     async fn trigger_retry_internal(&self, force: bool) {
         if self
             .is_running
@@ -178,10 +178,10 @@ impl UploadRetryService {
             return;
         }
 
-        let store = self.store.clone();
-        let is_running = self.is_running.clone();
-        let auth_manager = self.auth_manager.clone();
-        let custom_handler = self.custom_handler.clone();
+        let store = Arc::clone(&self.store);
+        let is_running = Arc::clone(&self.is_running);
+        let auth_manager = Arc::clone(&self.auth_manager);
+        let custom_handler = self.custom_handler.as_ref().map(Arc::clone);
 
         tokio::spawn(async move {
             let _running_guard = RunningFlagGuard { is_running };
@@ -295,7 +295,7 @@ impl UploadRetryService {
 
                     let retry_result = Self::retry_one(
                         &store,
-                        &mut meta,
+                        &meta,
                         &client,
                         &auth_manager,
                         custom_handler.as_deref(),
@@ -399,7 +399,7 @@ impl UploadRetryService {
         // Deterministic jitter in range [-20.00%, +20.00%]
         let jitter_bp = (hash % 4001) as i64 - 2000;
         let factor_bp = (10_000i64 + jitter_bp).max(1);
-        let adjusted = (base_delay_seconds as u128)
+        let adjusted = u128::from(base_delay_seconds)
             .saturating_mul(factor_bp as u128)
             .saturating_div(10_000u128);
         adjusted.max(1) as u64
@@ -464,7 +464,7 @@ impl UploadRetryService {
 
     async fn retry_one(
         store: &PendingStore,
-        meta: &mut PendingMeta,
+        meta: &PendingMeta,
         client: &reqwest::Client,
         auth_manager: &AuthManager<FileStorage>,
         custom_handler: Option<&dyn RetryHandler>,
@@ -492,9 +492,7 @@ impl UploadRetryService {
             } => {
                 let resolved_dataset_id = if dataset_id
                     .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                    .is_some()
+                    .is_some_and(|v| !v.trim().is_empty())
                 {
                     dataset_id.clone()
                 } else {
@@ -510,9 +508,7 @@ impl UploadRetryService {
                 }
 
                 let filename = Path::new(&relative_path)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "asset.bin".to_string());
+                    .file_name().map_or_else(|| "asset.bin".to_string(), |n| n.to_string_lossy().to_string());
 
                 let handshake_body = Uploader::build_asset_sync_handshake(
                     &key,
@@ -539,7 +535,7 @@ impl UploadRetryService {
                 Uploader::upload(client, auth_manager, request, None)
                     .await
                     .map(|_| ())
-                    .map_err(|e| e.into())
+                    .map_err(std::convert::Into::into)
             }
             UploadContext::Snapshot { is_snapshot: _ } => {
                 // Reconstruct Snapshot Handshake
@@ -557,7 +553,7 @@ impl UploadRetryService {
                 Uploader::upload(client, auth_manager, request, None)
                     .await
                     .map(|_| ())
-                    .map_err(|e| e.into())
+                    .map_err(std::convert::Into::into)
             }
             UploadContext::Custom(value) => {
                 if let Some(handler) = custom_handler {
