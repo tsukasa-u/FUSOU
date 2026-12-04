@@ -128,6 +128,72 @@ pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --apply
 
 結果が分からない場合は `--status` で同じoperation IDを照会します。`--status` は読み取り専用です。`--resume` はまず同じIDを照会し、Coordinatorが `NOT_FOUND` と確認した場合に限って、保存済みの同じ要求bytesを再送します。処理中・結果不明・競合の状態では新しいIDを作らず、状態を保持して原因を確認してください。公開Manifestのexact bytes、digest、署名、epoch、新構成digestの読戻しが一致してから `current.json` を更新します。Freshnessを確認していない結果は、設置済みとプレイ準備完了を分けて扱います。
 
+#### 2026-12-05の実測: generation 4の有効化と一コマンド試験
+
+専用Signerのversion 6と7は、Cloudflareのversion別モジュール取得
+（`include=modules,sourcemaps`）で実際のモジュールの名前・型・バイト列が一致しました。
+他のbindingとランタイム設定も照合し、変更が承認済みRelease／Freshness委任の2つだけと
+確認してから、既存のversion 7を100%有効化しました。3委任の期限は 2026-12-06 01:12:41.809 JSTです。
+ETagが異なる場合は、承認済み旧版と候補版のexact module bytesと関連設定を直接照合してください。
+正規Runtime Configの `--check` を通し、公開は通常ランチャーの中で行いました。
+
+使い捨てprofileはホストと隔離コントローラーで共通の `/tmp/fusou-tp-*` を使います。
+APP用のDocumentsは隔離HOMEに作成し、APPがTOMLの書式を書き直しても設定値を照合します。
+APPのローカルCAは、承認済み専用サービスCAをコピーした書き込み可能な隔離ストアに登録します。
+Debian系のCA更新用設定とフック領域も隔離し、ホストのCAは変更しません。
+
+通常コマンドでepoch 19を更新し、APP画面で `Overall: ready` を確認後、`READY` → `END` を
+実行しました。PACの元のmodeとURL digestへの復元、APP／Notary停止、試験Auth・端末の削除を
+読戻し済みです。終了時の単発D-Bus警告と検証範囲は [readiness記録](../../FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md) を参照してください。
+
+#### 履歴: 2026-12-05のSigner更新保留
+
+以下は同日先行試験の記録です。モジュール直接照合後の有効化結果は前節にあります。
+
+現行の `--status` はepoch `14`、operation `a2ff9cc9-51b6-46a0-859e-c86ff25c2017`、
+`INSTALLED_READBACK_VERIFIED`、Worker reference期限 `2026-12-03T10:02:07.867Z` を返しました。
+`--check` は `delegation is not active at signer time` で失敗しています。generation 3の
+Manifest／Release／Freshness委任は `2026-12-04T03:23:00.523Z` に失効しています。
+generation 4の署名候補はオフライン検証済みですが、Signer version 6
+(`89a72000-6e03-48aa-8003-cdb4a56e148e`) が100% activeのままです。
+
+Signer version 7 (`650155da-6adc-47df-818b-2aa344868752`) はアップロードされていますが、
+配信していません。version 6の`script.etag`
+`fbaafc316f444787444abe7a1519d94058828dc542cbc233dcf77b9c7234eb91` に対し、version 7の
+readbackは `5aa7038a784f0f62102285f25d586f150ede2bfbd65a041a671ba45a983f3d46` です。upload入力の
+ローカルmodule digestはactiveの記録と一致しますが、script ETagを同一と確認できず、
+version 7は承認済みの同一sourceと扱えません。別rootからの再bundleも既存module digestを
+再現しなかったため、ETag差異の原因は未解決です。`wrangler versions deploy`、新しい
+Runtime Configの `--apply`、同一generationの再uploadは行わず、まず同じoperationの記録と
+Cloudflare readbackを照合し、既存active ETagを再現するbuild/upload経路を確定します。
+`signer-upload-4edd7f42-1925-4020-bba9-9de7ac34e8bb.json` はCloudflare readbackに合わせて
+`UPLOAD_READBACK_BLOCKED` に更新済みです。version 7のID／ETagとactive version 6のID／100%
+traffic／ETagをowner-onlyで記録しています。同じgenerationの再uploadや `--resume` を行わず、
+ETag一致する承認済みbuildを確定してから次の操作へ進みます。
+
+Auth管理のread-only事前検査もprofile生成前に実行すると
+`No generated testplay profile; run the isolation preflight first` で止まります。短命Authへ
+進む前に、隔離profile生成、管理preflight、profile削除を次の順で行えます。これは診断専用で、
+Auth user/device/mappingやRuntime Configを作成しません。
+
+```sh
+LAUNCH_JSON=/absolute/path/to/FUSOU/.tlsn-testplay/launch.json
+TESTPLAY_ENV=/absolute/path/to/FUSOU/.tlsn-testplay/.env
+
+corepack pnpm tlsn:testplay "$LAUNCH_JSON" --prepare-isolation
+corepack pnpm exec dotenvx run -f "$TESTPLAY_ENV" -- \
+  node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs \
+  --preflight --launch-config "$LAUNCH_JSON"
+corepack pnpm tlsn:testplay "$LAUNCH_JSON" --cleanup-isolation
+```
+
+2026-12-05の実測ではこの順序で隔離preflightと専用projectの
+`TESTPLAY_MANAGEMENT_PREFLIGHT_PASSED` が成功し、同じrun IDのprofileを削除しました。
+これらのread-only検査が成功しても、Signerの `--check` が成功するまでは通常の一コマンド
+起動を行いません。Signer更新後は `--status` と `--check` を再確認し、条件が揃ったときだけ
+dotenvxから通常の `corepack pnpm tlsn:testplay` を一度実行します。Auth準備やRuntime Configの
+`--apply`を別CLIで重ねないでください。
+
 ### 初回テストプレイscopeの明示的な構成移行
 
 通常のrefreshは構成digestの変更を拒否します。Notary ID、登録表、Security Registry Setなどを移す場合は、明示的な移行承認を使います。実移行の前提は、専用Workerとv2登録の承認・配備、およびManifest・Release・Freshnessの3委任が有効であることです。元の `.tlsn-testplay/launch.json` はv1のまま保ち、v2の準備済みscopeは実環境の承認・配備が済むまで適用しません。
@@ -167,11 +233,38 @@ pnpm tlsn:runtime-config:migration --resume --launch-config "$LAUNCH_JSON"
 
 ### 一回のpnpm実行で起動する
 
-リポジトリルートで、まず `pnpm tlsn:testplay --check`、次に
-`pnpm tlsn:testplay` を実行します。起動設定の既定値は同じチェックアウトの
-`.tlsn-testplay/launch.json` です。通常起動はTTYを必須とし、ホスト側で
-Runtime Configを更新・公開してから、NotaryとAPPを専用network namespaceで
-起動します。Runtime Configの管理通信は隔離namespaceの外側で行います。
+候補worktreeを含む同一Git worktree群から起動する場合、引数なしの通常コマンドは
+Git common-dirから正規チェックアウトの `.tlsn-testplay/launch.json` を解決します。
+絶対パス引数または `FUSOU_TESTPLAY_LAUNCH_CONFIG` があればそちらを優先します。
+設定・秘密値を別worktreeへコピーしません。
+
+通常コマンド一回で、短命profile生成、namespace egress検査、固定4専用サービスの
+CA/SNI/TLS検証、GUI/interactive terminalの確認、Auth `--ensure`（pendingなら同じ
+identityの `--resume`）、Runtime Config `--status` と保留Releaseの再開、通常の
+`--apply`、APP起動、PAC復元確認後のAuth/端末削除を順に実行します。
+隔離/TLS/GUI検査が失敗した場合はAuthやRuntime Configに進みません。PAC復元が未確認の
+場合はAuthを削除せず、回復用profileと対象記録を保持します。
+
+```sh
+corepack pnpm tlsn:testplay
+```
+
+独立診断では次を使えます。`--prepare-isolation` はAuth/Runtime Configを使わない
+事前確認で、実試験の前に使った場合はそのprofileを片付けてから通常コマンドを実行します。
+`--cleanup-isolation` はPAC/Auth/session状態がなく、実行・回復中でない場合だけ削除します。
+
+```sh
+LAUNCH_JSON=/absolute/path/to/FUSOU/.tlsn-testplay/launch.json
+corepack pnpm tlsn:testplay "$LAUNCH_JSON" --prepare-isolation
+corepack pnpm tlsn:testplay "$LAUNCH_JSON" --cleanup-isolation
+corepack pnpm tlsn:testplay "$LAUNCH_JSON"
+```
+
+`--check` は既存のAuth session/deviceを読み、Runtime Config候補とNotaryを検査する個別診断です。
+通常コマンドはこれを挟まず、statusで保留operationを解決してから同じv2 scopeの通常更新を
+実行します。Auth CLIの個別 `--prepare`／`--resume`／`--cleanup` は調査・復旧用です。
+リモート処理の応答が不明な場合、別ユーザー・端末を作らず、同じprofileの保護済みpending
+記録から `--resume` します。
 
 起動直後のAPPネットワークは専用サービスの固定allowlistに限られ、
 承認対象への名前解決・接続経路は閉じています。APPで **Auto Listen**、
@@ -209,7 +302,7 @@ DNS、Proxy迂回用の外部経路はありません。
 install -d -m 700 .tlsn-testplay
 test -e .tlsn-testplay/launch.json ||
   install -m 600 tlsn-testplay.example.json .tlsn-testplay/launch.json
-pnpm tlsn:testplay --check
+pnpm tlsn:testplay "$PWD/.tlsn-testplay/launch.json" --prepare-isolation
 ```
 
 設定例はGitで共有されます。実設定を置く `.tlsn-testplay/` はGitの対象外です。
@@ -220,19 +313,135 @@ pnpm tlsn:testplay --check
   一度だけ承認・初期化します。ランチャーは既存台帳を開きます。
   `approvalDirectory` に独立入力の `runtime-config-trust.json` と
   `notary-registration.json` を置きます。
-- 専用profile配下に0700の `home`、`xdg-config`、`xdg-data`、`xdg-cache`、
-  `xdg-state` とcapture出力ディレクトリを用意します。`xdg-data/fusou/user/configs.toml`
-  にAuto Listenの対象、TLSN、capture、candidate captureと専用出力先を設定し、
-  `app.auth` の `deny_auth`、`allow_anonymous_auth_bootstrap`、
-  `allow_pending_upload_retry` と `app.autostart.enable` をfalseにします。
-  `xdg-data/fusou` に専用環境のAuth sessionと登録済み端末鍵を0600で置きます。
-  Authと端末の作成・失効には既存の専用環境の手順を使います。
+- `networkIsolation.serviceCaBundlePath` と `serviceCaBundleSha256` は、
+  承認済み専用サービスCA bundleの保管先とexact-byte SHA-256です。CA bundleが
+  欠落・不一致ならprofile作成を停止します。通常ファイルであること、symlinkで
+  ないこと、group/otherから書き込めないことも検証します。ホストCA storeやresolverで
+  代用しません。CAの検証が通る前にprofileやactive-run記録を作成しません。
+- 2026-12-04の専用4サービス検査では、GlobalSign公式配布のRoot R1 DER
+  (`https://secure.globalsign.net/cacert/Root-R1.crt`) をPEM化して管理領域へ配置しました。
+  証明書DERのSHA-256は
+  `ebd41040e4bb3ec742c9e381d31ef2a41a48b6685c96e7cef3c1df6cd4331c99`、
+  canonical configのCA PEM exact-byte SHA-256は
+  `df68841998b7fd098a9517fe971e97890be0fc93bbe1b2a1ef63ebdea3111c80`、
+  証明書期限は2028-01-28です。これは今回の管理領域に作成した採用入力であり、
+  過去の承認済みファイルと同一だとは扱いません。Root fingerprint、配布元、正確な
+  bytes digest、実際のSNI/hostname検証を更新のたびに照合します。
+- `--prepare-isolation` は `/tmp/fusou-tp-*` に毎回新しい0700 profileを作り、
+  `home`、XDG、APP設定、PAC state、socket領域、hosts/NSS/resolver、nftables policy、
+  egress検査物、CA overlayを生成します。起動設定に残す `.runtime/active-run.json`
+  は今回のprofile pathとdigestだけを0600で保持します。旧 `app.profileDirectory`、
+  `networkIsolation.namespaceDirectory`、`trustOverlayDirectory` は使いません。
+- Auth準備CLIは `--prepare-isolation` と同じ `.runtime/active-run.json` が指すprofileを
+  解決します。消えた旧profileの `app.profileDirectory` を先に `lstat` しません。
+  新profileの作成・egress preflightが成功してからAuth準備へ進み、`--resume` と
+  `--cleanup` もそのrunのprofileだけを対象にします。
+- APP設定はcanonical `packages/configs/configs.toml` から生成し、Target Approval内の
+  server entryをAuto Listenへ設定します。TLSNとcaptureを有効にし、専用WEB Auth、
+  blank browser URL、専用出力先、upload/autostart/通常保存無効を検証します。
+  Auth session・端末鍵は生成profile内の `xdg-data/fusou` に0600で作ります。
 - 実行にはLinuxの `ss`、`dbus-run-session`、`dbus-update-activation-environment`、
-  GUIセッションが必要です。専用HOME/XDGとD-Busをランチャーが設定します。
-  `networkIsolation` には既存のnamespace policy、trust overlay、Unix-socket broker、
-  loopback relayのパスと個別SHA-256を設定します。ホスト側brokerはRuntime Config
-  管理通信の後に起動し、APPには開始前は専用サービスの固定allowlistだけを渡します。
-  対象の追加許可は端末での明示的な `START` 後に限り、APP Proxyに固定します。
+  GUIセッションが必要です。専用HOME/XDG/private D-Busはランチャーが設定します。
+  生成preflightはnetwork namespace内でstatic hosts、`hosts: files`、DNSなし、
+  default routeなし、nftablesを読み戻し、タスク内dummy名とdummy TCP宛先の拒否を
+  検査します。ゲーム対象のresolverは呼び出しません。APP開始前に到達できるのは
+  専用サービスと必要なloopbackだけです。対象経路の開始には別途明示的な `START`
+  が必要です。ゲーム通信を行わない試験では、画面の `Overall: ready` 後に端末で
+  `READY`、続けて `END` を入力し、`START` は入力しません。
+
+### XvfbとPTYで実行する場合
+
+通常のshell実行はPTYではありません。使い捨てGUIを使う場合は、Xvfb/private D-Busの
+内側で `script` が作るPTYを使い、子プロセス内で `test -t 0 && test -t 1` を確認します。
+FIFOは起動後の入力にのみ使い、コマンド開始前の入力注入には使いません。
+
+```sh
+umask 077
+RUN_DIR=$(mktemp -d /tmp/fusou-testplay-gui.XXXXXX)
+mkdir -m 700 "$RUN_DIR/runtime"
+mkfifo "$RUN_DIR/input"
+
+xvfb-run -a env XDG_RUNTIME_DIR="$RUN_DIR/runtime" dbus-run-session -- \
+  script -qefc 'cd /absolute/path/to/candidate-worktree && corepack pnpm tlsn:testplay' \
+  "$RUN_DIR/typescript.log" < "$RUN_DIR/input" > "$RUN_DIR/runner.log" 2>&1 &
+
+# 起動後、別shellでFIFO writerを開いてPTYの入力待ちを解除する。
+exec 3>"$RUN_DIR/input"
+# 画面とログを確認してから、必要なオペレータ入力だけを送る。
+# printf 'READY\n' > "$RUN_DIR/input"
+# printf 'END\n' > "$RUN_DIR/input"
+```
+
+`runner.log` と `typescript.log` は秘密を含む可能性があるため、0700の実行領域内だけで
+扱います。画面の実測前に `READY` を送りません。Xvfb内でテスト用windowの表示・読取・
+クリックまで成功した場合も、実APP画面の確認とは区別します。通常の `DISPLAY` /
+Waylandやhost D-Busへ切り替えて代用しません。
+
+**前回の鍵ダイアログ記録:** 以前のAuth `--ensure`は `org.freedesktop.secrets` を起動し、
+host GNOME login keyringの解錠ダイアログを表示しました。パスワードは入力せず
+キャンセルしています。Auth管理CLIは現在、保存済みSupabase CLI loginやkeyringへ
+fallbackせず、下記の明示的なscoped PAT fileだけを使います。資格情報が未設定・不正なら
+CLIを起動する前に停止します。
+
+### Dedicated Supabase管理資格情報とpreflight
+
+固定projectは `fusou-tlsn-testplay` (`yakmlupdjpgsbxfopjja`) です。既存の承認済み
+secret storeにある**このprojectだけを対象にしたscoped PAT**のowner-only regular fileを
+`FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE` に絶対パスで指定します。ファイルは実行ユーザー
+所有、group/otherアクセスなし（通常はmode `0600`）、symlink不可です。ファイル内容は
+`sbp_fc` で始まるscoped tokenでなければなりません。token値を環境変数、引数、JSON、
+ログ、Gitへ置かず、必要なら設定には保管先の**パス参照だけ**を記録します。
+
+PAT作成時はDashboardで対象projectをこのrefだけに限定し、以下の最小権限を付けます。
+公式のscope一覧は[Supabase Personal Access Tokens](https://supabase.com/docs/guides/platform/personal-access-tokens)、
+[API key read endpoint](https://supabase.com/docs/reference/api/v1-get-project-api-keys)、
+[database query endpoint](https://supabase.com/docs/reference/api/v1-run-a-query)を参照します。
+
+- `projects api-keys --reveal`: API keys read と API key secrets read
+  (`api_gateway_keys_read` と `api_gateway_keys_secret_read`)。固定版CLIが要求した場合に限り
+  `projects_read`もread-onlyで付与します。
+- read-onlyの `db query`: Database read (`database_read`)
+- cleanupの固定mapping `DELETE`: Database write (`database_write`)
+
+通常の `corepack pnpm tlsn:testplay` は隔離準備・専用サービス検査の後に管理preflightを
+実行してからAuth準備へ進みます。preflightは固定refに対するCLI 3.2.0のAPI-key revealと、
+後片付けと同じ通常の `db query` 経路を使います。DB側のSQLは固定の権限確認 `SELECT` のみで、
+事前検査ではDELETEなどの書き込みを行いません。検査対象はcleanup対象テーブルの存在、`public` schema usage、
+`member_id_mapping` のSELECT/DELETE、service-roleのSELECT/UPDATE/DELETEとRLS bypassを
+確認します。ユーザー行は読みません。preflight結果は固定project refとpass/failだけ
+です。Auth `--ensure` と `--cleanup` も個別実行時にpreflightを通るため、一コマンドでは
+read-only確認を起動前とAuth書込み直前に行います。credential失敗時はAuth操作へ進まず、
+起動前preflightで止まった場合は今回生成profileだけを削除します。
+
+管理tokenはAuth管理ヘルパーのSupabase CLI子プロセスにだけ `SUPABASE_ACCESS_TOKEN` として
+渡します。service-role keyは管理ヘルパー内でのみ利用し、APP・Notary・relay・browserの
+環境には渡しません。APPの専用4サービス許可リストは変更しません。Supabase scoped PATの
+全project scopeをCLIから列挙するAPIは使っていないため、作成時のproject-only scopeは
+secret-storeの承認記録とDashboardで照合してください。すべての実CLI呼出しはコード内の
+固定refだけを指定します。
+
+手動でread-only権限だけ先に診断する場合は、隔離profile生成後（APP起動前）のみ実行します。
+この操作もAuth/DBを書き込みません。
+
+```sh
+LAUNCH_JSON=/absolute/path/to/FUSOU/.tlsn-testplay/launch.json
+FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE=/absolute/path/to/managed/supabase-access-token \
+  node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs \
+    --preflight --launch-config "$LAUNCH_JSON"
+```
+
+credentialの参照を設定した後は通常起動を一度実行します。別CLIでAuthを重複作成したり、
+Runtime Configを先行公開したりしません。
+
+```sh
+FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE=/absolute/path/to/managed/supabase-access-token \
+  corepack pnpm tlsn:testplay
+```
+
+preflightに失敗した場合は同じcredentialを差し替えたり別Authを作ったりせず、エラーを
+確認してください。`--ensure`後に失敗状態が不明なら既存の同一profile記録を確認し、
+同じ対象に `--resume` または `--cleanup` を使います。`--cleanup`もPAC復元確認後に実行し、
+専用project上で対象のAuth/device/mappingだけを読み戻して削除します。
 
 別の設定を使うときは `pnpm tlsn:testplay /abs/path/launch.json` で明示するか、
 `FUSOU_TESTPLAY_LAUNCH_CONFIG` にそのパスを指定できます。
@@ -273,3 +482,50 @@ APPのビルド入力には承認済みの公開値3つを設定します。`SIG
 ゲーム自動起動を無効にして、実APPがManifestとFreshness、Verification Workerのhealth、認可済み端末の署名付きSessionを検証できることを確認します。この段階の試験先はFUSOUのサービスです。ゲーム用Proxyの起動まで進める場合は、APPに設定した対象が署名済みTarget Approvalと一致する必要があります。初回の実ゲーム通信は対象ホストとプレイ範囲を別途確認した後に行います。[APPと各サービスの検証境界](production-evidence-operator-runbook.md#complete-app-path-and-the-first-authorized-capture)
 
 開始画面で番号付きサーバーを選んだ場合は `[app.connect_kc_server.server_list]` の該当値を使います。`Auto Listen` では `[app.connect_kc_server]` の `kc_server_name` を使います。APPは署名済みManifestに束縛されたOrigin InventoryとTarget Approvalを照合し、有効な選択先だけをTLSN Proxyに設定します。実通信後、Verification WorkerはNotary署名とWeb PKIを検証したPresentationから接続先のidentityを取得し、同じ承認資料と照合します。
+
+### `END` 後の候補保存とprofile cleanup
+
+通常の `pnpm tlsn:testplay` は、APP runtime/controllerの終了後にPAC stateの不在を確認し、
+専用Auth/device/mappingを削除・読戻しします。その後、profileを消す前に
+`tlsn-artifacts/<presentation.identifier()>` のAPP writer形式の候補だけを保存し、
+各ファイルを長さとSHA-256で読み戻します。最終保存先は正規launch設定の隣にある
+Git対象外の `.tlsn-testplay/evidence/<runId>/` です。保存root/run/capture directoryはmode
+`0700`、ファイルは `0600` で、同じrun IDの保存結果を上書きしません。
+
+候補の `candidate-manifest.json` は元のbytesのまま保存します。隣の
+`preservation-manifest.json` はコピーのbytes/digestと不完全箇所を示す保存台帳であり、
+Evidence検証・署名・承認を付与しません。receiptがない候補も `PRESERVED_UNVERIFIED` のまま
+保持し、候補自身の `candidate_status` と不足ファイルを記録します。`session.json` はAPP writerの
+候補資料であり、APP保存済みAuth session `fusou-auth-session.json` とは別です。後者、device秘密鍵、
+CA秘密鍵、profile全体、未知のファイルはコピーしません。captureがない場合はevidence directoryを
+作成せずに従来どおりcleanupします。
+
+保存処理が失敗した場合も、PAC復元確認済みならAuth cleanupを実施します。profile削除は行わず、
+candidate sourceとAuth cleanup receiptを残します。Auth cleanupの結果が不明なら同じprofile/identityを
+使い、別ユーザー・端末を作りません。保存失敗または中断後は、まずAuth cleanup receiptとPAC stateを
+同じrun IDで確認します。
+
+```sh
+LAUNCH_JSON=/home/ogu-h/Documents/GitHub/FUSOU/.tlsn-testplay/launch.json
+corepack pnpm tlsn:testplay "$LAUNCH_JSON" --resume-evidence
+```
+
+`--resume-evidence` は `ended` 状態、同run IDのAuth cleanup confirmation、PAC state不在、Auth資格情報の
+profile内不在を確認してから保存を再開し、同じbytesの既存ファイルを照合します。最終
+`preservation-manifest.json` がない部分保存は完了扱いしません。Auth cleanup receiptがない場合は、
+まず既存の管理環境で同じ対象に `node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs
+--cleanup --launch-config "$LAUNCH_JSON"` を実行して読戻しを完了し、続けて上記resumeコマンドを実行します。
+`running` / `recovery_required`、またはPAC stateが残る場合はresumeを拒否します。PAC復元を先に回復し、
+復元確認まではprivate D-Bus/profileを保持してください。
+
+`link(.partial, 確定先)` 後に中断した同run IDの再開では、対象runの既知の名前に一致する`.partial`だけを
+回復候補にします。候補artifactは元候補・確定先・一時ファイルがすべてowner-only通常ファイルで、
+長さとSHA-256が一致するときだけ`.partial`を除去します。保存台帳は既存bytesを保持したままrun ID、
+記載された候補・ファイル一覧と現在の候補元との対応を照合し、台帳確定先と`.partial`のbytesが一致
+するときだけ一時台帳を除去します。保存時刻を含む台帳を再生成しません。再開時は保存先をprofile削除前に
+読み戻し検証し、削除後にも再度読み戻します。確定先がない、digestや長さが異なる、symlinkまたは未知の
+一時ファイルがある場合は失敗し、曖昧なファイルを削除・上書きせずprofileと候補元を残します。
+
+保存後は[Production Evidence運用手順](production-evidence-operator-runbook.md)
+を参照し、候補の完全性・独立検証を別段階で行います。保存成功はVerified Evidence、Stage A/B/C、
+Production acceptanceを意味しません。

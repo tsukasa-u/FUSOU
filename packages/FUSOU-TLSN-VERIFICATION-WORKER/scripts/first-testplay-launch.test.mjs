@@ -17,17 +17,22 @@ import {
   assertPacStateAbsent,
   assertStaticEgressConfiguration,
   buildIsolatedSystemCommandEnvironment,
+  buildTestplayAuthDeviceEnvironment,
   buildTestplayChildEnvironment,
   createAppShutdownController,
   createRouteStartGuard,
+  createTestplayAppCaMounts,
   createTestplaySessionDirectory,
+  launchTestplayOneCommand,
   isTestplayAppConfigSafe,
   launchTestplay,
   persistExecutionArtifacts,
   readActivePacState,
   readOperatorCommand,
   requireInteractiveTerminal,
+  resumeTestplayEvidenceCleanup,
   resolveTestplayLaunchConfig,
+  runTestplayAuthDeviceAction,
   startProcess,
   stopProcess,
   testplayInputFingerprint,
@@ -141,13 +146,315 @@ test("unknown arguments exit with usage before loading inputs", () => {
   assert.match(result.stderr, /Usage: pnpm tlsn:testplay/);
 });
 
-test("the default is in the checkout and explicit configuration overrides the environment", () => {
+test("the canonical configuration is the default and explicit configuration overrides the environment", () => {
+  const checkoutConfig = fileURLToPath(new URL("../../../.tlsn-testplay/launch.json", import.meta.url));
   assert.equal(
-    resolveTestplayLaunchConfig(undefined, undefined),
-    fileURLToPath(new URL("../../../.tlsn-testplay/launch.json", import.meta.url)),
+    resolveTestplayLaunchConfig(undefined, undefined, () => checkoutConfig),
+    checkoutConfig,
   );
   assert.equal(resolveTestplayLaunchConfig(undefined, "/private/profile.json"), "/private/profile.json");
   assert.equal(resolveTestplayLaunchConfig("/explicit/profile.json", "/private/profile.json"), "/explicit/profile.json");
+  assert.equal(
+    resolveTestplayLaunchConfig(undefined, undefined, () => "/canonical/.tlsn-testplay/launch.json"),
+    "/canonical/.tlsn-testplay/launch.json",
+  );
+});
+
+test("the management credential is not inherited by Auth helpers, APP, or Notary", () => {
+  const source = {
+    PATH: "/usr/bin:/bin",
+    SUPABASE_ACCESS_TOKEN: "synthetic-management-token",
+    SUPABASE_DB_PASSWORD: "synthetic-database-password",
+    FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE: "/managed/supabase/access-token",
+  };
+  const authEnvironment = buildTestplayAuthDeviceEnvironment(source);
+  assert.equal(authEnvironment.SUPABASE_ACCESS_TOKEN, undefined);
+  assert.equal(authEnvironment.SUPABASE_DB_PASSWORD, undefined);
+  assert.equal(
+    authEnvironment.FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE,
+    "/managed/supabase/access-token",
+  );
+  const isolatedEnvironment = buildTestplayChildEnvironment(source);
+  assert.equal(isolatedEnvironment.SUPABASE_ACCESS_TOKEN, undefined);
+  assert.equal(isolatedEnvironment.SUPABASE_DB_PASSWORD, undefined);
+  assert.equal(isolatedEnvironment.FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE, undefined);
+
+  let helperEnvironment;
+  runTestplayAuthDeviceAction("/canonical/.tlsn-testplay/launch.json", "--ensure", {
+    environment: source,
+    spawnSyncImpl(_binary, _args, options) {
+      helperEnvironment = options.env;
+      return {
+        status: 0,
+        stdout: JSON.stringify({ state: "TESTPLAY_AUTH_DEVICE_READY" }),
+      };
+    },
+  });
+  assert.equal(helperEnvironment.SUPABASE_ACCESS_TOKEN, undefined);
+  assert.equal(helperEnvironment.SUPABASE_DB_PASSWORD, undefined);
+  assert.equal(
+    helperEnvironment.FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE,
+    "/managed/supabase/access-token",
+  );
+});
+
+test("management preflight reports its safe blocker without forwarding untrusted stderr", () => {
+  const secret = "synthetic-secret-must-not-be-forwarded";
+  assert.throws(
+    () => runTestplayAuthDeviceAction("/canonical/.tlsn-testplay/launch.json", "--preflight", {
+      environment: {},
+      spawnSyncImpl() {
+        return {
+          status: 1,
+          stderr: [
+            "tlsn-testplay-auth-device: Missing dedicated Supabase management token file reference (FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE)",
+            `untrusted detail ${secret}`,
+          ].join("\n"),
+        };
+      },
+    }),
+    (error) => {
+      assert.match(error.message, /Missing dedicated Supabase management token file reference/u);
+      assert.doesNotMatch(error.message, new RegExp(secret, "u"));
+      return true;
+    },
+  );
+});
+
+test("one-command testplay preserves candidates after END/PAC and before profile removal", async () => {
+  const configPath = "/canonical/.tlsn-testplay/launch.json";
+  const actions = [];
+  const result = await launchTestplayOneCommand(configPath, {
+    async prepareIsolation(path) {
+      assert.equal(path, configPath);
+      actions.push("isolation");
+      return {
+        networkPolicySha256: "a".repeat(64),
+        serviceCaBundleSha256: "b".repeat(64),
+        verifiedServices: [],
+      };
+    },
+    assertHostPrerequisites() { actions.push("host-ready"); },
+    async runAuthAction(path, action) {
+      assert.equal(path, configPath);
+      actions.push(action);
+    },
+    async launch(path, checkOnly, dependencies) {
+      assert.equal(path, configPath);
+      assert.equal(checkOnly, false);
+      assert.equal(typeof dependencies.prepareIsolation, "function");
+      actions.push("launch-ended-pac-restored");
+      return 0;
+    },
+    async readRunProfile(path, options) {
+      assert.equal(path, configPath);
+      assert.deepEqual(options, { requireNetworkVerified: false });
+      actions.push("read-shutdown-state");
+      return {
+        stage: "ended",
+        runId: "00000000-0000-4000-8000-000000000601",
+        profileDirectory: "/tmp/fusou-tp-test",
+      };
+    },
+    async persistEvidence({ runId }) {
+      assert.equal(runId, "00000000-0000-4000-8000-000000000601");
+      actions.push("preserve-evidence");
+      return { state: "NO_CANDIDATE_ARTIFACTS", candidateCount: 0 };
+    },
+    async cleanupIsolation(path) {
+      assert.equal(path, configPath);
+      actions.push("remove-profile");
+    },
+  });
+  assert.equal(result, 0);
+  assert.deepEqual(actions, [
+    "isolation", "host-ready", "--preflight", "--ensure",
+    "launch-ended-pac-restored", "read-shutdown-state", "--cleanup",
+    "preserve-evidence", "remove-profile",
+  ]);
+});
+
+test("one-command cleanup still deletes Auth after evidence saving fails and retains the profile", async () => {
+  const actions = [];
+  await assert.rejects(
+    launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+      async prepareIsolation() {
+        return { networkPolicySha256: "a".repeat(64), serviceCaBundleSha256: "b".repeat(64) };
+      },
+      assertHostPrerequisites() {},
+      async runAuthAction(_path, action) { actions.push(action); },
+      async launch() { actions.push("END-PAC-confirmed"); return 0; },
+      async readRunProfile() {
+        return {
+          stage: "ended",
+          runId: "00000000-0000-4000-8000-000000000602",
+          profileDirectory: "/tmp/fusou-tp-retained",
+        };
+      },
+      async persistEvidence() {
+        actions.push("save-failed");
+        throw new Error("evidence destination write failed");
+      },
+      async cleanupIsolation() { actions.push("profile-removed"); },
+    }),
+    /evidence destination write failed/u,
+  );
+  assert.ok(actions.indexOf("END-PAC-confirmed") < actions.indexOf("--cleanup"));
+  assert.ok(actions.indexOf("--cleanup") < actions.indexOf("save-failed"));
+  assert.equal(actions.includes("profile-removed"), false);
+});
+
+test("same-run evidence recovery requires Auth cleanup and PAC confirmation", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "tlsn-testplay-evidence-resume-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runId = "00000000-0000-4000-8000-000000000603";
+  const actions = [];
+  const result = await resumeTestplayEvidenceCleanup("/canonical/.tlsn-testplay/launch.json", {
+    async readRunProfile() {
+      return {
+        stage: "ended",
+        runId,
+        profileDirectory: join(root, "profile"),
+        pacStatePath: join(root, "pac-state"),
+        sessionPath: join(root, "session"),
+        devicePath: join(root, "device"),
+        pendingPath: join(root, "pending"),
+        statePath: join(root, "state"),
+      };
+    },
+    async readCleanupReceipt(profileDirectory, selectedRunId) {
+      assert.equal(profileDirectory, join(root, "profile"));
+      assert.equal(selectedRunId, runId);
+      actions.push("auth-cleanup-receipt");
+      return { state: "TESTPLAY_AUTH_DEVICE_CLEANED", runId };
+    },
+    async assertPacStateAbsent(path) {
+      assert.equal(path, join(root, "pac-state"));
+      actions.push("pac-absent");
+    },
+    async persistEvidence(input) {
+      assert.equal(input.runId, runId);
+      actions.push("save-evidence");
+      return { state: "TESTPLAY_EVIDENCE_PRESERVED_UNVERIFIED", candidateCount: 1 };
+    },
+    async cleanupIsolation() { actions.push("remove-profile"); },
+    async verifyEvidence(input) {
+      assert.equal(input.runId, runId);
+      if (actions.includes("remove-profile")) {
+        assert.equal(input.profileDirectory, undefined);
+        actions.push("readback-after-profile-removal");
+      } else {
+        assert.equal(input.profileDirectory, join(root, "profile"));
+        actions.push("readback-before-profile-removal");
+      }
+      return {
+        state: "TESTPLAY_EVIDENCE_READBACK_VERIFIED",
+        runId,
+        candidateCount: 1,
+      };
+    },
+  });
+  assert.equal(result.state, "TESTPLAY_EVIDENCE_READBACK_VERIFIED");
+  assert.equal(result.preRemovalReadback.state, "TESTPLAY_EVIDENCE_READBACK_VERIFIED");
+  assert.equal(result.readback.state, "TESTPLAY_EVIDENCE_READBACK_VERIFIED");
+  assert.deepEqual(actions, [
+    "auth-cleanup-receipt", "pac-absent", "save-evidence",
+    "readback-before-profile-removal", "remove-profile", "readback-after-profile-removal",
+  ]);
+});
+
+test("evidence recovery retains the profile when pre-removal readback fails", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "tlsn-testplay-evidence-readback-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runId = "00000000-0000-4000-8000-000000000604";
+  const actions = [];
+  await assert.rejects(
+    resumeTestplayEvidenceCleanup("/canonical/.tlsn-testplay/launch.json", {
+      async readRunProfile() {
+        return {
+          stage: "ended",
+          runId,
+          profileDirectory: join(root, "profile"),
+          pacStatePath: join(root, "pac-state"),
+          sessionPath: join(root, "session"),
+          devicePath: join(root, "device"),
+          pendingPath: join(root, "pending"),
+          statePath: join(root, "state"),
+        };
+      },
+      async readCleanupReceipt(_profileDirectory, selectedRunId) {
+        assert.equal(selectedRunId, runId);
+        actions.push("auth-cleanup-receipt");
+        return { state: "TESTPLAY_AUTH_DEVICE_CLEANED", runId };
+      },
+      async assertPacStateAbsent() { actions.push("pac-absent"); },
+      async persistEvidence() {
+        actions.push("save-evidence");
+        return { state: "TESTPLAY_EVIDENCE_PRESERVED_UNVERIFIED", candidateCount: 1 };
+      },
+      async verifyEvidence() {
+        actions.push("readback-failed");
+        throw new Error("saved evidence pre-removal readback failed");
+      },
+      async cleanupIsolation() { actions.push("remove-profile"); },
+    }),
+    /saved evidence pre-removal readback failed/u,
+  );
+  assert.deepEqual(actions, [
+    "auth-cleanup-receipt", "pac-absent", "save-evidence", "readback-failed",
+  ]);
+});
+
+test("one-command testplay does not prepare Auth when isolation fails or PAC recovery is pending", async () => {
+  let authCalls = 0;
+  await assert.rejects(
+    launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+      async prepareIsolation() { throw new Error("CA digest mismatch"); },
+      async runAuthAction() { authCalls += 1; },
+    }),
+    /CA digest mismatch/u,
+  );
+  assert.equal(authCalls, 0);
+
+  const actions = [];
+  await assert.rejects(
+    launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+      async prepareIsolation() {
+        return { networkPolicySha256: "a".repeat(64), serviceCaBundleSha256: "b".repeat(64) };
+      },
+      assertHostPrerequisites() {},
+      async runAuthAction(_path, action) { actions.push(action); },
+      async launch() { throw new Error("runtime stopped"); },
+      async readRunProfile() { return { stage: "recovery_required" }; },
+    }),
+    /deferred until APP PAC recovery is confirmed/u,
+  );
+  assert.deepEqual(actions, ["--preflight", "--ensure"]);
+});
+
+test("one-command testplay removes an unused profile when management preflight fails", async () => {
+  const actions = [];
+  await assert.rejects(
+    launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+      async prepareIsolation() {
+        return { networkPolicySha256: "a".repeat(64), serviceCaBundleSha256: "b".repeat(64) };
+      },
+      assertHostPrerequisites() {},
+      async runAuthAction(_path, action) {
+        actions.push(action);
+        throw new Error("management token unavailable");
+      },
+      async cleanupIsolation(path) {
+        assert.equal(path, "/canonical/.tlsn-testplay/launch.json");
+        actions.push("cleanup-isolation");
+      },
+      async launch() {
+        assert.fail("APP startup must not run after management preflight fails");
+      },
+    }),
+    /management token unavailable/u,
+  );
+  assert.deepEqual(actions, ["--preflight", "cleanup-isolation"]);
 });
 
 test("the testplay gate uses the shared APP autostart setting", () => {
@@ -160,10 +467,27 @@ test("the testplay gate uses the shared APP autostart setting", () => {
         deny_auth: false,
       },
       autostart: { enable: false },
+      browser: { url: "about:blank" },
+      database: {
+        allow_data_to_cloud: false,
+        allow_data_to_shared_cloud: false,
+        allow_data_to_local: false,
+      },
+      asset_sync: { enable: false, asset_upload_enable: false },
+      discord: { enable_discord_integration: false },
+      quest_tree_sender: { enable: false },
+      ship_growth_sender: { enable: false },
+      soku_speed_sender: { enable: false },
+      remodel_sender: { enable: false },
     },
     proxy: {
       tlsn: { enabled: true, candidate_capture_enabled: true },
       capture_enabled: true,
+      allow_save_api_requests: false,
+      allow_save_api_responses: false,
+      allow_save_resources: false,
+      allow_save_main_js_local: false,
+      pac: { use_custom_pac: false },
     },
   };
   assert.equal(isTestplayAppConfigSafe(config), true);
@@ -202,6 +526,33 @@ test("a route resource returned after cancellation is closed instead of being re
   assert.throws(() => guard.begin(), /no longer startable/u);
 });
 
+test("the APP trust updater receives private writable copies and no host CA inputs or hooks", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-app-ca-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const certificates = join(root, "sealed-bundle");
+  const localAnchors = join(root, "sealed-anchors");
+  await mkdir(certificates);
+  await mkdir(localAnchors);
+  await writeFile(join(certificates, "ca-certificates.crt"), "approved roots");
+  await writeFile(join(localAnchors, "approved.crt"), "approved root");
+  const mounts = await createTestplayAppCaMounts({
+    trustOverlayCertificates: certificates,
+    trustOverlayLocalCertificates: localAnchors,
+  }, root);
+  assert.deepEqual(mounts.map(([, target]) => target), [
+    "/etc/ssl/certs", "/usr/local/share/ca-certificates",
+    "/etc/ca-certificates.conf", "/etc/ca-certificates/update.d",
+  ]);
+  for (const [source] of mounts) assert.ok(source.startsWith(join(root, "app-ca") + "/"));
+  const [[bundle], [anchors], [config], [hooks]] = mounts;
+  assert.equal(await readFile(join(bundle, "ca-certificates.crt"), "utf8"), "approved roots");
+  assert.equal(await readFile(join(anchors, "approved.crt"), "utf8"), "approved root");
+  assert.match(await readFile(config, "utf8"), /^#[^\n]+\n$/u);
+  assert.deepEqual(await readdir(hooks), []);
+  await writeFile(join(bundle, "ca-certificates.crt"), "runtime roots");
+  assert.equal(await readFile(join(certificates, "ca-certificates.crt"), "utf8"), "approved roots");
+});
+
 test("runtime executable hashes and the private execution record are verified", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fusou-execution-record-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -221,13 +572,19 @@ test("runtime executable hashes and the private execution record are verified", 
     );
     assert.equal(actualSha256, expectedSha256);
 
+    const recordsDirectory = join(root, ".testplay-records");
+    await mkdir(recordsDirectory, { mode: 0o755 });
+    await assert.rejects(
+      persistExecutionArtifacts(root, { epoch: "14" }, {}, actualSha256, actualSha256),
+      /execution artifact directory/u,
+    );
+    await chmod(recordsDirectory, 0o700);
     await persistExecutionArtifacts(root, { epoch: "14" }, {
       commitSha: "1".repeat(40),
       sourceSha256: "2".repeat(64),
       sourceFileClean: true,
     }, actualSha256, actualSha256);
 
-    const recordsDirectory = join(root, ".testplay-records");
     const [recordName] = await readdir(recordsDirectory);
     const recordPath = join(recordsDirectory, recordName);
     const record = JSON.parse(await readFile(recordPath, "utf8"));
@@ -426,12 +783,17 @@ test("start-time fingerprint covers the complete APP and launch configurations",
     launchConfigSha256: "a".repeat(64),
     appConfigSha256: "b".repeat(64),
     target: "approved.example",
+    runProfile: { runId: "run-1", profileManifestSha256: "c".repeat(64) },
+    network: { networkPolicySha256: "d".repeat(64) },
   };
   assert.notEqual(testplayInputFingerprint(base), testplayInputFingerprint({
     ...base, appConfigSha256: "c".repeat(64),
   }));
   assert.notEqual(testplayInputFingerprint(base), testplayInputFingerprint({
     ...base, target: "other.example",
+  }));
+  assert.notEqual(testplayInputFingerprint(base), testplayInputFingerprint({
+    ...base, network: { networkPolicySha256: "e".repeat(64) },
   }));
 });
 
@@ -469,9 +831,21 @@ test("missing or mismatched Notary inputs stop before publication or process sta
   const root = await mkdtemp(join(tmpdir(), "fusou-launch-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const binary = join(root, "notary");
-  const config = join(root, "launch.json");
+  const launchDirectory = join(root, ".tlsn-testplay");
+  await mkdir(launchDirectory, { mode: 0o700 });
+  const config = join(launchDirectory, "launch.json");
   const operator = join(root, "operator.json");
   const anchor = join(root, "anchor.der");
+  const serviceCa = join(root, "approved-service-ca.pem");
+  const serviceCaKey = join(root, "fixture-service-ca-key.pem");
+  const caResult = spawnSync("openssl", [
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    "-keyout", serviceCaKey, "-out", serviceCa, "-days", "1",
+    "-subj", "/CN=FUSOU Testplay Preflight Fixture CA",
+  ], { encoding: "utf8", timeout: 15_000 });
+  assert.equal(caResult.status, 0, "test CA generation must succeed");
+  await chmod(serviceCa, 0o600);
+  const serviceCaBytes = await readFile(serviceCa);
   const executable = '#!/bin/sh\nprintf "unexpected execution" >> "$2"\n';
   const operatorContent = JSON.stringify({
     listen: "127.0.0.1:47047",
@@ -484,6 +858,10 @@ test("missing or mismatched Notary inputs stop before publication or process sta
   await writeFile(config, JSON.stringify({
     schemaVersion: 1,
     runtimeConfig: join(root, "unused-remote-config.json"),
+    networkIsolation: {
+      serviceCaBundlePath: "../approved-service-ca.pem",
+      serviceCaBundleSha256: digest(serviceCaBytes),
+    },
     app: {},
     notary: {
       binary, config: operator, binarySha256: digest(executable), anchorSha256: digest("approved DER"),
@@ -669,14 +1047,19 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     profile: root,
     target,
     trust: { trusted_signer: trustedSigner, policy },
-    network: {
-      hostBrokerScript: join(root, "host-broker.mjs"),
-      hostSocketDirectory: root,
-    },
     appEnv: { HOME: root, XDG_STATE_HOME: root },
     pacStateFile,
     launchConfigSha256: "a".repeat(64),
     appConfigSha256: "b".repeat(64),
+    runProfile: {
+      runId: "test-run-id",
+      profileManifestSha256: "c".repeat(64),
+    },
+    network: {
+      hostBrokerScript: join(root, "host-broker.mjs"),
+      hostSocketDirectory: root,
+      networkPolicySha256: "d".repeat(64),
+    },
     registrationRaw: Buffer.from("{}"),
     approvedRegistrationSha256: "test-only",
     notaryPublicConfigRaw: Buffer.from("{}"),
@@ -801,17 +1184,30 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
   };
 
   const environment = { DISPLAY: ":test", LANG: "C.UTF-8", PATH: "/usr/bin:/bin" };
+  const runStages = [];
   const testDependencies = {
     environment,
     requireInteractiveTerminal() {},
     command() {},
     async loadLaunchInputs() { return input; },
+    async setRunStage(_configPath, runId, stage) {
+      assert.equal(runId, input.runProfile.runId);
+      runStages.push(stage);
+    },
     async assertPacStateAbsent(path) {
       if (!fakeRuntimeStarted) await rm(path, { force: true });
       await assertPacStateAbsent(path);
     },
-    async refreshRuntimeConfig(_runtimeConfig, operation, { verifyCandidate }) {
+    async refreshRuntimeConfig(_runtimeConfig, operation, options) {
+      if (operation === "--status") {
+        return {
+          state: "INSTALLED_READBACK_VERIFIED",
+          epoch: "14",
+          workerReferenceUntil: new Date(Date.now() + 600_000).toISOString(),
+        };
+      }
       assert.equal(operation, "--apply");
+      const { verifyCandidate } = options;
       await verifyCandidate({
         envelopeRaw: Buffer.from("synthetic signed envelope"),
         trustedSigner,
@@ -875,6 +1271,7 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     assert.equal(endAckAfterPacRestored, true);
     assert.equal(handoffTokenMatchesBroker, true);
     assert.equal(allControlTokensMatch, true);
+    assert.deepEqual(runStages, ["running", "ended"]);
   } finally {
     console.log = originalLog;
     await broker?.close();

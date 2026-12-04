@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { assertApprovedTestplayTarget, resolveTestplayLaunchConfig } from "./first-testplay-launch.mjs";
 import { verifyInstalledManifest } from "./first-testplay-refresh.mjs";
+import { readTestplayRunProfile } from "./first-testplay-profile.mjs";
 
 const localDirectory = fileURLToPath(new URL("../../../.tlsn-testplay", import.meta.url));
 const openssl = "/usr/bin/openssl";
@@ -54,7 +55,8 @@ async function offlineTarget() {
     throw new Error("Stored signed Manifest differs from the previously accepted APP high-water record");
   }
   const pins = verified.payload.production_authority_pins;
-  const configPath = join(fromLaunch(launch.app.profileDirectory), "xdg-data/fusou/user/configs.toml");
+  const runProfile = await readTestplayRunProfile(launchPath);
+  const configPath = join(runProfile.appData, "user/configs.toml");
   let config;
   try {
     config = parseToml(await readFile(configPath, "utf8"));

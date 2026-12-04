@@ -11,20 +11,16 @@
     "sessionRegistry": "/abs/path/session-authority-registry.json"
   },
   "networkIsolation": {
-    "namespaceDirectory": "/abs/path/isolated-profile/netns",
-    "trustOverlayDirectory": "/abs/path/isolated-profile/trust-overlay",
     "hostBrokerScript": "/abs/path/host-egress/allowed-egress.mjs",
     "hostBrokerSha256": "<approved helper SHA-256 hex>",
     "loopbackRelayBinary": "/abs/path/host-egress/relay-app-net",
     "loopbackRelaySha256": "<approved helper SHA-256 hex>",
-    "egressProbeSha256": "<approved helper SHA-256 hex>",
-    "egressCheckSha256": "<approved helper SHA-256 hex>",
-    "denyTargetSha256": "<approved helper SHA-256 hex>"
+    "serviceCaBundlePath": "/abs/path/approved-dedicated-service-ca.pem",
+    "serviceCaBundleSha256": "<approved dedicated-service CA bundle SHA-256 hex>"
   },
   "app": {
     "binary": "/abs/path/fusou",
     "binarySha256": "<approved SHA-256 hex>",
-    "profileDirectory": "/abs/path/isolated-profile",
     "exchangeTimeoutMs": 120000,
     "cleanupTimeoutMs": 10000,
     "maxNotaryAttestationBytes": 1048576

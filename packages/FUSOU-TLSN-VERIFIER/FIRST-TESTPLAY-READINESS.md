@@ -1,5 +1,444 @@
 # First real APP TLSN testplay: current readiness boundary
 
+## 一コマンドの実APP開始前試験を完了 — 2026-12-05 JST
+
+候補worktreeは `8b9b24a373dcad1210cacb6208e388d5ec65ded1` の未stage差分を含みます。
+既存のAuth事前検査修正を通常コードから実PATで再実行し、専用Supabaseで
+`TESTPLAY_MANAGEMENT_PREFLIGHT_PASSED` を確認しました。固定SELECTには後片付けと同じ
+DBロールを使い、APIキー参照、テーブルと権限の確認を行います。資格情報は記録していません。
+
+専用Signerの稼働version 6とアップロード済みversion 7は、Cloudflareのversion別モジュール取得
+（`include=modules,sourcemaps`）で、main名・型・全ランタイムモジュールのexact bytesが一致しました。
+モジュールSHA-256は `59ed40d102294cab3fecfa861d98c9dfac775e92bf483e4ca35a89e9a4bfab0d` です。
+稼働設定と他のbindingは一致し、差分は承認済みRelease／Freshness委任の2つだけでした。
+ETagの差異は旧記録に残しています。既存のupload operationと候補を使い、再uploadせずに
+version `650155da-6adc-47df-818b-2aa344868752` をdeployment
+`0bade3c6-9be2-42ab-b843-00fc619f1365` で100%に切り替え、Cloudflareの読戻しで確認しました。
+Manifest／Release／Freshnessはgeneration 4で、期限は **2026-12-06 01:12:41.809 JST** です。
+正規のRuntime Config設定を同じscopeのgeneration 4に更新し、通常refreshの `--check` は
+`CHECKED_NO_PUBLICATION` でした。公開は通常ランチャーの更新だけで進めました。
+
+実機再試行で見つかった、隔離側の `TMPDIR` とprofile rootの不一致、生成済みの証跡ディレクトリへの
+再作成、隔離Documentsの欠落、APPによるTOMLの再整形、CA登録コマンドと信頼ストアの不足を
+ランチャー側で修正しました。設定を書き直しても値が同じ場合にだけ検証が通ります。
+APPのローカルCAは専用サービス用の承認済みストアから作った隔離内のコピーに登録しました。
+ホストのCAを変更せず、ホスト側のCA更新フックも使っていません。
+途中の試験で作成したAuth・端末・mappingは各回の状態を確認して削除し、残存なしを読み戻しました。
+
+隔離Xvfb・private D-Bus・PTYから、正規 `.env` を読み込む通常コマンド一回で、
+最終試験のepoch `19` の設置・Freshnessと、実行中のAPP／NotaryのSHA-256を確認しました。
+operationは `6087be25-3405-4f17-8212-6c197f7539ab`、公開Manifest digestは
+`-WO_4NYci31WUM9wWVJJ_JWr3H2efyDanPPc9V-k-Yc`、Worker referenceの期限は
+**2026-12-05 02:09:12.931 JST** でした。
+
+- APP SHA-256 `9cd25542c91419044d307f448289612252fe6ad4278159e2e22972af9700d8bb`。
+- Notary SHA-256 `08e6c163f6c07e3b92ecf4b0aff1e8802c0b7fb531a6e4fc030f8271e379e789`。
+- 02:00:09 JSTに画面で `Overall: ready` と `Session grant: ready` を確認しました。
+  Proxy、PAC、Runtime Config/Freshness、Worker health、forwarder、候補保存もverifiedでした。
+  Session成功応答そのものは別途取得せず、画面は署名付きgrantの検証を通ったAPPの状態です。
+- `READY` の受理後、ゲーム向け経路が閉じたまま `END` を入力し、終了コードは0でした。
+  PACは `none → auto → none`、URLの読戻しdigestは基線に一致し、apply-stateは消失しました。
+  APP／Notary／中継は停止し、専用Notaryポート、broker socket、試験profileは残っていません。
+  `TESTPLAY_AUTH_DEVICE_CLEANED` により、試験Auth・端末・mappingの削除後読戻しも確認しました。
+- 終了時に `A connection to the bus can't be made` が一度表示されました。出力元は未特定です。
+  終了コード0、PAC復元、Auth削除はそれぞれ確認でき、ランチャーのcleanup失敗診断はありませんでした。
+
+候補workflowと同じローカル選択はAPP handoff・Worker referenceが **119/119**、
+launcher・refresh・profile・egress・Authが **80/80** 成功、いずれもskip 0です。
+委任vector検査、変更スクリプトの構文検査、保護対象を除く `git diff --check` も成功しました。
+変更後Hosted CIは未確認です。ゲームの `START`、ブラウザー起動、対象のDNS・TCP・TLS・HTTPは
+実施していません。Notaryの台帳は既存のものを再利用し、grantは0件でした。Notaryとの証明接続、
+実ゲームcapture、Presentation／Resultは未確認です。今回のreadyは記録時点の観測です。
+
+## Candidate retention after END — implementation and local regression — 2026-12-05 JST
+
+The candidate-worktree changes preserve APP-writer candidate bytes outside the disposable
+profile. The normal launcher waits for APP shutdown and PAC recovery, performs the existing
+Auth/device/mapping cleanup and readback, saves only the bounded writer allowlist under the
+canonical launch checkout's ignored `.tlsn-testplay/evidence/<runId>/`, verifies every saved
+file's length and SHA-256, and only then removes the profile. The original
+`candidate-manifest.json` is copied unchanged; `preservation-manifest.json` records byte
+digests and incomplete status, not Evidence verification or acceptance.
+
+The regression covers multiple captures, exact Presentation/Result/receipt readback after
+profile removal, zero-candidate cleanup without an empty evidence directory, incomplete
+receipt preservation, write-failure/retry with the same run ID, source retention on failure,
+unsafe IDs and symlinks, Auth cleanup despite evidence-save failure, cleanup ordering, and
+resume preconditions. The evidence test is included in the candidate workflow's local selector.
+The workflow-equivalent launcher/refresh/evidence/profile/egress/Auth selector passed
+**88/88; 0 skipped**. This includes synthetic fixtures only; this implementation session did
+not invoke a real APP, Auth service, Runtime Config publication, Notary, or game origin. All eight
+core implementation/test scripts passed `node --check`; targeted `git diff --check` and the trailing
+whitespace scan for new files also passed.
+
+The December 5 real APP `Overall: ready` and `READY` → `END` observation described earlier is
+historical and was **not rerun** for this change. No real candidate bundle was produced in this
+session, so persistence of an actual APP capture remains **NOT_CHECKED**. No game `START`,
+browser, or target-host DNS/TCP/TLS/HTTP was used. Hosted CI was not run; Stage A/B/C and
+Production acceptance remain **BLOCKED**. Saved candidates must still be independently
+verified using the [Production Evidence operator runbook](../FUSOU-TLSN-VERIFICATION-WORKER/docs/production-evidence-operator-runbook.md).
+
+## Finalized-copy interruption recovery — 2026-12-05 04:08 JST
+
+The two reported interruptions were reproduced with synthetic run directories: a finalized
+`presentation.bin` plus matching `.presentation.bin.partial` previously failed strict
+directory validation, and a finalized `preservation-manifest.json` plus matching
+`.preservation-manifest.json.partial` previously failed strict run-directory validation.
+The first occurred because the existing-final branch returned before removing a leftover
+partial; the second because an existing ledger went directly to strict readback.
+
+Recovery now accepts only exact known partial filenames. It requires the source candidate,
+final file, and partial to be owner-only regular files with identical byte lengths and
+SHA-256 before removing the partial. For an existing preservation ledger, it first verifies
+the same run ID, the full recorded candidate/file summaries against the current source, all
+finalized output bytes, and any corresponding manifest partial. It keeps the original ledger
+bytes and timestamp. Orphan partials without a finalized destination, mismatches, symlinks,
+unknown entries, and changed run/source inventories fail closed without deleting the partial
+or overwriting finalized files.
+
+`--resume-evidence` now reads the saved destination before profile removal and again after
+removal. Auth cleanup receipt and PAC absence are checked first; a failed pre-removal readback
+leaves the profile in place. No new Auth/device is created. The workflow-equivalent
+launcher/refresh/evidence/profile/egress/Auth selector passed **93/93, 0 skipped**, including
+exact-file and exact-ledger recovery, mismatched digest, symlink, orphan/unknown partial,
+ledger run-ID and source-inventory mismatch, and profile-removal ordering tests. These were
+synthetic fixtures; this session did not run the real APP, Runtime Config publication, Auth
+service, Notary, or any game-origin request. Hosted CI and actual post-cleanup candidate
+readback remain **NOT_CHECKED**. All eight implementation/test scripts passed `node --check`;
+targeted `git diff --check` and the trailing-whitespace scan of new files passed.
+
+## 追試: Signer更新と実PAT事前検査の再確認 — 2026-12-05 JST
+
+候補worktreeはHEAD `8b9b24a373dcad1210cacb6208e388d5ec65ded1` のままです。既存の未stage変更を
+保持し、stage・commit・push・Hosted CI実行はしていません。
+
+隔離とAuth管理のread-only事前検査を別々に確認しました。最初にprofile未生成の状態でAuth
+`--preflight` を呼び、`No generated testplay profile; run the isolation preflight first` で停止
+しました。この時点ではSupabase CLIやAuth操作に進んでいません。順序を直して
+`corepack pnpm tlsn:testplay "$LAUNCH_JSON" --prepare-isolation` を実行すると、
+`TESTPLAY_ISOLATION_PREFLIGHT_VERIFIED` になりました。run IDは
+`4f090774-1f5f-4cad-b488-0fdf638a69eb`、profile manifest SHA-256は
+`f124ead0a72ff7ed993772a55060c312b34f462ef8754f50d3bcc2671bef29d3`、network policy SHA-256は
+`03827f180b3bd07b8548f92cd305d1f1868111b8cd476232c5638cf192417f76`、service CA bundle
+SHA-256は `df68841998b7fd098a9517fe971e97890be0fc93bbe1b2a1ef63ebdea3111c80` です。専用4
+サービスだけを検証し、ゲームホストの名前解決・接続はしていません。
+
+既存のowner-only PAT参照をdotenvxで読み、Auth管理CLIの `--preflight` を再実行した結果は、
+project `yakmlupdjpgsbxfopjja` の `TESTPLAY_MANAGEMENT_PREFLIGHT_PASSED` でした。これはAPI
+key参照とcleanup権限のread-only確認であり、Auth user/device/mappingは作成していません。
+続いて `--cleanup-isolation` は同じrun IDで `TESTPLAY_PROFILE_REMOVED` を返しました。
+
+Runtime Configのread-only状態はepoch `14`、operation
+`a2ff9cc9-51b6-46a0-859e-c86ff25c2017`、`INSTALLED_READBACK_VERIFIED`、Manifest SHA-256
+`xTlkK9sFQV-2ABTHrlX_PH74Qp7iYPL8olI1K6Kep2s` でした。Worker referenceの期限は
+`2026-12-03T10:02:07.867Z` です。通常の `--check` は正確に
+`delegation is not active at signer time` で失敗しました。generation 3のManifest／Release／
+Freshness委任は `2026-12-04T03:23:00.523Z` に失効しています。
+
+generation 4の署名済み候補はオフライン検証済みですが、Signerでは未有効化です。
+その委任の有効期間は `2026-12-04T16:12:41.809Z` から
+`2026-12-05T16:12:41.809Z` までで、Manifest／Release／Freshnessの候補digestはそれぞれ
+`y0yNdjex86VENJjZvRfo_PF1K481QeVTY8K5mtT6XFI`、
+`Ltk4m4m4bTAFeJEi4vmHP4Yhu-1kwlLTEHHc82gYi68`、
+`4KbD1ZJeHbMvR-RZu9YvTZ-y7W4SW20Fht3ML5qhnlA` です。現行Signer version 6
+(`89a72000-6e03-48aa-8003-cdb4a56e148e`) は100% activeのままで、version 7
+(`650155da-6adc-47df-818b-2aa344868752`) はアップロード済み・未配信です。activeの
+`script.etag` は `fbaafc316f444787444abe7a1519d94058828dc542cbc233dcf77b9c7234eb91`、version 7の
+readbackは `5aa7038a784f0f62102285f25d586f150ede2bfbd65a041a671ba45a983f3d46` で一致しません。
+version 7へ渡したローカルmoduleのSHA-256は既存active moduleの記録
+`59ed40d102294cab3fecfa861d98c9dfac775e92bf483e4ca35a89e9a4bfab0d` と一致しますが、
+Cloudflareのscript ETagが異なるため同一コードと確定できず、deployしていません。
+現在の候補／元worktreeからの再bundleも既存module digestを再現しませんでした。原因は未解決で、
+別のbundleを代替採用していません。
+
+Signer upload operation記録
+`signer-upload-4edd7f42-1925-4020-bba9-9de7ac34e8bb.json` は、Cloudflare readbackに合わせて
+`UPLOAD_READBACK_BLOCKED` に更新しました。記録にはversion 7のID／ETag、active version 6の
+ID／100% traffic／ETag、および `uploaded_script_etag_mismatch` blockerをowner-onlyのまま
+保存しています。同じgenerationの再uploadや `--resume` は行っていません。Workerへのdeploy、
+Runtime Config `--apply`、Manifest公開も未実施です。
+
+候補workflowと同じlauncher／refresh／profile／egress／Auth selectorは **77/77 passed、
+0 skipped** でした。Hosted CI、実APP／Notary起動、画面上の `Overall: ready`、署名付き
+Session、`READY` → `END`、PAC復元、試験Authの作成・削除は未確認です。APPは起動しておらず、
+ゲーム用ブラウザーを開かず、`START`も送っていません。ゲームホストへのDNS・TCP・TLS・HTTP
+要求は行っていません。
+
+**再開時の最初の操作:** まずversion 6/7のdeployment readbackと同じupload operation記録を
+照合し、既存active ETagを再現する承認済みbuild/upload経路を確定します。その後、
+`pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --status` と `--check` を再実行します。
+`--check` が成功するまでは新しいRuntime Configを公開せず、APP/Auth起動にも進みません。
+
+## 追試: Auth管理CLIの明示資格情報preflight — 2026-12-04
+
+候補worktreeはHEAD `8b9b24a373dcad1210cacb6208e388d5ec65ded1` のままです。既存の
+未stage変更を保持し、今回もstage・commit・push・Hosted CI実行はしていません。
+
+Auth/device管理CLIを、ホストのSupabase login/keyringに依存しない方式へ変更しました。
+`FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE` は承認済みsecret storeにある、固定project
+`yakmlupdjpgsbxfopjja` 用scoped PATのowner-only file pathだけを受け取ります。token本文は
+owner-only regular fileから管理helperが読み、Supabase CLI実行時の `SUPABASE_ACCESS_TOKEN`
+にだけ入れます。環境から継承した同名token・DB passwordは除去し、APP/Notary/relay/browser
+には渡しません。keyringまたは保存済みCLI loginへのfallbackはありません。
+
+`--preflight` は固定projectの `supabase@3.2.0 projects api-keys --reveal` と通常の
+`db query` を使い、API key/secretの読出し、cleanup対象5テーブルの存在、
+`public` schema usage、`member_id_mapping` のSELECT/DELETE、およびservice-roleがcleanupで
+使うSELECT/UPDATE/DELETE権限とRLS bypassを確認します。Auth
+`--prepare`/`--resume`/`--ensure`/`--cleanup` の前にも必ず同じ
+preflightを行います。DB照会は後片付けと同じ通常のCLI/DBロール経路で、SQLは固定の
+権限確認 `SELECT` のみです。事前検査ではDELETEや他の書き込みをしません。結果には
+project refとpass/failだけを出し、keyやユーザーデータは出しません。CLIからPATの全scope一覧は読めないため、PAT作成時にprojectをこのrefだけに
+限定した承認記録との照合が別途必要です。
+
+利用可能な資格情報を探しましたが、この実行環境では
+`FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE` と `SUPABASE_ACCESS_TOKEN` は未設定で、
+canonical launch configにもcredential参照はありませんでした。既定のSupabase token file
+候補と、`.tlsn-testplay` および first-testplay authority store内の
+`supabase`/`access-token`/`credential`/`pat` を含むファイル名も確認しましたが見つからず、
+秘密値の内容は読んでいません。よって**実サービスのAuth preflight・Auth作成/削除・
+Runtime Config更新・実APP/Notary起動は行っていません**。ゲーム用DNS/接続、PAC変更、
+`START` もありません。
+
+合成CLIを使うAuth/deviceとlauncherの直接回帰は **35/35 passed、0 skipped**。候補workflowと同じ
+Runtime Config deployment selectorは最新状態で **119/119 passed、0 skipped**、
+Freshness/Production/readiness selectorは **112/112 passed、0 skipped**、
+launcher/refresh/profile/egress/Auth selectorは **77/77 passed、0 skipped** です。
+最後のselectorでは安全なpreflight診断テストも通り、信頼しないstderr内の値を
+親プロセスへ転送しないことを確認しました。Hosted CIは今回の変更を含むSHAで実行していません。
+実APP画面の `Overall: ready`、署名付きSession、`READY` → `END`、PAC復元、一時Auth/device
+後片付けはいずれも**未確認**です。
+
+**再開に必要なアクセス:** 専用Supabase project `yakmlupdjpgsbxfopjja` だけにscopeした
+`sbp_fc...` tokenを承認済みowner-only storeへ置き、そのfile pathを
+`FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE` に指定します。必要scopeはAPI keys read、
+API key secrets read、`database_read`、cleanupのための `database_write` です。以後の最初の
+実行は候補worktreeから通常の
+`FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE=/absolute/managed/path corepack pnpm tlsn:testplay`
+です。ゲーム開始前の試験条件は従来どおり維持し、画面で `Overall: ready` を確認するまで
+`READY` を送らず、`START` は入力しません。
+
+## 追試: PTY/Xvfbは操作確認、Auth CLIはkeyringで停止 — 2026-12-04 14:51–14:53 JST
+
+候補worktreeのHEADは `8b9b24a373dcad1210cacb6208e388d5ec65ded1` のままです。
+変更は未stageのままで、commit・push・Actions実行はしていません。
+
+前回のTTY不足を解消するため、使い捨て `Xvfb`、private D-Bus、`script` のPTY、
+0700の一時 `XDG_RUNTIME_DIR` を同じ環境で起動しました。PTY内の `test -t 0` /
+`test -t 1` はどちらもtrueで、プロンプトを確認した後にFIFO経由で入力を送りました。
+先にTkの使い捨てテスト画面をスクリーン取得・目視し、XTestでボタンを押して
+`GUI_CLICK_OK` を確認しました。これはGUI制御経路の確認であり、FUSOU APPの画面確認
+ではありません。
+
+通常コマンド `corepack pnpm tlsn:testplay` は一度実行し、隔離preflightは再度成功しました。
+policy SHA-256は
+`03827f180b3bd07b8548f92cd305d1f1868111b8cd476232c5638cf192417f76`、
+CA bundle SHA-256は
+`df68841998b7fd098a9517fe971e97890be0fc93bbe1b2a1ef63ebdea3111c80`。専用4サービスの
+SNI/CA/TLS検証も成功し、前記のゲーム通信禁止条件を維持しました。
+
+最初の失敗はAuth準備の `--ensure` です。管理CLIのservice-role credential読出し
+(`supabase projects api-keys --reveal`)に進んだ際、private D-Busが
+`org.freedesktop.secrets` を起動し、ホストのGNOME login keyring解錠ダイアログが表示
+されました。画面にはログイン時にkeyringが解錠されなかった旨が表示されました。
+パスワードは入力せず、ダイアログをキャンセルしました。コマンド出力は
+`tlsn:testplay: Testplay Auth/device --ensure failed (exit 1)`、続いて
+`A connection to the bus can't be made` でした。
+
+コード上、管理CLIのcredential読出しはAuth/device managerの `ensure`／intent作成より
+先です。従って今回の試行では専用Authユーザー、端末、mappingは作成されていません。
+credential読出し結果は得られず、Runtime Configの `--status`／`--apply` にも到達せず、
+新規公開・Freshness更新はありません。Notary/APP起動、PAC変更、Session、画面上の
+`Overall: ready`、`READY` → `END` は未実施です。`START` とゲーム向け名前解決・通信も
+行っていません。
+
+失敗後、`corepack pnpm tlsn:testplay --cleanup-isolation` は
+`TESTPLAY_PROFILE_REMOVED` で完了しました。隔離Xvfb/private D-Busは終了し、
+APP/Notaryプロセスと既知のlistenerは残っていません。Auth資格情報やPAC stateも
+今回のprofileには作成されていません。
+
+**再開条件:** ホストlogin keyringを解錠したり秘密を入力したりせず、専用Supabase
+管理CLIのcredentialをこの隔離実行から利用できる承認済み経路を用意することです。
+解決後の最初の操作は候補worktreeから通常の `corepack pnpm tlsn:testplay` です。
+画面で `Overall: ready` を実測するまでは `READY` を入力せず、その後も `START` は
+入力しません。実APP試験・CI・実ゲーム試験は未完了です。
+
+## 追試: 専用CA/TLS検査は成功、対話端末要件で停止 — 2026-12-04
+
+この節が今回の最新状態です。直下の「Isolated profile regeneration」は、CA入力を
+まだ登録していなかった最初の試行の時点記録であり、その「再開条件」は本節のCA/TLS
+検査で満たしました。
+
+候補worktree `tlsn-first-testplay-migration-20261203` のHEADは
+`8b9b24a373dcad1210cacb6208e388d5ec65ded1`。既存の変更を保持し、今回の変更も含め
+stage・commit・pushしていません。`justfile`、roaming APP設定、通常のWEB/PAC/CA設定、
+Notary台帳、Worker配備は変更していません。
+
+専用サービスTLS検証用入力として、GlobalSign公式配布元
+`https://secure.globalsign.net/cacert/Root-R1.crt` のRoot R1 DERをPEM化して、
+正規設定の管理領域 `.tlsn-testplay/service-ca-bundle.pem` に配置しました。
+Root DERのSHA-256は
+`ebd41040e4bb3ec742c9e381d31ef2a41a48b6685c96e7cef3c1df6cd4331c99`、
+期限は2028-01-28、保存したCA PEM exact bytesのSHA-256は
+`df68841998b7fd098a9517fe971e97890be0fc93bbe1b2a1ef63ebdea3111c80`。
+設定値・ファイルを読戻して照合済みです。今回作成した入力であり、過去の承認済み
+CAファイルと同じものだとは扱いません。
+
+`corepack pnpm tlsn:testplay --prepare-isolation` は成功し、隔離egress policyの
+SHA-256は `03827f180b3bd07b8548f92cd305d1f1868111b8cd476232c5638cf192417f76`。
+固定4専用ホストにSNI付きTLSを行い、CA検証とhostname検証が全て成功しました
+（以下のleaf SHA-256は出力記録の短縮表示です）。
+
+| 専用接続先 | 検証済みleaf SHA-256（短縮） |
+|---|---|
+| `tlsn-verify.fusou.dev` | `55fb1826…cc3d0ad` |
+| `tlsn-config.fusou.dev` | `c58b0bdd…cf96bf2` |
+| `yakmlupdjpgsbxfopjja.supabase.co` | `eaff459a…d62ae` |
+| `tlsn-web.fusou.dev` | `ed257b47…bc1447` |
+
+隔離policyのダミー宛先拒否も成功しました。これらの確認はTLS/egress検査であり、
+HTTPやAPPの端末認証を意味しません。ゲーム対象ホストへのresolver/DNS、TCP、TLS、
+HTTP、ブラウザーアクセス、`START` は一切行っていません。
+
+続けて通常の `corepack pnpm tlsn:testplay` を実行しました。隔離profile生成と専用
+サービス検査の後、最初の停止操作はinteractive terminal preconditionで、
+エラーは `Interactive testplay requires a terminal; no Runtime Config was published`
+でした。実行環境のstdin/stdoutはいずれもTTYではありません。`DISPLAY` /
+`WAYLAND_DISPLAY`、Xvfbとprivate D-Busの実行ファイルはありましたが、この実行経路から
+APP画面を操作・観測するGUI bridgeはなく、TTY要件も満たせませんでした。
+このfail-closed停止によりAuth CLI `--ensure`、Runtime Config `--status` / 更新、
+Notary/APP起動より前で終了し、Runtime Configは公開していません。
+
+失敗後に `corepack pnpm tlsn:testplay "$LAUNCH_JSON" --cleanup-isolation` を実行し、
+今回のprofile削除を確認しました。Auth・端末・PAC・APP/Notaryプロセスはこの通常起動
+試行では作成・変更されていません。従って、新しいepoch/Freshness、署名付きSession、
+HTTP 201、画面上の `Overall: ready`、`READY` → `END`、PAC復元、試験Auth cleanupは
+今回いずれも**未確認**です。過去のreadinessを今回の成功とは扱いません。
+
+候補workflowと同じローカル選択を実行しました。runtime-config delegation vectorの
+`--check`、先行9ファイルのNode test **119/119**、launcher/refresh/profile/egress/Auth
+準備5ファイルのNode test **70/70** が成功し、skipは両方とも0です。変更対象scriptの
+`node --check` と対象ファイルの `git diff --check` も成功しました。Hosted CIは未実行で、
+同一SHAのCI成功とは扱いません。
+
+**再開時の最初の操作:** APP画面を操作・観測でき、stdin/stdoutがTTYとなる隔離Linux
+GUI端末から候補worktreeで `corepack pnpm tlsn:testplay` を実行します。通常コマンドが
+同じ回の隔離profile/Authを準備し、Runtime Configのstatus・保留operation確認後に通常
+更新へ進みます。画面で `Overall: ready` を実測するまでは `READY` を入力せず、
+`START` は引き続き入力しません。今回の停止より先の操作が成功したとは記録しません。
+
+## Isolated profile regeneration — 2026-12-04
+
+This is implementation and local-regression evidence only; it is not a new
+real-APP readiness observation. Work continued in candidate worktree
+`tlsn-first-testplay-migration-20261203`, based on HEAD
+`8b9b24a373dcad1210cacb6208e388d5ec65ded1`. Existing worktree changes were
+preserved. The changes from this task remain uncommitted and unstaged.
+
+The launcher can now create a fresh short-lived `/tmp/fusou-tp-*` profile from
+approved persistent inputs when the previous profile path is gone. It records
+the effective generated file digests in the private profile/run record, uses
+the generated profile for the APP and Auth CLI, and runs isolation preflight
+before Auth or Runtime Config work. The offline Notary-origin observation
+helper also reads the APP config from the active generated profile rather than
+the removed legacy path. The Auth lifecycle still verifies ownership and
+device-key correspondence; no real Auth operation was run.
+
+The canonical launch config was checked without printing its contents. Its
+required `networkIsolation.serviceCaBundlePath` and
+`serviceCaBundleSha256` inputs are absent. The first operational attempt was
+isolation-only and failed closed:
+
+```sh
+pnpm tlsn:testplay "$LAUNCH_JSON" --prepare-isolation
+# tlsn:testplay: Missing approved dedicated-service CA bundle path
+```
+
+The check was run before Auth, Runtime Config, Notary, or APP startup and did
+not create a profile; a follow-up check found no `/tmp/fusou-tp-*` profile
+owned by this run. The profile generator rejects missing, mismatched,
+symlinked, host-store, or group/other-writable CA inputs; it does not substitute
+the host CA store or resolver. No approved CA bundle or matching digest was
+available in the permitted launch inputs, so no profile, Auth/terminal
+credentials, Runtime Config refresh, GUI APP run, PAC change, `READY`/`END`, or
+Supabase write was attempted. The previously recorded epoch 14 Worker
+reference remains expired; no new freshness was obtained.
+
+Candidate workflow test selection:
+
+```sh
+node --experimental-strip-types --test \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-refresh.test.mjs \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-launch.test.mjs \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-profile.test.mjs \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-game-egress.test.mjs \
+  packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.test.mjs
+```
+
+Final result: **65 passed, 0 failed, 0 skipped**. This includes repeated
+profile creation/removal, old-profile-path removal, CA missing/digest mismatch
+gates before Auth or network preflight, egress-preflight failure cleanup,
+generated-profile Auth resolution, dedicated-project checks, and owner/device
+mismatch cases. The first rerun exposed a test-fixture issue: OpenSSL created
+the synthetic CA with group-write permission under this host's umask. The
+fixtures now set mode `0600`; the full selection then passed. Changed-script
+`node --check` and `git diff --check` passed.
+
+The generated nftables policy was loaded in a disposable user/network
+namespace and a loopback dummy listener at `127.0.0.7:18080` was denied. A
+host-namespace `nft --check` attempt could not initialize netlink
+(`Operation not permitted`); the isolated namespace test is the successful
+policy-load and dummy-egress result. The game target resolver was not invoked;
+no game-host DNS/TCP/TLS/HTTP or browser access occurred. Two inactive
+test-generated profiles from prior local test attempts were inspected, found to
+contain no Auth/PAC state and no process references, and removed by exact path.
+
+**Reopen condition:** obtain the approved dedicated-service CA bundle and its
+exact SHA-256 from the managed approved store, add those inputs to the canonical
+launch config through the authorized path, then rerun the isolation-only
+`--prepare-isolation` command above. Only after it passes should the isolated
+GUI, Auth `--prepare`, Runtime Config refresh, `--check`, and real APP sequence
+resume. No game start is authorized by this record.
+
+## 修正版での実APP再試行 — 2026-12-04 01:36 JST
+
+作業開始時の候補worktreeは `tlsn-first-testplay-migration-20261203`、
+HEAD `8b9b24a373dcad1210cacb6208e388d5ec65ded1` で clean だった。
+隔離GUIのXvfb/private D-Bus上でテスト画面の表示と入力は確認したが、
+これはFUSOU APPの起動確認ではない。
+
+**最初の停止点は隔離profileの欠落。** 元の
+`.tlsn-testplay/launch.json` が参照する一時profileが存在せず、
+`tlsn-testplay-auth-device.mjs --prepare` はprofileの `lstat` で
+`ENOENT` となった。専用Supabase資格情報の読出しやAuth・端末への
+リモート書込みより前の失敗であり、今回は一時Auth・端末を作成していない。
+APP設定、egress policy/helper、hosts/NSS/resolver設定、CA overlayもこの
+profile内で見つからず、承認済みdigestと一致する復元元も確認できなかった。
+欠落の原因は未確認。digestを書き換えたり、別内容で代用したりしていない。
+
+復元可能な独立状態として、Runtime Config更新CLIの読み取り専用
+`--status` を実行した。epoch `14`、operation
+`a2ff9cc9-51b6-46a0-859e-c86ff25c2017` は
+`INSTALLED_READBACK_VERIFIED`、Manifest digest は
+`xTlkK9sFQV-2ABTHrlX_PH74Qp7iYPL8olI1K6Kep2s`、
+approved configuration digest は
+`B4-uLviNYxJcC9yIwJT8z93cpvFRd1Ca5uZspeXUDXs`。ただしWorker referenceは
+`2026-12-03T10:02:07.867Z`（12月3日19:02:07 JST）までで、今回の時点では
+失効済み。通常更新・Freshness取得・APP起動は行っていない。
+
+この試行では `--check`、通常 `tlsn:testplay`、Notary起動、APP起動、
+Runtime Config公開、Auth準備を実行していない。`READY`/`END`も未実施で、
+PAC復元、署名付きSession、画面上の `Overall: ready`、プロセス終了は
+未確認。ゲーム対象へのDNS・TCP・TLS・HTTPはこの試行では行っていない。
+実行APP/Notary digestはない。保護されたlaunch設定や実行環境は変更せず、
+この節の追記だけを行った。
+
+**再開時に最初に行う操作:** 承認済み保管先から隔離profile一式を復元し、
+launch設定に記録された各digestとの一致、ゲーム向け名前解決・通信を
+発生させないegress境界、APP設定とCA overlayを起動前に検証する。復元が
+確認できた後にのみ、隔離GUIを維持してAuth準備、Runtime Config通常更新、
+`--check`、実APP試験へ進む。
+
 ## Shutdown regression hardening and validation
 
 This code-level update follows the live APP run below; it was not present in

@@ -1,16 +1,20 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, lstatSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import tls from "node:tls";
 import { parse as parseToml } from "smol-toml";
 
 import { parseOriginInventory, parseTargetApproval } from "../src/origin-trust-contract.mjs";
+import {
+  persistTestplayEvidence,
+  verifyPersistedTestplayEvidence,
+} from "./first-testplay-evidence.mjs";
 import { refreshRuntimeConfig } from "./first-testplay-refresh.mjs";
 import { checkNotaryOperationalPreflight } from "./notary-operational-preflight.mjs";
 import {
@@ -23,6 +27,16 @@ import {
   sendHostGameEgressCommand,
   startIsolatedChromium,
 } from "./first-testplay-game-egress.mjs";
+import {
+  createTestplayRunProfile,
+  findTestplayRunProfile,
+  readTestplayAuthCleanupReceiptForProfile,
+  readTestplayRunProfile,
+  removeTestplayRunProfile,
+  setTestplayRunStage,
+  testplayAppConfigSemanticSha256,
+  testplayServiceHosts,
+} from "./first-testplay-profile.mjs";
 
 const sha256 = (bytes, encoding = "base64url") =>
   createHash("sha256").update(bytes).digest(encoding);
@@ -51,6 +65,7 @@ const cleanupErrorCodes = new Set([
   "cleanup_game_egress",
   "cleanup_session_directory",
   "cleanup_service_broker",
+  "cleanup_testplay_profile_state",
 ]);
 const inheritedGuiEnvironmentKeys = new Set([
   "CLUTTER_DISABLE_MIPMAPPED_TEXT", "DCONF_PROFILE", "DESKTOP_SESSION", "DISPLAY",
@@ -63,6 +78,11 @@ const inheritedGuiEnvironmentKeys = new Set([
   "XDG_SESSION_DESKTOP", "XDG_SESSION_ID", "XDG_SESSION_TYPE", "XMODIFIERS",
 ]);
 const defaultLaunchConfig = fileURLToPath(new URL("../../../.tlsn-testplay/launch.json", import.meta.url));
+const repositoryRoot = resolve(dirname(defaultLaunchConfig), "..");
+const authDeviceCli = fileURLToPath(new URL(
+  "../../FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs",
+  import.meta.url,
+));
 
 class TestplayCleanupError extends Error {
   constructor(code, cause) {
@@ -174,8 +194,7 @@ async function launcherSourceMetadata() {
 
 export async function persistExecutionArtifacts(profile, publication, launcher, appSha256, notarySha256) {
   const directory = join(profile, ".testplay-records");
-  await mkdir(directory, { mode: 0o700 });
-  await chmod(directory, 0o700);
+  await mkdir(directory, { mode: 0o700, recursive: true });
   await privateDirectory(directory, "testplay execution artifact directory");
   const observedAt = new Date().toISOString();
   const record = {
@@ -204,8 +223,31 @@ export async function persistExecutionArtifacts(profile, publication, launcher, 
   }));
 }
 
-export function resolveTestplayLaunchConfig(path, environmentPath) {
-  return resolve(path || environmentPath || defaultLaunchConfig);
+function canonicalLaunchConfigFromGit() {
+  const result = spawnSync("git", [
+    "rev-parse", "--path-format=absolute", "--git-common-dir",
+  ], {
+    cwd: repositoryRoot,
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  if (result.error || result.status !== 0 || !isAbsolute(result.stdout.trim())) {
+    throw new Error(
+      "Could not locate the canonical testplay configuration from Git metadata; provide its absolute path",
+    );
+  }
+  const canonical = join(dirname(result.stdout.trim()), ".tlsn-testplay", "launch.json");
+  try {
+    lstatSync(canonical);
+    return canonical;
+  } catch (error) {
+    if (error.code === "ENOENT") return defaultLaunchConfig;
+    throw error;
+  }
+}
+
+export function resolveTestplayLaunchConfig(path, environmentPath, resolveCanonical = canonicalLaunchConfigFromGit) {
+  return resolve(path || environmentPath || resolveCanonical());
 }
 
 function pathInput(value, label) {
@@ -241,6 +283,68 @@ async function verifyDigest(path, digest, encoding, label) {
   return actual;
 }
 
+export async function verifyDedicatedServiceTls({
+  caBundlePath,
+  caBundleSha256,
+  tlsConnect = tls.connect,
+  timeoutMs = 10_000,
+} = {}) {
+  if (typeof tlsConnect !== "function" || !Number.isSafeInteger(timeoutMs) ||
+      timeoutMs < 1 || !hexDigest.test(caBundleSha256 ?? "")) {
+    throw new Error("Invalid dedicated-service TLS verification input");
+  }
+  const caBytes = await readFile(await file(
+    pathInput(caBundlePath, "approved dedicated-service CA bundle"),
+    "approved dedicated-service CA bundle",
+  ));
+  if (createHash("sha256").update(caBytes).digest("hex") !== caBundleSha256) {
+    throw new Error("Approved dedicated-service CA bundle differs from its SHA-256");
+  }
+
+  const results = [];
+  for (const [, host] of testplayServiceHosts().slice(1)) {
+    const result = await new Promise((resolve, reject) => {
+      const socket = tlsConnect({
+        host,
+        port: 443,
+        servername: host,
+        ca: caBytes,
+        rejectUnauthorized: true,
+        minVersion: "TLSv1.2",
+      });
+      let settled = false;
+      const finish = (error, value) => {
+        if (settled) return;
+        settled = true;
+        socket.setTimeout(0);
+        socket.destroy();
+        if (error) reject(error);
+        else resolve(value);
+      };
+      socket.setTimeout(timeoutMs, () =>
+        finish(new Error(`Dedicated-service TLS timed out for ${host}`)));
+      socket.once("error", (error) => finish(
+        new Error(`Dedicated-service TLS failed for ${host} (${error.code ?? "connection error"})`, {
+          cause: error,
+        }),
+      ));
+      socket.once("secureConnect", () => {
+        const peer = socket.getPeerCertificate(true);
+        if (!socket.authorized || !Buffer.isBuffer(peer?.raw)) {
+          finish(new Error(`Dedicated-service TLS was not authorized for ${host}`));
+          return;
+        }
+        finish(undefined, {
+          host,
+          certificateSha256: createHash("sha256").update(peer.raw).digest("hex"),
+        });
+      });
+    });
+    results.push(result);
+  }
+  return results;
+}
+
 function canonicalLoopback(config) {
   const port = /^127\.0\.0\.1:([1-9][0-9]{0,4})$/u.exec(config.listen)?.[1];
   if (!port || Number(port) > 65535 || config.public?.endpoint !== config.listen) {
@@ -274,10 +378,24 @@ export function isTestplayAppConfigSafe(loaded) {
     loaded.proxy?.tlsn?.enabled === true &&
     loaded.proxy.tlsn.candidate_capture_enabled === true &&
     loaded.proxy.capture_enabled === true &&
+    loaded.proxy.allow_save_api_requests === false &&
+    loaded.proxy.allow_save_api_responses === false &&
+    loaded.proxy.allow_save_resources === false &&
+    loaded.proxy.allow_save_main_js_local === false &&
+    loaded.proxy.pac?.use_custom_pac === false &&
     loaded.app?.auth?.allow_anonymous_auth_bootstrap === false &&
     loaded.app?.auth?.allow_pending_upload_retry === false &&
     loaded.app?.auth?.deny_auth === false &&
-    loaded.app?.autostart?.enable === false;
+    loaded.app?.autostart?.enable === false &&
+    loaded.app?.browser?.url === "about:blank" &&
+    loaded.app?.database?.allow_data_to_cloud === false &&
+    loaded.app.database.allow_data_to_shared_cloud === false &&
+    loaded.app.database.allow_data_to_local === false &&
+    loaded.app?.asset_sync?.enable === false &&
+    loaded.app.asset_sync.asset_upload_enable === false &&
+    loaded.app?.discord?.enable_discord_integration === false &&
+    ["quest_tree_sender", "ship_growth_sender", "soku_speed_sender", "remodel_sender"]
+      .every((name) => loaded.app?.[name]?.enable === false);
 }
 
 function configRows(text) {
@@ -310,6 +428,13 @@ export function buildTestplayChildEnvironment(source, additions = {}) {
   return { ...env, ...additions, PATH: "/usr/bin:/bin" };
 }
 
+export function buildTestplayAuthDeviceEnvironment(source) {
+  const env = { ...source };
+  delete env.SUPABASE_ACCESS_TOKEN;
+  delete env.SUPABASE_DB_PASSWORD;
+  return env;
+}
+
 export function buildIsolatedSystemCommandEnvironment(source) {
   const env = buildTestplayChildEnvironment(source);
   return { ...env, PATH: `${env.PATH}:/usr/sbin:/sbin` };
@@ -333,6 +458,9 @@ export function testplayInputFingerprint(input) {
     input.launchConfigSha256,
     input.appConfigSha256,
     input.target,
+    input.runProfile?.runId,
+    input.runProfile?.profileManifestSha256,
+    input.network?.networkPolicySha256,
   ]), "hex");
 }
 
@@ -340,6 +468,24 @@ export function requireInteractiveTerminal(stdin = process.stdin, stdout = proce
   if (!stdin?.isTTY || !stdout?.isTTY) {
     throw new Error("Interactive testplay requires a terminal; no Runtime Config was published");
   }
+}
+
+export function assertTestplayHostPrerequisites({
+  environment = process.env,
+  commandImpl = command,
+  requireTerminal = requireInteractiveTerminal,
+} = {}) {
+  requireTerminal();
+  if (!environment.DISPLAY && !environment.WAYLAND_DISPLAY) {
+    throw new Error("Run testplay from the dedicated Linux desktop session");
+  }
+  commandImpl("bash", ["-c", commandAvailabilityCheck([
+    "unshare", "ss", "dbus-run-session", "dbus-update-activation-environment", "ps",
+    "mount", "findmnt", "ip", "nft", "curl", "openssl", "python3",
+  ])], "Linux launcher dependency check", {
+    env: buildIsolatedSystemCommandEnvironment(environment),
+    includeOutput: true,
+  });
 }
 
 export function acceptOperatorCommand(actual, expected) {
@@ -552,7 +698,10 @@ function sendIsolatedControl(socketPath, token, action, details = {}) {
   });
 }
 
-async function loadLaunchInputs(configPath) {
+async function loadLaunchInputs(configPath, {
+  requireAuth = true,
+  requireNetworkVerified = true,
+} = {}) {
   const at = (value, label) => resolve(dirname(configPath), pathInput(value, label));
   const label = configPath === defaultLaunchConfig
     ? ".tlsn-testplay/launch.json (see tlsn-testplay.example.json)"
@@ -561,6 +710,10 @@ async function loadLaunchInputs(configPath) {
   const launchConfigSha256 = sha256(await readFile(configPath), "hex");
   const { notary, app } = config;
   if (config.schemaVersion !== 1 || !notary || !app) throw new Error("Invalid testplay launch configuration");
+  const runProfile = await readTestplayRunProfile(configPath, { requireNetworkVerified });
+  if (runProfile.launchConfigSha256 !== launchConfigSha256) {
+    throw new Error("Testplay profile was generated from a different launch configuration");
+  }
 
   const notaryBinary = at(notary.binary, "Notary binary");
   const notaryConfig = at(notary.config, "Notary private configuration");
@@ -598,9 +751,7 @@ async function loadLaunchInputs(configPath) {
       bootstrap.runtime_config_bootstrap?.signer_public_key_spki !== trust.trusted_signer.public_key_spki) {
     throw new Error("APP embedded Bootstrap differs from the separately approved Notary trust input");
   }
-  const profile = at(app.profileDirectory, "isolated APP profile");
-  if (profile === homedir()) throw new Error("Use a dedicated APP profile outside the normal APP data");
-  await privateDirectory(profile, "isolated APP profile");
+  const profile = runProfile.profileDirectory;
   const home = join(profile, "home");
   const xdgData = join(profile, "xdg-data");
   const xdgConfig = join(profile, "xdg-config");
@@ -615,8 +766,18 @@ async function loadLaunchInputs(configPath) {
   if (!networkConfig || typeof networkConfig !== "object") {
     throw new Error("Missing isolated network configuration");
   }
-  const namespaceDirectory = at(networkConfig.namespaceDirectory, "isolated network policy directory");
-  const trustOverlayDirectory = at(networkConfig.trustOverlayDirectory, "isolated CA overlay directory");
+  if (networkConfig.serviceCaBundleSha256 !== runProfile.manifest.serviceCaBundleSha256) {
+    throw new Error("Approved dedicated-service CA bundle changed after profile generation");
+  }
+  const serviceCaBundle = at(
+    networkConfig.serviceCaBundlePath, "approved dedicated-service CA bundle",
+  );
+  await verifyDigest(
+    serviceCaBundle, networkConfig.serviceCaBundleSha256, "hex",
+    "approved dedicated-service CA bundle",
+  );
+  const namespaceDirectory = join(profile, "netns");
+  const trustOverlayDirectory = join(profile, "trust-overlay");
   for (const [path, name] of [
     [namespaceDirectory, "isolated network policy directory"],
     [trustOverlayDirectory, "isolated CA overlay directory"],
@@ -634,9 +795,15 @@ async function loadLaunchInputs(configPath) {
   const egressProbeScript = join(namespaceDirectory, "run-egress-test.sh");
   const egressCheckScript = join(namespaceDirectory, "check-egress.sh");
   const denyTargetScript = join(namespaceDirectory, "deny-target.py");
-  await verifyDigest(egressProbeScript, networkConfig.egressProbeSha256, "hex", "isolated egress probe");
-  await verifyDigest(egressCheckScript, networkConfig.egressCheckSha256, "hex", "isolated egress check");
-  await verifyDigest(denyTargetScript, networkConfig.denyTargetSha256, "hex", "isolated deny target");
+  const firewallFile = join(namespaceDirectory, "testplay.nft");
+  for (const [pathname, label] of [
+    [egressProbeScript, "generated isolated egress probe"],
+    [egressCheckScript, "generated isolated egress check"],
+    [denyTargetScript, "generated isolated deny target"],
+    [firewallFile, "generated isolated firewall policy"],
+  ]) {
+    await file(pathname, label);
+  }
   const trustOverlayCertificates = join(trustOverlayDirectory, "etc-ssl-certs");
   const trustOverlayLocalCertificates = join(trustOverlayDirectory, "usr-local-share-ca-certificates");
   for (const path of [trustOverlayCertificates, trustOverlayLocalCertificates]) {
@@ -653,6 +820,13 @@ async function loadLaunchInputs(configPath) {
   }
   const appConfigRaw = await readFile(await file(appConfig, "isolated APP configuration"));
   const loaded = parseToml(appConfigRaw.toString("utf8"));
+  const sealedAppConfigSha256 = runProfile.manifest.appConfigSemanticSha256;
+  const appConfigSha256 = sealedAppConfigSha256
+    ? testplayAppConfigSemanticSha256(loaded)
+    : sha256(appConfigRaw, "hex");
+  if (appConfigSha256 !== (sealedAppConfigSha256 ?? runProfile.manifest.appConfigSha256)) {
+    throw new Error("Isolated APP configuration differs from its generated profile settings");
+  }
   const target = loaded.app?.connect_kc_server?.kc_server_name;
   if (!isTestplayAppConfigSafe(loaded)) {
     throw new Error("Isolated APP must use Auto Listen, TLSN capture, dedicated Auth and no upload retry or autostart");
@@ -672,11 +846,21 @@ async function loadLaunchInputs(configPath) {
     }
     await privateDirectory(resolve(path), "isolated capture output directory");
   }
-  const auth = await readJson(join(appData, "fusou-auth-session.json"), "dedicated APP Auth session", { privateFile: true });
-  const device = await readJson(join(appData, "fusou-auth-device-key.json"), "registered APP device key", { privateFile: true });
-  if (!auth?.access_token || !auth?.refresh_token ||
-      !device?.device_id || !device.public_key || !device.secret_key) {
-    throw new Error("Prepare a current dedicated Auth session and registered device before launch");
+  if (requireAuth) {
+    const auth = await readJson(
+      join(appData, "fusou-auth-session.json"),
+      "dedicated APP Auth session",
+      { privateFile: true },
+    );
+    const device = await readJson(
+      join(appData, "fusou-auth-device-key.json"),
+      "registered APP device key",
+      { privateFile: true },
+    );
+    if (!auth?.access_token || !auth?.refresh_token ||
+        !device?.device_id || !device.public_key || !device.secret_key) {
+      throw new Error("Prepare a current dedicated Auth session and registered device before launch");
+    }
   }
   const limits = {
     FUSOU_TLSN_EXCHANGE_TIMEOUT_MS: app.exchangeTimeoutMs,
@@ -697,22 +881,33 @@ async function loadLaunchInputs(configPath) {
     network: {
       hostBrokerScript, hostSocketDirectory, loopbackRelayBinary, namespaceDirectory,
       trustOverlayCertificates, trustOverlayLocalCertificates, egressProbeScript,
-      hostsFile, nsswitchFile, resolvFile,
+      serviceCaBundlePath: serviceCaBundle,
+      serviceCaBundleSha256: networkConfig.serviceCaBundleSha256,
+      hostsFile, nsswitchFile, resolvFile, firewallFile,
+      networkPolicySha256: runProfile.manifest.networkPolicySha256,
     },
+    runProfile,
     appData,
     pacStateFile: join(appData, "linux-pac-settings.state"),
     launchConfigSha256,
-    appConfigSha256: sha256(appConfigRaw, "hex"),
+    appConfigSha256,
     appEnv: {
       ...buildTestplayChildEnvironment(process.env),
       ...limits, HOME: home, DCONF_PROFILE: dconfProfile, XDG_DATA_HOME: xdgData,
       XDG_CONFIG_HOME: xdgConfig, XDG_CACHE_HOME: xdgCache, XDG_STATE_HOME: xdgState,
+      XDG_RUNTIME_DIR: join(profile, "runtime"),
+      TMPDIR: join(profile, "tmp"),
     },
   };
 }
 
 function command(binary, args, label, { input, timeout = 8_000, env, includeOutput = false } = {}) {
-  const result = spawnSync(binary, args, { input, timeout, maxBuffer: 65_536, env });
+  const result = spawnSync(binary, args, {
+    input,
+    timeout,
+    maxBuffer: 65_536,
+    env: env ?? buildIsolatedSystemCommandEnvironment(process.env),
+  });
   if (result.error || result.status !== 0) {
     const output = includeOutput
       ? [result.error?.message, result.stdout?.toString("utf8"), result.stderr?.toString("utf8")]
@@ -825,7 +1020,27 @@ async function waitForHostBroker(running, directory) {
   throw new Error("Host-side egress broker sockets were not confirmed");
 }
 
-async function configureIsolatedNamespace(input) {
+export async function createTestplayAppCaMounts(network, sessionDirectory) {
+  const runtimeCa = join(sessionDirectory, "app-ca");
+  await mkdir(runtimeCa, { mode: 0o700 });
+  const trustedBundle = join(runtimeCa, "certs");
+  const localAnchors = join(runtimeCa, "anchors");
+  await cp(network.trustOverlayCertificates, trustedBundle, { recursive: true, verbatimSymlinks: true });
+  await cp(network.trustOverlayLocalCertificates, localAnchors, { recursive: true, verbatimSymlinks: true });
+  const config = join(runtimeCa, "ca-certificates.conf");
+  const hooks = join(runtimeCa, "hooks");
+  // The distro updater must use only the isolated local anchors and run no host hooks.
+  await writeFile(config, "# Testplay uses only the isolated local anchors.\n", { mode: 0o600, flag: "wx" });
+  await mkdir(hooks, { mode: 0o700 });
+  return [
+    [trustedBundle, "/etc/ssl/certs"],
+    [localAnchors, "/usr/local/share/ca-certificates"],
+    [config, "/etc/ca-certificates.conf"],
+    [hooks, "/etc/ca-certificates/update.d"],
+  ];
+}
+
+async function configureIsolatedNamespace(input, appCaMounts) {
   command("mount", ["--make-rprivate", "/"], "Private mount namespace setup");
   command("ip", ["link", "set", "lo", "up"], "Isolated loopback setup");
   const links = command("ip", ["-brief", "link"], "Isolated network interface check")
@@ -839,7 +1054,7 @@ async function configureIsolatedNamespace(input) {
       throw new Error("Isolated network namespace must not have a default route");
     }
   }
-  for (const [source, target] of [
+  for (const [source, target] of appCaMounts ?? [
     [input.network.trustOverlayCertificates, "/etc/ssl/certs"],
     [input.network.trustOverlayLocalCertificates, "/usr/local/share/ca-certificates"],
   ]) {
@@ -850,6 +1065,20 @@ async function configureIsolatedNamespace(input) {
       throw new Error("Isolated CA overlay readback differs from its dedicated source");
     }
   }
+  for (const [source, target] of [
+    [input.network.hostsFile, "/etc/hosts"],
+    [input.network.nsswitchFile, "/etc/nsswitch.conf"],
+    [input.network.resolvFile, "/etc/resolv.conf"],
+  ]) {
+    command("mount", ["--bind", source, target], "Isolated resolver policy mount");
+    const mountedFrom = command("findmnt", ["-n", "-o", "FSROOT", "-T", target],
+      "Isolated resolver policy readback").toString("utf8").trim();
+    if (resolve(mountedFrom) !== resolve(source) ||
+        !(await readFile(target)).equals(await readFile(source))) {
+      throw new Error("Isolated resolver policy readback differs from its generated source");
+    }
+  }
+  command("nft", ["-f", input.network.firewallFile], "Install isolated testplay egress policy");
   command("/bin/bash", [input.network.egressProbeScript], "Dedicated-service egress and deny test",
     {
       timeout: ISOLATED_EGRESS_PROBE_TIMEOUT_MS,
@@ -862,6 +1091,415 @@ async function configureIsolatedNamespace(input) {
     await readFile("/etc/resolv.conf", "utf8"),
     input.target,
   );
+}
+
+async function runIsolatedNetworkPreflight(input, configPath, handoffPath, dependencies) {
+  const handoff = {
+    schemaVersion: 1,
+    configPath,
+    runId: input.runProfile.runId,
+  };
+  await writeFile(handoffPath, `${JSON.stringify(handoff)}\n`, {
+    mode: 0o600,
+    flag: "wx",
+  });
+  await chmod(handoffPath, 0o600);
+  let interrupted = false;
+  let notifyInterrupt;
+  const interruption = new Promise((resolve) => { notifyInterrupt = resolve; });
+  const onSignal = () => {
+    interrupted = true;
+    notifyInterrupt();
+  };
+  let running;
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  try {
+    running = dependencies.startProcess("unshare", [
+      "--map-root-user", "--mount", "--net", "--",
+      process.execPath, fileURLToPath(import.meta.url),
+      "--isolated-preflight", handoffPath,
+    ], buildTestplayChildEnvironment(dependencies.environment));
+    const timeout = Symbol("timeout");
+    const outcome = await Promise.race([
+      running.done,
+      interruption.then(() => null),
+      delay(ISOLATED_EGRESS_PROBE_TIMEOUT_MS + 15_000, timeout, { ref: false }),
+    ]);
+    if (interrupted) {
+      await dependencies.stopProcess(running, "SIGINT", undefined, "isolated network preflight");
+      throw new Error("Isolated network preflight interrupted");
+    }
+    if (outcome === timeout) {
+      await dependencies.stopProcess(running, "SIGTERM", undefined, "isolated network preflight");
+      throw new Error("Isolated network preflight timed out");
+    }
+    if (!outcome || outcome.code !== 0 || outcome.signal) {
+      throw new Error("Dedicated-service isolated network preflight failed");
+    }
+  } finally {
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
+    await rm(handoffPath, { force: true });
+  }
+}
+
+export async function prepareTestplayIsolation(configPath, testDependencies = {}) {
+  if (process.platform !== "linux") {
+    throw new Error("The testplay isolation preflight requires same-host Linux");
+  }
+  const dependencies = {
+    findRunProfile: findTestplayRunProfile,
+    createRunProfile: createTestplayRunProfile,
+    loadInputs: loadLaunchInputs,
+    setRunStage: setTestplayRunStage,
+    command,
+    startProcess,
+    stopProcess,
+    runPreflight: runIsolatedNetworkPreflight,
+    verifyDedicatedServices: (network) => verifyDedicatedServiceTls({
+      caBundlePath: network.serviceCaBundlePath,
+      caBundleSha256: network.serviceCaBundleSha256,
+    }),
+    environment: process.env,
+    ...testDependencies,
+  };
+  let runProfile = await dependencies.findRunProfile(configPath);
+  let createdProfile = false;
+  if (!runProfile) {
+    runProfile = await dependencies.createRunProfile(configPath);
+    createdProfile = true;
+  }
+  if (runProfile.stage === "running" || runProfile.stage === "recovery_required") {
+    throw new Error("Testplay profile is active or requires PAC recovery; isolation preflight is blocked");
+  }
+  if (runProfile.stage === "ended") {
+    throw new Error("The previous testplay profile must be cleaned up before another run");
+  }
+  try {
+    await dependencies.setRunStage(configPath, runProfile.runId, "generated");
+    const input = await dependencies.loadInputs(configPath, {
+      requireAuth: false,
+      requireNetworkVerified: false,
+    });
+    if (input.runProfile.runId !== runProfile.runId) {
+      throw new Error("Testplay profile changed before isolated network preflight");
+    }
+    dependencies.command("bash", ["-c", commandAvailabilityCheck([
+      "unshare", "mount", "findmnt", "ip", "nft", "getent", "awk", "python3",
+    ])], "Linux isolated network dependency check", {
+      env: buildIsolatedSystemCommandEnvironment(dependencies.environment),
+      includeOutput: true,
+    });
+    const handoffPath = join(runProfile.profileDirectory, "isolation-preflight.json");
+    await dependencies.runPreflight(input, configPath, handoffPath, dependencies);
+    const verifiedServices = await dependencies.verifyDedicatedServices(input.network);
+    await dependencies.setRunStage(configPath, runProfile.runId, "network_verified");
+    return {
+      runId: runProfile.runId,
+      profileManifestSha256: runProfile.profileManifestSha256,
+      networkPolicySha256: input.network.networkPolicySha256,
+      serviceCaBundleSha256: input.network.serviceCaBundleSha256,
+      verifiedServices,
+      stage: "network_verified",
+    };
+  } catch (error) {
+    if (createdProfile) {
+      try {
+        await removeTestplayRunProfile(configPath, runProfile.runId);
+      } catch (cleanupError) {
+        throw new AggregateError(
+          [error, cleanupError],
+          `Isolation preflight failed and the new profile could not be safely removed: ${cleanupError.message}`,
+        );
+      }
+    }
+    throw error;
+  }
+}
+
+export async function cleanupTestplayIsolation(configPath) {
+  const runProfile = await findTestplayRunProfile(configPath);
+  if (!runProfile) return { state: "NO_TESTPLAY_PROFILE" };
+  if (runProfile.stage === "running" || runProfile.stage === "recovery_required") {
+    throw new Error("Testplay profile is active or requires PAC recovery; cleanup was refused");
+  }
+  return removeTestplayRunProfile(configPath, runProfile.runId);
+}
+
+export function runTestplayAuthDeviceAction(configPath, action, {
+  environment = process.env,
+  spawnSyncImpl = spawnSync,
+} = {}) {
+  if (!["--preflight", "--ensure", "--cleanup"].includes(action)) {
+    throw new Error("Invalid one-command Auth/device action");
+  }
+  const result = spawnSyncImpl(process.execPath, [
+    authDeviceCli, action, "--launch-config", configPath,
+  ], {
+    cwd: repositoryRoot,
+    env: buildTestplayAuthDeviceEnvironment(environment),
+    encoding: "utf8",
+    timeout: 180_000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0) {
+    const outcome = result.error?.code ?? result.signal ?? `exit ${result.status}`;
+    const stderrLines = String(result.stderr ?? "").split(/\r?\n/u);
+    const diagnostic = action === "--preflight"
+      ? stderrLines
+        .map((line) => line.startsWith("tlsn-testplay-auth-device: ")
+          ? line.slice("tlsn-testplay-auth-device: ".length)
+          : null)
+        .findLast((line) => line !== null)
+      : null;
+    const safeDiagnostics = new Set([
+      "Missing dedicated Supabase management token file reference (FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE)",
+      "Dedicated Supabase management token file is missing",
+      "Dedicated Supabase management token path must not use symlinks",
+      "Dedicated Supabase management token reference must be an absolute regular-file path",
+      "dedicated Supabase management token must be an owner-only file",
+      "Stored token is not a scoped Supabase access token",
+      "Dedicated Supabase API-key read failed for the dedicated Supabase project",
+      "Dedicated Supabase API-key read returned invalid metadata",
+      "Managed CLI did not expose a server-only service role key",
+      "Dedicated Supabase deletion preflight query failed for the dedicated Supabase project",
+      "Dedicated Supabase deletion preflight returned invalid query metadata",
+      "Dedicated Supabase deletion preflight returned no result row",
+      "Dedicated Supabase preparation/cleanup preflight denied",
+    ]);
+    throw new Error(
+      `Testplay Auth/device ${action} failed (${outcome})` +
+      (safeDiagnostics.has(diagnostic) ? `: ${diagnostic}` : ""),
+    );
+  }
+  let summary;
+  try {
+    summary = JSON.parse(result.stdout);
+  } catch {
+    throw new Error(`Testplay Auth/device ${action} returned an invalid result`);
+  }
+  const expectedState = action === "--cleanup"
+    ? "TESTPLAY_AUTH_DEVICE_CLEANED"
+    : action === "--preflight"
+      ? "TESTPLAY_MANAGEMENT_PREFLIGHT_PASSED"
+      : "TESTPLAY_AUTH_DEVICE_READY";
+  if (summary.state !== expectedState) {
+    throw new Error(`Testplay Auth/device ${action} did not confirm ${expectedState}`);
+  }
+  console.log(JSON.stringify({
+    event: "testplay_auth_device_action_verified",
+    action,
+    state: summary.state,
+  }));
+  return summary;
+}
+
+export async function launchTestplayOneCommand(configPath, testDependencies = {}) {
+  const dependencies = {
+    prepareIsolation: prepareTestplayIsolation,
+    cleanupIsolation: cleanupTestplayIsolation,
+    assertHostPrerequisites: assertTestplayHostPrerequisites,
+    runAuthAction: runTestplayAuthDeviceAction,
+    launch: launchTestplay,
+    readRunProfile: readTestplayRunProfile,
+    persistEvidence: persistTestplayEvidence,
+    verifyEvidence: verifyPersistedTestplayEvidence,
+    environment: process.env,
+    command,
+    requireInteractiveTerminal,
+    ...testDependencies,
+  };
+  const isolation = await dependencies.prepareIsolation(configPath);
+  console.log(JSON.stringify({
+    event: "testplay_isolation_preflight_verified",
+    networkPolicySha256: isolation.networkPolicySha256,
+    serviceCaBundleSha256: isolation.serviceCaBundleSha256,
+    verifiedServices: isolation.verifiedServices,
+  }));
+  dependencies.assertHostPrerequisites({
+    environment: dependencies.environment,
+    commandImpl: dependencies.command,
+    requireTerminal: dependencies.requireInteractiveTerminal,
+  });
+  try {
+    await dependencies.runAuthAction(configPath, "--preflight");
+  } catch (error) {
+    try {
+      await dependencies.cleanupIsolation(configPath);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        `Testplay management preflight failed (${error.message}) and isolation cleanup was not confirmed (${cleanupError.message})`,
+      );
+    }
+    throw error;
+  }
+  await dependencies.runAuthAction(configPath, "--ensure");
+
+  let result;
+  let launchError;
+  try {
+    result = await dependencies.launch(configPath, false, {
+      prepareIsolation: async () => {},
+    });
+  } catch (error) {
+    launchError = error;
+  }
+  const cleanupFailures = [];
+  try {
+    const runProfile = await dependencies.readRunProfile(configPath, {
+      requireNetworkVerified: false,
+    });
+    if (runProfile.stage === "running" || runProfile.stage === "recovery_required") {
+      throw new Error("Auth/device cleanup is deferred until APP PAC recovery is confirmed");
+    }
+    let authCleanupConfirmed = false;
+    let preservation;
+    try {
+      await dependencies.runAuthAction(configPath, "--cleanup");
+      authCleanupConfirmed = true;
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    try {
+      preservation = await dependencies.persistEvidence({
+        launchConfigPath: configPath,
+        profileDirectory: runProfile.profileDirectory,
+        runId: runProfile.runId,
+      });
+      console.log(JSON.stringify({
+        event: "testplay_evidence_preservation",
+        runId: runProfile.runId,
+        state: preservation.state,
+        candidateCount: preservation.candidateCount,
+      }));
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    if (authCleanupConfirmed && preservation) {
+      try {
+        await dependencies.cleanupIsolation(configPath);
+        if (preservation.candidateCount > 0) {
+          const readback = await dependencies.verifyEvidence({
+            launchConfigPath: configPath,
+            runId: runProfile.runId,
+          });
+          console.log(JSON.stringify({
+            event: "testplay_evidence_readback_after_profile_removal",
+            runId: readback.runId,
+            state: readback.state,
+            candidateCount: readback.candidateCount,
+            manifestSha256: readback.manifestSha256,
+          }));
+        }
+      } catch (error) {
+        cleanupFailures.push(error);
+      }
+    }
+  } catch (error) {
+    cleanupFailures.push(error);
+  }
+  if (launchError || cleanupFailures.length) {
+    const failures = [...(launchError ? [launchError] : []), ...cleanupFailures];
+    if (launchError && cleanupFailures.length) {
+      throw new AggregateError(
+        failures,
+        `Testplay launch failed (${launchError.message}) and cleanup/preservation was not confirmed (${cleanupFailures[0].message})`,
+      );
+    }
+    if (failures.length === 1) throw failures[0];
+    throw new AggregateError(failures, "Testplay cleanup/preservation was not confirmed");
+  }
+  return result;
+}
+
+export async function resumeTestplayEvidenceCleanup(configPath, testDependencies = {}) {
+  const dependencies = {
+    readRunProfile: readTestplayRunProfile,
+    readCleanupReceipt: readTestplayAuthCleanupReceiptForProfile,
+    persistEvidence: persistTestplayEvidence,
+    cleanupIsolation: cleanupTestplayIsolation,
+    verifyEvidence: verifyPersistedTestplayEvidence,
+    assertPacStateAbsent,
+    ...testDependencies,
+  };
+  const runProfile = await dependencies.readRunProfile(configPath, {
+    requireNetworkVerified: false,
+  });
+  if (runProfile.stage === "running" || runProfile.stage === "recovery_required") {
+    throw new Error("Evidence recovery is blocked until APP PAC recovery is confirmed");
+  }
+  const receipt = await dependencies.readCleanupReceipt(
+    runProfile.profileDirectory,
+    runProfile.runId,
+  );
+  if (!receipt || receipt.runId !== runProfile.runId ||
+      receipt.state !== "TESTPLAY_AUTH_DEVICE_CLEANED") {
+    throw new Error("Evidence recovery requires the same run's confirmed Auth cleanup receipt");
+  }
+  await dependencies.assertPacStateAbsent(runProfile.pacStatePath);
+  for (const pathname of [
+    runProfile.sessionPath,
+    runProfile.devicePath,
+    runProfile.pendingPath,
+    runProfile.statePath,
+  ]) {
+    const info = await lstat(pathname).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (info) throw new Error("Evidence recovery is blocked while APP Auth cleanup files remain");
+  }
+  const preservation = await dependencies.persistEvidence({
+    launchConfigPath: configPath,
+    profileDirectory: runProfile.profileDirectory,
+    runId: runProfile.runId,
+  });
+  const preRemovalReadback = preservation.candidateCount > 0
+    ? await dependencies.verifyEvidence({
+      launchConfigPath: configPath,
+      runId: runProfile.runId,
+      profileDirectory: runProfile.profileDirectory,
+    })
+    : null;
+  await dependencies.cleanupIsolation(configPath);
+  const readback = preservation.candidateCount > 0
+    ? await dependencies.verifyEvidence({
+      launchConfigPath: configPath,
+      runId: runProfile.runId,
+    })
+    : null;
+  return {
+    state: readback?.state ?? preservation.state,
+    runId: runProfile.runId,
+    candidateCount: preservation.candidateCount,
+    preRemovalReadback,
+    readback,
+  };
+}
+
+async function launchIsolatedPreflight(handoffPath) {
+  const handoff = await readJson(handoffPath, "private isolated preflight handoff", {
+    privateFile: true,
+  });
+  if (handoff?.schemaVersion !== 1 || !isAbsolute(handoff.configPath) ||
+      typeof handoff.runId !== "string") {
+    throw new Error("Invalid private isolated preflight handoff");
+  }
+  const input = await loadLaunchInputs(handoff.configPath, {
+    requireAuth: false,
+    requireNetworkVerified: false,
+  });
+  if (input.runProfile.runId !== handoff.runId) {
+    throw new Error("Isolated preflight profile identity changed");
+  }
+  await configureIsolatedNamespace(input);
+  console.log(JSON.stringify({
+    state: "TESTPLAY_ISOLATION_PREFLIGHT_VERIFIED",
+    networkPolicySha256: input.network.networkPolicySha256,
+  }));
+  return 0;
 }
 
 async function waitForLoopbackRelay(running) {
@@ -1188,7 +1826,8 @@ async function launchIsolatedRuntime(handoffPath) {
 
   try {
     await assertPacStateAbsent(input.pacStateFile);
-    await configureIsolatedNamespace(input);
+    const appCaMounts = await createTestplayAppCaMounts(input.network, handoff.sessionDirectory);
+    await configureIsolatedNamespace(input, appCaMounts);
     assertRuntimeConfigCurrent(publication);
     const serviceEnv = buildServiceEnvironment(process.env, {
       HOME: input.appEnv.HOME,
@@ -1210,6 +1849,7 @@ async function launchIsolatedRuntime(handoffPath) {
     assertRuntimeConfigCurrent(publication);
 
     const env = buildTestplayChildEnvironment(process.env, input.appEnv);
+    env.PATH = buildIsolatedSystemCommandEnvironment(process.env).PATH;
     delete env.DBUS_SESSION_BUS_ADDRESS;
     console.log("The dedicated-service allowlist is active; Notary and APP share its isolated network namespace.");
     console.log("In the APP select Auto Listen, keep Run Proxy Server on and Open KanColle off, then press Start.");
@@ -1292,7 +1932,10 @@ export async function createTestplaySessionDirectory(profile) {
 export async function launchTestplay(configPath, checkOnly, testDependencies = {}) {
   const dependencies = {
     loadLaunchInputs,
+    prepareIsolation: prepareTestplayIsolation,
+    setRunStage: setTestplayRunStage,
     requireInteractiveTerminal,
+    assertHostPrerequisites: assertTestplayHostPrerequisites,
     command,
     refreshRuntimeConfig,
     checkNotaryOperationalPreflight,
@@ -1313,18 +1956,15 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     ...testDependencies,
   };
   if (process.platform !== "linux") throw new Error("The testplay launcher requires same-host Linux");
+  if (testDependencies.prepareIsolation || !testDependencies.loadLaunchInputs) {
+    await dependencies.prepareIsolation(configPath);
+  }
   const input = await dependencies.loadLaunchInputs(configPath);
   if (!checkOnly) {
-    dependencies.requireInteractiveTerminal();
-    if (!dependencies.environment.DISPLAY && !dependencies.environment.WAYLAND_DISPLAY) {
-      throw new Error("Run testplay from the dedicated Linux desktop session");
-    }
-    dependencies.command("bash", ["-c", commandAvailabilityCheck([
-      "unshare", "ss", "dbus-run-session", "dbus-update-activation-environment", "ps",
-      "mount", "findmnt", "ip", "nft", "curl", "openssl", "python3",
-    ])], "Linux launcher dependency check", {
-      env: buildIsolatedSystemCommandEnvironment(dependencies.environment),
-      includeOutput: true,
+    dependencies.assertHostPrerequisites({
+      environment: dependencies.environment,
+      commandImpl: dependencies.command,
+      requireTerminal: dependencies.requireInteractiveTerminal,
     });
   }
   let interrupted = false;
@@ -1347,6 +1987,7 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
   let isolatedEndAttempted = false;
   let isolatedEndFailure;
   let preserveRecoveryState = false;
+  let runStageManaged = false;
   let readyPacDigest;
   let sessionToken;
 
@@ -1399,34 +2040,60 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     }
   });
 
+  const verifyCandidate = async ({ envelopeRaw, trustedSigner, policy, independentInputs }) => {
+    if (interrupted) throw new Error("Testplay launch interrupted before publication");
+    if (trustedSigner.key_id !== input.trust.trusted_signer.key_id ||
+        trustedSigner.public_key_spki !== input.trust.trusted_signer.public_key_spki ||
+        policy.manifest_url !== input.trust.policy.manifest_url) {
+      throw new Error("APP and Notary approvals reference different Runtime Config trust");
+    }
+    const evidence = {
+      envelopeRaw, trustedSigner,
+      policy: { ...input.trust.policy, now_ms: Date.now() },
+      independentInputs: Object.fromEntries(Object.entries(independentInputs)
+        .map(([key, value]) => [key, Buffer.from(value)])),
+      registrationRaw: input.registrationRaw,
+      approvedRegistrationSha256: input.approvedRegistrationSha256,
+      notaryPublicConfigRaw: input.notaryPublicConfigRaw,
+      sessionRegistryRaw: input.sessionRegistryRaw,
+    };
+    dependencies.checkNotaryOperationalPreflight(evidence);
+    dependencies.assertApprovedTestplayTarget(input.target, independentInputs);
+    candidateEvidence = {
+      ...evidence,
+      envelopeRaw: Buffer.from(envelopeRaw),
+      trustedSigner: structuredClone(trustedSigner),
+    };
+  };
+
   try {
+    if (!checkOnly) {
+      let status = await dependencies.refreshRuntimeConfig(input.runtimeConfig, "--status");
+      if (status.state !== "INSTALLED_READBACK_VERIFIED" ||
+          typeof status.workerReferenceUntil !== "string") {
+        const resumed = await dependencies.refreshRuntimeConfig(
+          input.runtimeConfig, "--resume", { verifyCandidate },
+        );
+        if (resumed.state !== "INSTALLED_NO_FRESHNESS_VERIFIED") {
+          throw new Error(
+            `Pending Runtime Config operation remains unresolved (${resumed.state ?? "unknown state"})`,
+          );
+        }
+        status = await dependencies.refreshRuntimeConfig(input.runtimeConfig, "--status");
+        if (status.state !== "INSTALLED_READBACK_VERIFIED" ||
+            typeof status.workerReferenceUntil !== "string") {
+          throw new Error("Runtime Config status did not confirm the resumed Release");
+        }
+      }
+      console.log(JSON.stringify({
+        event: "testplay_runtime_config_status_verified",
+        epoch: status.epoch,
+        workerReferenceUntil: status.workerReferenceUntil,
+      }));
+    }
     publication = await dependencies.refreshRuntimeConfig(
       input.runtimeConfig, checkOnly ? "--prepare" : "--apply",
-      { async verifyCandidate({ envelopeRaw, trustedSigner, policy, independentInputs }) {
-        if (interrupted) throw new Error("Testplay launch interrupted before publication");
-        if (trustedSigner.key_id !== input.trust.trusted_signer.key_id ||
-            trustedSigner.public_key_spki !== input.trust.trusted_signer.public_key_spki ||
-            policy.manifest_url !== input.trust.policy.manifest_url) {
-          throw new Error("APP and Notary approvals reference different Runtime Config trust");
-        }
-        const evidence = {
-          envelopeRaw, trustedSigner,
-          policy: { ...input.trust.policy, now_ms: Date.now() },
-          independentInputs: Object.fromEntries(Object.entries(independentInputs)
-            .map(([key, value]) => [key, Buffer.from(value)])),
-          registrationRaw: input.registrationRaw,
-          approvedRegistrationSha256: input.approvedRegistrationSha256,
-          notaryPublicConfigRaw: input.notaryPublicConfigRaw,
-          sessionRegistryRaw: input.sessionRegistryRaw,
-        };
-        dependencies.checkNotaryOperationalPreflight(evidence);
-        dependencies.assertApprovedTestplayTarget(input.target, independentInputs);
-        candidateEvidence = {
-          ...evidence,
-          envelopeRaw: Buffer.from(envelopeRaw),
-          trustedSigner: structuredClone(trustedSigner),
-        };
-      } },
+      { verifyCandidate },
     );
     if (checkOnly) {
       console.log(JSON.stringify({ ...publication, notary: "OFFLINE_PREFLIGHT_VERIFIED" }));
@@ -1439,6 +2106,10 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     assertRuntimeConfigCurrent(publication);
     const inputFingerprint = testplayInputFingerprint(input);
     await recheckLaunchInputs(inputFingerprint, input.target);
+    if (input.runProfile?.runId) {
+      await dependencies.setRunStage(configPath, input.runProfile.runId, "running");
+      runStageManaged = true;
+    }
     console.log(`Runtime Config epoch ${publication.epoch} is published and Freshness-verified.`);
     serviceBroker = dependencies.startProcess(process.execPath, [input.network.hostBrokerScript],
       dependencies.buildServiceEnvironment(dependencies.environment));
@@ -1549,15 +2220,25 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
       if (!cleanupFailures.includes(isolatedEndFailure)) cleanupFailures.push(isolatedEndFailure);
     }
     await attemptCleanup("cleanup_game_egress", async () => gameEgress?.close());
-    if (sessionDirectory) {
-      await attemptCleanup("cleanup_pac_state_readback", () =>
-        dependencies.assertPacStateAbsent(input.pacStateFile));
+    let pacStateAbsent = false;
+    if (runStageManaged) {
+      await attemptCleanup("cleanup_pac_state_readback", async () => {
+        await dependencies.assertPacStateAbsent(input.pacStateFile);
+        pacStateAbsent = true;
+      });
     }
     await attemptCleanup("cleanup_service_broker", () =>
       dependencies.stopProcess(serviceBroker, "SIGTERM", undefined, "host service broker"));
     if (sessionDirectory && !preserveRecoveryState) {
       await attemptCleanup("cleanup_session_directory", () =>
         rm(sessionDirectory, { recursive: true }));
+    }
+    if (runStageManaged) {
+      const finalStage = pacStateAbsent && !preserveRecoveryState && cleanupFailures.length === 0
+        ? "ended"
+        : "recovery_required";
+      await attemptCleanup("cleanup_testplay_profile_state", () =>
+        dependencies.setRunStage(configPath, input.runProfile.runId, finalStage));
     }
     process.removeListener("SIGINT", onSignal);
     process.removeListener("SIGTERM", onSignal);
@@ -1579,16 +2260,53 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       console.error(`isolated testplay runtime: ${error.message}`);
       process.exitCode = 1;
     }
+} else if (args[0] === "--isolated-preflight") {
+  const [, handoffPath, ...extra] = args;
+  try {
+    if (!handoffPath || extra.length) throw new Error("Invalid internal isolated-preflight invocation");
+    process.exitCode = await launchIsolatedPreflight(resolve(handoffPath));
+  } catch (error) {
+    console.error(`isolated testplay preflight: ${error.message}`);
+    process.exitCode = 1;
+  }
   } else {
+  const prepareIsolationOnly = args.at(-1) === "--prepare-isolation";
+  if (prepareIsolationOnly) args.pop();
+  const cleanupIsolationOnly = args.at(-1) === "--cleanup-isolation";
+  if (cleanupIsolationOnly) args.pop();
+  const resumeEvidenceOnly = args.at(-1) === "--resume-evidence";
+  if (resumeEvidenceOnly) args.pop();
   const checkOnly = args.at(-1) === "--check";
   if (checkOnly) args.pop();
   const [path, ...extra] = args;
   try {
-    if (path?.startsWith("--") || extra.length) {
-      throw new Error("Usage: pnpm tlsn:testplay [LAUNCH_CONFIG_JSON] [--check]");
+    if ((prepareIsolationOnly && cleanupIsolationOnly) ||
+        ((prepareIsolationOnly || cleanupIsolationOnly || resumeEvidenceOnly) && checkOnly) ||
+        (resumeEvidenceOnly && (prepareIsolationOnly || cleanupIsolationOnly)) ||
+        path?.startsWith("--") || extra.length) {
+      throw new Error(
+        "Usage: pnpm tlsn:testplay [LAUNCH_CONFIG_JSON] [--prepare-isolation|--cleanup-isolation|--resume-evidence|--check]",
+      );
     }
     const configPath = resolveTestplayLaunchConfig(path, process.env.FUSOU_TESTPLAY_LAUNCH_CONFIG);
-    process.exitCode = await launchTestplay(configPath, checkOnly);
+    if (prepareIsolationOnly) {
+      console.log(JSON.stringify(await prepareTestplayIsolation(configPath), null, 2));
+      process.exitCode = 0;
+    } else if (cleanupIsolationOnly) {
+      console.log(JSON.stringify(await cleanupTestplayIsolation(configPath), null, 2));
+      process.exitCode = 0;
+    } else if (resumeEvidenceOnly) {
+      console.log(JSON.stringify(
+        await resumeTestplayEvidenceCleanup(configPath),
+        null,
+        2,
+      ));
+      process.exitCode = 0;
+    } else if (checkOnly) {
+      process.exitCode = await launchTestplay(configPath, true);
+    } else {
+      process.exitCode = await launchTestplayOneCommand(configPath);
+    }
   } catch (error) {
     console.error(`tlsn:testplay: ${error.message}`);
     process.exitCode = 1;

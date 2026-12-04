@@ -1,29 +1,122 @@
 import { randomBytes, randomUUID, createPrivateKey, createPublicKey, createHash } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import { spawnSync } from "node:child_process";
 import {
   chmod, lstat, mkdir, open, readFile, realpath, rename, rm,
 } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  readTestplayAuthCleanupReceiptForProfile,
+  readTestplayRunProfile,
+  writeTestplayAuthCleanupReceiptForProfile,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-profile.mjs";
 
 const PROJECT_REF = "yakmlupdjpgsbxfopjja";
 const SUPABASE_URL = `https://${PROJECT_REF}.supabase.co`;
+const MANAGEMENT_TOKEN_FILE_ENV = "FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE";
+const MANAGEMENT_TOKEN_ENV = "SUPABASE_ACCESS_TOKEN";
 const TESTPLAY_WEB_HOST = "tlsn-web.fusou.dev";
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const PACKAGE_ROOT = path.resolve(path.dirname(SCRIPT_PATH), "..");
-const PENDING_FILE = ".tlsn-testplay-auth-device.pending.json";
-const STATE_FILE = ".tlsn-testplay-auth-device.state.json";
 const SESSION_FILE = "fusou-auth-session.json";
 const DEVICE_FILE = "fusou-auth-device-key.json";
 const DEVICE_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const API_MEMBER_ID = /^[1-9][0-9]{15}$/u;
+const MANAGEMENT_PREFLIGHT_COLUMNS = [
+  "database_role_schema_usage",
+  "mapping_table_present",
+  "mapping_select",
+  "mapping_delete",
+  "service_role_schema_usage",
+  "service_role_bypasses_rls",
+  "owner_table_present",
+  "owner_select",
+  "device_table_present",
+  "device_select",
+  "device_update",
+  "nonce_table_present",
+  "nonce_select",
+  "nonce_delete",
+  "proof_table_present",
+  "proof_select",
+];
+const MANAGEMENT_PREFLIGHT_SQL = `
+WITH target_relations AS (
+  SELECT
+    to_regclass('public.member_id_mapping') AS mapping,
+    to_regclass('public.user_member_map') AS owner_map,
+    to_regclass('public.user_devices') AS devices,
+    to_regclass('public.anon_sync_nonce_consumptions') AS nonce_consumptions,
+    to_regclass('public.tlsn_device_proof_consumptions') AS proof_consumptions
+)
+SELECT
+  has_schema_privilege(current_user, 'public', 'USAGE') AS database_role_schema_usage,
+  mapping IS NOT NULL AS mapping_table_present,
+  CASE WHEN mapping IS NULL THEN false ELSE has_table_privilege(current_user, mapping, 'SELECT') END AS mapping_select,
+  CASE WHEN mapping IS NULL THEN false ELSE has_table_privilege(current_user, mapping, 'DELETE') END AS mapping_delete,
+  has_schema_privilege('service_role', 'public', 'USAGE') AS service_role_schema_usage,
+  COALESCE((SELECT rolbypassrls FROM pg_roles WHERE rolname = 'service_role'), false) AS service_role_bypasses_rls,
+  owner_map IS NOT NULL AS owner_table_present,
+  CASE WHEN owner_map IS NULL THEN false ELSE has_table_privilege('service_role', owner_map, 'SELECT') END AS owner_select,
+  devices IS NOT NULL AS device_table_present,
+  CASE WHEN devices IS NULL THEN false ELSE has_table_privilege('service_role', devices, 'SELECT') END AS device_select,
+  CASE WHEN devices IS NULL THEN false ELSE has_table_privilege('service_role', devices, 'UPDATE') END AS device_update,
+  nonce_consumptions IS NOT NULL AS nonce_table_present,
+  CASE WHEN nonce_consumptions IS NULL THEN false ELSE has_table_privilege('service_role', nonce_consumptions, 'SELECT') END AS nonce_select,
+  CASE WHEN nonce_consumptions IS NULL THEN false ELSE has_table_privilege('service_role', nonce_consumptions, 'DELETE') END AS nonce_delete,
+  proof_consumptions IS NOT NULL AS proof_table_present,
+  CASE WHEN proof_consumptions IS NULL THEN false ELSE has_table_privilege('service_role', proof_consumptions, 'SELECT') END AS proof_select
+FROM target_relations;
+`;
 
 function assertOwnedPrivate(info, label, directory = false) {
   if ((directory ? !info.isDirectory() : !info.isFile()) ||
       (info.mode & 0o077) !== 0 ||
       (typeof process.getuid === "function" && info.uid !== process.getuid())) {
     throw new Error(`${label} must be an owner-only ${directory ? "directory" : "file"}`);
+  }
+}
+
+function assertScopedManagementToken(token) {
+  if (typeof token !== "string" || !token.startsWith("sbp_fc") || !token || /\s/u.test(token)) {
+    throw new Error("Stored token is not a scoped Supabase access token");
+  }
+}
+
+export async function readTestplayManagementAccessToken({
+  environment = process.env,
+  openFile = open,
+} = {}) {
+  const tokenPath = environment[MANAGEMENT_TOKEN_FILE_ENV];
+  if (!tokenPath) {
+    throw new Error(`Missing dedicated Supabase management token file reference (${MANAGEMENT_TOKEN_FILE_ENV})`);
+  }
+  if (!path.isAbsolute(tokenPath) || !fsConstants.O_NOFOLLOW) {
+    throw new Error("Dedicated Supabase management token reference must be an absolute regular-file path");
+  }
+
+  let handle;
+  try {
+    if (await realpath(tokenPath) !== tokenPath) {
+      throw new Error("Dedicated Supabase management token path must not use symlinks");
+    }
+    handle = await openFile(tokenPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    assertOwnedPrivate(await handle.stat(), "dedicated Supabase management token");
+    const token = (await handle.readFile("utf8")).trim();
+    assertScopedManagementToken(token);
+    return token;
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      throw new Error("Dedicated Supabase management token file is missing");
+    }
+    if (error.code === "ELOOP") {
+      throw new Error("Dedicated Supabase management token path must not use symlinks");
+    }
+    throw error;
+  } finally {
+    await handle?.close();
   }
 }
 
@@ -131,6 +224,17 @@ function validateIdentityRecord(record) {
   }
 }
 
+export async function selectTestplayAuthAction(profile) {
+  const pending = await maybePrivateJson(profile.pendingPath, "testplay identity pending state");
+  if (pending) return "--resume";
+  const state = await maybePrivateJson(profile.statePath, "testplay identity state");
+  if (state) {
+    validateIdentityRecord(state);
+    throw new Error("Existing testplay Auth/device state must be cleaned up before another run");
+  }
+  return "--prepare";
+}
+
 function responseFailure(label, response) {
   throw new Error(`${label} failed (HTTP ${response.status})`);
 }
@@ -189,13 +293,14 @@ export async function resolveTestplayProfile(launchConfigPath) {
   const launchInfo = await lstat(launchPath);
   assertOwnedPrivate(launchInfo, "testplay launch config");
   const config = JSON.parse(await readFile(launchPath, "utf8"));
-  if (config.schemaVersion !== 1 || !config.app?.profileDirectory) {
+  if (config.schemaVersion !== 1 || !config.app) {
     throw new Error("Invalid testplay launch configuration");
   }
-
-  const profile = path.resolve(path.dirname(launchPath), config.app.profileDirectory);
-  const profileInfo = await lstat(profile);
-  assertOwnedPrivate(profileInfo, "isolated APP profile", true);
+  const run = await readTestplayRunProfile(launchPath);
+  if (run.stage === "running" || run.stage === "recovery_required") {
+    throw new Error("Testplay Auth/device operations require an ended APP and confirmed PAC state");
+  }
+  const profile = run.profileDirectory;
   const appData = path.join(profile, "xdg-data", "fusou");
   const appDataInfo = await lstat(appData);
   assertOwnedPrivate(appDataInfo, "isolated APP data directory", true);
@@ -214,13 +319,14 @@ export async function resolveTestplayProfile(launchConfigPath) {
   }
   return {
     launchPath,
+    runId: run.runId,
     profile,
     appData,
     sessionPath: path.join(appData, SESSION_FILE),
     devicePath: path.join(appData, DEVICE_FILE),
-    pacStatePath: path.join(appData, "linux-pac-settings.state"),
-    pendingPath: path.join(profile, PENDING_FILE),
-    statePath: path.join(profile, STATE_FILE),
+    pacStatePath: run.pacStatePath,
+    pendingPath: run.pendingPath,
+    statePath: run.statePath,
   };
 }
 
@@ -598,6 +704,32 @@ $cleanup$;
   }
 
   async function cleanup() {
+    const confirmedCleanup = await readTestplayAuthCleanupReceiptForProfile(
+      profile.profile,
+      profile.runId,
+    );
+    if (confirmedCleanup) {
+      try {
+        await lstat(profile.pacStatePath);
+        throw new Error("PAC state still exists; restore it before cleaning up testplay Auth/device data");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      await Promise.all([
+        rm(profile.sessionPath, { force: true }),
+        rm(profile.devicePath, { force: true }),
+        rm(profile.statePath, { force: true }),
+        rm(profile.pendingPath, { force: true }),
+      ]);
+      return {
+        state: "TESTPLAY_AUTH_DEVICE_CLEANED",
+        authUserDeleted: true,
+        deviceRevokedAndDeleted: true,
+        ownerMappingDeleted: true,
+        publicIdMappingDeleted: true,
+        appCredentialsRemoved: true,
+      };
+    }
     const state = await maybePrivateJson(profile.statePath, "testplay identity state");
     const intent = await maybePrivateJson(profile.pendingPath, "testplay identity pending state");
     const record = state ?? intent;
@@ -709,6 +841,7 @@ $cleanup$;
         remainingDeviceRows.length || remainingProofRows.length || remainingNonceRows.length) {
       throw new Error("Testplay Auth/device cleanup readback is incomplete");
     }
+    await writeTestplayAuthCleanupReceiptForProfile(profile.profile, profile.runId);
     await rm(profile.sessionPath, { force: true });
     await rm(profile.devicePath, { force: true });
     await rm(profile.statePath, { force: true });
@@ -723,31 +856,58 @@ $cleanup$;
     };
   }
 
-  return { prepare: async () => {
+  async function prepare() {
     await createIntent();
     return resume();
-  }, resume, cleanup };
+  }
+
+  async function ensure() {
+    return (await selectTestplayAuthAction(profile)) === "--resume"
+      ? resume()
+      : prepare();
+  }
+
+  return { prepare, resume, cleanup, ensure };
 }
 
-function revealedServiceRoleKey() {
-  const result = spawnSync("npx", [
-    "--offline", "--yes", "supabase@3.2.0",
-    "projects", "api-keys", "--reveal",
-    `--remote=${PROJECT_REF}`, "--output", "json",
-  ], {
+function managedSupabaseEnvironment(accessToken, source = process.env) {
+  const environment = { ...source };
+  delete environment[MANAGEMENT_TOKEN_ENV];
+  delete environment[MANAGEMENT_TOKEN_FILE_ENV];
+  delete environment.SUPABASE_DB_PASSWORD;
+  environment[MANAGEMENT_TOKEN_ENV] = accessToken;
+  return environment;
+}
+
+function runManagedSupabaseCli(args, accessToken, label, {
+  environment = process.env,
+  spawnSyncImpl = spawnSync,
+} = {}) {
+  assertScopedManagementToken(accessToken);
+  const result = spawnSyncImpl("npx", args, {
     cwd: PACKAGE_ROOT,
+    env: managedSupabaseEnvironment(accessToken, environment),
     encoding: "utf8",
     timeout: 120_000,
     maxBuffer: 4 * 1024 * 1024,
   });
   if (result.error || result.status !== 0) {
-    throw new Error("Could not read the dedicated Supabase server credential from the managed CLI");
+    throw new Error(`${label} failed for the dedicated Supabase project`);
   }
+  return result.stdout;
+}
+
+function revealedServiceRoleKey(accessToken, options) {
+  const stdout = runManagedSupabaseCli([
+    "--offline", "--yes", "supabase@3.2.0",
+    "projects", "api-keys", "--reveal",
+    `--remote=${PROJECT_REF}`, "--output", "json",
+  ], accessToken, "Dedicated Supabase API-key read", options);
   let payload;
   try {
-    payload = JSON.parse(result.stdout);
+    payload = JSON.parse(stdout);
   } catch {
-    throw new Error("Managed Supabase CLI returned invalid key metadata");
+    throw new Error("Dedicated Supabase API-key read returned invalid metadata");
   }
   const keys = Array.isArray(payload) ? payload : payload.keys ?? payload.api_keys ?? [];
   const entry = keys.find((key) =>
@@ -758,25 +918,124 @@ function revealedServiceRoleKey() {
   return secret;
 }
 
-function remoteDatabaseQuery(sql) {
-  const result = spawnSync("npx", [
+function remoteDatabaseQuery(sql, accessToken, {
+  label = "Dedicated Supabase mapping cleanup query",
+  ...options
+} = {}) {
+  const args = [
     "--offline", "--yes", "supabase@3.2.0",
-    "db", "query", `--remote=${PROJECT_REF}`, "--yes", "--output", "json", sql,
-  ], {
-    cwd: PACKAGE_ROOT,
-    encoding: "utf8",
-    timeout: 120_000,
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  if (result.error || result.status !== 0) {
-    throw new Error("Dedicated Supabase mapping cleanup query failed");
+    "db", "query", `--remote=${PROJECT_REF}`, "--yes",
+  ];
+  args.push("--output", "json", sql);
+  return runManagedSupabaseCli(
+    args,
+    accessToken,
+    label,
+    options,
+  );
+}
+
+function databaseQueryRows(output) {
+  let payload;
+  try {
+    payload = JSON.parse(output);
+  } catch {
+    throw new Error("Dedicated Supabase deletion preflight returned invalid query metadata");
   }
+  const pending = [payload];
+  const visited = new Set();
+  const isPreflightRow = (row) =>
+    row && typeof row === "object" && !Array.isArray(row) &&
+    MANAGEMENT_PREFLIGHT_COLUMNS.every((column) => Object.hasOwn(row, column));
+  while (pending.length) {
+    const value = pending.shift();
+    if (!value || typeof value !== "object" || visited.has(value)) continue;
+    visited.add(value);
+    if (Array.isArray(value)) {
+      if (value.length > 0 && value.every(isPreflightRow)) {
+        return value;
+      }
+      pending.push(...value);
+      continue;
+    }
+    if (isPreflightRow(value)) {
+      return [value];
+    }
+    for (const key of ["result", "results", "rows", "data", "table"]) {
+      if (Object.hasOwn(value, key)) pending.push(value[key]);
+    }
+  }
+  throw new Error("Dedicated Supabase deletion preflight returned no result row");
+}
+
+async function checkTestplayManagementAuthority({
+  accessToken,
+  environment = process.env,
+  spawnSyncImpl = spawnSync,
+} = {}) {
+  const serviceRoleKey = revealedServiceRoleKey(accessToken, { environment, spawnSyncImpl });
+  if (!serviceRoleKey) {
+    throw new Error("Dedicated Supabase Auth authority is unavailable");
+  }
+  const output = remoteDatabaseQuery(MANAGEMENT_PREFLIGHT_SQL, accessToken, {
+    label: "Dedicated Supabase deletion preflight query",
+    environment,
+    spawnSyncImpl,
+  });
+  const rows = databaseQueryRows(output);
+  if (rows.length !== 1 ||
+      MANAGEMENT_PREFLIGHT_COLUMNS.some((column) => rows[0][column] !== true)) {
+    throw new Error("Dedicated Supabase preparation/cleanup preflight denied");
+  }
+  return {
+    serviceRoleKey,
+    result: {
+      projectRef: PROJECT_REF,
+      state: "TESTPLAY_MANAGEMENT_PREFLIGHT_PASSED",
+    },
+  };
+}
+
+export async function verifyTestplayManagementAuthority(options = {}) {
+  const { result } = await checkTestplayManagementAuthority(options);
+  return result;
+}
+
+async function loadAndCheckTestplayManagementAuthority({
+  environment = process.env,
+  openFile = open,
+  spawnSyncImpl = spawnSync,
+} = {}) {
+  const accessToken = await readTestplayManagementAccessToken({ environment, openFile });
+  const authority = await checkTestplayManagementAuthority({
+    accessToken,
+    environment,
+    spawnSyncImpl,
+  });
+  return { ...authority, accessToken };
+}
+
+export async function verifyTestplayManagementAuthorityFromEnvironment(options = {}) {
+  const { result } = await loadAndCheckTestplayManagementAuthority(options);
+  return result;
+}
+
+export async function runTestplayAuthActionWithPreflight(action, {
+  preflight,
+  operation,
+} = {}) {
+  const authority = await preflight();
+  if (action === "--preflight") return authority;
+  if (!["--prepare", "--resume", "--ensure", "--cleanup"].includes(action)) {
+    throw new Error("Invalid testplay Auth/device action");
+  }
+  return operation(action);
 }
 
 async function main(args) {
   const action = args[0];
-  if (!["--prepare", "--resume", "--cleanup"].includes(action)) {
-    throw new Error("Usage: node tlsn-testplay-auth-device.mjs --prepare|--resume|--cleanup --launch-config <absolute-path>");
+  if (!["--preflight", "--prepare", "--resume", "--ensure", "--cleanup"].includes(action)) {
+    throw new Error("Usage: node tlsn-testplay-auth-device.mjs --preflight|--prepare|--resume|--ensure|--cleanup --launch-config <absolute-path>");
   }
   const index = args.indexOf("--launch-config");
   const launchPath = index >= 0 ? args[index + 1] : null;
@@ -788,17 +1047,45 @@ async function main(args) {
     throw new Error("The testplay Auth/device CLI requires the original .tlsn-testplay/launch.json");
   }
   const profile = await resolveTestplayProfile(launchPath);
-  const manager = createTestplayAuthDeviceManager({
-    serviceRoleKey: revealedServiceRoleKey(),
-    databaseQuery: remoteDatabaseQuery,
-    profile,
+  let authority;
+  const result = await runTestplayAuthActionWithPreflight(action, {
+    async preflight() {
+      authority = await loadAndCheckTestplayManagementAuthority();
+      return authority.result;
+    },
+    async operation(selectedAction) {
+      const manager = createTestplayAuthDeviceManager({
+        serviceRoleKey: authority.serviceRoleKey,
+        databaseQuery: (sql, options) =>
+          remoteDatabaseQuery(sql, authority.accessToken, options),
+        profile,
+      });
+      return selectedAction === "--prepare"
+        ? manager.prepare()
+        : selectedAction === "--resume"
+          ? manager.resume()
+          : selectedAction === "--ensure"
+            ? manager.ensure()
+            : manager.cleanup();
+    },
   });
-  const result = action === "--prepare"
-    ? await manager.prepare()
-    : action === "--resume"
-      ? await manager.resume()
-      : await manager.cleanup();
-  console.log(JSON.stringify(result, null, 2));
+  if (action === "--preflight") {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (action === "--cleanup") {
+    const cleanupReceipt = await readTestplayAuthCleanupReceiptForProfile(
+      profile.profile,
+      profile.runId,
+    );
+    console.log(JSON.stringify({
+      ...result,
+      cleanupReceipt: cleanupReceipt ? "REMOTE_CLEANUP_CONFIRMED" : "MISSING",
+      profileCleanup: "DEFERRED_UNTIL_EVIDENCE_PRESERVATION",
+    }, null, 2));
+  } else {
+    console.log(JSON.stringify(result, null, 2));
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === SCRIPT_PATH) {

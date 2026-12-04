@@ -1,14 +1,25 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
   createTestplayAuthDeviceManager,
   deviceKeyFromSeed,
+  readTestplayManagementAccessToken,
   resolveTestplayProfile,
+  runTestplayAuthActionWithPreflight,
+  selectTestplayAuthAction,
+  verifyTestplayManagementAuthority,
+  verifyTestplayManagementAuthorityFromEnvironment,
 } from "./tlsn-testplay-auth-device.mjs";
+import {
+  createTestplayRunProfile,
+  removeTestplayRunProfile,
+  setTestplayRunStage,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-profile.mjs";
 
 const dedicatedSupabaseOrigin = "https://yakmlupdjpgsbxfopjja.supabase.co";
 const trialUserId = "00000000-0000-4000-8000-000000000101";
@@ -18,6 +29,82 @@ const otherUserId = "00000000-0000-4000-8000-000000000201";
 const otherDeviceId = "00000000-0000-4000-8000-000000000202";
 const otherPublicId = "00000000-0000-4000-8000-000000000203";
 const otherApiMemberId = "9999999999999999";
+
+test("Auth ensure resumes pending identity state and refuses to create a second completed identity", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "tlsn-testplay-auth-action-"));
+  await chmod(root, 0o700);
+  const profile = {
+    pendingPath: path.join(root, "identity.pending.json"),
+    statePath: path.join(root, "identity.json"),
+  };
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  assert.equal(await selectTestplayAuthAction(profile), "--prepare");
+  const runId = "00000000-0000-4000-8000-000000000301";
+  const record = {
+    schemaVersion: 1,
+    projectRef: "yakmlupdjpgsbxfopjja",
+    runId,
+    apiMemberId: "1000000000000000",
+    email: `tlsn-testplay-${runId}@example.invalid`,
+  };
+  await writeFile(profile.pendingPath, JSON.stringify(record), { mode: 0o600 });
+  assert.equal(await selectTestplayAuthAction(profile), "--resume");
+  await writeFile(profile.statePath, JSON.stringify(record), { mode: 0o600 });
+  assert.equal(await selectTestplayAuthAction(profile), "--resume");
+  await rm(profile.pendingPath);
+  await assert.rejects(
+    selectTestplayAuthAction(profile),
+    /must be cleaned up before another run/u,
+  );
+});
+
+async function createGeneratedProfileFixture(t, { mutateConfig } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "tlsn-testplay-auth-profile-"));
+  const launchDir = path.join(root, ".tlsn-testplay");
+  await mkdir(launchDir, { mode: 0o700 });
+  const certificatePath = path.join(root, "approved-service-ca.pem");
+  const keyPath = path.join(root, "fixture-ca-key.pem");
+  const generated = spawnSync("openssl", [
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    "-keyout", keyPath, "-out", certificatePath, "-days", "1",
+    "-subj", "/CN=FUSOU Testplay Fixture CA",
+  ], { encoding: "utf8", timeout: 15_000 });
+  assert.equal(generated.status, 0, "test CA generation must succeed");
+  await chmod(certificatePath, 0o600);
+  const certificate = await readFile(certificatePath);
+  const launchPath = path.join(launchDir, "launch.json");
+  await writeFile(launchPath, JSON.stringify({
+    schemaVersion: 1,
+    runtimeConfig: "/unused/runtime-config.json",
+    networkIsolation: {
+      serviceCaBundlePath: "../approved-service-ca.pem",
+      serviceCaBundleSha256: createHash("sha256").update(certificate).digest("hex"),
+    },
+    app: { profileDirectory: "/tmp/removed-testplay-profile" },
+  }), { mode: 0o600 });
+  const run = await createTestplayRunProfile(launchPath);
+  await setTestplayRunStage(launchPath, run.runId, "network_verified");
+  let originalConfig;
+  if (mutateConfig) {
+    const configPath = path.join(run.appData, "user", "configs.toml");
+    const contents = await readFile(configPath, "utf8");
+    originalConfig = contents;
+    await writeFile(configPath, mutateConfig(contents), { mode: 0o600 });
+  }
+  t.after(async () => {
+    if (originalConfig) {
+      await writeFile(
+        path.join(run.appData, "user", "configs.toml"),
+        originalConfig,
+        { mode: 0o600 },
+      );
+    }
+    await removeTestplayRunProfile(launchPath, run.runId);
+    await rm(root, { recursive: true, force: true });
+  });
+  return { launchPath, run };
+}
 
 async function createLifecycleFixture(t, {
   failFirstDeviceReadback = false,
@@ -29,6 +116,7 @@ async function createLifecycleFixture(t, {
   t.after(() => rm(root, { recursive: true, force: true }));
   const profile = {
     profile: root,
+    runId: "00000000-0000-4000-8000-000000000401",
     appData: path.join(root, "xdg-data", "fusou"),
     pendingPath: path.join(root, "identity.pending.json"),
     statePath: path.join(root, "identity.json"),
@@ -210,6 +298,196 @@ async function createLifecycleFixture(t, {
   return { manager, profile, state };
 }
 
+test("management token references are owner-only scoped-token files and missing references fail closed", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "tlsn-testplay-management-token-"));
+  await chmod(root, 0o700);
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  await assert.rejects(
+    readTestplayManagementAccessToken({ environment: {} }),
+    /FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE/u,
+  );
+  let cliCalls = 0;
+  await assert.rejects(
+    verifyTestplayManagementAuthorityFromEnvironment({
+      environment: {},
+      spawnSyncImpl() {
+        cliCalls += 1;
+      },
+    }),
+    /FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE/u,
+  );
+  assert.equal(cliCalls, 0);
+
+  const tokenPath = path.join(root, "access-token");
+  await writeFile(tokenPath, "sbp_fcsynthetic_scoped_token\n", { mode: 0o600 });
+  assert.equal(await readTestplayManagementAccessToken({
+    environment: { FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE: tokenPath },
+  }), "sbp_fcsynthetic_scoped_token");
+
+  await chmod(tokenPath, 0o644);
+  await assert.rejects(
+    readTestplayManagementAccessToken({
+      environment: { FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE: tokenPath },
+    }),
+    /owner-only file/u,
+  );
+  await chmod(tokenPath, 0o600);
+  await writeFile(tokenPath, "sbp_legacy_token\n", { mode: 0o600 });
+  await assert.rejects(
+    readTestplayManagementAccessToken({
+      environment: { FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE: tokenPath },
+    }),
+    /scoped Supabase access token/u,
+  );
+
+  const linkPath = path.join(root, "access-token-link");
+  await writeFile(tokenPath, "sbp_fcsynthetic_scoped_token\n", { mode: 0o600 });
+  await symlink(tokenPath, linkPath);
+  await assert.rejects(
+    readTestplayManagementAccessToken({
+      environment: { FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE: linkPath },
+    }),
+    /must not use symlinks/u,
+  );
+});
+
+test("management preflight scopes both pinned CLI calls to the dedicated project and isolates its token", async () => {
+  const accessToken = "sbp_fcsynthetic_scoped_management_token";
+  const inherited = {
+    PATH: process.env.PATH,
+    SUPABASE_ACCESS_TOKEN: "inherited-not-authorized",
+    SUPABASE_DB_PASSWORD: "not-used",
+    FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE: "/private/managed-token-file",
+  };
+  const calls = [];
+  const permissions = {
+    database_role_schema_usage: true,
+    mapping_table_present: true,
+    mapping_select: true,
+    mapping_delete: true,
+    service_role_schema_usage: true,
+    service_role_bypasses_rls: true,
+    owner_table_present: true,
+    owner_select: true,
+    device_table_present: true,
+    device_select: true,
+    device_update: true,
+    nonce_table_present: true,
+    nonce_select: true,
+    nonce_delete: true,
+    proof_table_present: true,
+    proof_select: true,
+  };
+  const result = await verifyTestplayManagementAuthority({
+    accessToken,
+    projectRef: "not-a-supported-override",
+    environment: inherited,
+    spawnSyncImpl(binary, args, options) {
+      calls.push({ binary, args, env: options.env });
+      if (args.includes("api-keys")) {
+        return {
+          status: 0,
+          stdout: JSON.stringify([{ name: "service_role", api_key: "synthetic-service-role-key" }]),
+        };
+      }
+      return { status: 0, stdout: JSON.stringify([permissions]) };
+    },
+  });
+  assert.deepEqual(result, {
+    projectRef: "yakmlupdjpgsbxfopjja",
+    state: "TESTPLAY_MANAGEMENT_PREFLIGHT_PASSED",
+  });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(({ binary, args, env }) =>
+    binary === "npx" &&
+    args.includes("--remote=yakmlupdjpgsbxfopjja") &&
+    env.SUPABASE_ACCESS_TOKEN === accessToken &&
+    env.FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE === undefined &&
+    env.SUPABASE_DB_PASSWORD === undefined));
+  assert.ok(calls[0].args.includes("--reveal"));
+  assert.ok(calls[0].args.includes("--offline"));
+  assert.ok(!calls[1].args.includes("--read-only"));
+  assert.ok(calls[1].args.includes("--output"));
+  const query = calls[1].args.at(-1);
+  assert.match(query, /^\s*WITH target_relations AS \(/u);
+  assert.match(query, /FROM target_relations;\s*$/u);
+  assert.doesNotMatch(query, /\b(?:INSERT|UPDATE|GRANT|ALTER|DROP|TRUNCATE)\s+/iu);
+  assert.ok(!JSON.stringify(result).includes("synthetic-service-role-key"));
+  assert.ok(calls.every(({ args }) => !args.some((argument) =>
+    argument.includes(accessToken) || argument.includes("synthetic-service-role-key"))));
+});
+
+test("management preflight fails on missing deletion privileges and before any Auth operation", async () => {
+  const accessToken = "sbp_fcsynthetic_scoped_management_token";
+  const calls = [];
+  const permissions = {
+    database_role_schema_usage: true,
+    mapping_table_present: true,
+    mapping_select: true,
+    mapping_delete: false,
+    service_role_schema_usage: true,
+    service_role_bypasses_rls: true,
+    owner_table_present: true,
+    owner_select: true,
+    device_table_present: true,
+    device_select: true,
+    device_update: true,
+    nonce_table_present: true,
+    nonce_select: true,
+    nonce_delete: true,
+    proof_table_present: true,
+    proof_select: true,
+  };
+  await assert.rejects(
+    verifyTestplayManagementAuthority({
+      accessToken,
+      spawnSyncImpl(_binary, args) {
+        calls.push(args);
+        return args.includes("api-keys")
+          ? {
+            status: 0,
+            stdout: JSON.stringify([{ name: "service_role", api_key: "synthetic-key" }]),
+          }
+          : { status: 0, stdout: JSON.stringify([permissions]) };
+      },
+    }),
+    /preparation\/cleanup preflight denied/u,
+  );
+  assert.equal(calls.length, 2);
+
+  let authOperationCalls = 0;
+  for (const action of ["--prepare", "--resume", "--ensure", "--cleanup"]) {
+    await assert.rejects(
+      runTestplayAuthActionWithPreflight(action, {
+        async preflight() {
+          throw new Error("management authority denied");
+        },
+        async operation() {
+          authOperationCalls += 1;
+        },
+      }),
+      /management authority denied/u,
+    );
+  }
+  assert.equal(authOperationCalls, 0);
+});
+
+test("management preflight stops before database access if API-key read is denied", async () => {
+  const calls = [];
+  await assert.rejects(
+    verifyTestplayManagementAuthority({
+      accessToken: "sbp_fcsynthetic_scoped_management_token",
+      spawnSyncImpl(_binary, args) {
+        calls.push(args);
+        return { status: 1, stdout: "", stderr: "private CLI error" };
+      },
+    }),
+    /API-key read failed for the dedicated Supabase project/u,
+  );
+  assert.equal(calls.length, 1);
+});
+
 test("derives the APP device-key file format from one Ed25519 seed", () => {
   const seed = randomBytes(32);
   const record = deviceKeyFromSeed(seed.toString("base64"), "2026-12-03T00:00:00.000Z");
@@ -220,68 +498,35 @@ test("derives the APP device-key file format from one Ed25519 seed", () => {
   assert.match(createHash("sha256").update(Buffer.from(record.public_key, "base64")).digest("hex"), /^[0-9a-f]{64}$/u);
 });
 
-test("resolves only the isolated APP profile with dedicated WEB Auth endpoints", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "tlsn-testplay-auth-profile-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const launchDir = path.join(root, ".tlsn-testplay");
-  const profile = path.join(root, "app-profile");
-  const appData = path.join(profile, "xdg-data", "fusou");
-  const userDir = path.join(appData, "user");
-  await mkdir(launchDir, { mode: 0o700 });
-  await mkdir(userDir, { recursive: true, mode: 0o700 });
-  await chmod(profile, 0o700);
-  await chmod(appData, 0o700);
-  const appConfig = [
-    "[app.auth]",
-    'anonymous_sync_v2_register_endpoint = "https://tlsn-web.fusou.dev/api/auth/anonymous-sync/v2/register"',
-    'anonymous_sync_v2_challenge_endpoint = "https://tlsn-web.fusou.dev/api/auth/anonymous-sync/v2/challenge"',
-    'anonymous_sync_v2_refresh_endpoint = "https://tlsn-web.fusou.dev/api/auth/anonymous-sync/v2/refresh"',
-    'anonymous_sync_v2_complete_endpoint = "https://tlsn-web.fusou.dev/api/auth/anonymous-sync/v2/complete"',
-    "",
-  ].join("\n");
-  await writeFile(path.join(userDir, "configs.toml"), appConfig, { mode: 0o600 });
-  const launchPath = path.join(launchDir, "launch.json");
-  await writeFile(launchPath, JSON.stringify({
-    schemaVersion: 1,
-    app: { profileDirectory: "../app-profile" },
-  }), { mode: 0o600 });
-
+test("resolves the generated isolated profile instead of a deleted legacy profile path", async (t) => {
+  const { launchPath, run } = await createGeneratedProfileFixture(t);
   const resolved = await resolveTestplayProfile(launchPath);
-  assert.equal(resolved.profile, profile);
-  assert.equal(resolved.appData, appData);
+  assert.equal(resolved.profile, run.profileDirectory);
+  assert.equal(resolved.runId, run.runId);
+  assert.equal(resolved.appData, run.appData);
   assert.equal(path.basename(resolved.sessionPath), "fusou-auth-session.json");
+  const appConfig = await readFile(path.join(run.appData, "user", "configs.toml"), "utf8");
+  const endpoints = [...appConfig.matchAll(/https:\/\/[^"'\s]*\/api\/auth\/[^"'\s]*/gu)]
+    .map(([endpoint]) => new URL(endpoint));
+  assert.ok(endpoints.length >= 4);
+  assert.ok(endpoints.every((endpoint) => endpoint.hostname === "tlsn-web.fusou.dev"));
 });
 
-test("rejects non-dedicated Auth endpoints and non-dedicated Supabase targets", async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "tlsn-testplay-auth-negative-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const launchDir = path.join(root, ".tlsn-testplay");
-  const profile = path.join(root, "app-profile");
-  const appData = path.join(profile, "xdg-data", "fusou");
-  const userDir = path.join(appData, "user");
-  await mkdir(launchDir, { mode: 0o700 });
-  await mkdir(userDir, { recursive: true, mode: 0o700 });
-  await chmod(profile, 0o700);
-  await chmod(appData, 0o700);
-  await writeFile(path.join(userDir, "configs.toml"), [
-    "[app.auth]",
-    'anonymous_sync_v2_register_endpoint = "https://tlsn-web.fusou.dev/api/auth/a"',
-    'anonymous_sync_v2_challenge_endpoint = "https://tlsn-web.fusou.dev/api/auth/b"',
-    'anonymous_sync_v2_refresh_endpoint = "https://tlsn-web.fusou.dev/api/auth/c"',
-    'anonymous_sync_v2_complete_endpoint = "https://example.invalid/api/auth/d"',
-    "",
-  ].join("\n"), { mode: 0o600 });
-  const launchPath = path.join(launchDir, "launch.json");
-  await writeFile(launchPath, JSON.stringify({
-    schemaVersion: 1,
-    app: { profileDirectory: "../app-profile" },
-  }), { mode: 0o600 });
-  await assert.rejects(resolveTestplayProfile(launchPath), /dedicated TLSN WEB/u);
+test("rejects modified generated APP config and non-dedicated Supabase targets", async (t) => {
+  const { launchPath, run } = await createGeneratedProfileFixture(t, {
+    mutateConfig(contents) {
+      return contents.replace('url = "about:blank"', 'url = "https://example.invalid/"');
+    },
+  });
+  await assert.rejects(
+    resolveTestplayProfile(launchPath),
+    /Generated testplay isolation input changed/u,
+  );
 
   assert.throws(() => createTestplayAuthDeviceManager({
     baseUrl: "https://other-project.supabase.co",
     serviceRoleKey: "test-only",
-    profile: { profile, appData },
+    profile: { profile: run.profileDirectory, appData: run.appData },
     databaseQuery() {},
   }), /fixed dedicated project/u);
 });
@@ -356,6 +601,13 @@ test("prepare resumes one dedicated non-anonymous owner/device and cleanup delet
   ]) {
     await assert.rejects(lstat(pathname), { code: "ENOENT" });
   }
+  const cleanupCallCount = state.calls.length;
+  assert.deepEqual(await manager.cleanup(), cleaned);
+  assert.equal(state.calls.length, cleanupCallCount);
+  const cleanupReceipt = path.join(
+    profile.profile, ".testplay-records", "auth-cleanup-confirmed.json",
+  );
+  assert.equal((await stat(cleanupReceipt)).mode & 0o777, 0o600);
 });
 
 test("rejects anonymous Auth sessions and mismatched registered owner or device keys", async (t) => {

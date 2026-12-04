@@ -330,6 +330,8 @@ jobs:
           node --experimental-strip-types --test \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-refresh.test.mjs \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-launch.test.mjs \
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-evidence.test.mjs \
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-profile.test.mjs \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-game-egress.test.mjs \
             packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.test.mjs
 
