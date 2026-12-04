@@ -541,8 +541,7 @@ impl ShipGrowthSender {
 
         let timestamp_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_millis() as i64);
         let upload_snapshot = Self::build_normalized_upload_snapshot(snapshot);
 
         if self.local_sink.is_some() {

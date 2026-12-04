@@ -257,7 +257,7 @@ impl CloudTableStorageProvider {
         for (table_name, avro_data) in tables {
             let file_path = format!("{base_path}/{table_name}.avro");
             let self_clone = self.clone();
-            let table_name_clone = table_name.clone();
+            let table_name_clone = table_name;
             join_set.spawn(async move {
                 // Check if file already exists to avoid duplicates
                 if let Ok(true) = self_clone.cloud.file_exists(&file_path).await {

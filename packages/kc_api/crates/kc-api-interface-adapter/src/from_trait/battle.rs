@@ -2124,8 +2124,7 @@ impl From<kcapi_main::api_req_sortie::battleresult::ApiData> for InterfaceWrappe
     fn from(battle_result: kcapi_main::api_req_sortie::battleresult::ApiData) -> Self {
         let cell_no = KCS_CELLS_INDEX
             .lock()
-            .map(|cells| *cells.last().unwrap_or(&0))
-            .unwrap_or(0);
+            .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
         let result: BattleResult = InterfaceWrapper::from(battle_result).unwrap();
         Self(Battle {
@@ -2221,8 +2220,7 @@ impl From<kcapi_main::api_req_sortie::battle::ApiData> for InterfaceWrapper<Batt
 
         let cell_no = KCS_CELLS_INDEX
             .lock()
-            .map(|cells| *cells.last().unwrap_or(&0))
-            .unwrap_or(0);
+            .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
         let battle_order: Vec<BattleType> = kc_api_interface::battle_order_checked![
             BattleType::AirBaseAssult(()),
@@ -2306,8 +2304,7 @@ impl From<kcapi_main::api_req_battle_midnight::battle::ApiData> for InterfaceWra
 
         let cell_no = KCS_CELLS_INDEX
             .lock()
-            .map(|cells| *cells.last().unwrap_or(&0))
-            .unwrap_or(0);
+            .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
         let battle_order: Vec<BattleType> = kc_api_interface::battle_order_checked![
             BattleType::FriendlyForceAttack(()),
@@ -2377,8 +2374,7 @@ impl From<kcapi_main::api_req_battle_midnight::sp_midnight::ApiData> for Interfa
 
         let cell_no = KCS_CELLS_INDEX
             .lock()
-            .map(|cells| *cells.last().unwrap_or(&0))
-            .unwrap_or(0);
+            .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
         let mut battle_order: Vec<BattleType> = kc_api_interface::battle_order_checked![
             BattleType::FriendlyForceAttack(()),
@@ -2460,8 +2456,7 @@ impl From<kcapi_main::api_req_sortie::ld_airbattle::ApiData> for InterfaceWrappe
 
         let cell_no = KCS_CELLS_INDEX
             .lock()
-            .map(|cells| *cells.last().unwrap_or(&0))
-            .unwrap_or(0);
+            .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
         let battle_order: Vec<BattleType> = kc_api_interface::battle_order_checked![
             BattleType::AirBaseAirAttack(()),
@@ -2541,8 +2536,7 @@ impl From<kcapi_main::api_req_sortie::airbattle::ApiData> for InterfaceWrapper<B
 
         let cell_no = KCS_CELLS_INDEX
             .lock()
-            .map(|cells| *cells.last().unwrap_or(&0))
-            .unwrap_or(0);
+            .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
         let battle_order: Vec<BattleType> = kc_api_interface::battle_order_checked![
             BattleType::OpeningAirAttack(0),
