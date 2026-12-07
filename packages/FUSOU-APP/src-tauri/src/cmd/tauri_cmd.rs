@@ -503,6 +503,224 @@ pub async fn delete_pending_upload_item(
 }
 
 #[derive(Debug, Serialize)]
+pub struct PendingUploadPreview {
+    pub id: String,
+    pub pending_type: String,
+    pub target_url: String,
+    pub file_label: Option<String>,
+    pub content_type: Option<String>,
+    pub byte_size: usize,
+    pub kind: String,
+    pub mime_type: String,
+    pub content: String,
+    pub truncated: bool,
+    pub context_json: Option<String>,
+}
+
+const MAX_PENDING_IMAGE_PREVIEW_BYTES: usize = 10 * 1024 * 1024;
+const MAX_PENDING_TEXT_PREVIEW_BYTES: usize = 128 * 1024;
+const MAX_PENDING_JSON_PREVIEW_CHARS: usize = 256 * 1024;
+
+fn detect_image_mime(
+    bytes: &[u8],
+    file_label: Option<&str>,
+    content_type: Option<&str>,
+) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"BM") {
+        return Some("image/bmp");
+    }
+    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        return Some("image/x-icon");
+    }
+
+    if let Some(ext) = file_label
+        .and_then(|label| std::path::Path::new(label).extension())
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+    {
+        match ext.as_str() {
+            "png" => return Some("image/png"),
+            "jpg" | "jpeg" => return Some("image/jpeg"),
+            "gif" => return Some("image/gif"),
+            "webp" => return Some("image/webp"),
+            "bmp" => return Some("image/bmp"),
+            "ico" => return Some("image/x-icon"),
+            "svg" => return Some("image/svg+xml"),
+            "avif" => return Some("image/avif"),
+            _ => {}
+        }
+    }
+
+    match content_type
+        .map(|ct| ct.split(';').next().unwrap_or(ct).trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("image/png") => Some("image/png"),
+        Some("image/jpeg" | "image/jpg") => Some("image/jpeg"),
+        Some("image/gif") => Some("image/gif"),
+        Some("image/webp") => Some("image/webp"),
+        Some("image/bmp") => Some("image/bmp"),
+        Some("image/x-icon" | "image/vnd.microsoft.icon") => Some("image/x-icon"),
+        Some("image/svg+xml") => Some("image/svg+xml"),
+        Some("image/avif") => Some("image/avif"),
+        _ => None,
+    }
+}
+
+fn extract_pending_file_hints(
+    meta: &fusou_upload::pending_store::PendingMeta,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let context_json = meta.context.as_deref().map(|raw| {
+        serde_json::from_str::<serde_json::Value>(raw)
+            .and_then(|val| serde_json::to_string_pretty(&val))
+            .unwrap_or_else(|_| raw.to_string())
+    });
+
+    if let Some(raw) = meta.context.as_deref() {
+        if let Ok(context) = serde_json::from_str::<UploadContext>(raw) {
+            match context {
+                UploadContext::Asset {
+                    relative_path,
+                    key,
+                    content_type,
+                    ..
+                } => {
+                    let label = if relative_path.trim().is_empty() {
+                        Some(key)
+                    } else {
+                        Some(relative_path)
+                    };
+                    return (label, content_type, context_json);
+                }
+                UploadContext::Snapshot { .. } | UploadContext::Custom(_) => {}
+            }
+        }
+    }
+
+    let label = meta
+        .headers
+        .get("remote-path")
+        .or_else(|| meta.headers.get("Remote-Path"))
+        .cloned();
+    let content_type = meta
+        .headers
+        .get("content-type")
+        .or_else(|| meta.headers.get("Content-Type"))
+        .cloned();
+    (label, content_type, context_json)
+}
+
+fn truncate_utf8_chars(input: &str, max_chars: usize) -> (String, bool) {
+    if input.chars().count() <= max_chars {
+        return (input.to_string(), false);
+    }
+    let truncated: String = input.chars().take(max_chars).collect();
+    (truncated, true)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_pending_upload_preview(
+    id: String,
+    pending_store: tauri::State<'_, Arc<PendingStore>>,
+) -> Result<PendingUploadPreview, String> {
+    let trimmed_id = id.trim();
+    if trimmed_id.is_empty() {
+        return Err("id is required".to_string());
+    }
+
+    let meta = pending_store
+        .list_pending()
+        .into_iter()
+        .find(|item| item.id == trimmed_id)
+        .ok_or_else(|| format!("pending item not found: {trimmed_id}"))?;
+
+    let bytes = pending_store
+        .read_data(&meta)
+        .map_err(|e| format!("failed to read pending upload payload: {e}"))?;
+    let byte_size = bytes.len();
+    let pending_type = classify_pending_type(&meta.target_url, meta.context.as_deref());
+    let (file_label, content_type, context_json) = extract_pending_file_hints(&meta);
+
+    if let Some(image_mime) =
+        detect_image_mime(&bytes, file_label.as_deref(), content_type.as_deref())
+    {
+        if byte_size <= MAX_PENDING_IMAGE_PREVIEW_BYTES {
+            use base64::Engine as _;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            return Ok(PendingUploadPreview {
+                id: meta.id,
+                pending_type,
+                target_url: meta.target_url,
+                file_label,
+                content_type,
+                byte_size,
+                kind: "image".to_string(),
+                mime_type: image_mime.to_string(),
+                content: format!("data:{image_mime};base64,{encoded}"),
+                truncated: false,
+                context_json,
+            });
+        }
+    }
+
+    if let Ok(json_value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+        let pretty = serde_json::to_string_pretty(&json_value)
+            .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into_owned());
+        let (content, truncated) = truncate_utf8_chars(&pretty, MAX_PENDING_JSON_PREVIEW_CHARS);
+        return Ok(PendingUploadPreview {
+            id: meta.id,
+            pending_type,
+            target_url: meta.target_url,
+            file_label,
+            content_type,
+            byte_size,
+            kind: "json".to_string(),
+            mime_type: "application/json".to_string(),
+            content,
+            truncated,
+            context_json,
+        });
+    }
+
+    let truncated = byte_size > MAX_PENDING_TEXT_PREVIEW_BYTES;
+    let slice = if truncated {
+        &bytes[..MAX_PENDING_TEXT_PREVIEW_BYTES]
+    } else {
+        &bytes[..]
+    };
+    let content = String::from_utf8_lossy(slice).into_owned();
+    let mime_type = content_type
+        .clone()
+        .unwrap_or_else(|| "text/plain".to_string());
+
+    Ok(PendingUploadPreview {
+        id: meta.id,
+        pending_type,
+        target_url: meta.target_url,
+        file_label,
+        content_type,
+        byte_size,
+        kind: "text".to_string(),
+        mime_type,
+        content,
+        truncated,
+        context_json,
+    })
+}
+
+#[derive(Debug, Serialize)]
 pub struct PendingRetryItemStatus {
     pub id: String,
     pub pending_type: String,

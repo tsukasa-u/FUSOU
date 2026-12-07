@@ -33,6 +33,33 @@ type PendingRetryStatus = {
   items: PendingRetryItemStatus[];
 };
 
+type PendingUploadPreview = {
+  id: string;
+  pending_type: string;
+  target_url: string;
+  file_label?: string | null;
+  content_type?: string | null;
+  byte_size: number;
+  kind: "json" | "image" | "text";
+  mime_type: string;
+  content: string;
+  truncated: boolean;
+  context_json?: string | null;
+};
+
+type PreviewModalState = {
+  id: string;
+  loading: boolean;
+  preview: PendingUploadPreview | null;
+  error: string | null;
+};
+
+const formatByteSize = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
+
 type SuppressionEntryStatus = {
   key: string;
   expires_at_ms: number;
@@ -193,6 +220,10 @@ export function DataCollectionStatusComponent() {
     createSignal<ConfirmModalState | null>(null);
   const [confirmSubmitting, setConfirmSubmitting] =
     createSignal<boolean>(false);
+  const [previewModalState, setPreviewModalState] =
+    createSignal<PreviewModalState | null>(null);
+  const [previewCopied, setPreviewCopied] = createSignal<boolean>(false);
+  let previewRequestSeq = 0;
   const [activeAction, setActiveAction] = createSignal<string | null>(null);
 
   const [shipGrowthStatus, setShipGrowthStatus] =
@@ -451,6 +482,60 @@ export function DataCollectionStatusComponent() {
     });
   };
 
+  const openPreviewModal = async (id: string) => {
+    if (!isTauri()) {
+      setPendingRetryResult(createDesktopRuntimeSummary("Preview pending item"));
+      return;
+    }
+    const seq = ++previewRequestSeq;
+    setPreviewCopied(false);
+    setPreviewModalState({
+      id,
+      loading: true,
+      preview: null,
+      error: null,
+    });
+    try {
+      const preview = await invoke<PendingUploadPreview>(
+        "get_pending_upload_preview",
+        { id },
+      );
+      if (seq !== previewRequestSeq) return;
+      setPreviewModalState({
+        id,
+        loading: false,
+        preview,
+        error: null,
+      });
+    } catch (e: unknown) {
+      if (seq !== previewRequestSeq) return;
+      setPreviewModalState({
+        id,
+        loading: false,
+        preview: null,
+        error: getErrorMessage(e),
+      });
+    }
+  };
+
+  const closePreviewModal = () => {
+    previewRequestSeq += 1;
+    setPreviewCopied(false);
+    setPreviewModalState(null);
+  };
+
+  const copyPreviewContent = async () => {
+    const preview = previewModalState()?.preview;
+    if (!preview || preview.kind === "image") return;
+    try {
+      await navigator.clipboard.writeText(preview.content);
+      setPreviewCopied(true);
+      setTimeout(() => setPreviewCopied(false), 1500);
+    } catch (e) {
+      console.error("Failed to copy preview content:", e);
+    }
+  };
+
   const requestConfirmAction = (state: ConfirmModalState) => {
     if (isUiLocked() || confirmModalState()) return;
     setConfirmModalState(state);
@@ -634,6 +719,18 @@ export function DataCollectionStatusComponent() {
                                     <div class="flex items-center gap-1">
                                       <button
                                         type="button"
+                                        class={`btn btn-ghost border border-base-300 ${COMPACT_ROW_BUTTON_SIZE_CLASS}`}
+                                        disabled={
+                                          confirmSubmitting() || isUiLocked()
+                                        }
+                                        onClick={() => {
+                                          void openPreviewModal(item.id);
+                                        }}
+                                      >
+                                        View
+                                      </button>
+                                      <button
+                                        type="button"
                                         class={`btn btn-primary enabled:border-primary-content ${COMPACT_ROW_BUTTON_SIZE_CLASS}`}
                                         disabled={
                                           retryingItemId() === item.id ||
@@ -733,6 +830,161 @@ export function DataCollectionStatusComponent() {
           </div>
         </section>
       </div>
+
+      <Show when={previewModalState()}>
+        {(modal) => (
+          <dialog class="modal modal-open" open>
+            <div class="modal-box max-w-3xl border border-base-300 space-y-3">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 space-y-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="font-bold text-base">Pending Upload Content</h3>
+                    <span class="font-mono text-xs opacity-70">
+                      {modal().id.slice(0, 8)}
+                    </span>
+                    <Show when={modal().preview}>
+                      {(preview) => (
+                        <>
+                          <span
+                            class={`badge badge-sm font-mono uppercase ${
+                              preview().kind === "json"
+                                ? "badge-info"
+                                : preview().kind === "image"
+                                  ? "badge-success"
+                                  : "badge-ghost"
+                            }`}
+                          >
+                            {preview().kind}
+                          </span>
+                          <span class="badge badge-sm badge-outline font-mono">
+                            {formatByteSize(preview().byte_size)}
+                          </span>
+                          <span class="text-xs font-mono text-base-content/60">
+                            {preview().mime_type}
+                          </span>
+                        </>
+                      )}
+                    </Show>
+                  </div>
+                  <Show when={modal().preview?.file_label}>
+                    {(label) => (
+                      <div
+                        class="text-xs font-mono text-base-content/75 truncate"
+                        title={label()}
+                      >
+                        {label()}
+                      </div>
+                    )}
+                  </Show>
+                </div>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-ghost btn-circle shrink-0"
+                  onClick={closePreviewModal}
+                  aria-label="Close preview"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <Show when={modal().loading}>
+                <div class="flex items-center justify-center py-12 gap-2 text-sm text-base-content/70">
+                  <span class="loading loading-spinner loading-sm" />
+                  Loading payload...
+                </div>
+              </Show>
+
+              <Show when={modal().error}>
+                {(err) => (
+                  <div class="alert alert-error text-xs">
+                    <span>{err()}</span>
+                  </div>
+                )}
+              </Show>
+
+              <Show when={modal().preview}>
+                {(preview) => (
+                  <div class="space-y-3">
+                    <Show when={preview().truncated}>
+                      <div class="alert alert-warning py-2 text-xs">
+                        <span>
+                          Payload is large ({formatByteSize(preview().byte_size)}
+                          ); showing truncated preview.
+                        </span>
+                      </div>
+                    </Show>
+
+                    <Show when={preview().kind === "image"}>
+                      <div class="rounded-lg border border-base-300 bg-base-200/60 p-4 flex items-center justify-center overflow-auto max-h-[60vh]">
+                        <img
+                          src={preview().content}
+                          alt={preview().file_label ?? preview().id}
+                          class="max-h-[54vh] max-w-full object-contain rounded"
+                        />
+                      </div>
+                    </Show>
+
+                    <Show when={preview().kind === "json"}>
+                      <pre class="font-mono text-xs bg-base-200/70 rounded-lg border border-base-300 p-3 overflow-auto max-h-[55vh] whitespace-pre">
+                        {preview().content}
+                      </pre>
+                    </Show>
+
+                    <Show when={preview().kind === "text"}>
+                      <pre class="font-mono text-xs bg-base-200/70 rounded-lg border border-base-300 p-3 overflow-auto max-h-[55vh] whitespace-pre-wrap break-all">
+                        {preview().content}
+                      </pre>
+                    </Show>
+
+                    <Show when={preview().context_json}>
+                      {(ctxJson) => (
+                        <details class="rounded-lg border border-base-300 bg-base-200/30 px-3 py-2 text-xs">
+                          <summary class="cursor-pointer font-semibold text-base-content/75 select-none">
+                            Metadata &amp; Context ({preview().target_url})
+                          </summary>
+                          <pre class="mt-2 font-mono text-[11px] overflow-auto max-h-40 whitespace-pre">
+                            {ctxJson()}
+                          </pre>
+                        </details>
+                      )}
+                    </Show>
+                  </div>
+                )}
+              </Show>
+
+              <div class="modal-action mt-2">
+                <Show
+                  when={
+                    modal().preview && modal().preview?.kind !== "image"
+                  }
+                >
+                  <button
+                    type="button"
+                    class={`btn btn-outline ${CONFIRM_BUTTON_SIZE_CLASS}`}
+                    onClick={() => {
+                      void copyPreviewContent();
+                    }}
+                  >
+                    {previewCopied() ? "Copied" : "Copy"}
+                  </button>
+                </Show>
+                <button
+                  type="button"
+                  class={`btn btn-primary ${CONFIRM_BUTTON_SIZE_CLASS}`}
+                  onClick={closePreviewModal}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <form method="dialog" class="modal-backdrop">
+              <button type="button" onClick={closePreviewModal}>
+                close
+              </button>
+            </form>
+          </dialog>
+        )}
+      </Show>
 
       <Show when={confirmModalState()}>
         {(modalState) => (

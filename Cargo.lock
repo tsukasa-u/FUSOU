@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "fusou-storage"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cap-std",
  "chrono",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "fusou-upload"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "chrono",

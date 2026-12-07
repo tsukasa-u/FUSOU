@@ -44,6 +44,7 @@ commands.allow = [
   "retry_pending_upload_item_now",
   "delete_pending_upload_item",
   "get_pending_upload_retry_status",
+  "get_pending_upload_preview",
   "get_ship_growth_suppression_status",
   "get_quest_tree_suppression_status",
   "get_remodel_suppression_status",
