@@ -70,6 +70,16 @@ fn save_auth_attempt_flag(attempted: bool, member_id: Option<&str>) {
     let _ = std::fs::write(&flag_path, serde_json::to_string(&data).unwrap_or_default());
 }
 
+/// Clear in-memory and on-disk anonymous auth attempt tracking so a subsequent login re-authenticates.
+pub(crate) fn clear_auth_attempt_flag() {
+    ANONYMOUS_AUTH_ATTEMPTED.store(false, Ordering::SeqCst);
+    if let Ok(mut guard) = LAST_AUTHENTICATED_MEMBER_ID.lock() {
+        *guard = None;
+    }
+    let flag_path = get_ROAMING_DIR().join("fusou-auth-attempt.json");
+    let _ = std::fs::remove_file(flag_path);
+}
+
 #[allow(non_snake_case)]
 pub fn get_ROAMING_DIR() -> PathBuf {
     return ROAMING_DIR

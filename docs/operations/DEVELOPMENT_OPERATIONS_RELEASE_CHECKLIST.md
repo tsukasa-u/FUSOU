@@ -325,7 +325,7 @@ APP リリースは GitHub Actions（`publish_and_create_version_tag.yml`）が�
 
 - `packages/FUSOU-APP/package.json` の `version` を `x.y.z` 形式で更新済みであること。
 - 直近の公開タグ `fusou-v*` より version が単調増加していること。
-- 以下の GitHub Secrets が有効であること: `DOTENV_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+- 以下の GitHub Secrets が有効であること: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（`FUSOU-APP` のビルドでは `DOTENV_PRIVATE_KEY` 不要）
 
 ### 8.2 GitHub Actions での公開手順（タグ作成込み）
 

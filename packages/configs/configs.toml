@@ -3,7 +3,7 @@
 # Settings marked with "Requires restart to take effect." apply after restarting FUSOU.
 
 # Must match the configs crate version. Configurations without this field are treated as v0.
-version = "0.5.1"
+version = "0.5.2"
 
 [proxy]
 # Whether to save KanColle API requests
@@ -173,6 +173,11 @@ save_file_location = ""
     # Requires restart to take effect.
     enable_discord_integration = false
 
+    # Discord Application ID (Client ID) used for Discord Rich Presence.
+    # This is a public identifier; override with your own Discord Application ID if desired.
+    # Requires restart to take effect.
+    client_id = "1282786219973148763"
+
     # Whether to use a custom message for Discord Rich Presence
     # Requires restart to take effect.
     use_custom_message = false
@@ -295,10 +300,6 @@ save_file_location = ""
     # default is false
     # Requires restart to take effect.
     allow_auth = false
-
-    # Authentication page URL
-    # The URL to open when authentication is required
-    auth_page_url = "https://fusou.dev/auth/local/signin"
 
     # v2 anonymous-sync endpoints (pepper + Ed25519 device key)
     # Standard path for current builds.

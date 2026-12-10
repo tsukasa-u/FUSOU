@@ -561,53 +561,56 @@ fn setup_tray(
                         let manager = { auth_manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() };
 
                         tauri::async_runtime::spawn(async move {
-                            match manager.peek_session().await {
-                                Ok(Some(_session)) => {
-                                    notify::show(
-                                        &app_handle,
-                                        "Session Check",
-                                        "Session is valid"
-                                    );
-                                }
-                                Ok(None) => {
-                                    if !configs::get_user_configs_for_app().auth.get_allow_auth() {
-                                        notify::show(
-                                            &app_handle,
-                                            "Authentication Disabled",
-                                            "Authentication & Cloud Sync is disabled in Settings (app.auth.allow_auth = false)."
-                                        );
-                                        return;
-                                    }
+                            if !configs::get_user_configs_for_app().auth.get_allow_auth() {
+                                notify::show(
+                                    &app_handle,
+                                    "Authentication Disabled",
+                                    "Authentication & Cloud Sync is disabled in Settings (app.auth.allow_auth = false)."
+                                );
+                                return;
+                            }
 
-                                    notify::show(
-                                        &app_handle,
-                                        "Session Missing",
-                                        "Attempting background anonymous sign-in..."
-                                    );
+                            let member_dataset_id =
+                                crate::util::resolve_dataset_id_for_current_member(&manager).await;
+                            if manager
+                                .resolve_valid_dataset_token_for_upload(member_dataset_id.as_deref())
+                                .await
+                                .is_some()
+                            {
+                                notify::show(
+                                    &app_handle,
+                                    "Session Check",
+                                    "Upload dataset token is valid."
+                                );
+                                return;
+                            }
 
-                                    try_anonymous_auth(&app_handle).await;
+                            notify::show(
+                                &app_handle,
+                                "Session Missing",
+                                "Attempting background anonymous authentication..."
+                            );
 
-                                    if manager.is_authenticated().await {
-                                        notify::show(
-                                            &app_handle,
-                                            "Session Recovered",
-                                            "Background anonymous sign-in succeeded."
-                                        );
-                                    } else {
-                                        notify::show(
-                                            &app_handle,
-                                            "Session Unavailable",
-                                            "Background sign-in failed. Check network and try again."
-                                        );
-                                    }
-                                }
-                                Err(e) => {
-                                    notify::show(
-                                        &app_handle,
-                                        "Session Check Error",
-                                        &format!("Failed to check session: {e}")
-                                    );
-                                }
+                            try_anonymous_auth(&app_handle).await;
+
+                            let member_dataset_id =
+                                crate::util::resolve_dataset_id_for_current_member(&manager).await;
+                            if manager
+                                .resolve_valid_dataset_token_for_upload(member_dataset_id.as_deref())
+                                .await
+                                .is_some()
+                            {
+                                notify::show(
+                                    &app_handle,
+                                    "Session Recovered",
+                                    "Background anonymous authentication succeeded."
+                                );
+                            } else {
+                                notify::show(
+                                    &app_handle,
+                                    "Session Unavailable",
+                                    "Background authentication failed or KanColle member ID is not loaded yet."
+                                );
                             }
                         });
                     }
@@ -617,12 +620,14 @@ fn setup_tray(
                         let manager = { auth_manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() };
 
                         tauri::async_runtime::spawn(async move {
-                            match manager.clear().await {
+                            match manager.clear_dataset_tokens().await {
                                 Ok(()) => {
+                                    let _ = manager.clear().await;
+                                    crate::util::clear_auth_attempt_flag();
                                     notify::show(
                                         &app_handle,
                                         "Local Sign Out",
-                                        "Local tokens cleared. Anonymous session will be recreated automatically when needed."
+                                        "Local upload tokens cleared. Anonymous authentication will run automatically when needed."
                                     );
                                     let _ = app_handle.emit_to(
                                         "main",
@@ -634,7 +639,7 @@ fn setup_tray(
                                     notify::show(
                                         &app_handle,
                                         "Sign Out Error",
-                                        &format!("Failed to clear session: {e}")
+                                        &format!("Failed to clear local tokens: {e}")
                                     );
                                 }
                             }

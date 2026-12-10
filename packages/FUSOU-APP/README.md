@@ -20,15 +20,14 @@ Tauri v2 + SolidJS + Tailwind CSS で構築され、艦これの通信データ�
 ### 前提条件
 * **Node.js**: >= 22.16.x
 * **pnpm**: >= 10.14.x
-* **Rust**: >= 1.81.x
-* 各 OS 向けのビルドツールチェーン（Windows: C++ Build Tools, WebView2）
+* **Rust**: 1.91.1（ルートの `rust-toolchain.toml` で指定）
+* 各 OS 向けのビルドツールチェーン（Windows: C++ Build Tools, WebView2 / Linux: `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`）
 
-### 環境変数の準備
-リポジトリルートで環境変数を復号するか、適切な `.env` ファイルを配置してください。
-```bash
-# ルートディレクトリで実行
-pnpm env.decrypt
-```
+### 環境変数について
+**ローカル開発・ローカルビルドに `.env` ファイル・`dotenvx` 復号鍵・Supabase 認証情報は不要です。**
+* データ提出・同期は設定の `[app.auth].allow_auth = true` を有効化することで、FUSOU-WEB の v2 匿名認証（Ed25519 端末鍵 ＋ `dataset_token`）を通じて動作します（デフォルトは `false`）。
+* Discord Rich Presence の Application ID は `packages/configs/configs.toml` の `[app.discord].client_id` にデフォルト値が同梱されており、設定画面または環境変数 `DISCORD_CLIENT_ID` で任意に上書きできます。
+* `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` は公式リリースのアップデータ署名ビルド時のみ必要です。ローカルのリリースビルドは `pnpm tauri build --no-bundle` でそのまま実行できます。
 
 ---
 
@@ -38,6 +37,7 @@ pnpm env.decrypt
 | :--- | :--- |
 | `pnpm dev` | フロントエンドの Vite 開発サーバーを起動 (ポート 5173) |
 | `pnpm tauri dev` | Tauri デスクトップアプリを開発モードで起動 |
+| `pnpm tauri build --no-bundle` | 署名鍵なしでローカル用リリースバイナリをビルド |
 | `pnpm build` | フロントエンドのプロダクションビルド |
 | `pnpm check.tsc` | TypeScript の型チェック (`tsc --noEmit`) |
 | `pnpm lint` | ESLint によるコード検証 |

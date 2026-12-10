@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 
-use crate::auth::supabase;
+use crate::auth::period_tag;
 use crate::util::get_ROAMING_DIR;
 use crate::window::external::create_external_window;
 use crate::{
@@ -80,7 +80,7 @@ pub async fn launch_with_options(
                             .expect_or_log("failed to convert str")
                             .to_string();
 
-                        let period_tag = if let Some(tag) = supabase::get_period_tag().await { tag } else {
+                        let period_tag = if let Some(tag) = period_tag::get_period_tag().await { tag } else {
                             tracing::warn!("kc-period tag could not be determined; using fallback directory for local proxy storage (cloud upload is suspended)");
                             "unknown-period".to_string()
                         };

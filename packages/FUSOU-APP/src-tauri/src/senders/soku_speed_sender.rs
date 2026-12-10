@@ -179,7 +179,7 @@ impl SokuSpeedSender {
         let Some(sink) = &self.local_sink else {
             return Ok(false);
         };
-        let period_tag = crate::auth::supabase::get_cached_period_tag().await;
+        let period_tag = crate::auth::period_tag::get_cached_period_tag().await;
         let payload = Self::build_payload_value(
             upload_snapshot,
             payload_hash,
@@ -205,7 +205,7 @@ impl SokuSpeedSender {
             return Ok(false);
         };
 
-        let Some(period_tag) = crate::auth::supabase::get_period_tag().await else {
+        let Some(period_tag) = crate::auth::period_tag::get_period_tag().await else {
             tracing::warn!("soku_speed_sender: kc-period tag is unavailable; skipping upload to protect data integrity");
             return Err("kc-period tag is unavailable".into());
         };

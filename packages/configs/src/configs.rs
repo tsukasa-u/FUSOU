@@ -272,6 +272,7 @@ impl ConfigAppFont {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ConfigsAppDiscord {
     enable_discord_integration: Option<bool>,
+    client_id: Option<String>,
     use_custom_message: Option<bool>,
     custom_message: Option<String>,
     custom_details: Option<String>,
@@ -288,6 +289,18 @@ impl ConfigsAppDiscord {
                 .enable_discord_integration
                 .unwrap()
         })
+    }
+
+    pub fn get_client_id(&self) -> String {
+        match self.client_id {
+            Some(ref v) => v.trim().to_string(),
+            None => get_default_configs()
+                .app
+                .discord
+                .client_id
+                .clone()
+                .unwrap_or_default(),
+        }
     }
 
     pub fn get_use_custom_message(&self) -> bool {
@@ -638,7 +651,6 @@ impl ConfigsAppAssetSync {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ConfigsAppAuth {
     allow_auth: Option<bool>,
-    auth_page_url: Option<String>,
     anonymous_sync_v2_register_endpoint: Option<String>,
     anonymous_sync_v2_challenge_endpoint: Option<String>,
     anonymous_sync_v2_refresh_endpoint: Option<String>,
@@ -649,18 +661,6 @@ impl ConfigsAppAuth {
     pub fn get_allow_auth(&self) -> bool {
         self.allow_auth
             .unwrap_or_else(|| get_default_configs().app.auth.allow_auth.unwrap())
-    }
-
-    pub fn get_auth_page_url(&self) -> String {
-        match &self.auth_page_url {
-            Some(v) if !v.is_empty() => v.clone(),
-            _ => get_default_configs()
-                .app
-                .auth
-                .auth_page_url
-                .clone()
-                .unwrap(),
-        }
     }
 
     /// v2 anonymous-sync の各エンドポイント URL を返す。
@@ -1895,7 +1895,7 @@ mod tests {
 
     fn remove_test_config_files(path: &Path) {
         let _ = fs::remove_file(path);
-        for label in ["v0", "v1", "0.5.0", "0.5.1"] {
+        for label in ["v0", "v1", "0.5.0", "0.5.1", "0.5.2"] {
             let backup_path = path.with_extension(format!("toml.{label}.bak"));
             let _ = fs::remove_file(backup_path);
         }
@@ -2160,6 +2160,7 @@ mod tests {
         // Test App Discord defaults
         let empty_discord = ConfigsAppDiscord {
             enable_discord_integration: None,
+            client_id: None,
             use_custom_message: None,
             custom_message: None,
             custom_details: None,
@@ -2171,6 +2172,11 @@ mod tests {
             empty_discord.get_enable_discord_integration(),
             default_configs.app.discord.get_enable_discord_integration(),
             "discord enable_discord_integration getter should return configs.toml default"
+        );
+        assert_eq!(
+            empty_discord.get_client_id(),
+            default_configs.app.discord.get_client_id(),
+            "discord client_id getter should return configs.toml default"
         );
         assert_eq!(
             empty_discord.get_use_custom_message(),
@@ -2273,7 +2279,6 @@ mod tests {
         // Test App Auth defaults
         let empty_auth = ConfigsAppAuth {
             allow_auth: None,
-            auth_page_url: None,
             anonymous_sync_v2_register_endpoint: None,
             anonymous_sync_v2_challenge_endpoint: None,
             anonymous_sync_v2_refresh_endpoint: None,
@@ -2285,11 +2290,6 @@ mod tests {
             empty_auth.get_allow_auth(),
             default_configs.app.auth.get_allow_auth(),
             "auth allow_auth getter should return configs.toml default"
-        );
-        assert_eq!(
-            empty_auth.get_auth_page_url(),
-            default_configs.app.auth.get_auth_page_url(),
-            "auth auth_page_url getter should return configs.toml default"
         );
 
         // Test App Window defaults

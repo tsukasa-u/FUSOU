@@ -36,10 +36,6 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
           sudo apt install -y graphviz
-      - name: Setup dotenvx
-        run: |
-          curl -sfS https://dotenvx.sh | sh
-          DOTENV_PRIVATE_KEY=${{ secrets.DOTENV_PRIVATE_KEY }}
       - name: Run sccache-cache
         uses: mozilla-actions/sccache-action@v0.0.9
       - name: export dependencies dot
@@ -55,7 +51,7 @@ jobs:
       - name: Clean docs folder
         run: cargo clean --doc
       - name: Build docs
-        run: dotenvx run  -f .env --verbose --overload -- cargo doc --no-deps -p kc-api -p kc-api-dto -p kc-api-interface -p kc-api-database -p kc-api-interface-adapter -p kc-api-parser -p app -p proxy-https -p register_trait -p register_macro_derive_and_attr --document-private-items
+        run: cargo doc --no-deps -p kc-api -p kc-api-dto -p kc-api-interface -p kc-api-database -p kc-api-interface-adapter -p kc-api-parser -p app -p proxy-https -p register_trait -p register_macro_derive_and_attr --document-private-items
       - name: Add redirect
         run: echo '<meta http-equiv="refresh" content="0;url=app/index.html">' > target/doc/index.html
         working-directory: .

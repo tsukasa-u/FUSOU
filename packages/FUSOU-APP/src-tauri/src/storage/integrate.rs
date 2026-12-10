@@ -1,5 +1,5 @@
 use crate::{
-    auth::supabase,
+    auth::period_tag,
     storage::service::{acquire_port_table_guard, StorageService},
 };
 use fusou_upload::{PendingStore, UploadRetryService};
@@ -34,7 +34,7 @@ pub fn integrate_port_table(
 
         tracing::info!("Start to integrate port table in cloud storage");
 
-        let Some(pariod_tag) = supabase::get_period_tag().await else {
+        let Some(pariod_tag) = period_tag::get_period_tag().await else {
             tracing::warn!("integrate: kc-period tag is unavailable; skipping port table integration to protect data integrity");
             INTEGRATION_IN_PROGRESS.store(false, Ordering::SeqCst);
             return;

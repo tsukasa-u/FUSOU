@@ -67,31 +67,34 @@ Page stories import and render the Astro pages directly in the Storybook canvas.
 
 Ship images in Storybook use the public FUSOU asset-sync service and require a network connection; unavailable assets are not replaced with generic placeholders.
 
-## Enviroment Variables Management
+## Environment Variables Management
 
-We use [dotenvx](https://dotenvx.com/) to securely manage and encrypt environment variables for both local development and deployment. dotenvx enables encrypted `.env` files, making it easy to sync, share, and integrate environment variables across different environments and CI/CD pipelines while ensuring sensitive information remains protected.
+`FUSOU-APP` (desktop app) **does not require `.env`, `dotenvx`, or Supabase credentials** to build or run locally. Data submission uses anonymous v2 device authentication (`dataset_token`) against `FUSOU-WEB`, and Discord Rich Presence uses the default public Application ID in `packages/configs/configs.toml` (`[app.discord].client_id`, overridable via Settings or `DISCORD_CLIENT_ID`).
 
-| カテゴリ      | 変数名                                                        | 用途                               |
-| ------------- | ------------------------------------------------------------- | ---------------------------------- |
-| Supabase 認証 | VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY                     | フロントエンドからの Supabase 接続 |
-| SupabaseDB    | SUPABASE_DATABASE_URL                                         | バックエンドからのデータベース接続 |
-| Google OAuth  | GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET                        | Google 認証                        |
-| Discord RPC   | DISCORD_CLIENT_ID                                             | Discord Rich Presence 統合         |
-| Tauri 署名    | TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD | アプリケーション署名               |
+Server-side packages (`FUSOU-WEB`, `FUSOU-WORKFLOW`, `fusou-compaction-trigger`) use [dotenvx](https://dotenvx.com/) to securely manage and encrypt environment variables for local development and deployment.
+
+| 対象 | カテゴリ | 変数名 / 設定 | 用途 |
+| --- | --- | --- | --- |
+| FUSOU-APP（任意） | Discord RPC | `[app.discord].client_id` / `DISCORD_CLIENT_ID` | Discord Rich Presence 統合（デフォルト値同梱・任意上書き） |
+| FUSOU-APP（CI リリースのみ） | Tauri 署名 | `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 公式リリースバイナリのアップデータ署名 |
+| FUSOU-WEB / WORKFLOW | サーバー環境変数 | `packages/FUSOU-WEB/.env` 等（`dotenvx` 管理） | バックエンド API・Cloudflare Workers / Supabase 接続 |
 
 ## Set up FUSOU-APP for Dev
 
+No `.env` files or decryption keys are required to develop or build `FUSOU-APP` locally.
+
 ### PreRequirement 事前準備
 
-- pnpm (<https://pnpm.io/en/installation>)
-- rust (<https://rust-lang.org/en/tools/install/>)
+- Node.js (`>= 22.16.x`)
+- pnpm (`>= 10.14.x`, <https://pnpm.io/en/installation>)
+- Rust (`1.91.1`, managed via `rust-toolchain.toml`, <https://rust-lang.org/en/tools/install/>)
   - just (Optional) (<https://crates.io/crates/just>)
 
 ### 1. install module
 
 run on terminal
 
-```
+```bash
 cd "your-path-to-FUSOU"
 pnpm install
 ```
@@ -100,18 +103,23 @@ pnpm install
 
 on Linux(Ubuntu), you have to install additional libraries for Tauri v2:
 
-```
+```bash
 sudo apt update
 sudo apt install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 ```
 
-### 3. launch tauri
+### 3. launch or build tauri
 
 run on terminal
 
-```
+```bash
 cd "your-path-to-FUSOU"/packages/FUSOU-APP
+
+# Launch in dev mode
 pnpm tauri dev
+
+# Local release binary build (without installer bundling / signing keys)
+pnpm tauri build --no-bundle
 ```
 
 ## My idea 考えていること

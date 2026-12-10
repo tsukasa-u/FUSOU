@@ -21,14 +21,11 @@ npm install
 
 ### ステップ 2: 環境変数の設定
 
-```bash
-# FUSOU-APP (Tauri アプリ)
-cd packages/FUSOU-APP
-cp .env.example .env.local
-# エディタで .env.local を編集
+> **Note:** `FUSOU-APP`（Tauri デスクトップアプリ）はローカル開発・ビルドに `.env` ファイルや `dotenvx` 復号鍵を必要としません。以下の設定はバックエンドパッケージ（`FUSOU-WEB` / `FUSOU-WORKFLOW` 等）を開発・デプロイする場合にのみ必要です。
 
+```bash
 # FUSOU-WEB (Cloudflare Workers)
-cd ../FUSOU-WEB
+cd packages/FUSOU-WEB
 cp .env.example .env
 cp .env.example .env.production
 # dotenvx で暗号化

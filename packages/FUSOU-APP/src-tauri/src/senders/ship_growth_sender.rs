@@ -369,7 +369,7 @@ impl ShipGrowthSender {
             return Ok(ShipGrowthSendOutcome::Suppressed);
         };
         let local_hash = Self::local_content_hash(upload_snapshot);
-        let period_tag = crate::auth::supabase::get_cached_period_tag().await;
+        let period_tag = crate::auth::period_tag::get_cached_period_tag().await;
         let payload = Self::build_payload_value(
             upload_snapshot,
             &local_hash,
@@ -408,7 +408,7 @@ impl ShipGrowthSender {
         let caps_hash = Self::caps_suppression_hash(snapshot);
 
         tracing::debug!("ship_growth_sender: fetching period tag");
-        let Some(period_tag) = crate::auth::supabase::get_period_tag().await else {
+        let Some(period_tag) = crate::auth::period_tag::get_period_tag().await else {
             tracing::warn!("ship_growth_sender: kc-period tag is unavailable; skipping upload to protect data integrity");
             return Err("kc-period tag is unavailable".into());
         };

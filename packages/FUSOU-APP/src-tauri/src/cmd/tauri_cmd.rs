@@ -248,17 +248,34 @@ use fusou_auth::{AuthManager, FileStorage};
 #[derive(Debug, Serialize)]
 pub struct SessionHealth {
     pub has_session: bool,
-    pub access_token_len: usize,
-    pub refresh_token_len: usize,
+    pub allow_auth: bool,
+    pub dataset_id_present: bool,
+    pub token_len: usize,
+    pub expires_at: Option<String>,
     pub seems_valid: bool,
     pub reason: Option<String>,
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub async fn check_supabase_session_health(
+pub async fn check_auth_session_health(
     _window: tauri::Window,
     auth_manager: tauri::State<'_, Arc<Mutex<AuthManager<FileStorage>>>>,
 ) -> Result<SessionHealth, String> {
+    let allow_auth = configs::get_user_configs_for_app().auth.get_allow_auth();
+    if !allow_auth {
+        return Ok(SessionHealth {
+            has_session: false,
+            allow_auth: false,
+            dataset_id_present: false,
+            token_len: 0,
+            expires_at: None,
+            seems_valid: false,
+            reason: Some(
+                "Authentication is disabled in Settings (app.auth.allow_auth = false).".to_string(),
+            ),
+        });
+    }
+
     let manager = {
         let guard = auth_manager
             .lock()
@@ -266,25 +283,39 @@ pub async fn check_supabase_session_health(
         guard.clone()
     };
 
-    let session_opt = manager.peek_session().await.map_err(|e| e.to_string())?;
-    if let Some(session) = session_opt {
-        let access_len = session.access_token.len();
-        let refresh_len = session.refresh_token.len();
+    let member_dataset_id = crate::util::resolve_dataset_id_for_current_member(&manager).await;
+    let token_opt = manager
+        .resolve_valid_dataset_token_for_upload(member_dataset_id.as_deref())
+        .await;
 
+    if let Some(dataset_token) = token_opt {
+        let expires_soon = dataset_token.expires_at <= chrono::Utc::now() + chrono::Duration::days(1);
+        let reason = if expires_soon {
+            Some("Dataset token expires within 24 hours and will auto-refresh on next login.".to_string())
+        } else {
+            None
+        };
         Ok(SessionHealth {
             has_session: true,
-            access_token_len: access_len,
-            refresh_token_len: refresh_len,
+            allow_auth: true,
+            dataset_id_present: dataset_token.dataset_id.is_some(),
+            token_len: dataset_token.token.len(),
+            expires_at: Some(dataset_token.expires_at.to_rfc3339()),
             seems_valid: true,
-            reason: None,
+            reason,
         })
     } else {
         Ok(SessionHealth {
             has_session: false,
-            access_token_len: 0,
-            refresh_token_len: 0,
+            allow_auth: true,
+            dataset_id_present: member_dataset_id.is_some(),
+            token_len: 0,
+            expires_at: None,
             seems_valid: false,
-            reason: Some("no session stored".to_string()),
+            reason: Some(
+                "No active dataset token stored yet (issued automatically after KanColle login)."
+                    .to_string(),
+            ),
         })
     }
 }
@@ -301,9 +332,14 @@ pub async fn force_local_sign_out(
         guard.clone()
     };
 
-    manager.clear().await.map_err(|e| e.to_string())?;
+    manager
+        .clear_dataset_tokens()
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = manager.clear().await;
+    crate::util::clear_auth_attempt_flag();
 
-    // Tell frontend to drop tokens immediately.
+    // Tell frontend to drop any legacy cached tokens immediately.
     let _ = window.app_handle().emit_to(
         "main",
         events::SET_SUPABASE_TOKENS,

@@ -29,4 +29,5 @@ pub mod integrate;
 pub mod retry_handler;
 pub mod submit_data;
 
+#[cfg(feature = "gdrive")]
 pub use fusou_storage::CloudProviderFactory;

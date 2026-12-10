@@ -12,12 +12,42 @@ fn get_enable_integration() -> bool {
         .get_enable_discord_integration()
 }
 
+fn non_empty_trimmed(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+fn resolve_client_id_from(
+    config_client_id: Option<&str>,
+    runtime_env: Option<&str>,
+    build_env: Option<&str>,
+) -> Option<String> {
+    non_empty_trimmed(config_client_id)
+        .or_else(|| non_empty_trimmed(runtime_env))
+        .or_else(|| non_empty_trimmed(build_env))
+}
+
+fn resolve_client_id() -> Option<String> {
+    let config_id = configs::get_user_configs_for_app().discord.get_client_id();
+    let runtime_env = std::env::var("DISCORD_CLIENT_ID").ok();
+    resolve_client_id_from(
+        Some(config_id.as_str()),
+        runtime_env.as_deref(),
+        std::option_env!("DISCORD_CLIENT_ID"),
+    )
+}
+
 fn create_client() -> Result<DiscordIpcClient, String> {
-    let Some(client_id) = std::option_env!("DISCORD_CLIENT_ID") else {
-        return Err("failed to get DISCORD_CLIENT_ID env variable".to_string());
+    let Some(client_id) = resolve_client_id() else {
+        return Err(
+            "Discord client_id is not configured (set app.discord.client_id in configs.toml or DISCORD_CLIENT_ID)"
+                .to_string(),
+        );
     };
 
-    Ok(DiscordIpcClient::new(client_id))
+    Ok(DiscordIpcClient::new(&client_id))
 }
 
 fn ensure_client_initialized(client_slot: &mut Option<DiscordIpcClient>) -> bool {
@@ -155,4 +185,26 @@ pub fn close() {
     }
 
     *guard = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_client_id_prefers_config_then_runtime_env_then_build_env() {
+        assert_eq!(
+            resolve_client_id_from(Some(" 111 "), Some("222"), Some("333")),
+            Some("111".to_string())
+        );
+        assert_eq!(
+            resolve_client_id_from(Some("   "), Some(" 222 "), Some("333")),
+            Some("222".to_string())
+        );
+        assert_eq!(
+            resolve_client_id_from(None, Some(""), Some(" 333 ")),
+            Some("333".to_string())
+        );
+        assert_eq!(resolve_client_id_from(Some(""), Some(" "), None), None);
+    }
 }

@@ -395,6 +395,19 @@ export const PRIMARY_CONFIG_SECTIONS: readonly ConfigSectionSpec[] = [
         requiresRestart: true,
       },
       {
+        key: "app.discord.client_id",
+        label: "Discord Application ID (Client ID)",
+        description:
+          "Public Discord Application ID used for Rich Presence. Leave as default or replace with your own Application ID.",
+        kind: "text",
+        requiresRestart: true,
+        placeholder: "1282786219973148763",
+        dependsOn: {
+          key: "app.discord.enable_discord_integration",
+          equals: true,
+        },
+      },
+      {
         key: "app.discord.use_custom_message",
         label: "Use Custom Presence Message",
         description:
@@ -1311,15 +1324,6 @@ export const ADVANCED_CONFIG_SECTIONS: readonly ConfigSectionSpec[] = [
         url: true,
       },
       {
-        key: "app.auth.auth_page_url",
-        label: "Auth Page URL",
-        description:
-          "Sign-in page opened when user authentication is triggered.",
-        kind: "text",
-        requiresRestart: false,
-        url: true,
-      },
-      {
         key: "app.auth.anonymous_sync_v2_register_endpoint",
         label: "Anonymous Sync Register Endpoint",
         description: "v2 device registration endpoint.",
@@ -1366,6 +1370,7 @@ export const DEFAULT_CONFIG_VALUES: ConfigValuesMap = {
   "app.browser.url":
     "http://www.dmm.com/netgame/social/-/gadgets/=/app_id=854854/",
   "app.discord.enable_discord_integration": false,
+  "app.discord.client_id": "1282786219973148763",
   "app.discord.use_custom_message": false,
   "app.discord.custom_message": "",
   "app.discord.custom_details": "",
@@ -1397,7 +1402,6 @@ export const DEFAULT_CONFIG_VALUES: ConfigValuesMap = {
   "app.asset_sync.retry.auth_backoff_seconds": 600,
   "app.asset_sync.retry.item_interval_seconds": 5,
   "app.auth.allow_auth": false,
-  "app.auth.auth_page_url": "https://fusou.dev/auth/local/signin",
   "app.auth.anonymous_sync_v2_register_endpoint":
     "https://fusou.dev/api/auth/anonymous-sync/v2/register",
   "app.auth.anonymous_sync_v2_challenge_endpoint":

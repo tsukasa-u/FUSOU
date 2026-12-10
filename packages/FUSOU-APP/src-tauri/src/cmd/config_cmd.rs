@@ -49,6 +49,10 @@ const EDITABLE_CONFIG_SPECS: &[ConfigKeySpec] = &[
         requires_restart: true,
     },
     ConfigKeySpec {
+        key: "app.discord.client_id",
+        requires_restart: true,
+    },
+    ConfigKeySpec {
         key: "app.discord.use_custom_message",
         requires_restart: true,
     },
@@ -155,10 +159,6 @@ const EDITABLE_CONFIG_SPECS: &[ConfigKeySpec] = &[
     ConfigKeySpec {
         key: "app.auth.allow_auth",
         requires_restart: true,
-    },
-    ConfigKeySpec {
-        key: "app.auth.auth_page_url",
-        requires_restart: false,
     },
     ConfigKeySpec {
         key: "app.auth.anonymous_sync_v2_register_endpoint",
@@ -697,6 +697,17 @@ fn validate_config_entry(key: &str, value: &ConfigPatchValue) -> Result<(), Stri
                 );
             }
         }
+        ("app.discord.client_id", ConfigPatchValue::String(client_id)) => {
+            let trimmed = client_id.trim();
+            if !trimmed.is_empty()
+                && (trimmed.len() > 32 || !trimmed.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return Err(
+                    "app.discord.client_id must be a numeric Discord Application ID or empty"
+                        .to_string(),
+                );
+            }
+        }
         (
             "app.browser.url"
             | "app.discord.custom_image_url"
@@ -707,7 +718,6 @@ fn validate_config_entry(key: &str, value: &ConfigPatchValue) -> Result<(), Stri
             | "app.asset_sync.fleet_snapshot_endpoint"
             | "app.asset_sync.kc_period_endpoint"
             | "app.asset_sync.asset_existing_keys_endpoint"
-            | "app.auth.auth_page_url"
             | "app.auth.anonymous_sync_v2_register_endpoint"
             | "app.auth.anonymous_sync_v2_challenge_endpoint"
             | "app.auth.anonymous_sync_v2_refresh_endpoint"

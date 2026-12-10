@@ -9,7 +9,9 @@ use tauri::Manager;
 // use crate::notify; // access via module path since we declare below
 mod json_parser;
 
-use fusou_auth::{AuthManager, FileStorage, Storage};
+use fusou_auth::{AuthManager, FileStorage};
+#[cfg(feature = "gdrive")]
+use fusou_auth::Storage;
 use tauri::AppHandle;
 
 mod auth;
@@ -40,7 +42,7 @@ static ROAMING_DIR: OnceLock<Mutex<PathBuf>> = OnceLock::new();
 async fn bootstrap_tokens_on_startup(
     _app_handle: AppHandle,
     _app_handle_for_notification: AppHandle,
-    storage: Arc<FileStorage>,
+    #[allow(unused_variables)] storage: Arc<FileStorage>,
     auth_manager: AuthManager<FileStorage>,
 ) {
     if !configs::get_user_configs_for_app().auth.get_allow_auth() {
@@ -50,60 +52,43 @@ async fn bootstrap_tokens_on_startup(
         return;
     }
 
-    // Try to load existing session from storage
-    if let Ok(Some(session)) = storage.load_session().await {
-        tracing::info!("startup: session loaded from storage");
-        // Verify token validity by attempting to get a valid access token
-        // This will automatically refresh if needed, or fail if refresh token is invalid
-        match auth_manager.get_access_token().await {
-            Ok(_access_token) => {
-                tracing::info!("startup: found existing session and token is valid (or refreshed), emitting tokens to frontend");
+    if let Some(dataset_token) = auth_manager
+        .resolve_valid_dataset_token_for_upload(None)
+        .await
+    {
+        tracing::info!(
+            expires_at = %dataset_token.expires_at,
+            "startup: valid dataset_token loaded from local store"
+        );
+    } else {
+        tracing::info!(
+            "startup: no valid dataset_token cached yet; anonymous v2 auth will run after game login"
+        );
+    }
 
-                // Load the potentially refreshed session
-                let _updated_session = storage
-                    .load_session()
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or(session);
-
-                // Note: No need to emit tokens to frontend
-                // Frontend doesn't use Supabase tokens directly
-                // All auth operations handled by Rust AuthManager
-
-                // Fetch all cloud provider tokens from Supabase
-                // This supports multiple providers: google, dropbox, icloud, onedrive, etc.
+    // Legacy cloud provider token bootstrap (only used when the deprecated `gdrive` feature is enabled
+    // and optional Supabase credentials are present).
+    #[cfg(feature = "gdrive")]
+    if auth_manager.has_supabase_config() {
+        if let Ok(Some(_session)) = storage.load_session().await {
+            if auth_manager.get_access_token().await.is_ok() {
                 let supported_providers = storage::CloudProviderFactory::supported_providers();
                 tracing::info!(
                     ?supported_providers,
-                    "startup: fetching provider refresh tokens"
+                    "startup: fetching legacy provider refresh tokens"
                 );
-
                 for &provider in supported_providers {
-                    tracing::info!(provider, "startup: begin fetch provider token");
                     match auth_manager.fetch_provider_token(provider).await {
-                        Ok(Some(token)) => {
-                            tracing::info!(
-                                provider,
-                                "startup: fetched provider token successfully"
-                            );
-                            match storage::CloudProviderFactory::create(provider) {
-                                Ok(mut p) => {
-                                    tracing::info!(provider, "startup: created provider instance");
-                                    if let Err(e) = p.initialize(token).await {
-                                        tracing::warn!(provider, error = ?e, "startup: provider initialize failed");
-                                    } else {
-                                        tracing::info!(
-                                            provider,
-                                            "startup: provider initialized successfully"
-                                        );
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::warn!(provider, error = %e, "startup: provider factory create failed");
+                        Ok(Some(token)) => match storage::CloudProviderFactory::create(provider) {
+                            Ok(mut p) => {
+                                if let Err(e) = p.initialize(token).await {
+                                    tracing::warn!(provider, error = ?e, "startup: provider initialize failed");
                                 }
                             }
-                        }
+                            Err(e) => {
+                                tracing::warn!(provider, error = %e, "startup: provider factory create failed");
+                            }
+                        },
                         Ok(None) => tracing::info!(provider, "startup: no provider token for user"),
                         Err(e) => {
                             tracing::warn!(provider, error = %e, "startup: failed to fetch provider token");
@@ -111,18 +96,7 @@ async fn bootstrap_tokens_on_startup(
                     }
                 }
             }
-            Err(e) => {
-                tracing::warn!("startup: token validation/refresh failed: {} - will attempt background anonymous auth when game starts", e);
-
-                // Do NOT open auth page here - wait for game to start
-                // Background anonymous auth will be attempted from try_anonymous_auth() after Set::Basic
-            }
         }
-    } else {
-        tracing::warn!("startup: no existing session found - will attempt background anonymous auth when game starts");
-
-        // Do NOT open auth page here - wait for game to start
-        // Background anonymous auth will be attempted from try_anonymous_auth() after Set::Basic
     }
 }
 
@@ -207,7 +181,7 @@ pub async fn run() {
             cmd::config_cmd::pick_config_path,
             cmd::tauri_cmd::get_access_token,
             cmd::tauri_cmd::get_user_tokens,
-            cmd::tauri_cmd::check_supabase_session_health,
+            cmd::tauri_cmd::check_auth_session_health,
             cmd::tauri_cmd::force_local_sign_out,
             cmd::tauri_cmd::perform_snapshot_sync,
             cmd::tauri_cmd::retry_pending_uploads_now,
@@ -250,8 +224,7 @@ pub async fn run() {
             let dataset_token_path = util::get_ROAMING_DIR().join("fusou-auth-dataset-token.json");
             let storage = Arc::new(FileStorage::new(session_path));
 
-            let auth_manager =
-                AuthManager::from_env(Arc::clone(&storage)).expect("failed to create auth manager");
+            let auth_manager = AuthManager::from_env_or_dataset_only(Arc::clone(&storage));
 
             // Set dataset_token persistent storage path
             auth_manager.set_dataset_token_path(Some(dataset_token_path));
@@ -343,7 +316,7 @@ pub async fn run() {
             });
 
             // Start background period tag updater & cache warmup
-            crate::auth::supabase::start_period_tag_background_updater();
+            crate::auth::period_tag::start_period_tag_background_updater();
 
             // Run remaining setup (logger, tray, schedulers, etc.) so that logging is available
             // before we perform token fetch below.

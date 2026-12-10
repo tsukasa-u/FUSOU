@@ -508,11 +508,15 @@ async fn check_auth_ready(
         return true;
     }
 
-    // Check authentication (only when not cached)
-    let is_auth = auth_manager.is_authenticated().await;
+    // Check authentication (prefer v2 dataset_token; fall back to legacy session if present)
+    let has_dataset_token = auth_manager
+        .resolve_valid_dataset_token_for_upload(None)
+        .await
+        .is_some();
+    let is_auth = has_dataset_token || auth_manager.is_authenticated().await;
     if !is_auth {
         if !SUPABASE_WAITING_LOGGED.swap(true, Ordering::Relaxed) {
-            tracing::info!("Waiting for Supabase authentication before uploading assets");
+            tracing::info!("Waiting for upload dataset authentication before uploading assets");
         }
         return false;
     }
@@ -523,7 +527,7 @@ async fn check_auth_ready(
     SUPABASE_BACKOFF_LOGGED.store(false, Ordering::Relaxed);
     SUPABASE_AUTH_FAILED.store(false, Ordering::Relaxed);
     if SUPABASE_WAITING_LOGGED.swap(false, Ordering::Relaxed) {
-        tracing::info!("Supabase authentication detected; starting asset uploads");
+        tracing::info!("Upload dataset authentication detected; starting asset uploads");
     }
     true
 }
@@ -1069,13 +1073,22 @@ async fn maybe_refresh_existing_keys(
 
     wait_for_remote_cache_jitter().await;
 
-    // Get access token for Authorization header
-    tracing::info!("maybe_refresh_existing_keys: requesting access token from auth_manager");
-    let access_token = auth_manager.get_access_token().await.map_err(|err| {
-        ExistingKeysError::transport(format!(
-            "failed to get access token for existing keys API: {err}"
-        ))
-    })?;
+    // Prefer v2 X-Dataset-Token; fall back to legacy Supabase bearer token if available.
+    tracing::info!("maybe_refresh_existing_keys: resolving auth token from auth_manager");
+    let dataset_token = auth_manager
+        .resolve_valid_dataset_token_for_upload(None)
+        .await;
+    let access_token = if dataset_token.is_none() {
+        auth_manager.get_access_token().await.ok()
+    } else {
+        None
+    };
+
+    if dataset_token.is_none() && access_token.is_none() {
+        return Err(ExistingKeysError::transport(
+            "no valid dataset token or access token available for existing keys API".to_string(),
+        ));
+    }
 
     // Get last sync timestamp for incremental sync
     let last_sync_ts = get_last_sync_timestamp();
@@ -1092,14 +1105,20 @@ async fn maybe_refresh_existing_keys(
 
     tracing::info!(
         endpoint = %url,
-        token_len = access_token.len(),
-        "maybe_refresh_existing_keys: got access token and calling API"
+        has_dataset_token = dataset_token.is_some(),
+        has_access_token = access_token.is_some(),
+        "maybe_refresh_existing_keys: resolved auth credentials and calling API"
     );
 
-    let response = client
-        .get(&url)
-        .header("Accept", "application/json")
-        .header("Authorization", format!("Bearer {access_token}"))
+    let mut req = client.get(&url).header("Accept", "application/json");
+    if let Some(dt) = &dataset_token {
+        req = req.header("X-Dataset-Token", &dt.token);
+    }
+    if let Some(at) = &access_token {
+        req = req.header("Authorization", format!("Bearer {at}"));
+    }
+
+    let response = req
         .send()
         .await
         .map_err(|err| {
@@ -1566,6 +1585,53 @@ mod tests {
             "pending deferral must not suppress subsequent retries/scans"
         );
         assert_eq!(pending_store.list_pending().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn check_auth_ready_succeeds_with_dataset_token_only() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "fusou-asset-sync-auth-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let dataset_id = "11111111-1111-4111-8111-111111111111";
+        let auth_manager =
+            AuthManager::new_dataset_only(Arc::new(FileStorage::new(temp_dir.join("session.json"))));
+        auth_manager.set_dataset_token_path(Some(temp_dir.join("dataset_tokens.json")));
+        auth_manager
+            .save_dataset_token(&fusou_auth::types::DatasetToken {
+                token: "valid-dataset-jwt".to_string(),
+                expires_at: chrono::Utc::now() + chrono::Duration::days(2),
+                dataset_id: Some(dataset_id.to_string()),
+                api_member_id: Some("123456".to_string()),
+                device_id: Some("22222222-2222-4222-8222-222222222222".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let settings = AssetSyncInit {
+            save_root: temp_dir.clone(),
+            cache_root: temp_dir.clone(),
+            api_endpoint: "https://example.test/api/asset-sync/upload".to_string(),
+            api_origin: "https://example.test".to_string(),
+            key_prefix: Some("assets".to_string()),
+            scan_interval: Duration::from_secs(60),
+            require_supabase_auth: true,
+            finder_tag: None,
+            dataset_id: Some(dataset_id.to_string()),
+            period_endpoint: None,
+            blocked_extensions: vec![],
+            existing_keys_endpoint: None,
+            auth_backoff_secs: 60,
+            retry_interval_secs: 60,
+        };
+
+        SUPABASE_AUTH_READY.store(false, Ordering::Relaxed);
+        LAST_AUTH_FAIL_EPOCH.store(0, Ordering::Relaxed);
+        assert!(check_auth_ready(&settings, &auth_manager).await);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
