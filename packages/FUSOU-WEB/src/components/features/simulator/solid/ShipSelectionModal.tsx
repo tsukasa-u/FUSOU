@@ -15,8 +15,19 @@ import { masterDataStatusStore } from "@/features/simulator/data-loader";
 import {
   ShipGrowthBoundsResponseSchema,
   ShipGrowthSummaryResponseSchema,
+  applyShipStatsCapsFallback,
+  applyShipStatsMinBoundsFallback,
+  deriveShipGrowthCapsFromBounds,
+  deriveShipGrowthMinBounds,
+  mergeShipGrowthCaps,
+  needsStatFallback,
+  normalizeShipGrowthCaps,
+  resolveShipMinLevel,
   selectLatestShipGrowthPeriod,
+  type NormalizedShipGrowthCaps,
+  type NormalizedShipGrowthMinBounds,
 } from "@/features/simulator/ship-growth-utils";
+import { StatRangeValue } from "./shared-ui";
 import {
   PickerQuickAccess,
   type PickerQuickAccessEntry,
@@ -32,34 +43,14 @@ import { SelectionModalShell } from "./selection-modal-shell";
 export const [shipModalTrigger, setShipModalTrigger] = createSignal(0);
 
 // --- Ship Growth Logic ---
-type ShipGrowthCaps = { master_id: number; kaihi_max?: number; taisen_max?: number; sakuteki_max?: number; kaih_max?: number; tais_max?: number; saku_max?: number; };
-type NormalizedShipGrowthCaps = { master_id: number; kaihi_max: number; taisen_max: number; sakuteki_max: number; };
-type ShipGrowthBoundRow = { master_id: number; lv: number; kaihi_naked: number; taisen_naked: number; sakuteki_naked: number; };
-type ShipGrowthCapLookup = { cap: NormalizedShipGrowthCaps | null; updatedAtIso: string | null; };
-
-function normalizeShipGrowthCaps(raw: ShipGrowthCaps | null): NormalizedShipGrowthCaps | null {
-  if (!raw) return null;
-  return { master_id: raw.master_id, kaihi_max: Number(raw.kaihi_max ?? raw.kaih_max ?? 0), taisen_max: Number(raw.taisen_max ?? raw.tais_max ?? 0), sakuteki_max: Number(raw.sakuteki_max ?? raw.saku_max ?? 0) };
-}
-function deriveShipGrowthCapsFromBounds(masterId: number, bounds: ShipGrowthBoundRow[]): NormalizedShipGrowthCaps | null {
-  if (!Array.isArray(bounds) || bounds.length === 0) return null;
-  const shipBounds = bounds.filter((row) => row.master_id === masterId);
-  if (shipBounds.length === 0) return null;
-  return { master_id: masterId, kaihi_max: Math.max(0, ...shipBounds.map((row) => Number(row.kaihi_naked || 0))), taisen_max: Math.max(0, ...shipBounds.map((row) => Number(row.taisen_naked || 0))), sakuteki_max: Math.max(0, ...shipBounds.map((row) => Number(row.sakuteki_naked || 0))) };
-}
-function mergeShipGrowthCaps(primary: NormalizedShipGrowthCaps | null, fallback: NormalizedShipGrowthCaps | null): NormalizedShipGrowthCaps | null {
-  if (!primary && !fallback) return null;
-  if (!primary) return fallback;
-  if (!fallback) return primary;
-  return { master_id: primary.master_id, kaihi_max: primary.kaihi_max > 0 ? primary.kaihi_max : fallback.kaihi_max, taisen_max: primary.taisen_max > 0 ? primary.taisen_max : fallback.taisen_max, sakuteki_max: primary.sakuteki_max > 0 ? primary.sakuteki_max : fallback.sakuteki_max };
-}
-function needsStatFallback(value: number[] | null | undefined): boolean {
-  if (!Array.isArray(value) || value.length === 0) return true;
-  return value.every((v) => !Number.isFinite(v) || v <= 0);
-}
+type ShipGrowthLookup = {
+  cap: NormalizedShipGrowthCaps | null;
+  minBounds: NormalizedShipGrowthMinBounds | null;
+  updatedAtIso: string | null;
+};
 
 let _shipGrowthPeriodPromise: Promise<{ period_tag: string; table_version: string; } | null> | null = null;
-const _shipGrowthCapsCache = new Map<number, ShipGrowthCapLookup | null>();
+const _shipGrowthLookupCache = new Map<number, ShipGrowthLookup>();
 
 function getLatestShipGrowthPeriod(): Promise<{ period_tag: string; table_version: string; } | null> {
   if (_shipGrowthPeriodPromise) return _shipGrowthPeriodPromise;
@@ -74,25 +65,46 @@ function getLatestShipGrowthPeriod(): Promise<{ period_tag: string; table_versio
   return _shipGrowthPeriodPromise;
 }
 
-async function getShipGrowthCaps(masterId: number): Promise<ShipGrowthCapLookup | null> {
-  if (_shipGrowthCapsCache.has(masterId)) return _shipGrowthCapsCache.get(masterId) ?? null;
+function buildFallbackOnlyLookup(masterId: number): ShipGrowthLookup {
+  const { minLv, isRemodeled } = resolveShipMinLevel(masterId, getMasterShips());
+  return {
+    cap: applyShipStatsCapsFallback(masterId, null),
+    minBounds: applyShipStatsMinBoundsFallback(
+      deriveShipGrowthMinBounds(masterId, minLv, isRemodeled, []),
+    ),
+    updatedAtIso: null,
+  };
+}
+
+async function getShipGrowthLookup(masterId: number): Promise<ShipGrowthLookup> {
+  const cached = _shipGrowthLookupCache.get(masterId);
+  if (cached) return cached;
+  const fallbackOnly = buildFallbackOnlyLookup(masterId);
   try {
     const latest = await getLatestShipGrowthPeriod();
-    if (!latest) { _shipGrowthCapsCache.set(masterId, null); return null; }
+    if (!latest) { _shipGrowthLookupCache.set(masterId, fallbackOnly); return fallbackOnly; }
     const boundsRes = await cachedFetch(`/api/ship-growth/bounds?period_tag=${encodeURIComponent(latest.period_tag)}&table_version=${encodeURIComponent(latest.table_version)}`);
-    if (!boundsRes.ok) { _shipGrowthCapsCache.set(masterId, null); return null; }
+    if (!boundsRes.ok) { _shipGrowthLookupCache.set(masterId, fallbackOnly); return fallbackOnly; }
     const parsed = ShipGrowthBoundsResponseSchema.safeParse(await boundsRes.json());
-    if (!parsed.success || !parsed.data.ok) { _shipGrowthCapsCache.set(masterId, null); return null; }
+    if (!parsed.success || !parsed.data.ok) { _shipGrowthLookupCache.set(masterId, fallbackOnly); return fallbackOnly; }
     const boundsJson = parsed.data;
     const capFromCaps = normalizeShipGrowthCaps((boundsJson.caps ?? []).find((row) => row.master_id === masterId) ?? null);
     const capFromBounds = deriveShipGrowthCapsFromBounds(masterId, boundsJson.bounds ?? []);
-    const merged = mergeShipGrowthCaps(capFromCaps, capFromBounds);
-    const result: ShipGrowthCapLookup = { cap: merged, updatedAtIso: typeof boundsJson.updated_at_iso === "string" ? boundsJson.updated_at_iso : null };
-    _shipGrowthCapsCache.set(masterId, result);
+    const mergedCap = applyShipStatsCapsFallback(masterId, mergeShipGrowthCaps(capFromCaps, capFromBounds));
+    const { minLv, isRemodeled } = resolveShipMinLevel(masterId, getMasterShips());
+    const minBounds = applyShipStatsMinBoundsFallback(
+      deriveShipGrowthMinBounds(masterId, minLv, isRemodeled, boundsJson.bounds ?? []),
+    );
+    const result: ShipGrowthLookup = {
+      cap: mergedCap,
+      minBounds,
+      updatedAtIso: typeof boundsJson.updated_at_iso === "string" ? boundsJson.updated_at_iso : null,
+    };
+    _shipGrowthLookupCache.set(masterId, result);
     return result;
   } catch {
-    _shipGrowthCapsCache.set(masterId, null);
-    return null;
+    _shipGrowthLookupCache.set(masterId, fallbackOnly);
+    return fallbackOnly;
   }
 }
 
@@ -347,13 +359,24 @@ export function ShipSelectionModal() {
     closeModal();
   };
 
+  const currentShip = createMemo(() => {
+    masterDataStatus();
+    shipModalTrigger();
+    const id = getShipModalCurrentId();
+    return id != null ? getMasterShip(id) ?? null : null;
+  });
+
   return (
     <SelectionModalShell
       id="ship-select-modal"
       dialogRef={(el) => {
         dialogRef = el;
       }}
-      boxClass="w-[min(96vw,64rem)] max-w-5xl"
+      boxClass={
+        currentShip()
+          ? "w-[min(96vw,82rem)] max-w-7xl"
+          : "w-[min(96vw,64rem)] max-w-5xl"
+      }
       onClose={() => setHoveredShipId(null)}
     >
         <div class="px-5 pt-4 pb-3 border-b border-base-200 shrink-0">
@@ -485,75 +508,356 @@ export function ShipSelectionModal() {
              </div>
           </div>
           
-          <div id="ship-modal-detail" class="w-72 xl:w-80 overflow-y-auto p-4 bg-base-200/30 border-l border-base-200 hidden md:block">
-            <Show when={hoveredShipId()} fallback={<p class="text-sm text-base-content/30 text-center pt-10">艦にカーソルを合わせると<br />詳細が表示されます</p>}>
-              {(id) => <ShipDetail ship={getMasterShip(id())!} />}
+          <div id="ship-modal-detail" class="w-72 xl:w-80 overflow-y-auto p-4 bg-base-200/30 border-l border-base-200 hidden md:block shrink-0">
+            <Show
+              when={hoveredShipId() != null ? getMasterShip(hoveredShipId()!) : null}
+              fallback={<p class="text-sm text-base-content/30 text-center pt-10">艦にカーソルを合わせると<br />詳細が表示されます</p>}
+            >
+              {(ship) => <ShipDetail ship={ship()} />}
             </Show>
           </div>
+
+          <Show when={currentShip()}>
+            {(cur) => (
+              <div
+                id="ship-modal-compare"
+                class="w-72 xl:w-80 overflow-y-auto p-4 bg-base-200/15 border-l border-base-200 hidden lg:block shrink-0"
+              >
+                <ShipComparisonPanel
+                  currentShip={cur()}
+                  previewShip={hoveredShipId() != null ? getMasterShip(hoveredShipId()!) ?? null : null}
+                />
+              </div>
+            )}
+          </Show>
         </div>
     </SelectionModalShell>
   );
 }
 
 function ShipDetail(props: { ship: MstShipData }) {
-  const [growthCap, setGrowthCap] = createSignal<ShipGrowthCapLookup | null>(null);
-  
+  const [growthLookup, setGrowthLookup] = createSignal<ShipGrowthLookup | null>(null);
+  let fetchSeq = 0;
+
   createEffect(() => {
     const s = props.ship;
-    const isMasterSource = getShipModalSource() === "master";
-    const shouldLookup = !isMasterSource && (needsStatFallback(s.tais) || needsStatFallback(s.kaih) || needsStatFallback(s.saku));
+    const seq = ++fetchSeq;
+    const shouldLookup =
+      s.id < ENEMY_ID_THRESHOLD &&
+      (needsStatFallback(s.tais) || needsStatFallback(s.kaih) || needsStatFallback(s.saku));
     if (shouldLookup) {
-      getShipGrowthCaps(s.id).then(setGrowthCap);
+      setGrowthLookup(buildFallbackOnlyLookup(s.id));
+      void getShipGrowthLookup(s.id).then((resolved) => {
+        if (seq === fetchSeq) setGrowthLookup(resolved);
+      });
     } else {
-      setGrowthCap(null);
+      setGrowthLookup(null);
     }
   });
 
   const statValueOrDash = (v: number | null | undefined) => v == null || v === 0 ? "-" : v;
-  const statValueWithFallback = (val: number[] | null | undefined, fallback: number | undefined) => {
-    if (Array.isArray(val) && val.length > 0 && !needsStatFallback(val)) return String(val[0]);
-    if (typeof fallback === "number" && fallback > 0) return `- / ${fallback}`;
-    return "-";
-  };
+  const hasProvisionalStat = createMemo(() => {
+    const g = growthLookup();
+    if (!g) return false;
+    return Boolean(
+      g.cap?.kaihi_max_provisional ||
+      g.cap?.taisen_max_provisional ||
+      g.cap?.sakuteki_max_provisional ||
+      g.minBounds?.kaihi_min_provisional ||
+      g.minBounds?.taisen_min_provisional ||
+      g.minBounds?.sakuteki_min_provisional,
+    );
+  });
 
   const rangeMap: Record<number, string> = { 0: "無", 1: "短", 2: "中", 3: "長", 4: "超長", 5: "超長+" };
 
   return (
-    <>
-      <div class="w-full h-14 bg-base-200 rounded-lg overflow-hidden mb-3">
-        <ShipBanner src={bannerUrl(props.ship.id, { f: "auto" })} alt={props.ship.name} class="w-full h-full" />
+    <div class="flex flex-col">
+      <div class="h-[148px] flex flex-col justify-between pb-3 shrink-0">
+        <div class="flex items-center justify-between gap-2">
+          <span class="badge badge-sm badge-primary badge-outline text-[11px] font-semibold">
+            選択中
+          </span>
+          <span class="text-[10px] font-mono text-base-content/50">#{props.ship.id}</span>
+        </div>
+        <div class="w-full h-14 bg-base-200 rounded-lg overflow-hidden">
+          <ShipBanner src={bannerUrl(props.ship.id, { f: "auto" })} alt={props.ship.name} class="w-full h-full" />
+        </div>
+        <div class="flex items-center justify-between gap-1.5 min-w-0">
+          <h4 class="font-bold text-sm truncate leading-tight" title={props.ship.name}>{props.ship.name}</h4>
+          <ShipTypeBadge stype={props.ship.stype} />
+        </div>
       </div>
-      <h4 class="font-bold text-lg text-center leading-tight">{props.ship.name}</h4>
-      <div class="text-center mb-4 mt-1">
-        <ShipTypeBadge stype={props.ship.stype} />
-        <span class="badge badge-sm badge-neutral font-mono">#{props.ship.id}</span>
-      </div>
-      <div class="divide-y divide-base-200">
+      <div class="grid grid-cols-2 gap-x-3 gap-y-0 border-t border-base-200">
         {[
           ["耐久", statValueOrDash(props.ship.taik?.[0])],
-          ["装甲", statValueOrDash(props.ship.souk?.[0])],
-          ["回避", getShipModalSource() === "master" ? statValueOrDash(props.ship.kaih?.[0]) : statValueWithFallback(props.ship.kaih, growthCap()?.cap?.kaihi_max)],
-          ["搭載", props.ship.maxeq ? props.ship.maxeq.slice(0, props.ship.slot_num).reduce((sum, s) => sum + s, 0) : "-"],
-          ["速力", SPEED_NAMES[props.ship.soku] ?? String(props.ship.soku)],
-          ["射程", props.ship.leng != null ? (rangeMap[props.ship.leng] ?? String(props.ship.leng)) : "-"],
           ["火力", statValueOrDash(props.ship.houg?.[0])],
+          ["装甲", statValueOrDash(props.ship.souk?.[0])],
           ["雷装", statValueOrDash(props.ship.raig?.[0])],
+          [
+            "回避",
+            <StatRangeValue
+              value={props.ship.kaih}
+              fallbackMin={growthLookup()?.minBounds?.kaihi_min}
+              fallbackMax={growthLookup()?.cap?.kaihi_max}
+              minProvisional={growthLookup()?.minBounds?.kaihi_min_provisional}
+              maxProvisional={growthLookup()?.cap?.kaihi_max_provisional}
+            />,
+          ],
           ["対空", statValueOrDash(props.ship.tyku?.[0])],
-          ["対潜", getShipModalSource() === "master" ? statValueOrDash(props.ship.tais?.[0]) : statValueWithFallback(props.ship.tais, growthCap()?.cap?.taisen_max)],
-          ["索敵", getShipModalSource() === "master" ? statValueOrDash(props.ship.saku?.[0]) : statValueWithFallback(props.ship.saku, growthCap()?.cap?.sakuteki_max)],
+          ["搭載", props.ship.maxeq ? props.ship.maxeq.slice(0, props.ship.slot_num).reduce((sum, s) => sum + s, 0) : "-"],
+          [
+            "対潜",
+            <StatRangeValue
+              value={props.ship.tais}
+              fallbackMin={growthLookup()?.minBounds?.taisen_min}
+              fallbackMax={growthLookup()?.cap?.taisen_max}
+              minProvisional={growthLookup()?.minBounds?.taisen_min_provisional}
+              maxProvisional={growthLookup()?.cap?.taisen_max_provisional}
+            />,
+          ],
+          ["速力", SPEED_NAMES[props.ship.soku] ?? String(props.ship.soku)],
+          [
+            "索敵",
+            <StatRangeValue
+              value={props.ship.saku}
+              fallbackMin={growthLookup()?.minBounds?.sakuteki_min}
+              fallbackMax={growthLookup()?.cap?.sakuteki_max}
+              minProvisional={growthLookup()?.minBounds?.sakuteki_min_provisional}
+              maxProvisional={growthLookup()?.cap?.sakuteki_max_provisional}
+            />,
+          ],
+          ["射程", props.ship.leng != null ? (rangeMap[props.ship.leng] ?? String(props.ship.leng)) : "-"],
           ["運", statValueOrDash(props.ship.luck?.[0])],
-          ["スロット数", props.ship.slot_num],
-          ["搭載内訳", props.ship.maxeq ? props.ship.maxeq.slice(0, props.ship.slot_num).join(" / ") : "-"],
         ].map(([label, val]) => (
-          <div class="flex justify-between py-1.5 text-sm">
-            <span class="text-base-content/50">{label}</span>
-            <span class="font-mono text-base-content/80 font-medium">{val}</span>
+          <div class="flex items-center justify-between gap-1 py-1.5 text-xs border-b border-base-200 min-w-0">
+            <span class="text-base-content/50 shrink-0">{label}</span>
+            <span class="font-mono text-base-content/85 font-medium truncate">{val}</span>
           </div>
         ))}
+        <div class="col-span-2 flex items-center justify-between gap-2 py-1.5 text-xs border-b border-base-200">
+          <span class="text-base-content/50 shrink-0">搭載 ({props.ship.slot_num}スロ)</span>
+          <span class="font-mono text-base-content/85 font-medium truncate">
+            {props.ship.maxeq ? props.ship.maxeq.slice(0, props.ship.slot_num).join(" / ") : "-"}
+          </span>
+        </div>
       </div>
-      <Show when={!((getShipModalSource() === "master")) && growthCap()}>
-        <p class="mt-2 text-xs text-base-content/60">対潜/回避/索敵の欠損値は ship-growth データの上限値で補完表示しています。</p>
+      <Show when={hasProvisionalStat()}>
+        <p class="mt-2 text-[11px] text-base-content/55">
+          <span class="underline decoration-dotted decoration-warning/80 underline-offset-2 text-warning">点線下線</span>
+          は外部データによる仮補完値です（実測データ収集で自動更新）。
+        </p>
       </Show>
-    </>
+    </div>
+  );
+}
+
+function ShipComparisonPanel(props: {
+  currentShip: MstShipData;
+  previewShip: MstShipData | null;
+}) {
+  const [curGrowth, setCurGrowth] = createSignal<ShipGrowthLookup | null>(null);
+  const [nextGrowth, setNextGrowth] = createSignal<ShipGrowthLookup | null>(null);
+  let curSeq = 0;
+  let nextSeq = 0;
+
+  createEffect(() => {
+    const s = props.currentShip;
+    const seq = ++curSeq;
+    if (s.id < ENEMY_ID_THRESHOLD) {
+      setCurGrowth(buildFallbackOnlyLookup(s.id));
+      void getShipGrowthLookup(s.id).then((res) => {
+        if (seq === curSeq) setCurGrowth(res);
+      });
+    } else {
+      setCurGrowth(null);
+    }
+  });
+
+  createEffect(() => {
+    const s = props.previewShip;
+    const seq = ++nextSeq;
+    if (s && s.id < ENEMY_ID_THRESHOLD) {
+      setNextGrowth(buildFallbackOnlyLookup(s.id));
+      void getShipGrowthLookup(s.id).then((res) => {
+        if (seq === nextSeq) setNextGrowth(res);
+      });
+    } else {
+      setNextGrowth(null);
+    }
+  });
+
+  const rangeMap: Record<number, string> = { 0: "無", 1: "短", 2: "中", 3: "長", 4: "超長", 5: "超長+" };
+
+  const sumMaxeq = (s: MstShipData): number =>
+    s.maxeq ? s.maxeq.slice(0, s.slot_num).reduce((acc, v) => acc + v, 0) : 0;
+
+  const resolveMaxStat = (
+    masterArr: number[] | null | undefined,
+    growthVal: number | null | undefined,
+  ): number | null => {
+    if (Array.isArray(masterArr) && masterArr.length > 0 && !needsStatFallback(masterArr)) {
+      return masterArr[masterArr.length - 1] ?? masterArr[0] ?? null;
+    }
+    if (typeof growthVal === "number" && Number.isFinite(growthVal)) return growthVal;
+    return null;
+  };
+
+  const diffRows = createMemo(() => {
+    const cur = props.currentShip;
+    const next = props.previewShip;
+    if (!next || next.id === cur.id) return [];
+
+    const curCap = curGrowth()?.cap;
+    const nextCap = nextGrowth()?.cap;
+
+    const numRow = (
+      label: string,
+      a: number | null | undefined,
+      b: number | null | undefined,
+    ) => ({
+      label,
+      kind: "num" as const,
+      cur: a ?? null,
+      next: b ?? null,
+      delta: a != null && b != null ? b - a : null,
+    });
+
+    return [
+      numRow("耐久", cur.taik?.[0], next.taik?.[0]),
+      numRow("火力", cur.houg?.[0], next.houg?.[0]),
+      numRow("装甲", cur.souk?.[0], next.souk?.[0]),
+      numRow("雷装", cur.raig?.[0], next.raig?.[0]),
+      numRow("回避(上限)", resolveMaxStat(cur.kaih, curCap?.kaihi_max), resolveMaxStat(next.kaih, nextCap?.kaihi_max)),
+      numRow("対空", cur.tyku?.[0], next.tyku?.[0]),
+      numRow("搭載", sumMaxeq(cur), sumMaxeq(next)),
+      numRow("対潜(上限)", resolveMaxStat(cur.tais, curCap?.taisen_max), resolveMaxStat(next.tais, nextCap?.taisen_max)),
+      {
+        label: "速力",
+        kind: "label" as const,
+        curText: SPEED_NAMES[cur.soku] ?? String(cur.soku),
+        nextText: SPEED_NAMES[next.soku] ?? String(next.soku),
+        delta: next.soku - cur.soku,
+      },
+      numRow("索敵(上限)", resolveMaxStat(cur.saku, curCap?.sakuteki_max), resolveMaxStat(next.saku, nextCap?.sakuteki_max)),
+      {
+        label: "射程",
+        kind: "label" as const,
+        curText: rangeMap[cur.leng] ?? String(cur.leng),
+        nextText: rangeMap[next.leng] ?? String(next.leng),
+        delta: (next.leng ?? 0) - (cur.leng ?? 0),
+      },
+      numRow("運", cur.luck?.[0], next.luck?.[0]),
+    ];
+  });
+
+  const slotDelta = createMemo(() => {
+    const next = props.previewShip;
+    if (!next || next.id === props.currentShip.id) return null;
+    return next.slot_num - props.currentShip.slot_num;
+  });
+
+  return (
+    <div class="flex flex-col">
+      <div class="h-[148px] flex flex-col justify-between pb-3 shrink-0">
+        <div class="flex items-center justify-between gap-2">
+          <span class="badge badge-sm badge-outline text-[11px] font-semibold">
+            現在編成中との差分
+          </span>
+          <span class="text-[10px] font-mono text-base-content/50">#{props.currentShip.id}</span>
+        </div>
+        <div class="w-full h-14 bg-base-200 rounded-lg overflow-hidden">
+          <ShipBanner
+            src={bannerUrl(props.currentShip.id, { f: "auto" })}
+            alt={props.currentShip.name}
+            class="w-full h-full"
+          />
+        </div>
+        <div class="flex items-center justify-between gap-1.5 min-w-0">
+          <span class="font-bold text-sm truncate leading-tight" title={props.currentShip.name}>
+            {props.currentShip.name}
+          </span>
+          <ShipTypeBadge stype={props.currentShip.stype} />
+        </div>
+      </div>
+
+      <Show
+        when={props.previewShip && props.previewShip.id !== props.currentShip.id}
+        fallback={
+          <div class="border-t border-base-200 py-8 text-xs text-base-content/45 text-center">
+            {props.previewShip?.id === props.currentShip.id
+              ? "現在編成中の艦です"
+              : "別の艦にカーソルを合わせると差分が表示されます"}
+          </div>
+        }
+      >
+        <div class="grid grid-cols-2 gap-x-3 border-t border-base-200">
+          <For each={diffRows()}>
+            {(row) => (
+              <div class="flex items-center justify-between gap-1 py-1.5 text-xs border-b border-base-200 min-w-0">
+                <span class="text-base-content/55 truncate">{row.label}</span>
+                <Show
+                  when={row.kind === "num"}
+                  fallback={
+                    <span
+                      class={`font-mono font-semibold shrink-0 ${
+                        (row.delta ?? 0) > 0
+                          ? "text-success"
+                          : (row.delta ?? 0) < 0
+                            ? "text-error"
+                            : "text-base-content/40 font-normal"
+                      }`}
+                    >
+                      {row.kind === "label" &&
+                        (row.delta === 0 ? "±0" : `${row.curText}→${row.nextText}`)}
+                    </span>
+                  }
+                >
+                  <span
+                    class={`font-mono font-semibold shrink-0 ${
+                      row.delta == null
+                        ? "text-base-content/35 font-normal"
+                        : row.delta > 0
+                          ? "text-success"
+                          : row.delta < 0
+                            ? "text-error"
+                            : "text-base-content/40 font-normal"
+                    }`}
+                  >
+                    {row.delta == null
+                      ? "-"
+                      : row.delta > 0
+                        ? `+${row.delta}`
+                        : row.delta < 0
+                          ? String(row.delta)
+                          : "±0"}
+                  </span>
+                </Show>
+              </div>
+            )}
+          </For>
+          <div class="col-span-2 flex items-center justify-between gap-2 py-1.5 text-xs border-b border-base-200">
+            <span class="text-base-content/55 shrink-0">スロット数差分</span>
+            <span
+              class={`font-mono font-semibold ${
+                (slotDelta() ?? 0) > 0
+                  ? "text-success"
+                  : (slotDelta() ?? 0) < 0
+                    ? "text-error"
+                    : "text-base-content/40 font-normal"
+              }`}
+            >
+              {slotDelta() == null
+                ? "-"
+                : slotDelta()! > 0
+                  ? `+${slotDelta()}`
+                  : slotDelta()! < 0
+                    ? String(slotDelta())
+                    : "±0"}
+            </span>
+          </div>
+        </div>
+      </Show>
+    </div>
   );
 }
