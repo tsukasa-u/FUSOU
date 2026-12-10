@@ -355,10 +355,10 @@ export function ImageFallbackBox(props: {
 // ── SpecTable ────────────────────────────────────────────────────────
 
 export function SpecTable(props: {
-  rows: Array<[label: string, value: string | number]>;
+  rows: Array<[label: string, value: string | number | JSX.Element]>;
 }): JSX.Element {
   const pairedRows = createMemo(() => {
-    const chunks: Array<Array<[label: string, value: string | number]>> = [];
+    const chunks: Array<Array<[label: string, value: string | number | JSX.Element]>> = [];
     for (let index = 0; index < props.rows.length; index += 2) {
       chunks.push(props.rows.slice(index, index + 2));
     }
@@ -414,6 +414,80 @@ export function SpecTable(props: {
         </tbody>
       </table>
     </div>
+  );
+}
+
+export function StatRangeValue(props: {
+  value: number[] | null | undefined;
+  fallbackMax: number | null | undefined;
+  fallbackMin?: number | null | undefined;
+  minProvisional?: boolean | undefined;
+  maxProvisional?: boolean | undefined;
+}): JSX.Element {
+  const PROVISIONAL_TIP =
+    "外部データによる仮補完値です。FUSOU-APP の実測データが集まり次第自動で置き換わります";
+
+  const hasMasterRange = () =>
+    Array.isArray(props.value) &&
+    props.value.length > 0 &&
+    !props.value.every((v) => !Number.isFinite(v) || v <= 0);
+
+  const hasMin = () =>
+    typeof props.fallbackMin === "number" &&
+    Number.isFinite(props.fallbackMin) &&
+    props.fallbackMin >= 0;
+
+  const hasMax = () =>
+    typeof props.fallbackMax === "number" &&
+    Number.isFinite(props.fallbackMax) &&
+    (props.fallbackMax > 0 ||
+      (props.fallbackMax === 0 && props.fallbackMin === 0));
+
+  return (
+    <Show
+      when={!hasMasterRange()}
+      fallback={
+        <span>
+          {props.value!.length === 1
+            ? String(props.value![0])
+            : `${props.value![0]} / ${props.value![props.value!.length - 1]}`}
+        </span>
+      }
+    >
+      <span class="inline-flex items-center gap-1">
+        <Show
+          when={hasMin()}
+          fallback={<span class="text-base-content/40 text-xs">未収集</span>}
+        >
+          <span
+            class={
+              props.minProvisional
+                ? "underline decoration-dotted decoration-warning/80 underline-offset-2 text-warning cursor-help"
+                : undefined
+            }
+            title={props.minProvisional ? PROVISIONAL_TIP : undefined}
+          >
+            {props.fallbackMin}
+          </span>
+        </Show>
+        <span class="text-base-content/35">/</span>
+        <Show
+          when={hasMax()}
+          fallback={<span class="text-base-content/40 text-xs">未収集</span>}
+        >
+          <span
+            class={
+              props.maxProvisional
+                ? "underline decoration-dotted decoration-warning/80 underline-offset-2 text-warning cursor-help"
+                : undefined
+            }
+            title={props.maxProvisional ? PROVISIONAL_TIP : undefined}
+          >
+            {props.fallbackMax}
+          </span>
+        </Show>
+      </span>
+    </Show>
   );
 }
 
@@ -738,7 +812,7 @@ export function DetailTabBar<T extends string>(props: {
     <div
       role="tablist"
       aria-label={props.ariaLabel ?? "詳細セクション切り替え"}
-      class="shrink-0 flex flex-wrap items-end gap-x-1 gap-y-0.5 px-2 pt-1.5 border-b border-base-300/80"
+      class="shrink-0 flex flex-nowrap items-end gap-x-0.5 px-1.5 pt-1.5 border-b border-base-300/80 overflow-x-auto hide-scrollbar"
     >
       <For each={props.tabs}>
         {(tab) => {
@@ -753,7 +827,7 @@ export function DetailTabBar<T extends string>(props: {
               tabIndex={isActive() ? 0 : -1}
               title={tab.title ?? tab.label}
               onClick={() => props.onSelect(tab.id)}
-              class={`px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm font-medium transition-colors border-b-2 whitespace-nowrap -mb-px cursor-pointer select-none ${
+              class={`shrink-0 px-2 sm:px-2.5 py-1.5 sm:py-2 text-xs sm:text-[13px] font-medium transition-colors border-b-2 whitespace-nowrap -mb-px cursor-pointer select-none ${
                 isActive()
                   ? "border-primary text-primary font-semibold"
                   : `border-transparent text-base-content/60 hover:text-base-content hover:border-base-300 ${
@@ -762,24 +836,34 @@ export function DetailTabBar<T extends string>(props: {
               }`}
             >
               <span class="inline-flex items-center gap-1">
-                <span>{tab.label}</span>
-                <Show
-                  when={!tab.loading}
-                  fallback={
-                    <span class="loading loading-spinner loading-xs opacity-50" />
-                  }
-                >
-                  <Show when={tab.count != null}>
-                    <span
-                      class={`px-1.5 py-0.5 text-[10px] leading-none rounded-full font-mono font-normal ${
-                        isActive()
+                <span class="inline-grid">
+                  <span
+                    class="col-start-1 row-start-1 invisible font-semibold select-none"
+                    aria-hidden="true"
+                  >
+                    {tab.label}
+                  </span>
+                  <span class="col-start-1 row-start-1">{tab.label}</span>
+                </span>
+                <Show when={tab.loading || tab.count != null}>
+                  <span
+                    class={`inline-flex items-center justify-center min-w-[2.1rem] h-4 px-1 text-[10px] leading-none rounded-full font-mono tabular-nums font-normal ${
+                      tab.loading
+                        ? "bg-base-300/50 text-base-content/50"
+                        : isActive()
                           ? "bg-primary/15 text-primary"
                           : "bg-base-300/80 text-base-content/75"
-                      }`}
+                    }`}
+                  >
+                    <Show
+                      when={!tab.loading}
+                      fallback={
+                        <span class="loading loading-spinner loading-xs scale-75 opacity-60" />
+                      }
                     >
                       {tab.count}
-                    </span>
-                  </Show>
+                    </Show>
+                  </span>
                 </Show>
               </span>
             </button>

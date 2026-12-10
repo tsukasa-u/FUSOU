@@ -19,6 +19,8 @@ export interface MstShipData {
   leng: number;
   slot_num: number;
   maxeq: number[] | null;
+  afterlv?: number | null;
+  aftershipid?: number | null;
   /** Runtime-only: snapshot level when displayed in modal */
   _snapshotLevel?: number;
   /** Runtime-only: duplicate count in snapshot */

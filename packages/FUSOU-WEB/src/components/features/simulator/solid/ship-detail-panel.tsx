@@ -12,9 +12,11 @@ import {
 import { cachedFetch } from "@/utils/fetchCache";
 import { cardUrl } from "@/features/simulator/equip-calc";
 import {
+  getMasterShips,
   getMasterSlotItem,
   getMasterSlotItems,
   getSlotItemEffects,
+  getSokuSpeedData,
 } from "@/features/simulator/simulator-selectors";
 import {
   ENEMY_ID_THRESHOLD,
@@ -31,16 +33,20 @@ import type {
 } from "@/features/simulator/types";
 import {
   type NormalizedShipGrowthCaps,
+  type NormalizedShipGrowthMinBounds,
   normalizeShipGrowthCaps,
   deriveShipGrowthCapsFromBounds,
+  deriveShipGrowthMinBounds,
   mergeShipGrowthCaps,
+  applyShipStatsCapsFallback,
+  applyShipStatsMinBoundsFallback,
+  resolveShipMinLevel,
   ShipGrowthBoundsResponseSchema,
   ShipGrowthSummaryResponseSchema,
   selectLatestShipGrowthPeriod,
 } from "@/features/simulator/ship-growth-utils";
 import {
   statRangeLabel,
-  statRangeLabelWithFallback,
   rangeDisplay,
   speedDisplay,
   equipDisplayTypeName,
@@ -67,6 +73,7 @@ import {
   WeaponIcon,
   ImageFallbackBox,
   SpecTable,
+  StatRangeValue,
   SynergyStatInline,
   CompatibilityBadges,
   MultiEntryDisplay,
@@ -75,6 +82,11 @@ import {
   statKeyToLabel,
   type DetailTabItem,
 } from "./shared-ui";
+import {
+  resolveShipSpeedSynergies,
+  summarizeSpeedComboItems,
+} from "@/features/simulator/soku-speed-utils";
+import { DataCollectionNotice } from "@/components/common/solid/DataCollectionNotice";
 import { useStore } from "@nanostores/solid";
 import { simulatorSearchQuery } from "@/features/simulator/state";
 
@@ -90,10 +102,29 @@ function ShipDetailPanel(props: {
   const searchQuery = useStore(simulatorSearchQuery);
   const [shipGrowthCap, setShipGrowthCap] =
     createSignal<NormalizedShipGrowthCaps | null>(null);
+  const [shipGrowthMinBounds, setShipGrowthMinBounds] =
+    createSignal<NormalizedShipGrowthMinBounds | null>(null);
 
   createEffect(() => {
     const shipId = props.ship.id;
-    setShipGrowthCap(null);
+    const { minLv, isRemodeled } = resolveShipMinLevel(
+      shipId,
+      getMasterShips(),
+    );
+    const fallbackCap =
+      shipId < ENEMY_ID_THRESHOLD
+        ? applyShipStatsCapsFallback(shipId, null)
+        : null;
+    const fallbackMinBounds =
+      shipId < ENEMY_ID_THRESHOLD
+        ? applyShipStatsMinBoundsFallback(
+            deriveShipGrowthMinBounds(shipId, minLv, isRemodeled, []),
+          )
+        : null;
+    setShipGrowthCap(fallbackCap);
+    setShipGrowthMinBounds(fallbackMinBounds);
+
+    if (shipId >= ENEMY_ID_THRESHOLD) return;
 
     let alive = true;
     (async () => {
@@ -127,13 +158,25 @@ function ShipDetailPanel(props: {
           shipId,
           boundsJson.bounds ?? [],
         );
-        const cap = mergeShipGrowthCaps(capFromCaps, capFromBounds);
+        const cap = applyShipStatsCapsFallback(
+          shipId,
+          mergeShipGrowthCaps(capFromCaps, capFromBounds),
+        );
+        const minBounds = applyShipStatsMinBoundsFallback(
+          deriveShipGrowthMinBounds(
+            shipId,
+            minLv,
+            isRemodeled,
+            boundsJson.bounds ?? [],
+          ),
+        );
 
         if (alive) {
           setShipGrowthCap(cap);
+          setShipGrowthMinBounds(minBounds);
         }
       } catch {
-        // Non-critical: keep master-data original display when ship-growth lookup fails.
+        // Non-critical: keep fallback/master-data display when ship-growth lookup fails.
       }
     })();
 
@@ -472,6 +515,48 @@ function ShipDetailPanel(props: {
 
     // Removed combo range synergy loop per user request. Range synergies should only show the single equipment's standalone contribution.
 
+    // ── Observed / provisional engine speed synergies (機関部強化: type[2] === 17) ──
+    {
+      const speedResult = resolveShipSpeedSynergies(
+        props.ship,
+        getSokuSpeedData(),
+        (id) => getMasterSlotItem(id),
+        (ship, equip) => {
+          const compat = getCompatibilityMeta(ship, equip);
+          return compat.normalSlots.length > 0 || compat.exslot != null;
+        },
+      );
+      for (const combo of speedResult.combos) {
+        const comboItems = summarizeSpeedComboItems(combo.requirements, (id) =>
+          getMasterSlotItem(id),
+        );
+        const primaryEquip = comboItems[0]?.equip;
+        if (!primaryEquip) continue;
+        const partnerEquip = comboItems[1]?.equip ?? null;
+        const reqSig = combo.requirements
+          .map((r) => (r.minLevel > 0 ? `${r.id}@${r.minLevel}` : String(r.id)))
+          .join("+");
+        const dedupeKey = [
+          combo.isProvisional ? "provisional" : "observed",
+          reqSig,
+          combo.before,
+          combo.after,
+        ].join(":");
+        if (speedSeen.has(dedupeKey)) continue;
+        speedSeen.add(dedupeKey);
+        speedSynergies.push({
+          key: dedupeKey,
+          equip: primaryEquip,
+          partner: partnerEquip,
+          comboItems,
+          sourceType: comboItems.length > 1 || (comboItems[0]?.count ?? 1) > 1 ? "combo" : "single",
+          before: combo.before,
+          after: combo.after,
+          isProvisional: combo.isProvisional,
+        });
+      }
+    }
+
     speedSynergies.sort(
       (x, y) => Math.abs(y.after - y.before) - Math.abs(x.after - x.before),
     );
@@ -740,7 +825,13 @@ function ShipDetailPanel(props: {
         const entries = group.entries.filter(
           (item) =>
             item.equip.name.toLowerCase().includes(q) ||
-            String(item.equip.id).includes(q),
+            String(item.equip.id).includes(q) ||
+            (item.comboItems?.some(
+              (ci) =>
+                ci.equip.name.toLowerCase().includes(q) ||
+                String(ci.equip.id).includes(q),
+            ) ??
+              false),
         );
         return { statKey: group.statKey, label: group.label, entries };
       })
@@ -911,7 +1002,24 @@ function ShipDetailPanel(props: {
     return props.expandMultiSynergy;
   });
 
-  const specRows = createMemo<Array<[label: string, value: string | number]>>(
+  const hasProvisionalOrMissingSpec = createMemo(() => {
+    const cap = shipGrowthCap();
+    const minB = shipGrowthMinBounds();
+    const stats: Array<[number[] | null | undefined, number | null | undefined, number | null | undefined, boolean | undefined, boolean | undefined]> = [
+      [props.ship.tais, minB?.taisen_min, cap?.taisen_max, minB?.taisen_min_provisional, cap?.taisen_max_provisional],
+      [props.ship.kaih, minB?.kaihi_min, cap?.kaihi_max, minB?.kaihi_min_provisional, cap?.kaihi_max_provisional],
+      [props.ship.saku, minB?.sakuteki_min, cap?.sakuteki_max, minB?.sakuteki_min_provisional, cap?.sakuteki_max_provisional],
+    ];
+    return stats.some(([master, lo, hi, loProv, hiProv]) => {
+      const hasMaster = Array.isArray(master) && master.length > 0 && master.some((v) => Number.isFinite(v) && v > 0);
+      if (hasMaster) return false;
+      const missingLo = lo == null;
+      const missingHi = hi == null || (hi === 0 && lo !== 0);
+      return missingLo || missingHi || Boolean(loProv) || Boolean(hiProv);
+    });
+  });
+
+  const specRows = createMemo<Array<[label: string, value: string | number | JSX.Element]>>(
     () => [
       ["ID", props.ship.id],
       ["艦種", STYPE_NAMES[props.ship.stype] ?? `艦種${props.ship.stype}`],
@@ -925,21 +1033,33 @@ function ShipDetailPanel(props: {
       ["対空", statRangeLabel(props.ship.tyku)],
       [
         "対潜",
-        statRangeLabelWithFallback(
-          props.ship.tais,
-          shipGrowthCap()?.taisen_max,
-        ),
+        <StatRangeValue
+          value={props.ship.tais}
+          fallbackMin={shipGrowthMinBounds()?.taisen_min}
+          fallbackMax={shipGrowthCap()?.taisen_max}
+          minProvisional={shipGrowthMinBounds()?.taisen_min_provisional}
+          maxProvisional={shipGrowthCap()?.taisen_max_provisional}
+        />,
       ],
       [
         "回避",
-        statRangeLabelWithFallback(props.ship.kaih, shipGrowthCap()?.kaihi_max),
+        <StatRangeValue
+          value={props.ship.kaih}
+          fallbackMin={shipGrowthMinBounds()?.kaihi_min}
+          fallbackMax={shipGrowthCap()?.kaihi_max}
+          minProvisional={shipGrowthMinBounds()?.kaihi_min_provisional}
+          maxProvisional={shipGrowthCap()?.kaihi_max_provisional}
+        />,
       ],
       [
         "索敵",
-        statRangeLabelWithFallback(
-          props.ship.saku,
-          shipGrowthCap()?.sakuteki_max,
-        ),
+        <StatRangeValue
+          value={props.ship.saku}
+          fallbackMin={shipGrowthMinBounds()?.sakuteki_min}
+          fallbackMax={shipGrowthCap()?.sakuteki_max}
+          minProvisional={shipGrowthMinBounds()?.sakuteki_min_provisional}
+          maxProvisional={shipGrowthCap()?.sakuteki_max_provisional}
+        />,
       ],
       ["運", statRangeLabel(props.ship.luck)],
       [
@@ -973,12 +1093,38 @@ function ShipDetailPanel(props: {
           <div class="min-w-0 h-full flex flex-col gap-2">
             <h3 class="text-2xl font-bold leading-tight">{props.ship.name}</h3>
             <p class="text-xs text-base-content/60">
-              対潜/回避/索敵の欠損値は ship-growth
-              データの上限値で補完表示しています。
+              対潜/回避/索敵の欠損値は
+              <a
+                href={`/ship-growth?master_id=${props.ship.id}`}
+                class="link link-primary mx-0.5"
+              >
+                パラメータ推移データ
+              </a>
+              （下限:{" "}
+              {shipGrowthMinBounds()?.is_remodeled
+                ? `最低改装Lv.${shipGrowthMinBounds()?.target_lv}`
+                : "Lv.1"}
+              、上限: cap）で補完しています。
+              <span class="underline decoration-dotted decoration-warning/80 underline-offset-2 text-warning">
+                点線下線
+              </span>
+              は外部データによる仮補完値です。
             </p>
             <div>
               <SpecTable rows={specRows()} />
             </div>
+            <Show when={hasProvisionalOrMissingSpec()}>
+              <DataCollectionNotice
+                variant="provisional"
+                compact
+                title="一部パラメータは外部データによる仮補完または未収集です"
+                description={`${
+                  shipGrowthMinBounds()?.is_remodeled
+                    ? `最低改装レベル (Lv.${shipGrowthMinBounds()?.target_lv ?? "?"})`
+                    : "Lv.1"
+                } や上限のパラメータ推移実測データが未収集のため、点線下線の外部データ補完または未収集として表示しています。FUSOU-APP で実測データが集まり次第、自動的に置き換わります。`}
+              />
+            </Show>
           </div>
         </div>
 
@@ -1217,7 +1363,19 @@ function ShipDetailPanel(props: {
                 </Show>
                 </section>
 
-                <section class={activeTab() === "speed" ? "flex-1 min-h-0 flex flex-col" : "hidden"}>
+                <section class={activeTab() === "speed" ? "flex-1 min-h-0 flex flex-col gap-2.5" : "hidden"}>
+                <Show
+                  when={shipSynergy().speedSynergies.some((g) =>
+                    g.entries.some((row) => row.isProvisional),
+                  )}
+                >
+                  <DataCollectionNotice
+                    variant="provisional"
+                    compact
+                    title="この速力シナジーは仮のデータです"
+                    description="現在期間の実測速力データがまだ未収集のため、機関部強化（タービン・缶）の仮データを表示しています。実測データが集まり次第、自動的に置き換わります。データ収集に協力してみませんか？"
+                  />
+                </Show>
                 <Show
                   when={shipSynergy().speedSynergies.length > 0}
                   fallback={
@@ -1249,44 +1407,87 @@ function ShipDetailPanel(props: {
                               {(row) => (
                                 <div class="rounded border border-base-300/70 p-2 space-y-1">
                                   <div class="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
-                                    <button
-                                      class="inline-flex items-center gap-1 min-w-0 hover:underline"
-                                      onClick={() =>
-                                        props.onOpenEquip(row.equip.id)
+                                    <Show
+                                      when={row.comboItems && row.comboItems.length > 0}
+                                      fallback={
+                                        <>
+                                          <button
+                                            class="inline-flex items-center gap-1 min-w-0 hover:underline"
+                                            onClick={() =>
+                                              props.onOpenEquip(row.equip.id)
+                                            }
+                                            title={row.equip.name}
+                                          >
+                                            <span class="inline-flex w-5 h-5 items-center justify-center rounded bg-base-200/70 shrink-0">
+                                              <WeaponIcon
+                                                iconNum={row.equip.type?.[3] ?? 0}
+                                              />
+                                            </span>
+                                            <span class="truncate max-w-full">
+                                              {row.equip.name}
+                                            </span>
+                                          </button>
+                                          <Show when={row.partner}>
+                                            <>
+                                              <span>+</span>
+                                              <button
+                                                class="inline-flex items-center gap-1 min-w-0 hover:underline"
+                                                onClick={() =>
+                                                  props.onOpenEquip(row.partner!.id)
+                                                }
+                                                title={row.partner?.name}
+                                              >
+                                                <span class="inline-flex w-5 h-5 items-center justify-center rounded bg-base-200/70 shrink-0">
+                                                  <WeaponIcon
+                                                    iconNum={
+                                                      row.partner?.type?.[3] ?? 0
+                                                    }
+                                                  />
+                                                </span>
+                                                <span class="truncate max-w-full">
+                                                  {row.partner?.name}
+                                                </span>
+                                              </button>
+                                            </>
+                                          </Show>
+                                        </>
                                       }
-                                      title={row.equip.name}
                                     >
-                                      <span class="inline-flex w-5 h-5 items-center justify-center rounded bg-base-200/70 shrink-0">
-                                        <WeaponIcon
-                                          iconNum={row.equip.type?.[3] ?? 0}
-                                        />
-                                      </span>
-                                      <span class="truncate max-w-full">
-                                        {row.equip.name}
-                                      </span>
-                                    </button>
-                                    <Show when={row.partner}>
-                                      <>
-                                        <span>+</span>
-                                        <button
-                                          class="inline-flex items-center gap-1 min-w-0 hover:underline"
-                                          onClick={() =>
-                                            props.onOpenEquip(row.partner!.id)
-                                          }
-                                          title={row.partner?.name}
-                                        >
-                                          <span class="inline-flex w-5 h-5 items-center justify-center rounded bg-base-200/70 shrink-0">
-                                            <WeaponIcon
-                                              iconNum={
-                                                row.partner?.type?.[3] ?? 0
+                                      <For each={row.comboItems}>
+                                        {(ci, idx) => (
+                                          <>
+                                            <Show when={idx() > 0}>
+                                              <span>+</span>
+                                            </Show>
+                                            <button
+                                              class="inline-flex items-center gap-1 min-w-0 hover:underline"
+                                              onClick={() =>
+                                                props.onOpenEquip(ci.equip.id)
                                               }
-                                            />
-                                          </span>
-                                          <span class="truncate max-w-full">
-                                            {row.partner?.name}
-                                          </span>
-                                        </button>
-                                      </>
+                                              title={ci.equip.name}
+                                            >
+                                              <span class="inline-flex w-5 h-5 items-center justify-center rounded bg-base-200/70 shrink-0">
+                                                <WeaponIcon
+                                                  iconNum={ci.equip.type?.[3] ?? 0}
+                                                />
+                                              </span>
+                                              <span class="truncate max-w-full">
+                                                {ci.equip.name}
+                                                <Show when={(ci.minLevel ?? 0) > 0}>
+                                                  <span class="ml-0.5 font-mono text-[10px] text-warning font-semibold">
+                                                    ★{ci.minLevel}+
+                                                  </span>
+                                                </Show>
+                                                <Show when={ci.count > 1}>
+                                                  <span class="ml-0.5 font-mono text-[10px] text-base-content/60">
+                                                    ×{ci.count}
+                                                  </span>
+                                                </Show>
+                                              </span>
+                                            </button>
+                                          </>
+                                        )}
+                                      </For>
                                     </Show>
                                   </div>
                                   <div class="flex flex-wrap items-center gap-1">
@@ -1300,6 +1501,14 @@ function ShipDetailPanel(props: {
                                       速力 {speedDisplay(row.before)} →{" "}
                                       {speedDisplay(row.after)}
                                     </span>
+                                    <Show when={row.isProvisional}>
+                                      <span
+                                        class="badge badge-warning badge-outline badge-xs font-normal"
+                                        title="現在期間の実測データが未収集のため仮データを表示しています"
+                                      >
+                                        仮データ
+                                      </span>
+                                    </Show>
                                   </div>
                                 </div>
                               )}

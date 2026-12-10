@@ -23,13 +23,30 @@ export function hasStatRange(value: number[] | null | undefined): boolean {
 export function statRangeLabelWithFallback(
   value: number[] | null | undefined,
   fallbackMax: number | null | undefined,
+  fallbackMin?: number | null | undefined,
+  options?: {
+    minProvisional?: boolean | undefined;
+    maxProvisional?: boolean | undefined;
+  },
 ): string {
   if (hasStatRange(value) && !needsStatFallbackDisplay(value))
     return statRangeLabel(value);
-  if (typeof fallbackMax === "number" && fallbackMax > 0) {
-    return `- / ${fallbackMax}`;
-  }
-  return "-/-";
+  const hasMin = typeof fallbackMin === "number" && Number.isFinite(fallbackMin) && fallbackMin >= 0;
+  const hasMax =
+    typeof fallbackMax === "number" &&
+    Number.isFinite(fallbackMax) &&
+    (fallbackMax > 0 || (fallbackMax === 0 && fallbackMin === 0));
+  const minText = hasMin
+    ? options?.minProvisional
+      ? `${fallbackMin}(仮)`
+      : String(fallbackMin)
+    : "未収集";
+  const maxText = hasMax
+    ? options?.maxProvisional
+      ? `${fallbackMax}(仮)`
+      : String(fallbackMax)
+    : "未収集";
+  return `${minText} / ${maxText}`;
 }
 
 function needsStatFallbackDisplay(value: number[] | null | undefined): boolean {
