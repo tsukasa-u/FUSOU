@@ -1,6 +1,5 @@
 /** @jsxImportSource solid-js */
 import { LoadingState } from "@/components/common/solid/LoadingState";
-import { FusouTabs, type TabItem } from "@/components/common/solid/FusouTabs";
 import {
   createSignal,
   createMemo,
@@ -1384,22 +1383,54 @@ export default function BattleDetailPanel(props: {
       <Show when={selectableBattleIndexes().length > 1}>
         <div class="mb-4 flex items-center gap-3">
           <div class="flex-1 min-w-0">
-            <FusouTabs<string>
-              tabs={selectableBattleIndexes().map<TabItem<string>>((idx, order) => ({
-                id: String(idx),
-                label: `${order + 1}戦目`,
-              }))}
-              activeTab={String(activeBattleIndex())}
-              onTabChange={(id) => {
-                const idx = Number(id);
-                if (!Number.isFinite(idx) || idx === activeBattleIndex()) return;
-                setSwitchingBattleIndex(idx);
-                props.onBattleIndexChange?.(idx);
-              }}
-              class="mb-0"
-              tabIdPrefix="battle-sortie-step"
-              ariaLabel="戦目切り替え"
-            />
+            <div
+              role="tablist"
+              aria-label="戦目切り替え"
+              class="inline-flex max-w-full items-center gap-1 rounded-lg bg-base-200/50 px-1.5 py-1 overflow-x-auto"
+            >
+              <For each={selectableBattleIndexes()}>
+                {(idx, order) => {
+                  const active = () => activeBattleIndex() === idx;
+                  return (
+                    <>
+                      <Show when={order() > 0}>
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          class="h-3 w-3 text-base-content/35 shrink-0 select-none"
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                          aria-hidden="true"
+                        >
+                          <path
+                            fill-rule="evenodd"
+                            d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                            clip-rule="evenodd"
+                          />
+                        </svg>
+                      </Show>
+                      <button
+                        id={`battle-sortie-step-${idx}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={active()}
+                        class={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                          active()
+                            ? "bg-base-100 border-base-300 text-base-content"
+                            : "bg-transparent border-transparent text-base-content/60 hover:text-base-content"
+                        }`}
+                        onClick={() => {
+                          if (!Number.isFinite(idx) || idx === activeBattleIndex()) return;
+                          setSwitchingBattleIndex(idx);
+                          props.onBattleIndexChange?.(idx);
+                        }}
+                      >
+                        {order() + 1}戦目
+                      </button>
+                    </>
+                  );
+                }}
+              </For>
+            </div>
           </div>
           <Show when={switchingBattleIndex() !== null}>
             <span class="text-xs text-base-content/60 inline-flex items-center gap-1.5 shrink-0">
@@ -1549,20 +1580,38 @@ export default function BattleDetailPanel(props: {
               <div class="fusou-card-body">
                 <div class="flex items-center justify-between gap-4 mb-4 flex-wrap">
                   <h3 class="card-title text-lg">戦闘フェーズ</h3>
-                  <div class="join">
+                  <div
+                    role="tablist"
+                    aria-label="戦闘表示モード"
+                    class="inline-flex items-center gap-1 rounded-lg bg-base-200/50 px-1.5 py-1"
+                  >
                     <button
                       id="battle-view-mode-phase"
-                      class={`join-item btn btn-sm ${viewMode() === "phase" ? "btn-active" : ""}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode() === "phase"}
+                      class={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                        viewMode() === "phase"
+                          ? "bg-base-100 border-base-300 text-base-content"
+                          : "bg-transparent border-transparent text-base-content/60 hover:text-base-content"
+                      }`}
                       onClick={() => setViewMode("phase")}
                     >
-                      フェーズ
+                      フェーズ表示
                     </button>
                     <button
                       id="battle-view-mode-timeline"
-                      class={`join-item btn btn-sm ${viewMode() === "timeline" ? "btn-active" : ""}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode() === "timeline"}
+                      class={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                        viewMode() === "timeline"
+                          ? "bg-base-100 border-base-300 text-base-content"
+                          : "bg-transparent border-transparent text-base-content/60 hover:text-base-content"
+                      }`}
                       onClick={() => setViewMode("timeline")}
                     >
-                      タイムライン
+                      タイムライン表示
                     </button>
                   </div>
                 </div>

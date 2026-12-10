@@ -588,27 +588,44 @@ export default function BattleDropsPanel(props: { dashboardState: SharedDashboar
     <div class="space-y-6">
       <div class="fusou-card">
         <div class="fusou-card-body">
-          <div class="flex items-start justify-between mb-4">
+          <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
             <div>
               <h3 class="card-title text-lg">{panelTitle()}</h3>
               <div class="text-xs text-base-content/60 mt-1">
                 {panelSubtitle()}
               </div>
             </div>
-            <div 
-              class="relative flex items-center bg-base-200 rounded-md p-1 cursor-pointer select-none w-64 shadow-inner"
-              onClick={() => setViewMode(viewMode() === "map" ? "ship" : "map")}
+            <div
+              role="tablist"
+              aria-label="ドロップ検索モード"
+              class="inline-flex items-center gap-1 rounded-lg bg-base-200/50 px-1.5 py-1 shrink-0"
             >
-              <div 
-                class="absolute top-1 bottom-1 w-[calc(50%-4px)] bg-primary rounded-md transition-transform duration-300 ease-in-out"
-                style={{ transform: viewMode() === "map" ? "translateX(0)" : "translateX(100%)" }}
-              />
-              <div class={`relative z-10 flex-1 text-center text-sm px-2 py-1.5 transition-colors duration-300 ${viewMode() === "map" ? "font-bold text-primary-content" : "text-base-content/60 hover:text-primary-content"}`}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode() === "map"}
+                class={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode() === "map"
+                    ? "bg-base-100 border-base-300 text-base-content"
+                    : "bg-transparent border-transparent text-base-content/60 hover:text-base-content"
+                }`}
+                onClick={() => setViewMode("map")}
+              >
                 海域から探す
-              </div>
-              <div class={`relative z-10 flex-1 text-center text-sm px-2 py-1.5 transition-colors duration-300 ${viewMode() === "ship" ? "font-bold text-primary-content" : "text-base-content/60 hover:text-primary-content"}`}>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode() === "ship"}
+                class={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode() === "ship"
+                    ? "bg-base-100 border-base-300 text-base-content"
+                    : "bg-transparent border-transparent text-base-content/60 hover:text-base-content"
+                }`}
+                onClick={() => setViewMode("ship")}
+              >
                 艦から探す
-              </div>
+              </button>
             </div>
           </div>
 
@@ -620,7 +637,7 @@ export default function BattleDropsPanel(props: { dashboardState: SharedDashboar
                     <h4 class="font-bold text-sm text-base-content/80 mb-2 border-b border-base-200 pb-1">
                       {group.stypeName}
                     </h4>
-                    <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
                       <For each={group.ships}>
                         {(ship) => {
                           const maxCount = Math.max(...ship.drops.map(d => d.count));
@@ -981,7 +998,7 @@ export default function BattleDropsPanel(props: { dashboardState: SharedDashboar
                           <h4 class="font-bold text-sm text-base-content/80 mb-2 border-b border-base-200 pb-1">
                             {group.stypeName}
                           </h4>
-                          <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
                             <For each={group.uniqueShips}>
                               {(uniqueDrop) => {
                                 const dropsForShip = selectedCellDrops().filter(x => x.shipId === uniqueDrop.shipId);
