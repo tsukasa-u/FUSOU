@@ -2,7 +2,7 @@
 title: FUSOU API Overview
 description: FUSOU のクライアント（FUSOU-APP）とバックエンド（Cloudflare R2・D1・Workflows / Supabase）の連携仕様と署名付きアップロードフローのまとめ。
 contributors: ["github-copilot", "antigravity-ai"]
-date: 2026-11-15
+date: 2026-12-10
 slug: guide/api_overview
 tags: [guide, api]
 ---
@@ -26,25 +26,27 @@ tags: [guide, api]
 
 ## 認証・セッション管理: `fusou-auth`
 
-- 実装: `packages/fusou-auth/src/manager.rs`（`AuthManager<FileStorage>`）, `packages/FUSOU-WEB/src/server/routes/anonymous-sync-v2.ts`, `packages/FUSOU-WEB/src/server/routes/auth.ts`
-- 匿名同期 (v2): デフォルト構成（`[app.auth].allow_auth = false`）では、Ed25519 デバイス鍵を用いた `/api/auth/anonymous-sync/v2/register`, `/challenge`, `/refresh`, `/pending/{token}/complete` を通じて `dataset_token` を取得・更新します。
-- Supabase セッション（任意）: `AuthManager` はアクセス・リフレッシュトークンをローカルのセッションストア（`FileStorage`）に保持し、`request_with_refresh` で 401 時にリフレッシュを 1 回試行して元リクエストを再送します（接続先設定はビルド時 `option_env!` 参照）。
+- 実装: `packages/fusou-auth/src/manager.rs`（`AuthManager<FileStorage>`）, `packages/FUSOU-WEB/src/server/routes/anonymous-sync-v2.ts`
+- 匿名同期 (v2): `[app.auth].allow_auth = true`（デフォルトは `false`）を有効化すると、FUSOU-APP はローカル生成した Ed25519 デバイス鍵を用いて `/api/auth/anonymous-sync/v2/register`, `/challenge`, `/refresh`, `/pending/{token}/complete` を通じて `dataset_token` を取得・更新します。
+- クライアント側の Supabase 非依存: `FUSOU-APP` はデフォルト構成で `PUBLIC_SUPABASE_URL` / `PUBLIC_SUPABASE_PUBLISHABLE_KEY` や `.env` を一切必要とせず、`dataset_token`（`X-Dataset-Token` ヘッダー）のみで全アップロード・同期 API（battle_data / master_data / fleet snapshot / asset-sync / 各種軽量データ収集）を認証します。
 
 ```mermaid
 sequenceDiagram
     participant App as FUSOU-APP
-    participant Auth as AuthManager
-    participant Supabase
-    App->>Auth: request_with_refresh(req)
-    Auth->>Supabase: HTTP (Bearer access)
-    Supabase-->>Auth: 200 or 401
-    alt 401
-        Auth->>Supabase: POST /auth/v1/token?grant_type=refresh_token
-        Supabase-->>Auth: 200 new access
-        Auth-->>App: retry original req
-    else 200
-        Auth-->>App: response
+    participant Auth as AuthManager (fusou-auth)
+    participant Web as FUSOU-WEB (anonymous-sync/v2)
+    App->>Auth: ensure dataset_token (allow_auth = true)
+    alt 初回登録
+        Auth->>Web: POST /api/auth/anonymous-sync/v2/register (Ed25519 pubkey)
+        Web-->>Auth: { device_id, dataset_token }
+    else トークン更新
+        Auth->>Web: POST /api/auth/anonymous-sync/v2/challenge
+        Web-->>Auth: { challenge_id, nonce }
+        Auth->>Web: POST /api/auth/anonymous-sync/v2/refresh (Ed25519 signature)
+        Web-->>Auth: { dataset_token }
     end
+    App->>Web: Upload / Sync API (X-Dataset-Token)
+    Web-->>App: 200 OK
 ```
 
 ---
@@ -123,7 +125,7 @@ sequenceDiagram
 ### asset-sync (静的アセット, 署名付きアップロード)
 
 - 実装: `packages/fusou-storage/src/asset_sync.rs`, `packages/FUSOU-WEB/src/server/routes/assets.ts`
-- 動作: `[app.asset_sync].asset_upload_enable = true` の場合、プロキシが保存した非 kcsapi 静的アセットをワーカーが監視し、`asset_skip_extensions`（規定 `["mp3", "woff2", "js"]`）を除外したうえで `/api/asset-sync/keys` と突き合わせ、`/api/asset-sync/upload` へ 2 段階アップロードします。
+- 動作: `[app.auth].allow_auth = true` かつ `[app.asset_sync].asset_upload_enable = true` の場合、プロキシが保存した非 kcsapi 静的アセットをワーカーが監視し、`asset_skip_extensions`（規定 `["mp3", "woff2", "js"]`）を除外したうえで `X-Dataset-Token` を使って `/api/asset-sync/keys` と突き合わせ、`/api/asset-sync/upload` へ 2 段階アップロードします。
 
 ```mermaid
 flowchart TD
@@ -157,7 +159,7 @@ flowchart TD
 
 ### KC Period (期タグ取得)
 
-- 実装: `packages/FUSOU-APP/src-tauri/src/auth/supabase.rs`（`get_period_tag`）, `packages/FUSOU-WEB/src/server/routes/kc.ts`
+- 実装: `packages/FUSOU-APP/src-tauri/src/auth/period_tag.rs`（`get_period_tag`）, `packages/FUSOU-WEB/src/server/routes/kc.ts`
 - エンドポイント: `GET /api/kc-period/latest`
 - 用途: 現在の期タグを取得してキャッシュします。取得に失敗した場合は仮タグへのフォールバックを行わず、アップロード操作を停止してパーティション破損を防止します。
 

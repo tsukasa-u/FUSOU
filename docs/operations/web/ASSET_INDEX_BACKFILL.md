@@ -214,5 +214,5 @@ Potential enhancements:
 
 - API Endpoint: `src/pages/api/backfill-asset-index.astro`
 - Backfill Script: `scripts/backfill-complete.sh`
-- Asset Sync Proxy: `../FUSOU-PROXY/proxy-https/src/asset_sync.rs`
+- Asset Sync Worker: `packages/fusou-storage/src/asset_sync.rs`
 - D1 Schema: `docs/sql/d1/asset-index.sql`

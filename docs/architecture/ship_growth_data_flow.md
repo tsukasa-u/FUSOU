@@ -133,14 +133,14 @@
 
 受信要件:
 
-- Authorization: Bearer JWT 必須
+- `X-Dataset-Token` 必須（`anonymous-sync/v2` で発行された `dataset_token`）
 - body 検証（dataset_id, request_id, payload_hash, event_type, period_tag, table_version, ships）
 - content_hash 必須
 - file_size > 0 必須
 
 サーバー動作:
 
-- JWT を検証
+- `dataset_token`（`X-Dataset-Token`）を検証
 - signed upload token を生成（TTL 300 秒）
 - uploadUrl と token を返却
 
@@ -148,8 +148,7 @@
 
 受信要件:
 
-- Authorization: Bearer JWT
-- X-Upload-Token 必須
+- `X-Upload-Token` 必須（Stage 1 で発行された署名付きアップロードトークン）
 - body バイナリ長が declared_size と一致
 - SHA-256(body) が content_hash と一致
 

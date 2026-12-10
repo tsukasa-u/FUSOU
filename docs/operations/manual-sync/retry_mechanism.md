@@ -17,19 +17,19 @@ FUSOU アプリケーションでは、ネットワークの不安定さや認�
 
 ### コンポーネント
 
-- **PendingStore (`proxy-https/src/upload_pending.rs`)**:
+- **PendingStore (`packages/fusou-upload/src/pending_store.rs`)**:
   - 失敗したアップロードデータを管理するストレージ層です。
   - データは `.bin` (バイナリ) と `.json` (メタデータ) のペアとして保存されます。
   - 保存場所: ユーザーのローミングデータディレクトリ内の `pending_uploads` フォルダ。
-- **UploadRetryService (`proxy-https/src/upload_retry.rs`)**:
+- **UploadRetryService (`packages/fusou-upload/src/retry_service.rs`)**:
   - 保留中のアップロードをスキャンし、再試行を行うバックグラウンドサービスです。
-  - `asset_sync` のロジックを再利用してアップロードを行います。
+  - `AppUploadRetryHandler` を通じて、アセット同期・戦闘データ・マスタデータ・艦隊スナップショット・各種観測データの再送を統一的に処理します。
   - 一度に 1 つのプロセスのみが実行されるように制御されています。
-- **AssetSync (`proxy-https/src/asset_sync.rs`)**:
-  - 通常のアセットアップロード処理を行います。
+- **AssetSync (`packages/fusou-storage/src/asset_sync.rs`)**:
+  - 通常のアセットアップロード処理を行います（`X-Dataset-Token` を使用）。
   - アップロード失敗時に `PendingStore` への保存を行うロジックが組み込まれています。
-- **Tauri Command (`src-tauri/src/cmd/tauri_cmd.rs`)**:
-  - フロントエンドからの認証情報更新 (`set_supabase_session`) をフックして、リトライサービスをトリガーします。
+- **Tauri Command (`packages/FUSOU-APP/src-tauri/src/cmd/tauri_cmd.rs`)**:
+  - 設定画面やトレイメニューからの手動リトライ要求を受け付け、`UploadRetryService` をトリガーします。
 
 ### データ構造
 
@@ -53,17 +53,20 @@ FUSOU アプリケーションでは、ネットワークの不安定さや認�
 
 ```toml
 [app.asset_sync.retry]
-max_attempts = 5        # 最大リトライ回数
-ttl_seconds = 86400     # 保存期間 (秒) - デフォルト 24時間
-interval_seconds = 60   # (将来的な拡張用) 定期実行間隔
+max_attempts = 10         # 最大リトライ回数
+ttl_seconds = 2592000     # 保存期間 (秒) - デフォルト 30 日
+interval_seconds = 900    # 定期リトライ実行間隔 (秒)
+auth_backoff_seconds = 600 # 認証失敗時のバックオフ (秒)
+item_interval_seconds = 5  # バッチ内アイテム間の待機時間 (秒)
 ```
 
 ## 運用・トラブルシューティング
 
 ### リトライがトリガーされるタイミング
 
-1.  **アプリ起動時**: アプリケーション起動時に `UploadRetryService` が初期化され、期限切れファイルのクリーンアップが行われます（現在は自動実行は設定されていませんが、構造上は可能です）。
-2.  **認証トークン更新時**: ユーザーがログインするか、トークンがリフレッシュされ `set_supabase_session` コマンドが呼ばれると、リトライ処理が開始されます。
+1.  **アプリ起動時**: アプリケーション起動時に `UploadRetryService` が初期化され、期限切れファイルのクリーンアップと初回リトライ（`trigger_retry_force`）が実行されます。
+2.  **定期バックグラウンド実行**: 設定された `interval_seconds` 間隔で `trigger_retry` が自動実行されます。
+3.  **手動実行・新規キュー追加時**: Settings 画面・システムトレイからの手動リトライや、新規アップロード処理の完了・再試行タイミングで実行されます（`[app.auth].allow_auth = true` かつ有効な `dataset_token` がある状態で再送されます）。
 
 ### 手動での確認
 
