@@ -15,6 +15,9 @@ import {
   extractBearer,
   validateJWT,
   resolveAllowedExtensions,
+  resolveDatasetTokenRevocationConfig,
+  validateDatasetTokenSecret,
+  validateDatasetTokenWithConstraints,
   sanitizeKey,
   sanitizeFileName,
   violatesAllowList,
@@ -380,22 +383,45 @@ app.post("/upload", async (c) => {
 // Supports incremental sync via optional 'since' query parameter (ms since epoch)
 // When 'since' is provided, returns only files with uploaded_at > since
 app.get("/keys", async (c) => {
-  // Require valid Supabase access token
-  const authHeader = c.req.header("Authorization");
-
-  const accessToken = extractBearer(authHeader);
-
-  if (!accessToken) {
-    return c.json({ error: "Missing Authorization bearer token" }, 401);
-  }
-
-  const supabaseUser = await validateJWT(accessToken);
-
-  if (!supabaseUser) {
-    return c.json({ error: "Invalid or expired JWT token" }, 401);
-  }
-
   const envCtx = createEnvContext(c);
+
+  // Accept either v2 X-Dataset-Token (preferred for FUSOU-APP) or legacy Supabase Bearer JWT.
+  const datasetTokenHeader = c.req.header("X-Dataset-Token")?.trim();
+  if (datasetTokenHeader) {
+    const datasetTokenSecret = getEnv(envCtx, "DATASET_TOKEN_SECRET");
+    const secretValidation = validateDatasetTokenSecret(datasetTokenSecret);
+    if (!secretValidation.ok) {
+      return c.json({ error: secretValidation.error }, 500);
+    }
+    const tokenValidation = await validateDatasetTokenWithConstraints({
+      token: datasetTokenHeader,
+      secret: datasetTokenSecret,
+      revocation: resolveDatasetTokenRevocationConfig(envCtx),
+    });
+    if (!tokenValidation.ok || !tokenValidation.token) {
+      return c.json(
+        { error: tokenValidation.error ?? "Invalid or expired dataset_token" },
+        tokenValidation.status ?? 401,
+      );
+    }
+  } else {
+    const authHeader = c.req.header("Authorization");
+    const accessToken = extractBearer(authHeader);
+
+    if (!accessToken) {
+      return c.json(
+        { error: "Missing X-Dataset-Token or Authorization bearer token" },
+        401,
+      );
+    }
+
+    const supabaseUser = await validateJWT(accessToken);
+
+    if (!supabaseUser) {
+      return c.json({ error: "Invalid or expired JWT token" }, 401);
+    }
+  }
+
   const db = envCtx.runtime["ASSET_INDEX_DB"];
   const kv = envCtx.runtime["ASSET_SYNC_INDEX_KV"];
 
