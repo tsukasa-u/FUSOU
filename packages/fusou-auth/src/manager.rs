@@ -37,6 +37,42 @@ pub struct AuthConfig {
     pub refresh_margin_secs: i64,
 }
 
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self::dataset_only()
+    }
+}
+
+impl AuthConfig {
+    /// Configuration for dataset-token-only operation without Supabase credentials.
+    #[must_use]
+    pub fn dataset_only() -> Self {
+        Self {
+            supabase_url: String::new(),
+            api_key: String::new(),
+            refresh_path: "/auth/v1/token".to_string(),
+            refresh_margin_secs: 30,
+        }
+    }
+
+    /// Returns true when both Supabase URL and publishable/anon key are configured.
+    #[must_use]
+    pub fn has_supabase_config(&self) -> bool {
+        !self.supabase_url.trim().is_empty() && !self.api_key.trim().is_empty()
+    }
+}
+
+fn non_encrypted_non_empty(value: Option<String>) -> Option<String> {
+    value.and_then(|v| {
+        let trimmed = v.trim();
+        if trimmed.is_empty() || trimmed.starts_with("encrypted:") {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
 pub struct AuthManager<S: Storage + 'static> {
     config: Arc<AuthConfig>,
     storage: Arc<S>,
@@ -193,30 +229,65 @@ impl<S: Storage> AuthManager<S> {
         Ok(())
     }
 
+    /// Create an AuthManager configured only for v2 `dataset_token` operations without Supabase env vars.
+    pub fn new_dataset_only(storage: Arc<S>) -> Self {
+        Self::new(AuthConfig::dataset_only(), storage)
+    }
+
+    /// Create an AuthManager using optional Supabase env vars when present, falling back to dataset-token-only mode.
+    /// Never fails when `PUBLIC_SUPABASE_URL` / `PUBLIC_SUPABASE_PUBLISHABLE_KEY` are absent.
+    pub fn from_env_or_dataset_only(storage: Arc<S>) -> Self {
+        let supabase_url = non_encrypted_non_empty(
+            SUPABASE_URL_EMBED
+                .map(str::to_string)
+                .or_else(|| std::env::var("PUBLIC_SUPABASE_URL").ok()),
+        );
+        let api_key = non_encrypted_non_empty(
+            SUPABASE_PUBLISHABLE_KEY_EMBED
+                .map(str::to_string)
+                .or_else(|| std::env::var("PUBLIC_SUPABASE_PUBLISHABLE_KEY").ok()),
+        );
+
+        let config = match (supabase_url, api_key) {
+            (Some(supabase_url), Some(api_key)) => AuthConfig {
+                supabase_url,
+                api_key,
+                ..AuthConfig::dataset_only()
+            },
+            _ => AuthConfig::dataset_only(),
+        };
+
+        Self::new(config, storage)
+    }
+
+    /// Returns true if legacy Supabase Auth/REST endpoints are configured.
+    #[must_use]
+    pub fn has_supabase_config(&self) -> bool {
+        self.config.has_supabase_config()
+    }
+
     /// Create an AuthManager by reading `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_PUBLISHABLE_KEY` from env.
     pub fn from_env(storage: Arc<S>) -> Result<Self, AuthError> {
         // Prefer compile-time optional embedded values (via `option_env!`).
         // If not present at compile time, fall back to runtime lookup.
-        let supabase_url = if let Some(v) = SUPABASE_URL_EMBED {
-            v.to_string()
-        } else {
-            std::env::var("PUBLIC_SUPABASE_URL")
-                .map_err(|_| AuthError::Other("PUBLIC_SUPABASE_URL not set".to_string()))?
-        };
+        let supabase_url = non_encrypted_non_empty(
+            SUPABASE_URL_EMBED
+                .map(str::to_string)
+                .or_else(|| std::env::var("PUBLIC_SUPABASE_URL").ok()),
+        )
+        .ok_or_else(|| AuthError::Other("PUBLIC_SUPABASE_URL not set".to_string()))?;
 
-        let api_key = if let Some(v) = SUPABASE_PUBLISHABLE_KEY_EMBED {
-            v.to_string()
-        } else {
-            std::env::var("PUBLIC_SUPABASE_PUBLISHABLE_KEY").map_err(|_| {
-                AuthError::Other("PUBLIC_SUPABASE_PUBLISHABLE_KEY not set".to_string())
-            })?
-        };
+        let api_key = non_encrypted_non_empty(
+            SUPABASE_PUBLISHABLE_KEY_EMBED
+                .map(str::to_string)
+                .or_else(|| std::env::var("PUBLIC_SUPABASE_PUBLISHABLE_KEY").ok()),
+        )
+        .ok_or_else(|| AuthError::Other("PUBLIC_SUPABASE_PUBLISHABLE_KEY not set".to_string()))?;
 
         let config = AuthConfig {
             supabase_url,
             api_key,
-            refresh_path: "/auth/v1/token".to_string(),
-            refresh_margin_secs: 30,
+            ..AuthConfig::dataset_only()
         };
 
         Ok(Self::new(config, storage))
@@ -292,6 +363,11 @@ impl<S: Storage> AuthManager<S> {
 
     /// Force refresh using the stored refresh_token. Returns saved session on success.
     pub async fn force_refresh(&self, current: &Session) -> Result<Session, AuthError> {
+        if !self.config.has_supabase_config() {
+            return Err(AuthError::Other(
+                "Supabase auth is not configured".to_string(),
+            ));
+        }
         tracing::info!("supabase refresh started");
         if current.refresh_token.trim().is_empty() {
             return Err(AuthError::RefreshFailed("empty refresh token".to_string()));
@@ -436,6 +512,12 @@ impl<S: Storage> AuthManager<S> {
         #[derive(Deserialize)]
         struct ProviderTokenRow {
             refresh_token: Option<String>,
+        }
+
+        if !self.config.has_supabase_config() {
+            return Err(AuthError::Other(
+                "Supabase auth is not configured".to_string(),
+            ));
         }
 
         let access_token = self.get_access_token().await?;
@@ -587,6 +669,13 @@ impl<S: Storage> AuthManager<S> {
         Ok(())
     }
 
+    fn has_dataset_token_path(&self) -> bool {
+        self.dataset_token_path
+            .lock()
+            .ok()
+            .is_some_and(|guard| guard.is_some())
+    }
+
     /// 指定 dataset_id に紐づく dataset_token を読み込む。
     pub async fn load_dataset_token_for_dataset(
         &self,
@@ -599,6 +688,10 @@ impl<S: Storage> AuthManager<S> {
         let mut cache = self.dataset_token_cache.lock().await;
         if let Some(token) = cache.tokens.get(dataset_id) {
             return Ok(Some(token.clone()));
+        }
+
+        if !self.has_dataset_token_path() {
+            return Ok(None);
         }
 
         let (mut store, dirty) = self.read_dataset_token_store_from_disk().await?;
@@ -651,6 +744,10 @@ impl<S: Storage> AuthManager<S> {
             return Some(dataset_id);
         }
 
+        if !self.has_dataset_token_path() {
+            return None;
+        }
+
         let result = if let Ok((mut store, dirty)) = self.read_dataset_token_store_from_disk().await
         {
             if dirty {
@@ -664,6 +761,38 @@ impl<S: Storage> AuthManager<S> {
         };
         drop(cache);
         result
+    }
+
+    /// Resolve a non-expired `DatasetToken` for upload or authenticated Worker API calls.
+    ///
+    /// If `preferred_dataset_id` is supplied and matches a non-expired token in the store,
+    /// that token is returned. Otherwise falls back to the active member's latest valid token
+    /// (preventing stale local fallback IDs from masking a newly issued `dataset_token`).
+    pub async fn resolve_valid_dataset_token_for_upload(
+        &self,
+        preferred_dataset_id: Option<&str>,
+    ) -> Option<DatasetToken> {
+        if let Some(preferred) = preferred_dataset_id
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && is_valid_public_id(v))
+        {
+            if let Ok(Some(token)) = self.load_dataset_token_for_dataset(preferred).await {
+                if token.expires_at > Utc::now() {
+                    return Some(token);
+                }
+            }
+        }
+
+        let dataset_id = self.resolve_dataset_id_for_upload(None).await?;
+        let token = self
+            .load_dataset_token_for_dataset(&dataset_id)
+            .await
+            .ok()
+            .flatten()?;
+        if token.expires_at <= Utc::now() {
+            return None;
+        }
+        Some(token)
     }
 }
 
@@ -865,7 +994,6 @@ impl<S: Storage> AuthManager<S> {
         let resp = self
             .client
             .post(&url)
-            .header("apikey", &self.config.api_key)
             .json(&body)
             .send()
             .await?;
@@ -939,7 +1067,6 @@ impl<S: Storage> AuthManager<S> {
             .client
             .get(&base)
             .query(&[("device_id", device_id)])
-            .header("apikey", &self.config.api_key)
             .send()
             .await?;
 
@@ -1001,7 +1128,6 @@ impl<S: Storage> AuthManager<S> {
         let resp = self
             .client
             .post(&url)
-            .header("apikey", &self.config.api_key)
             .json(&body)
             .send()
             .await?;
@@ -1508,5 +1634,54 @@ mod tests {
         assert!(disk_store.tokens.contains_key(&dataset_b));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn dataset_only_auth_manager_operates_without_supabase_config() {
+        let storage = Arc::new(crate::storage::InMemoryStorage::new());
+        let manager = AuthManager::new_dataset_only(Arc::clone(&storage));
+        assert!(!manager.has_supabase_config());
+
+        // Legacy Supabase-backed operations return clean errors instead of panicking or dialing empty URLs.
+        let dummy_session = Session {
+            access_token: "expired".to_string(),
+            refresh_token: "refresh".to_string(),
+            expires_at: Some(Utc::now() - Duration::minutes(5)),
+            token_type: Some("bearer".to_string()),
+        };
+        assert!(manager.force_refresh(&dummy_session).await.is_err());
+        assert!(manager.fetch_provider_token("google").await.is_err());
+
+        // Valid dataset_token can still be saved and resolved for uploads.
+        let dataset_id = "11111111-1111-4111-8111-111111111111".to_string();
+        manager.set_active_api_member_id(Some("123456"));
+        manager
+            .save_dataset_token(&DatasetToken {
+                token: "signed-dataset-jwt".to_string(),
+                expires_at: Utc::now() + Duration::days(3),
+                dataset_id: Some(dataset_id.clone()),
+                api_member_id: Some("123456".to_string()),
+                device_id: Some("22222222-2222-4222-8222-222222222222".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let resolved = manager
+            .resolve_valid_dataset_token_for_upload(None)
+            .await
+            .expect("valid dataset token should resolve");
+        assert_eq!(resolved.dataset_id.as_deref(), Some(dataset_id.as_str()));
+        assert_eq!(resolved.token, "signed-dataset-jwt");
+
+        // Passing a stale/fallback UUID v4 that has no stored token must fall back to the valid token.
+        let fallback_resolved = manager
+            .resolve_valid_dataset_token_for_upload(Some("99999999-9999-4999-8999-999999999999"))
+            .await
+            .expect("fallback UUID without stored token must resolve active valid token");
+        assert_eq!(
+            fallback_resolved.dataset_id.as_deref(),
+            Some(dataset_id.as_str())
+        );
+        assert_eq!(fallback_resolved.token, "signed-dataset-jwt");
     }
 }

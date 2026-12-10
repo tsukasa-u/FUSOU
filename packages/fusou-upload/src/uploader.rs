@@ -622,4 +622,96 @@ mod tests {
         server.await.unwrap();
         let _ = std::fs::remove_dir_all(&temp_root);
     }
+
+    #[tokio::test]
+    async fn uploader_succeeds_with_dataset_token_only_and_no_supabase_session() {
+        let temp_root =
+            std::env::temp_dir().join(format!("fusou-uploader-dataset-only-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_root).unwrap();
+        let session_file = temp_root.join("session.json");
+        let token_file = temp_root.join("dataset_tokens.json");
+        let pending_dir = temp_root.join("pending");
+
+        let dataset_id = "11111111-1111-4111-8111-111111111111";
+        let auth_manager = AuthManager::new_dataset_only(Arc::new(FileStorage::new(session_file)));
+        auth_manager.set_dataset_token_path(Some(token_file));
+        auth_manager
+            .save_dataset_token(&fusou_auth::types::DatasetToken {
+                token: "dataset-jwt-only".to_string(),
+                expires_at: Utc::now() + Duration::days(3),
+                dataset_id: Some(dataset_id.to_string()),
+                api_member_id: Some("123456".to_string()),
+                device_id: Some("22222222-2222-4222-8222-222222222222".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            // Stage 1: Handshake must send X-Dataset-Token and no Authorization header
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let (line1, headers1, _body1) = read_raw_http(&mut s1).await;
+            assert!(line1.starts_with("POST /api/battle-data/upload "));
+            assert!(headers1.contains("x-dataset-token: dataset-jwt-only\r\n"));
+            assert!(!headers1.contains("authorization:"));
+            assert!(!headers1.contains("apikey:"));
+
+            let hs_resp = serde_json::json!({
+                "uploadUrl": format!("http://{}/api/battle-data/upload", addr),
+                "token": "signed-upload-token-456"
+            })
+            .to_string();
+            let reply1 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                hs_resp.len(),
+                hs_resp
+            );
+            s1.write_all(reply1.as_bytes()).await.unwrap();
+
+            // Stage 2: Binary upload must send X-Upload-Token and no Authorization header
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let (line2, headers2, body2) = read_raw_http(&mut s2).await;
+            assert!(line2.starts_with("POST /api/battle-data/upload "));
+            assert!(headers2.contains("x-upload-token: signed-upload-token-456\r\n"));
+            assert!(!headers2.contains("authorization:"));
+            assert_eq!(body2, b"battle-avro-bytes");
+            s2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+
+        let client = Client::new();
+        let pending_store = PendingStore::new(pending_dir);
+        let endpoint = format!("http://{addr}/api/battle-data/upload");
+
+        let res = Uploader::upload(
+            &client,
+            &auth_manager,
+            UploadRequest {
+                endpoint: &endpoint,
+                handshake_body: Uploader::build_battle_data_handshake(
+                    "2026-12-09",
+                    "2026-12-09-port-1-1",
+                    dataset_id,
+                    "port_table",
+                    17,
+                    "[]",
+                    "0.6",
+                ),
+                data: b"battle-avro-bytes".to_vec(),
+                headers: HashMap::new(),
+                context: UploadContext::Custom(serde_json::json!({ "provider": "r2" })),
+            },
+            Some(&pending_store),
+        )
+        .await
+        .expect("dataset-token-only upload should succeed");
+        assert!(matches!(res, UploadResult::Success));
+        assert_eq!(pending_store.list_pending().len(), 0);
+
+        server.await.unwrap();
+        let _ = std::fs::remove_dir_all(&temp_root);
+    }
 }
