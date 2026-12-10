@@ -219,7 +219,7 @@ impl RemodelSender {
         let Some(sink) = &self.local_sink else {
             return Ok(false);
         };
-        let period_tag = crate::auth::supabase::get_cached_period_tag().await;
+        let period_tag = crate::auth::period_tag::get_cached_period_tag().await;
         let payload = Self::build_payload_value(
             packet,
             p_hash,
@@ -248,7 +248,7 @@ impl RemodelSender {
             return Ok(());
         };
 
-        let Some(period_tag) = crate::auth::supabase::get_period_tag().await else {
+        let Some(period_tag) = crate::auth::period_tag::get_period_tag().await else {
             tracing::warn!("remodel_sender: kc-period tag is unavailable; skipping upload to protect data integrity");
             return Err("kc-period tag is unavailable".into());
         };

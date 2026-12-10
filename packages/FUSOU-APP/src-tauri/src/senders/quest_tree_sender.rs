@@ -228,7 +228,7 @@ impl QuestTreeSender {
         let Some(sink) = &self.local_sink else {
             return Ok(false);
         };
-        let period_tag = crate::auth::supabase::get_cached_period_tag().await;
+        let period_tag = crate::auth::period_tag::get_cached_period_tag().await;
         let payload = Self::build_payload_value(packet, payload_hash, period_tag.as_deref());
         sink.write_if_new(
             Some(kc_api::database::DATABASE_TABLE_VERSION),
@@ -250,7 +250,7 @@ impl QuestTreeSender {
             return Ok(());
         };
 
-        let Some(period_tag) = crate::auth::supabase::get_period_tag().await else {
+        let Some(period_tag) = crate::auth::period_tag::get_period_tag().await else {
             tracing::warn!("quest_tree_sender: kc-period tag is unavailable; skipping upload to protect data integrity");
             return Err("kc-period tag is unavailable".into());
         };

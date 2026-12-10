@@ -4,7 +4,7 @@ use kc_api::{
 };
 
 use crate::{
-    auth::supabase,
+    auth::period_tag,
     storage::service::{acquire_port_table_guard, StorageService},
     util::get_local_fallback_id,
 };
@@ -49,7 +49,7 @@ pub fn submit_get_data_table() {
         let get_data_table = GetDataTable::new();
         match get_data_table.encode() {
             Ok(get_data_table_encode) => {
-                let Some(pariod_tag) = supabase::get_period_tag().await else {
+                let Some(pariod_tag) = period_tag::get_period_tag().await else {
                     tracing::warn!("submit_get_data_table: kc-period tag is unavailable; skipping upload to protect data integrity");
                     return;
                 };
@@ -197,7 +197,7 @@ async fn process_captured_port_table(cells: Cells, timestamp: i64, deps_opt: Opt
     let storage_service =
         StorageService::get_instance(Arc::clone(&pending_store), Arc::clone(&retry_service)).await;
     let period_tag = if storage_service.is_some() {
-        supabase::get_period_tag().await
+        period_tag::get_period_tag().await
     } else {
         None
     };
@@ -241,7 +241,7 @@ pub(crate) async fn retry_deferred_port_table(
 
     let storage_service = StorageService::get_instance(pending_store, retry_service).await;
     let period_tag = if storage_service.is_some() {
-        supabase::get_period_tag().await
+        period_tag::get_period_tag().await
     } else {
         None
     };

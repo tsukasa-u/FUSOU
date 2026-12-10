@@ -83,7 +83,7 @@ fn handle_public_id_sync(url: &Url, app: &tauri::AppHandle) {
     let app_instance_id = get_or_create_app_instance_id();
     let app_handle = app.clone();
 
-    // 3. Execute Supabase update in async task
+    // 3. Execute Worker sync completion in async task
     tauri::async_runtime::spawn(async move {
         match handle_public_id_sync_async(&token, &app_instance_id, &app_handle).await {
             Ok(()) => {
@@ -120,7 +120,7 @@ async fn handle_public_id_sync_async(
     let mut last_error: Option<String> = None;
 
     for attempt in 0..max_retries {
-        match send_supabase_update(app_instance_id, &complete_endpoint, &dataset_token).await {
+        match send_sync_completion(app_instance_id, &complete_endpoint, &dataset_token).await {
             Ok(()) => {
                 tracing::info!("[Public ID Sync] Sync handoff completed successfully");
                 return Ok(());
@@ -193,7 +193,7 @@ async fn resolve_dataset_token_for_sync(
 }
 
 /// Send a completion request to the Worker.
-async fn send_supabase_update(
+async fn send_sync_completion(
     app_instance_id: &str,
     complete_endpoint: &str,
     dataset_token: &str,

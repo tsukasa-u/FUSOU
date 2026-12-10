@@ -37,7 +37,7 @@ commands.allow = [
   "pick_config_path",
   "get_access_token",
   "get_user_tokens",
-  "check_supabase_session_health",
+  "check_auth_session_health",
   "force_local_sign_out",
   "perform_snapshot_sync",
   "retry_pending_uploads_now",

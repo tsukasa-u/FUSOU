@@ -18,8 +18,10 @@ import {
 
 type SessionHealth = {
   has_session: boolean;
-  access_token_len: number;
-  refresh_token_len: number;
+  allow_auth: boolean;
+  dataset_id_present: boolean;
+  token_len: number;
+  expires_at?: string | null;
   seems_valid: boolean;
   reason?: string | null;
 };
@@ -211,9 +213,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
     }
     setCheckingHealth(true);
     try {
-      const health = await invoke<SessionHealth>(
-        "check_supabase_session_health",
-      );
+      const health = await invoke<SessionHealth>("check_auth_session_health");
       setSessionHealth(health);
     } catch (e) {
       console.error("Failed to check session health:", e);
@@ -221,7 +221,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
       setSessionHealthError({
         fields: [
           { label: "Result", value: "Failed", tone: "error" },
-          { label: "Target", value: "Supabase session" },
+          { label: "Target", value: "Dataset auth session" },
           { label: "Detail", value: "Health check error" },
           { label: "Checked", value: formatActionTime(), mono: true },
         ],
@@ -362,7 +362,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
           <h1 class="text-2xl font-bold tracking-tight">Settings</h1>
           <p class="text-sm text-base-content/65">
             Configure FUSOU application preferences, manage snapshot sync,
-            Supabase session diagnostics, and cached response loaders.
+            upload auth diagnostics, and cached response loaders.
           </p>
         </header>
 
@@ -441,10 +441,12 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
             <div class="p-4 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-0.5 min-w-0">
-                  <h3 class="text-sm font-semibold">Supabase Session Health</h3>
+                  <h3 class="text-sm font-semibold">
+                    Upload Auth Session Health
+                  </h3>
                   <p class="text-xs text-base-content/65">
-                    Inspect cached session availability, token sizes, and
-                    integrity.
+                    Inspect cached anonymous dataset token availability, size,
+                    and expiration.
                   </p>
                 </div>
                 <button
@@ -485,15 +487,17 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                         </div>
                       </div>
                       <div>
-                        <div class="text-base-content/55">Access Token</div>
+                        <div class="text-base-content/55">Dataset Token</div>
                         <div class="font-mono tabular-nums mt-0.5">
-                          {h().access_token_len} chars
+                          {h().token_len} chars
                         </div>
                       </div>
                       <div>
-                        <div class="text-base-content/55">Refresh Token</div>
-                        <div class="font-mono tabular-nums mt-0.5">
-                          {h().refresh_token_len} chars
+                        <div class="text-base-content/55">Expires</div>
+                        <div class="font-mono tabular-nums mt-0.5 truncate">
+                          {h().expires_at
+                            ? new Date(h().expires_at!).toLocaleString()
+                            : "—"}
                         </div>
                       </div>
                     </div>
@@ -518,8 +522,8 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                 <div class="space-y-0.5 min-w-0">
                   <h3 class="text-sm font-semibold">Clear Local Session</h3>
                   <p class="text-xs text-base-content/65">
-                    Remove the stored Supabase credentials on this device and
-                    sign out locally.
+                    Remove cached local upload tokens on this device so
+                    anonymous authentication runs fresh on next login.
                   </p>
                 </div>
                 <Show when={!confirmSignOut()}>
@@ -540,8 +544,8 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
               <Show when={confirmSignOut()}>
                 <div class="space-y-3">
                   <AlertMessage type="warning" title="Confirm Local Sign Out">
-                    This clears cached Supabase tokens on this device and
-                    requires signing in again.
+                    This clears cached local upload tokens on this device; they
+                    will be re-issued automatically on your next game login.
                   </AlertMessage>
                   <div class="flex items-center justify-end gap-2">
                     <button
