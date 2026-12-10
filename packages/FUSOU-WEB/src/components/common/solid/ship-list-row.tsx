@@ -65,20 +65,20 @@ export function ShipListRow(props: {
           <span class="hidden md:inline truncate min-w-0 flex-1">{props.subtitle ?? defaultSubtitle()}</span>
           <Show when={props.showStats ?? true}>
             <span class="inline-flex items-center gap-1 shrink-0 md:hidden">
-              <StatPill label="火" value={props.ship.houg?.[0]} tone="fire" showLabel={props.showStatLabels ?? true} hideLabelOnTiny />
-              <StatPill label="雷" value={props.ship.raig?.[0]} tone="torpedo" showLabel={props.showStatLabels ?? true} hideLabelOnTiny />
-              <StatPill label="空" value={props.ship.tyku?.[0]} tone="aa" showLabel={props.showStatLabels ?? true} hideLabelOnTiny />
-              <StatPill label="装" value={props.ship.souk?.[0]} tone="armor" showLabel={props.showStatLabels ?? true} hideLabelOnTiny />
+              <StatPill label="火" value={props.ship.houg?.[1] ?? props.ship.houg?.[0]} tone="fire" showLabel={props.showStatLabels ?? true} hideLabelOnTiny />
+              <StatPill label="雷" value={props.ship.raig?.[1] ?? props.ship.raig?.[0]} tone="torpedo" showLabel={props.showStatLabels ?? true} hideLabelOnTiny />
+              <StatPill label="空" value={props.ship.tyku?.[1] ?? props.ship.tyku?.[0]} tone="aa" showLabel={props.showStatLabels ?? true} hideLabelOnTiny />
+              <StatPill label="装" value={props.ship.souk?.[1] ?? props.ship.souk?.[0]} tone="armor" showLabel={props.showStatLabels ?? true} hideLabelOnTiny />
             </span>
           </Show>
         </div>
       </div>
       <Show when={props.showStats ?? true}>
         <div class="ml-auto hidden shrink-0 items-center justify-end gap-1 whitespace-nowrap overflow-hidden text-right min-w-0 max-w-48 md:flex">
-          <StatPill label="火" value={props.ship.houg?.[0]} tone="fire" showLabel={props.showStatLabels ?? true} />
-          <StatPill label="雷" value={props.ship.raig?.[0]} tone="torpedo" showLabel={props.showStatLabels ?? true} />
-          <StatPill label="空" value={props.ship.tyku?.[0]} tone="aa" showLabel={props.showStatLabels ?? true} />
-          <StatPill label="装" value={props.ship.souk?.[0]} tone="armor" showLabel={props.showStatLabels ?? true} />
+          <StatPill label="火" value={props.ship.houg?.[1] ?? props.ship.houg?.[0]} tone="fire" showLabel={props.showStatLabels ?? true} />
+          <StatPill label="雷" value={props.ship.raig?.[1] ?? props.ship.raig?.[0]} tone="torpedo" showLabel={props.showStatLabels ?? true} />
+          <StatPill label="空" value={props.ship.tyku?.[1] ?? props.ship.tyku?.[0]} tone="aa" showLabel={props.showStatLabels ?? true} />
+          <StatPill label="装" value={props.ship.souk?.[1] ?? props.ship.souk?.[0]} tone="armor" showLabel={props.showStatLabels ?? true} />
         </div>
       </Show>
     </button>

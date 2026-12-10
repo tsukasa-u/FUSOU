@@ -27,7 +27,6 @@ import {
   type NormalizedShipGrowthCaps,
   type NormalizedShipGrowthMinBounds,
 } from "@/features/simulator/ship-growth-utils";
-import { StatRangeValue } from "./shared-ui";
 import {
   PickerQuickAccess,
   type PickerQuickAccessEntry,
@@ -349,7 +348,7 @@ export function ShipSelectionModal() {
 
   const handleSelect = (ship: ShipRuntimeMeta) => {
     if (isWorkspaceReadOnly()) return;
-    consumeShipModalCallback({ id: ship.id, level: ship._snapshotLevel ?? null });
+    consumeShipModalCallback({ id: ship.id, level: ship._snapshotLevel ?? 99 });
     closeModal();
   };
 
@@ -535,6 +534,53 @@ export function ShipSelectionModal() {
   );
 }
 
+function resolveModernizedMax(arr: number[] | null | undefined): number | null {
+  if (!Array.isArray(arr) || arr.length === 0) return null;
+  const maxVal = arr[1] ?? arr[0];
+  return typeof maxVal === "number" && Number.isFinite(maxVal) ? maxVal : null;
+}
+
+function resolveLv99Stat(
+  masterArr: number[] | null | undefined,
+  growthMax: number | null | undefined,
+  provisional?: boolean,
+): { value: number | null; provisional: boolean } {
+  if (Array.isArray(masterArr) && masterArr.length > 0 && !needsStatFallback(masterArr)) {
+    const v = masterArr[masterArr.length - 1] ?? masterArr[0] ?? null;
+    return { value: v, provisional: false };
+  }
+  if (typeof growthMax === "number" && Number.isFinite(growthMax)) {
+    return { value: growthMax, provisional: Boolean(provisional) };
+  }
+  return { value: null, provisional: false };
+}
+
+function Lv99StatValue(props: {
+  value: number[] | null | undefined;
+  fallbackMax?: number | null | undefined;
+  maxProvisional?: boolean | undefined;
+}) {
+  const resolved = createMemo(() =>
+    resolveLv99Stat(props.value, props.fallbackMax, props.maxProvisional),
+  );
+
+  return (
+    <Show when={resolved().value != null} fallback={<>—</>}>
+      <Show
+        when={resolved().provisional}
+        fallback={<>{resolved().value}</>}
+      >
+        <span
+          class="inline-block underline decoration-dotted decoration-warning/80 underline-offset-2 text-warning cursor-help"
+          title="外部データによる仮補完値（実測データが収集され次第自動で置き換わります）"
+        >
+          {resolved().value}
+        </span>
+      </Show>
+    </Show>
+  );
+}
+
 function ShipDetail(props: { ship: MstShipData }) {
   const [growthLookup, setGrowthLookup] = createSignal<ShipGrowthLookup | null>(null);
   let fetchSeq = 0;
@@ -562,10 +608,7 @@ function ShipDetail(props: { ship: MstShipData }) {
     return Boolean(
       g.cap?.kaihi_max_provisional ||
       g.cap?.taisen_max_provisional ||
-      g.cap?.sakuteki_max_provisional ||
-      g.minBounds?.kaihi_min_provisional ||
-      g.minBounds?.taisen_min_provisional ||
-      g.minBounds?.sakuteki_min_provisional,
+      g.cap?.sakuteki_max_provisional,
     );
   });
 
@@ -576,7 +619,7 @@ function ShipDetail(props: { ship: MstShipData }) {
       <div class="h-[148px] flex flex-col justify-between pb-3 shrink-0">
         <div class="flex items-center justify-between gap-2">
           <span class="badge badge-sm badge-primary badge-outline text-[11px] font-semibold">
-            選択中
+            選択中 (Lv99)
           </span>
           <span class="text-[10px] font-mono text-base-content/50">#{props.ship.id}</span>
         </div>
@@ -591,39 +634,33 @@ function ShipDetail(props: { ship: MstShipData }) {
       <div class="grid grid-cols-2 gap-x-3 gap-y-0 border-t border-base-200">
         {[
           ["耐久", statValueOrDash(props.ship.taik?.[0])],
-          ["火力", statValueOrDash(props.ship.houg?.[0])],
-          ["装甲", statValueOrDash(props.ship.souk?.[0])],
-          ["雷装", statValueOrDash(props.ship.raig?.[0])],
+          ["火力", statValueOrDash(resolveModernizedMax(props.ship.houg))],
+          ["装甲", statValueOrDash(resolveModernizedMax(props.ship.souk))],
+          ["雷装", statValueOrDash(resolveModernizedMax(props.ship.raig))],
           [
             "回避",
-            <StatRangeValue
+            <Lv99StatValue
               value={props.ship.kaih}
-              fallbackMin={growthLookup()?.minBounds?.kaihi_min}
               fallbackMax={growthLookup()?.cap?.kaihi_max}
-              minProvisional={growthLookup()?.minBounds?.kaihi_min_provisional}
               maxProvisional={growthLookup()?.cap?.kaihi_max_provisional}
             />,
           ],
-          ["対空", statValueOrDash(props.ship.tyku?.[0])],
+          ["対空", statValueOrDash(resolveModernizedMax(props.ship.tyku))],
           ["搭載", props.ship.maxeq ? props.ship.maxeq.slice(0, props.ship.slot_num).reduce((sum, s) => sum + s, 0) : "-"],
           [
             "対潜",
-            <StatRangeValue
+            <Lv99StatValue
               value={props.ship.tais}
-              fallbackMin={growthLookup()?.minBounds?.taisen_min}
               fallbackMax={growthLookup()?.cap?.taisen_max}
-              minProvisional={growthLookup()?.minBounds?.taisen_min_provisional}
               maxProvisional={growthLookup()?.cap?.taisen_max_provisional}
             />,
           ],
           ["速力", SPEED_NAMES[props.ship.soku] ?? String(props.ship.soku)],
           [
             "索敵",
-            <StatRangeValue
+            <Lv99StatValue
               value={props.ship.saku}
-              fallbackMin={growthLookup()?.minBounds?.sakuteki_min}
               fallbackMax={growthLookup()?.cap?.sakuteki_max}
-              minProvisional={growthLookup()?.minBounds?.sakuteki_min_provisional}
               maxProvisional={growthLookup()?.cap?.sakuteki_max_provisional}
             />,
           ],
@@ -725,13 +762,13 @@ function ShipComparisonPanel(props: {
 
     return [
       numRow("耐久", cur.taik?.[0], next.taik?.[0]),
-      numRow("火力", cur.houg?.[0], next.houg?.[0]),
-      numRow("装甲", cur.souk?.[0], next.souk?.[0]),
-      numRow("雷装", cur.raig?.[0], next.raig?.[0]),
-      numRow("回避(上限)", resolveMaxStat(cur.kaih, curCap?.kaihi_max), resolveMaxStat(next.kaih, nextCap?.kaihi_max)),
-      numRow("対空", cur.tyku?.[0], next.tyku?.[0]),
+      numRow("火力", resolveModernizedMax(cur.houg), resolveModernizedMax(next.houg)),
+      numRow("装甲", resolveModernizedMax(cur.souk), resolveModernizedMax(next.souk)),
+      numRow("雷装", resolveModernizedMax(cur.raig), resolveModernizedMax(next.raig)),
+      numRow("回避", resolveMaxStat(cur.kaih, curCap?.kaihi_max), resolveMaxStat(next.kaih, nextCap?.kaihi_max)),
+      numRow("対空", resolveModernizedMax(cur.tyku), resolveModernizedMax(next.tyku)),
       numRow("搭載", sumMaxeq(cur), sumMaxeq(next)),
-      numRow("対潜(上限)", resolveMaxStat(cur.tais, curCap?.taisen_max), resolveMaxStat(next.tais, nextCap?.taisen_max)),
+      numRow("対潜", resolveMaxStat(cur.tais, curCap?.taisen_max), resolveMaxStat(next.tais, nextCap?.taisen_max)),
       {
         label: "速力",
         kind: "label" as const,
@@ -739,7 +776,7 @@ function ShipComparisonPanel(props: {
         nextText: SPEED_NAMES[next.soku] ?? String(next.soku),
         delta: next.soku - cur.soku,
       },
-      numRow("索敵(上限)", resolveMaxStat(cur.saku, curCap?.sakuteki_max), resolveMaxStat(next.saku, nextCap?.sakuteki_max)),
+      numRow("索敵", resolveMaxStat(cur.saku, curCap?.sakuteki_max), resolveMaxStat(next.saku, nextCap?.sakuteki_max)),
       {
         label: "射程",
         kind: "label" as const,
@@ -762,7 +799,7 @@ function ShipComparisonPanel(props: {
       <div class="h-[148px] flex flex-col justify-between pb-3 shrink-0">
         <div class="flex items-center justify-between gap-2">
           <span class="badge badge-sm badge-outline text-[11px] font-semibold">
-            現在編成中との差分
+            現在編成中との差分 (Lv99)
           </span>
           <span class="text-[10px] font-mono text-base-content/50">#{props.currentShip.id}</span>
         </div>

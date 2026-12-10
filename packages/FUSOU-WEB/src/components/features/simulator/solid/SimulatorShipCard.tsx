@@ -263,7 +263,7 @@ function StatCell(props: {
 }): JSX.Element {
   const formatStatVal = (): string => {
     const ov = props.overrides[props.keyName];
-    const baseVal = ov ?? props.base;
+    const baseVal = ov ?? props.base ?? props.fallbackBase;
     const equipSumVal = props.equipSums[props.keyName] || 0;
     const bonusContrib = props.equipBonuses[props.keyName] || 0;
 
@@ -500,14 +500,14 @@ export function SimulatorShipCard(props: {
       [
         "装甲",
         "souk",
-        ist?.["souk"] ?? s["souk"]?.[0] ?? null,
+        ist?.["souk"] ?? s["souk"]?.[1] ?? s["souk"]?.[0] ?? null,
         s["souk"]?.[1] ?? null,
         true,
       ],
       [
         "回避",
         "kaih",
-        ist?.["kaih"] ?? null,
+        ist?.["kaih"] ?? (!needsStatFallback(s.kaih) ? (s.kaih?.[1] ?? s.kaih?.[0] ?? null) : null),
         null,
         true,
         shipGrowthCap()?.kaihi_max ?? null,
@@ -527,28 +527,28 @@ export function SimulatorShipCard(props: {
       [
         "火力",
         "houg",
-        ist?.["houg"] ?? s["houg"]?.[0] ?? null,
+        ist?.["houg"] ?? s["houg"]?.[1] ?? s["houg"]?.[0] ?? null,
         s["houg"]?.[1] ?? null,
         true,
       ],
       [
         "雷装",
         "raig",
-        ist?.["raig"] ?? s["raig"]?.[0] ?? null,
+        ist?.["raig"] ?? s["raig"]?.[1] ?? s["raig"]?.[0] ?? null,
         s["raig"]?.[1] ?? null,
         true,
       ],
       [
         "対空",
         "tyku",
-        ist?.["tyku"] ?? s["tyku"]?.[0] ?? null,
+        ist?.["tyku"] ?? s["tyku"]?.[1] ?? s["tyku"]?.[0] ?? null,
         s["tyku"]?.[1] ?? null,
         true,
       ],
       [
         "対潜",
         "tais",
-        ist?.["tais"] ?? s["tais"]?.[0] ?? null,
+        ist?.["tais"] ?? (!needsStatFallback(s.tais) ? (s.tais?.[1] ?? s.tais?.[0] ?? null) : null),
         s["tais"]?.[1] ?? null,
         true,
         shipGrowthCap()?.taisen_max ?? null,
@@ -556,7 +556,7 @@ export function SimulatorShipCard(props: {
       [
         "索敵",
         "saku",
-        ist?.["saku"] ?? null,
+        ist?.["saku"] ?? (!needsStatFallback(s.saku) ? (s.saku?.[1] ?? s.saku?.[0] ?? null) : null),
         null,
         true,
         shipGrowthCap()?.sakuteki_max ?? null,
@@ -644,7 +644,17 @@ export function SimulatorShipCard(props: {
           } => {
             const key = st[1];
             const baseRef = st[2] ?? st[5] ?? 0;
-            let lo = baseRef;
+            const modernizedFloor =
+              key === "houg"
+                ? d.s.houg?.[0]
+                : key === "raig"
+                  ? d.s.raig?.[0]
+                  : key === "tyku"
+                    ? d.s.tyku?.[0]
+                    : key === "souk"
+                      ? d.s.souk?.[0]
+                      : null;
+            let lo = modernizedFloor ?? baseRef;
             let minState: "observed" | "provisional" | "uncollected" = "observed";
             let maxProvisional = false;
             if (isEnemyShip) {
