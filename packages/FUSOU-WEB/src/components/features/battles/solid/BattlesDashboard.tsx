@@ -1,5 +1,6 @@
 /** @jsxImportSource solid-js */
 import { FusouPageHeader } from "@/components/common/solid/FusouPageHeader";
+import { DataCollectionNotice } from "@/components/common/solid/DataCollectionNotice";
 import {
   createEffect,
   createMemo,
@@ -1012,6 +1013,13 @@ export default function BattlesDashboard(props: {
               </span>
             </button>
           </>}
+        />
+
+        <DataCollectionNotice
+          variant="general"
+          compact
+          title="戦闘データの収集に協力してみませんか？"
+          description="FUSOU-APP を導入すると、普段の出撃から戦闘記録・海域ルート・ドロップ情報を自動で収集・可視化し、統計データの充実に貢献できます。"
         />
 
         <Show when={error()}>

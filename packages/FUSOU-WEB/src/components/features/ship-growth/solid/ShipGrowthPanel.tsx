@@ -1,5 +1,6 @@
 /** @jsxImportSource solid-js */
 import { FusouPageHeader } from "@/components/common/solid/FusouPageHeader";
+import { FusouTabs } from "@/components/common/solid/FusouTabs";
 import { EmptyState } from "@/components/common/solid/EmptyState";
 import { LoadingState } from "@/components/common/solid/LoadingState";
 import {
@@ -52,6 +53,7 @@ import {
 import { buildShareGrowthUrl } from "@/utils/share-url";
 import { copyToClipboard } from "@/utils/clipboard";
 import { AlertMessage } from "@/components/common/solid/AlertMessage";
+import { DataCollectionNotice } from "@/components/common/solid/DataCollectionNotice";
 import { ShareUrlButton } from "@/components/common/solid/ShareUrlButton";
 import {
   MasterDataLoadStatusAlert,
@@ -949,13 +951,16 @@ export default function ShipGrowthPanel() {
     return CHART_OPTIONS_BOUNDS;
   });
 
+  const [activeTab, setActiveTab] = createSignal<"ship-params" | "exp">("ship-params");
+
   let expChart: Chart<"line"> | null = null;
   let boundsChart: Chart<"line"> | null = null;
 
   createEffect(() => {
+    const tab = activeTab();
     const canvas = expCanvas();
     const rows = expRows();
-    if (!canvas || rows.length === 0) {
+    if (tab !== "exp" || !canvas || rows.length === 0) {
       expChart?.destroy();
       expChart = null;
       return;
@@ -973,12 +978,13 @@ export default function ShipGrowthPanel() {
   });
 
   createEffect(() => {
+    const tab = activeTab();
     const canvas = boundsCanvas();
     const chartData = boundsChartData();
     const hasData =
       chartData.datasets.length > 0 &&
       chartData.datasets.some((ds) => ds.data.length > 0);
-    if (!canvas || !hasData) {
+    if (tab !== "ship-params" || !canvas || !hasData) {
       boundsChart?.destroy();
       boundsChart = null;
       return;
@@ -1062,6 +1068,13 @@ export default function ShipGrowthPanel() {
         </>}
       />
 
+      <DataCollectionNotice
+        variant="general"
+        compact
+        title="パラメータデータの収集に協力してみませんか？"
+        description="FUSOU-APP を使って普段のプレイから艦のレベル別パラメータを自動収集・共有すると、全艦の成長推移やシミュレータの下限・上限補完の精度が向上します。"
+      />
+
       <Show when={error()}>
         <AlertMessage type="error" class="mb-4">
           {error()!}
@@ -1071,9 +1084,22 @@ export default function ShipGrowthPanel() {
       <MasterDataLoadStatusAlert items={masterDataStatus()} errorsOnly={true} class="mb-6" />
 
       <div class="fusou-tab-toolbar">
-        <div class="flex items-center gap-2 py-1">
-          <span class="text-sm font-semibold text-base-content/80">艦別パラメータ分析</span>
-          <Show when={selectedShip()}>
+        <div class="flex items-center gap-2 flex-wrap">
+          <FusouTabs
+            tabs={[
+              { id: "ship-params", label: "艦別パラメータ" },
+              {
+                id: "exp",
+                label: "累計経験値",
+                badge: expRows().length > 0 ? expRows().length : undefined,
+              },
+            ]}
+            activeTab={activeTab()}
+            onTabChange={(id) => setActiveTab(id)}
+            tabIdPrefix="ship-growth-tab"
+            ariaLabel="パラメータ推移表示切り替え"
+          />
+          <Show when={activeTab() === "ship-params" && selectedShip()}>
             {(ship) => (
               <span class="badge badge-sm badge-outline text-xs">
                 {ship().name}
@@ -1082,17 +1108,19 @@ export default function ShipGrowthPanel() {
           </Show>
         </div>
 
-        <ShipGrowthSearchFilterBar
-          searchQuery={headerSearchQuery}
-          onSearchChange={setHeaderSearchQuery}
-          activeFilterCount={activeFilterItems().length}
-          onOpenFilterModal={() => growthFilterModalRef?.showModal()}
-          ships={shipMasterRows}
-          onSelectShip={(id) => selectShip(id)}
-        />
+        <Show when={activeTab() === "ship-params"}>
+          <ShipGrowthSearchFilterBar
+            searchQuery={headerSearchQuery}
+            onSearchChange={setHeaderSearchQuery}
+            activeFilterCount={activeFilterItems().length}
+            onOpenFilterModal={() => growthFilterModalRef?.showModal()}
+            ships={shipMasterRows}
+            onSelectShip={(id) => selectShip(id)}
+          />
+        </Show>
       </div>
 
-      <Show when={activeFilterItems().length > 0}>
+      <Show when={activeTab() === "ship-params" && activeFilterItems().length > 0}>
         <div class="-mt-3 mb-4 px-0.5">
           <ActiveFilterChips
             items={activeFilterItems()}
@@ -1107,7 +1135,8 @@ export default function ShipGrowthPanel() {
         </div>
       </Show>
 
-      {/* Ship picker + charts */}
+      {/* Ship-params tab (default / primary) */}
+      <Show when={activeTab() === "ship-params"}>
       <ShipCatalogPicker
         idPrefix="ship-growth"
         ships={filteredShipMasterRows()}
@@ -1126,24 +1155,6 @@ export default function ShipGrowthPanel() {
           </Show>
 
           <Show when={!loadingData()}>
-            {/* Exp chart */}
-            <Show when={expRows().length > 0}>
-              <div class="fusou-card">
-                <div class="fusou-card-body">
-                  <h2 class="card-title text-lg">経験値テーブル (累積)</h2>
-                  <p class="text-sm text-base-content/60">
-                    期間: {(expSourcePeriod() ?? selectedPeriod())?.period_tag} /
-                    v{(expSourcePeriod() ?? selectedPeriod())?.table_version} / Lv{" "}
-                    {expRows()[0]?.lv}〜{expRows()[expRows().length - 1]?.lv} (
-                    {expRows().length} 行)
-                  </p>
-                  <div class="relative w-full h-[320px] sm:h-[380px] lg:h-[420px]">
-                    <canvas ref={setExpCanvas} class="w-full h-full block" />
-                  </div>
-                </div>
-              </div>
-            </Show>
-
             {/* Bounds chart & Empty/Error state */}
             <Show when={selectedMasterId() != null}>
               <div class="fusou-card">
@@ -1254,7 +1265,7 @@ export default function ShipGrowthPanel() {
                 <div class="fusou-card-body w-full flex items-center justify-center">
                   <EmptyState
                     message="期間と艦を選択するとグラフを表示します。"
-                    hint="経験値はmaster_idに依存せず、レベル別パラメータは選択中の艦で表示します。"
+                    hint="左のリストから艦を選択するとレベル別パラメータ推移と一覧表を表示します。"
                     size="large"
                   />
                 </div>
@@ -1263,6 +1274,81 @@ export default function ShipGrowthPanel() {
           </Show>
         </div>
       </ShipCatalogPicker>
+      </Show>
+
+      {/* Cumulative EXP tab */}
+      <Show when={activeTab() === "exp"}>
+        <div class="space-y-4">
+          <Show when={loadingData() || (loadingPeriods() && expRows().length === 0)}>
+            <div class="fusou-card">
+              <div class="fusou-card-body">
+                <LoadingState message="累計経験値データを集計中..." size="lg" minHeight="min-h-[360px]" />
+              </div>
+            </div>
+          </Show>
+          <Show when={!loadingData()}>
+            <Show
+              when={expRows().length > 0}
+              fallback={
+                <div class="fusou-card">
+                  <div class="fusou-card-body py-12">
+                    <EmptyState
+                      message="累計経験値データがありません。"
+                      hint="期間を切り替えてご確認ください。"
+                      size="large"
+                    />
+                  </div>
+                </div>
+              }
+            >
+              <div class="fusou-card">
+                <div class="fusou-card-body">
+                  <h2 class="card-title text-lg">経験値テーブル (累積)</h2>
+                  <p class="text-sm text-base-content/60">
+                    期間: {(expSourcePeriod() ?? selectedPeriod())?.period_tag} /
+                    v{(expSourcePeriod() ?? selectedPeriod())?.table_version} / Lv{" "}
+                    {expRows()[0]?.lv}〜{expRows()[expRows().length - 1]?.lv} (
+                    {expRows().length} 行)
+                  </p>
+                  <div class="relative w-full h-[320px] sm:h-[380px] lg:h-[420px]">
+                    <canvas ref={setExpCanvas} class="w-full h-full block" />
+                  </div>
+                  <div class="mt-4">
+                    <div class="flex items-center justify-between mb-2">
+                      <h4 class="text-sm font-semibold text-base-content/80">
+                        レベル別累計経験値一覧
+                      </h4>
+                      <span class="text-xs text-base-content/50">
+                        全 {expRows().length} レベル
+                      </span>
+                    </div>
+                    <div class="overflow-x-auto max-h-80 overflow-y-auto border border-base-300 rounded-lg">
+                      <table class="table table-xs sm:table-sm table-pin-rows table-zebra w-full text-center">
+                        <thead>
+                          <tr class="bg-base-200 text-base-content">
+                            <th>Lv</th>
+                            <th>累計経験値</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={expRows()}>
+                            {(row) => (
+                              <tr>
+                                <td class="font-mono font-medium">{row.lv}</td>
+                                <td class="font-mono">{row.exp_current.toLocaleString()}</td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </Show>
+          </Show>
+        </div>
+      </Show>
       <ShipGrowthFilterModal
         ref={(el) => {
           growthFilterModalRef = el;
