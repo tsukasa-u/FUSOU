@@ -2511,7 +2511,7 @@ function EquipOptimizer(): JSX.Element {
           </div>
         </Show>
         <div class="bg-base-100 rounded-xl border border-base-300/40 shadow-sm overflow-hidden">
-          <div class="px-4 py-3 border-b border-base-200 bg-linear-to-r from-primary/5 to-transparent">
+          <div class="px-4 py-3 bg-linear-to-r from-primary/5 to-transparent">
             <h3 class="text-sm font-semibold">
               {selectedShip()?.name} — {activeStatLabel()} 結果
               {results().length}件
@@ -2525,9 +2525,10 @@ function EquipOptimizer(): JSX.Element {
               </div>
             }
           >
+            <div class="px-3">
             <VList data={results()} class="divide-y divide-base-200 max-h-[560px] overflow-y-auto overflow-x-hidden">
                 {(row, i) => (
-                  <div class="px-4 py-3 hover:bg-base-200/20 transition-colors">
+                  <div class="px-1 py-3 hover:bg-base-200/20 transition-colors">
                     {/* Stats row */}
                     <div class="flex items-start gap-1 mb-1.5">
                       <span class="text-base-content/35 font-mono text-[11px] w-5 text-right shrink-0 mt-0.5">
@@ -2604,9 +2605,10 @@ function EquipOptimizer(): JSX.Element {
                   </div>
                 )}
               </VList>
-            <div class="px-4 py-2 border-t border-base-200 text-[11px] text-base-content/40">
-              ※
-              保有のみでは装備個体ごとの改修値・熟練度・同一装備複数所持を考慮します。全データでは改修0・熟練0前提で、同一装備の重複候補も探索します。
+              <div class="px-1 py-2 border-t border-base-200 text-[11px] text-base-content/40">
+                ※
+                保有のみでは装備個体ごとの改修値・熟練度・同一装備複数所持を考慮します。全データでは改修0・熟練0前提で、同一装備の重複候補も探索します。
+              </div>
             </div>
           </Show>
         </div>

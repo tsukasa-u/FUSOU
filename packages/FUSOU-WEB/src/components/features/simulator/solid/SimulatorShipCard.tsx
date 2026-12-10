@@ -1,4 +1,4 @@
-﻿/** @jsxImportSource solid-js */
+/** @jsxImportSource solid-js */
 import { Index, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { useStore } from "@nanostores/solid";
@@ -804,7 +804,7 @@ export function SimulatorShipCard(props: {
                 </Show>
 
                 <div
-                  class="relative z-10 flex flex-col"
+                  class="relative z-10 flex flex-col pl-1.5"
                   style={{
                     width: "65%",
                     background:

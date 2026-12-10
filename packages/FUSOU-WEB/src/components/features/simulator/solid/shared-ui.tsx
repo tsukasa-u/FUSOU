@@ -366,7 +366,7 @@ export function SpecTable(props: {
   });
 
   return (
-    <div class="overflow-x-auto rounded-xl border border-base-300/70">
+    <div class="overflow-x-auto rounded-xl border border-base-300/70 px-2 py-1">
       <table class="table table-zebra table-sm w-full sm:hidden">
         <tbody>
           <For each={props.rows}>

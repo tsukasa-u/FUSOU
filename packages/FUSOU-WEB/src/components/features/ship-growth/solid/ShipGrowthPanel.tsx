@@ -1220,7 +1220,7 @@ export default function ShipGrowthPanel() {
                             全 {boundRows().length} レベル
                           </span>
                         </div>
-                        <div class="overflow-x-auto max-h-72 overflow-y-auto border border-base-300 rounded-lg">
+                        <div class="overflow-x-auto max-h-72 overflow-y-auto rounded-lg bg-base-200/20 px-2">
                           <table class="table table-xs sm:table-sm table-pin-rows table-zebra w-full text-center">
                             <thead>
                               <tr class="bg-base-200 text-base-content">
@@ -1322,7 +1322,7 @@ export default function ShipGrowthPanel() {
                         全 {expRows().length} レベル
                       </span>
                     </div>
-                    <div class="overflow-x-auto max-h-80 overflow-y-auto border border-base-300 rounded-lg">
+                    <div class="overflow-x-auto max-h-80 overflow-y-auto rounded-lg bg-base-200/20 px-2">
                       <table class="table table-xs sm:table-sm table-pin-rows table-zebra w-full text-center">
                         <thead>
                           <tr class="bg-base-200 text-base-content">

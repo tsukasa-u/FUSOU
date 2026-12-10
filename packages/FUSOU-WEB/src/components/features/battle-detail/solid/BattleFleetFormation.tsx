@@ -134,8 +134,8 @@ function CompactShipRow(props: { ship: ShipInfo }): JSX.Element {
 
   return (
     <div
-      class={`px-2.5 py-2 space-y-1.5 border-t first:border-t-0 border-base-300/60 ${
-        props.ship.escaped ? "opacity-75 bg-base-200/40" : ""
+      class={`px-0.5 py-2 space-y-1.5 border-t first:border-t-0 border-base-300/60 ${
+        props.ship.escaped ? "opacity-75 bg-base-200/40 rounded-sm" : ""
       }`}
     >
       {/* Left-packed ship cluster: Banner -> Name/Stats -> HP bar -> State/Escape labels */}
@@ -213,7 +213,7 @@ function FleetCard(props: {
 }): JSX.Element {
   return (
     <div class="fusou-card overflow-hidden min-w-0">
-      <div class="px-3 py-1.5 border-b border-base-300/60 bg-base-200/50 flex items-center justify-between gap-2">
+      <div class="px-3 py-1.5 bg-base-200/50 flex items-center justify-between gap-2">
         <span class={`text-xs font-semibold ${props.toneClass}`}>
           {props.title}
         </span>
@@ -234,7 +234,7 @@ function FleetCard(props: {
           </div>
         }
       >
-        <div>
+        <div class="px-3 py-0.5">
           <For each={props.ships}>
             {(ship) => <CompactShipRow ship={ship} />}
           </For>
@@ -250,7 +250,7 @@ function AirBaseSquadronCard(props: {
 }): JSX.Element {
   return (
     <div class="fusou-card overflow-hidden min-w-0">
-      <div class="px-3 py-1.5 border-b border-base-300/60 bg-base-200/50 flex items-center justify-between gap-2">
+      <div class="px-3 py-1.5 bg-base-200/50 flex items-center justify-between gap-2">
         <span class="text-xs font-semibold text-info">
           <Show
             when={props.formation.baseNo != null}
@@ -296,48 +296,50 @@ function AirBaseStackedCard(props: {
 }): JSX.Element {
   return (
     <div class="fusou-card overflow-hidden min-w-0">
-      <div class="px-3 py-1.5 border-b border-base-300/60 bg-base-200/50">
+      <div class="px-3 py-1.5 bg-base-200/50">
         <span class="text-xs font-semibold text-info">基地航空隊</span>
       </div>
-      <div class={props.columnsClass ?? "divide-y divide-base-300/60"}>
-        <For each={props.formations}>
-          {(ab) => (
-            <div class="px-2.5 py-2 min-w-0">
-              <div class="flex items-center justify-between gap-2 mb-1.5">
-                <span class="text-xs font-semibold text-base-content">
-                  <Show when={ab.baseNo != null} fallback={<span>基地航空隊</span>}>
-                    第{ab.baseNo}基地航空隊
-                  </Show>
-                </span>
-                <Show when={ab.actionLabel || ab.range != null}>
-                  <span class="text-[10px] font-mono tabular-nums text-base-content/55">
-                    {[
-                      ab.actionLabel ?? null,
-                      ab.range != null ? `半径${ab.range}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" / ")}
+      <div class="px-3 py-1.5">
+        <div class={props.columnsClass ?? "divide-y divide-base-300/60"}>
+          <For each={props.formations}>
+            {(ab) => (
+              <div class="px-1.5 py-1.5 min-w-0">
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                  <span class="text-xs font-semibold text-base-content">
+                    <Show when={ab.baseNo != null} fallback={<span>基地航空隊</span>}>
+                      第{ab.baseNo}基地航空隊
+                    </Show>
                   </span>
-                </Show>
+                  <Show when={ab.actionLabel || ab.range != null}>
+                    <span class="text-[10px] font-mono tabular-nums text-base-content/55">
+                      {[
+                        ab.actionLabel ?? null,
+                        ab.range != null ? `半径${ab.range}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" / ")}
+                    </span>
+                  </Show>
+                </div>
+                <div class="flex flex-wrap gap-1 text-[11px] text-base-content/75">
+                  <For each={ab.slotItemIds}>
+                    {(slotItemId) => {
+                      const meta = createMemo(() =>
+                        slotItemMeta(slotItemId, props.mstSlotItemById),
+                      );
+                      return (
+                        <EquipmentBadge
+                          name={meta().name || `装備#${slotItemId}`}
+                          iconType={meta().iconType}
+                        />
+                      );
+                    }}
+                  </For>
+                </div>
               </div>
-              <div class="flex flex-wrap gap-1 text-[11px] text-base-content/75">
-                <For each={ab.slotItemIds}>
-                  {(slotItemId) => {
-                    const meta = createMemo(() =>
-                      slotItemMeta(slotItemId, props.mstSlotItemById),
-                    );
-                    return (
-                      <EquipmentBadge
-                        name={meta().name || `装備#${slotItemId}`}
-                        iconType={meta().iconType}
-                      />
-                    );
-                  }}
-                </For>
-              </div>
-            </div>
-          )}
-        </For>
+            )}
+          </For>
+        </div>
       </div>
     </div>
   );

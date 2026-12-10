@@ -1,4 +1,4 @@
-﻿/** @jsxImportSource solid-js */
+/** @jsxImportSource solid-js */
 import { AlertMessage } from "@/components/common/solid/AlertMessage";
 import { MapAreaGrid } from "@/components/common/solid/MapAreaGrid";
 import { EmptyState } from "@/components/common/solid/EmptyState";
@@ -1327,7 +1327,7 @@ export default function BattleMapFlowPanel(props: { dashboardState: SharedDashbo
       {/* Cell stats table */}
       <Show when={d.mapFilter()}>
       <div class="fusou-card">
-        <div class="p-0">
+        <div class="px-4 py-2">
           <div class="overflow-x-auto">
             <table class="table table-zebra table-sm">
               <thead>
