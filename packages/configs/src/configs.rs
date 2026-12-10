@@ -1895,7 +1895,7 @@ mod tests {
 
     fn remove_test_config_files(path: &Path) {
         let _ = fs::remove_file(path);
-        for label in ["v0", "v1", "0.5.0", "0.5.1"] {
+        for label in ["v0", "v1", "0.5.0", "0.5.1", "0.5.2"] {
             let backup_path = path.with_extension(format!("toml.{label}.bak"));
             let _ = fs::remove_file(backup_path);
         }

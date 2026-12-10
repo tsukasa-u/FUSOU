@@ -1,5 +1,6 @@
 // Keep each schema transition isolated in its own module.
 mod v0_5_0_to_0_5_1;
+mod v0_5_1_to_0_5_2;
 mod v0_to_0_5_0;
 
 use std::io;
@@ -70,6 +71,11 @@ const MIGRATIONS: &[Migration] = &[
         from: Some("0.5.0"),
         to: "0.5.1",
         apply: v0_5_0_to_0_5_1::migrate,
+    },
+    Migration {
+        from: Some("0.5.1"),
+        to: "0.5.2",
+        apply: v0_5_1_to_0_5_2::migrate,
     },
 ];
 

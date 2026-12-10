@@ -3,7 +3,7 @@
 # Settings marked with "Requires restart to take effect." apply after restarting FUSOU.
 
 # Must match the configs crate version. Configurations without this field are treated as v0.
-version = "0.5.1"
+version = "0.5.2"
 
 [proxy]
 # Whether to save KanColle API requests
