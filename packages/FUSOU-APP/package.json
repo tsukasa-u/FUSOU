@@ -15,7 +15,7 @@
     "clippy:fix": "cd src-tauri && cargo clippy --fix --workspace --all-targets",
     "rustfmt": "cd src-tauri && cargo fmt --all --check --verbose",
     "rustfmt:fix": "cd src-tauri && cargo fmt --all",
-    "tauri": "dotenvx run -fk ../.env.keys -f .env -f src-tauri/.env --verbose --overload -- tauri",
+    "tauri": "tauri",
     "check.tsc": "tsc --noEmit",
     "storybook.build": "storybook build",
     "storybook": "storybook dev -p 6007",
