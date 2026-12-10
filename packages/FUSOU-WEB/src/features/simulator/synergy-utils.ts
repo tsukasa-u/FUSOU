@@ -70,9 +70,11 @@ export type MobilitySynergyRow = {
   key: string;
   equip: MstSlotItemData;
   partner: MstSlotItemData | null;
+  comboItems?: Array<{ equip: MstSlotItemData; count: number; minLevel?: number }>;
   sourceType: "single" | "pair" | "combo";
   before: number;
   after: number;
+  isProvisional?: boolean;
 };
 
 export type ListExpandSettings = {

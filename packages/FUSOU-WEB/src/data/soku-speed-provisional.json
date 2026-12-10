@@ -1,0 +1,623 @@
+{
+  "description": "Provisional speed synergy rules based on KanColle Wiki (wikiwiki.jp/kancolle/速力) speed groups. Automatically replaced per ship when current-period observations exist in soku_speed_observations.",
+  "source": "https://wikiwiki.jp/kancolle/%E9%80%9F%E5%8A%9B",
+  "groups": {
+    "fast_a": [
+      {
+        "item_ids": [
+          87
+        ],
+        "min_levels": [
+          7
+        ],
+        "delta": 5,
+        "base_soku": [
+          10,
+          15
+        ]
+      },
+      {
+        "item_ids": [
+          87,
+          87
+        ],
+        "min_levels": [
+          7,
+          7
+        ],
+        "delta": 10,
+        "base_soku": [
+          10
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          10,
+          15
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          10
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          15
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          34
+        ],
+        "delta": 10,
+        "base_soku": [
+          10
+        ]
+      }
+    ],
+    "fast_b1": [
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          10,
+          15
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          10,
+          15
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          10
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          10
+        ]
+      }
+    ],
+    "fast_b2": [
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          10,
+          15
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          10,
+          15
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          10
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          34,
+          34
+        ],
+        "delta": 10,
+        "base_soku": [
+          10
+        ]
+      }
+    ],
+    "fast_c": [
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          10
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          10
+        ]
+      }
+    ],
+    "slow_a": [
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "min_levels": [
+          0,
+          7
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          34,
+          34
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87,
+          87
+        ],
+        "min_levels": [
+          0,
+          7,
+          7
+        ],
+        "delta": 15,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          87,
+          87
+        ],
+        "delta": 15,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87,
+          87,
+          87
+        ],
+        "delta": 15,
+        "base_soku": [
+          5
+        ]
+      }
+    ],
+    "slow_b": [
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          34,
+          34
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      }
+    ],
+    "slow_c": [
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      }
+    ],
+    "slow_special_turbine": [
+      {
+        "item_ids": [
+          33
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          34,
+          34
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      }
+    ],
+    "slow_d": [
+      {
+        "item_ids": [
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      }
+    ],
+    "slow_e": [
+      {
+        "item_ids": [
+          87
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34
+        ],
+        "delta": 5,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          34
+        ],
+        "delta": 10,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          34,
+          87
+        ],
+        "delta": 15,
+        "base_soku": [
+          5
+        ]
+      },
+      {
+        "item_ids": [
+          33,
+          87,
+          87
+        ],
+        "delta": 15,
+        "base_soku": [
+          5
+        ]
+      }
+    ]
+  },
+  "default_by_soku": {
+    "5": "slow_b",
+    "10": "fast_b2",
+    "15": "fast_b2"
+  },
+  "default_by_stype_slow": {
+    "13": "slow_c",
+    "14": "slow_c"
+  },
+  "ship_groups": {
+    "50": "fast_a",
+    "70": "fast_a",
+    "71": "fast_a",
+    "72": "fast_a",
+    "73": "fast_a",
+    "78": "fast_b1",
+    "79": "fast_b1",
+    "84": "fast_c",
+    "85": "fast_b1",
+    "86": "fast_b1",
+    "90": "fast_b1",
+    "91": "fast_b1",
+    "110": "fast_a",
+    "111": "fast_a",
+    "112": "fast_a",
+    "115": "fast_c",
+    "120": "fast_a",
+    "121": "fast_a",
+    "124": "fast_a",
+    "125": "fast_a",
+    "129": "fast_a",
+    "130": "fast_a",
+    "131": "slow_a",
+    "136": "slow_a",
+    "137": "fast_b1",
+    "138": "fast_b1",
+    "139": "fast_b1",
+    "140": "fast_b1",
+    "143": "slow_a",
+    "148": "slow_a",
+    "149": "fast_b1",
+    "150": "fast_b1",
+    "151": "fast_b1",
+    "152": "fast_b1",
+    "153": "fast_a",
+    "156": "fast_a",
+    "161": "slow_c",
+    "166": "slow_c",
+    "181": "fast_b1",
+    "182": "slow_c",
+    "187": "slow_c",
+    "188": "fast_a",
+    "189": "fast_a",
+    "196": "fast_b1",
+    "197": "fast_b1",
+    "209": "fast_b1",
+    "210": "fast_b1",
+    "211": "fast_b1",
+    "212": "fast_b1",
+    "229": "fast_a",
+    "273": "fast_a",
+    "274": "fast_a",
+    "278": "fast_c",
+    "279": "fast_b1",
+    "280": "fast_b1",
+    "288": "fast_a",
+    "293": "fast_c",
+    "305": "fast_b1",
+    "306": "fast_b1",
+    "307": "fast_b1",
+    "314": "fast_b1",
+    "316": "fast_b1",
+    "331": "fast_b1",
+    "352": "slow_c",
+    "360": "fast_b1",
+    "395": "fast_a",
+    "404": "fast_b1",
+    "406": "fast_b1",
+    "429": "fast_b1",
+    "440": "fast_b1",
+    "460": "slow_c",
+    "461": "fast_a",
+    "462": "fast_a",
+    "466": "fast_a",
+    "467": "fast_a",
+    "501": "fast_a",
+    "502": "fast_a",
+    "503": "fast_a",
+    "504": "fast_a",
+    "506": "fast_a",
+    "507": "fast_a",
+    "508": "fast_a",
+    "509": "fast_a",
+    "516": "fast_a",
+    "541": "slow_a",
+    "546": "slow_a",
+    "561": "slow_special_turbine",
+    "573": "slow_a",
+    "591": "fast_b1",
+    "592": "fast_b1",
+    "593": "fast_b1",
+    "610": "fast_c",
+    "623": "slow_special_turbine",
+    "646": "fast_c",
+    "662": "fast_b1",
+    "663": "fast_b1",
+    "668": "fast_b1",
+    "681": "slow_special_turbine",
+    "694": "fast_b1",
+    "698": "fast_c",
+    "719": "slow_d",
+    "881": "slow_d",
+    "882": "slow_d",
+    "887": "slow_d",
+    "894": "slow_e",
+    "899": "slow_e",
+    "911": "fast_b1",
+    "916": "slow_a",
+    "920": "fast_c",
+    "951": "fast_a",
+    "954": "fast_b1",
+    "979": "slow_d",
+    "1031": "fast_a"
+  },
+  "ship_overrides": {}
+}

@@ -18,6 +18,7 @@ import type {
   MultiItemRule,
   SlotItemEffectsData,
 } from "./types";
+import { computeSpeedUpgradeBonus } from "./soku-speed-utils";
 
 /** Binomial coefficient C(n, k). */
 function choose(n: number, k: number): number {
@@ -146,29 +147,6 @@ export function debounce<T extends (...args: unknown[]) => void>(
     clearTimeout(timer);
     timer = window.setTimeout(() => fn(...args), ms);
   };
-}
-
-/**
- * Returns true if `subset` (sorted) is a multiset subset of `superset` (sorted).
- * Both arrays must be pre-sorted ascending. Used for speed observation matching:
- * an observation's item_ids must all appear (with at least the same count) in
- * the current loadout for the observation to be applicable.
- */
-function isSortedMultisetSubset(subset: number[], superset: number[]): boolean {
-  let si = 0;
-  let pi = 0;
-  while (si < subset.length && pi < superset.length) {
-    const subsetItem = subset[si];
-    const supersetItem = superset[pi];
-    if (subsetItem === undefined || supersetItem === undefined) return false;
-    if (subsetItem === supersetItem) {
-      si++;
-      pi++;
-    } else if (supersetItem < subsetItem) {
-      pi++;
-    } else return false; // subset[si] < superset[pi]: element not in superset
-  }
-  return si === subset.length;
 }
 
 /**
@@ -842,63 +820,21 @@ export function computeEquipBonuses(
   // their item_ids. Items common to EVERY observation of a tier are the
   // ones reliably present for that upgrade, independent of incidental gear.
   // Then require only those intersected items to be in the current loadout.
+  // ── Observed speed upgrade bonus (filtered to 機関部強化 / type[2] === 17) ──
+  // Uses current-period observations when available and falls back to provisional
+  // standard turbine + boiler rules until period observations are collected.
   {
     const baseShip = getMasterShip(shipId);
-    const baseSoku = baseShip?.soku ?? 0;
-    if (baseSoku > 0) {
-      const speedData = getSokuSpeedData();
-      const masterObs = speedData?.[shipId];
-      if (masterObs && masterObs.length > 0) {
-        // Build sorted multiset of currently equipped non-zero item IDs.
-        const currentIds = allItems
-          .map((i) => i.id)
-          .filter((id) => id > 0)
-          .sort((a, b) => a - b);
-
-        // Group speed-upgrade observations by their observed speed tier.
-        const tierMap = new Map<number, number[][]>();
-        for (const obs of masterObs) {
-          if (obs.soku_observed <= baseSoku) continue;
-          const list = tierMap.get(obs.soku_observed);
-          if (list) list.push(obs.item_ids);
-          else tierMap.set(obs.soku_observed, [obs.item_ids]);
-        }
-
-        let bestSoku = baseSoku;
-        for (const [sokuTier, idArrays] of tierMap) {
-          // Intersect all item_id arrays for this tier to derive the minimal
-          // required item set (items present in every observation of this tier).
-          const firstIds = idArrays[0];
-          if (!firstIds) continue;
-          let required = [...firstIds];
-          for (let k = 1; k < idArrays.length; k++) {
-            const ids = idArrays[k];
-            if (!ids) continue;
-            required = intersectSorted(required, ids);
-          }
-
-          if (required.length > 0) {
-            // Apply the upgrade if the current loadout contains all required items.
-            if (isSortedMultisetSubset(required, currentIds)) {
-              bestSoku = Math.max(bestSoku, sokuTier);
-            }
-          } else {
-            // No items in common across observations (single obs or completely
-            // different item sets). Fall back to per-observation subset matching
-            // to avoid a vacuous match (empty required always passes).
-            for (const ids of idArrays) {
-              if (isSortedMultisetSubset(ids, currentIds)) {
-                bestSoku = Math.max(bestSoku, sokuTier);
-                break;
-              }
-            }
-          }
-        }
-
-        if (bestSoku > baseSoku) {
-          bonuses["soku"] =
-            (bonuses["soku"] || 0) + (bestSoku - baseSoku);
-        }
+    if (baseShip && baseShip.soku > 0) {
+      const speedDelta = computeSpeedUpgradeBonus(
+        baseShip,
+        allItems,
+        getSokuSpeedData(),
+        (id) => getMasterSlotItem(id),
+        () => true,
+      );
+      if (speedDelta > 0) {
+        bonuses["soku"] = (bonuses["soku"] || 0) + speedDelta;
       }
     }
   }
