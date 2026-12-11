@@ -37,9 +37,15 @@ export function getCurrentAppTheme(): AppTheme {
 /**
  * Persists and applies the given theme to `document.documentElement`.
  */
-export function applyAppTheme(theme: AppTheme): AppTheme {
+export function applyAppTheme(
+  theme: AppTheme,
+  options?: { persistStorage?: boolean },
+): AppTheme {
   const normalized = normalizeAppTheme(theme);
-  if (typeof localStorage !== "undefined") {
+  if (
+    options?.persistStorage !== false &&
+    typeof localStorage !== "undefined"
+  ) {
     localStorage.setItem(APP_THEME_STORAGE_KEY, normalized);
   }
   if (typeof document !== "undefined") {

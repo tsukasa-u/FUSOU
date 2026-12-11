@@ -251,7 +251,7 @@ describe("config_schema", () => {
   it("resolves human-readable labels for both field specs and data senders", () => {
     expect(getConfigKeyLabel("app.theme.theme")).toBe("Theme");
     expect(getConfigKeyLabel("app.quest_tree_sender.enable")).toBe(
-      "Quest Tree (Remote Upload)",
+      "Quest Tree (Experimental) (Remote Upload)",
     );
     expect(getConfigKeyLabel("app.remodel_sender.allow_data_to_local")).toBe(
       "Remodel Tree (Experimental) (Local JSONL)",

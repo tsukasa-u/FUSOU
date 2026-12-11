@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import { AlertMessage } from "ui";
+import { t } from "../../utility/i18n";
 import { CONFIRM_BUTTON_SIZE_CLASS } from "./action_result";
 
 export interface RestartRequiredModalProps {
@@ -44,13 +45,10 @@ export function RestartRequiredModal(props: RestartRequiredModalProps) {
                 id="restart-required-modal-title"
                 class="font-bold text-base leading-snug"
               >
-                Restart Required to Apply Changes
+                {t("restart.title")}
               </h3>
               <p class="text-xs text-base-content/70 leading-relaxed">
-                Your settings have been saved to{" "}
-                <code class="font-mono text-[11px]">configs.toml</code>. Restart
-                FUSOU now to apply the updated configuration, or choose Restart
-                Later to apply it on the next launch.
+                {t("restart.desc")}
               </p>
             </div>
           </div>
@@ -58,7 +56,9 @@ export function RestartRequiredModal(props: RestartRequiredModalProps) {
           <Show when={props.changedLabels.length > 0}>
             <div class="bg-base-100/75 rounded-lg border border-warning/35 px-3.5 py-2.5 space-y-1.5">
               <div class="text-[11px] font-semibold uppercase tracking-wider text-base-content/60">
-                Changes Waiting for Restart ({props.changedLabels.length})
+                {t("restart.waiting_list", {
+                  count: props.changedLabels.length,
+                })}
               </div>
               <ul class="flex flex-wrap gap-1.5">
                 <For each={props.changedLabels}>
@@ -72,14 +72,11 @@ export function RestartRequiredModal(props: RestartRequiredModalProps) {
             </div>
           </Show>
 
-          <p class="text-xs text-base-content/60">
-            Restarting closes the game window and cleanly shuts down the local
-            proxy before relaunching FUSOU.
-          </p>
+          <p class="text-xs text-base-content/60">{t("restart.note")}</p>
 
           <Show when={props.error}>
             {(err) => (
-              <AlertMessage type="error" title="Restart Failed">
+              <AlertMessage type="error" title={t("config.restart_failed_title")}>
                 {err()}
               </AlertMessage>
             )}
@@ -92,7 +89,7 @@ export function RestartRequiredModal(props: RestartRequiredModalProps) {
               disabled={props.restarting}
               onClick={() => props.onRestartLater()}
             >
-              Restart Later
+              {t("restart.later")}
             </button>
             <button
               type="button"
@@ -103,7 +100,7 @@ export function RestartRequiredModal(props: RestartRequiredModalProps) {
               <Show when={props.restarting}>
                 <span class="loading loading-spinner loading-xs" />
               </Show>
-              {props.restarting ? "Restarting..." : "Restart Now"}
+              {props.restarting ? t("common.restarting") : t("restart.now")}
             </button>
           </div>
         </div>

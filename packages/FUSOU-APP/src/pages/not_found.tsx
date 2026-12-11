@@ -1,5 +1,6 @@
 import { createEffect } from "solid-js";
 import { location_route } from "../utility/location";
+import { t } from "../utility/i18n";
 import errorImg from "../assets/pages/not_found/error.jpg";
 
 function NotFound() {
@@ -20,22 +21,17 @@ function NotFound() {
               404
             </h1>
             <h1 class="text-6xl font-bold mt-4 w-lg text-center">
-              Page Not Found
+              {t("not_found.title")}
             </h1>
             <div class="h-8" />
-            <p class="max-w-lg text-center">
-              By the way, how to get here? This page is not linked from
-              anywhere.
-              <br /> If you found a broken link, please report it to the
-              administrator.
-            </p>
+            <p class="max-w-lg text-center">{t("not_found.desc")}</p>
             <div class="h-8" />
             <div class="flex justify-center">
               <a
                 href="/"
                 class="btn btn-link no-underline hover:underline text-primary"
               >
-                Back to App Page
+                {t("not_found.back")}
               </a>
             </div>
           </div>

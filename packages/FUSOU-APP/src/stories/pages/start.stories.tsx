@@ -91,7 +91,9 @@ export const TabsAndStartModeSettings = {
     findTabByLabel(canvasElement, "Policy")!.click();
     await waitFor(() => {
       const policyH1 = Array.from(canvasElement.querySelectorAll("h1")).find(
-        (h) => h.textContent?.trim() === "通信保全基準",
+        (h) =>
+          h.textContent?.trim() === "Communication Integrity Policy" ||
+          h.textContent?.trim() === "通信保全基準",
       ) as HTMLElement | undefined;
       expect(policyH1).toBeTruthy();
       const policyRect = policyH1!.getBoundingClientRect();

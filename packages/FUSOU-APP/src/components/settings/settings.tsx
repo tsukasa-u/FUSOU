@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createSignal, For, Show } from "solid-js";
 import { AlertMessage } from "ui";
+import { t } from "../../utility/i18n";
 import { isTauri } from "../../utility/tauri";
 import {
   ActionSummaryGrid,
@@ -359,12 +360,32 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
     <div class="bg-base-100 min-h-full">
       <div class="max-w-4xl mx-auto px-6 py-6 space-y-6">
         <header class="space-y-1">
-          <h1 class="text-2xl font-bold tracking-tight">Settings</h1>
-          <p class="text-sm text-base-content/65">
-            Configure FUSOU application preferences, manage snapshot sync,
-            upload auth diagnostics, and cached response loaders.
-          </p>
+          <h1 class="text-2xl font-bold tracking-tight">
+            {t("settings.title")}
+          </h1>
+          <p class="text-sm text-base-content/65">{t("settings.subtitle")}</p>
         </header>
+
+        {/* Setup Wizard Re-entry Card */}
+        <section class="bg-base-100 rounded-box border border-base-300 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-0.5 min-w-0">
+            <h2 class="text-sm font-semibold">
+              {t("settings.wizard_card_title")}
+            </h2>
+            <p class="text-xs text-base-content/65">
+              {t("settings.wizard_card_desc")}
+            </p>
+          </div>
+          <button
+            type="button"
+            class={`btn btn-primary enabled:border-primary-content ${SETTING_ROW_BUTTON_SIZE_CLASS}`}
+            onClick={() => {
+              window.dispatchEvent(new CustomEvent("fusou-open-setup-wizard"));
+            }}
+          >
+            {t("settings.wizard_open_button")}
+          </button>
+        </section>
 
         {/* Application Configuration (configs.toml) */}
         <ConfigEditorComponent preview={props.configPreview} />
@@ -372,23 +393,24 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
         {/* Sync & Application */}
         <section class="space-y-2.5">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-            Sync &amp; Application
+            {t("settings.sync_section")}
           </h2>
           <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
             <div class="p-4 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-0.5 min-w-0">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <h3 class="text-sm font-semibold">Manual Snapshot Sync</h3>
+                    <h3 class="text-sm font-semibold">
+                      {t("settings.manual_snapshot_title")}
+                    </h3>
                     <Show when={isStartMode()}>
                       <span class="badge badge-xs badge-ghost">
-                        Available after launch
+                        {t("common.available_after_launch")}
                       </span>
                     </Show>
                   </div>
                   <p class="text-xs text-base-content/65">
-                    Trigger an immediate snapshot synchronization with the
-                    configured server.
+                    {t("settings.manual_snapshot_desc")}
                   </p>
                 </div>
                 <button
@@ -400,7 +422,9 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                   <Show when={syncingSnapshot()}>
                     <span class="loading loading-spinner loading-xs" />
                   </Show>
-                  {syncingSnapshot() ? "Syncing..." : "Sync Snapshot"}
+                  {syncingSnapshot()
+                    ? t("settings.syncing")
+                    : t("settings.sync_snapshot_btn")}
                 </button>
               </div>
               <ActionSummaryGrid summary={syncResult()} />
@@ -408,10 +432,11 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
 
             <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="space-y-0.5 min-w-0">
-                <h3 class="text-sm font-semibold">Reload Application UI</h3>
+                <h3 class="text-sm font-semibold">
+                  {t("settings.reload_ui_title")}
+                </h3>
                 <p class="text-xs text-base-content/65">
-                  Reload FUSOU dashboard pages without affecting the KanColle
-                  game window.
+                  {t("settings.reload_ui_desc")}
                 </p>
               </div>
               <button
@@ -419,7 +444,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                 class={`btn btn-outline ${SETTING_ROW_BUTTON_SIZE_CLASS}`}
                 onClick={() => window.location.reload()}
               >
-                Reload UI
+                {t("settings.reload_ui_btn")}
               </button>
             </div>
           </div>
@@ -429,11 +454,11 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
         <section class="space-y-2.5">
           <div class="flex items-center gap-2">
             <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-              Session &amp; Authentication
+              {t("settings.session_section")}
             </h2>
             <Show when={isStartMode()}>
               <span class="badge badge-xs badge-ghost">
-                Available after launch
+                {t("common.available_after_launch")}
               </span>
             </Show>
           </div>
@@ -442,11 +467,10 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-0.5 min-w-0">
                   <h3 class="text-sm font-semibold">
-                    Upload Auth Session Health
+                    {t("settings.session_health_title")}
                   </h3>
                   <p class="text-xs text-base-content/65">
-                    Inspect cached anonymous dataset token availability, size,
-                    and expiration.
+                    {t("settings.session_health_desc")}
                   </p>
                 </div>
                 <button
@@ -458,7 +482,9 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                   <Show when={checkingHealth()}>
                     <span class="loading loading-spinner loading-xs" />
                   </Show>
-                  {checkingHealth() ? "Checking..." : "Check Session Health"}
+                  {checkingHealth()
+                    ? t("common.checking")
+                    : t("settings.check_session_btn")}
                 </button>
               </div>
 
@@ -467,33 +493,45 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                   <div class="space-y-3 pt-1">
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-base-200/40 rounded-lg border border-base-300 px-3.5 py-2.5 text-xs">
                       <div>
-                        <div class="text-base-content/55">Session</div>
+                        <div class="text-base-content/55">
+                          {t("settings.session_label")}
+                        </div>
                         <div
                           class={`font-semibold mt-0.5 ${
                             h().has_session ? "text-success" : "text-warning"
                           }`}
                         >
-                          {h().has_session ? "Present" : "Missing"}
+                          {h().has_session
+                            ? t("settings.session_present")
+                            : t("settings.session_missing")}
                         </div>
                       </div>
                       <div>
-                        <div class="text-base-content/55">Status</div>
+                        <div class="text-base-content/55">
+                          {t("settings.status_label")}
+                        </div>
                         <div
                           class={`font-semibold mt-0.5 ${
                             h().seems_valid ? "text-success" : "text-error"
                           }`}
                         >
-                          {h().seems_valid ? "Looks OK" : "Invalid / Corrupted"}
+                          {h().seems_valid
+                            ? t("settings.status_ok")
+                            : t("settings.status_invalid")}
                         </div>
                       </div>
                       <div>
-                        <div class="text-base-content/55">Dataset Token</div>
+                        <div class="text-base-content/55">
+                          {t("settings.dataset_token_label")}
+                        </div>
                         <div class="font-mono tabular-nums mt-0.5">
                           {h().token_len} chars
                         </div>
                       </div>
                       <div>
-                        <div class="text-base-content/55">Expires</div>
+                        <div class="text-base-content/55">
+                          {t("settings.expires_label")}
+                        </div>
                         <div class="font-mono tabular-nums mt-0.5 truncate">
                           {h().expires_at
                             ? new Date(h().expires_at!).toLocaleString()
@@ -520,10 +558,11 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
             <div class="p-4 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-0.5 min-w-0">
-                  <h3 class="text-sm font-semibold">Clear Local Session</h3>
+                  <h3 class="text-sm font-semibold">
+                    {t("settings.clear_session_title")}
+                  </h3>
                   <p class="text-xs text-base-content/65">
-                    Remove cached local upload tokens on this device so
-                    anonymous authentication runs fresh on next login.
+                    {t("settings.clear_session_desc")}
                   </p>
                 </div>
                 <Show when={!confirmSignOut()}>
@@ -536,16 +575,20 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                     }}
                     disabled={isStartMode() || signingOut()}
                   >
-                    {signingOut() ? "Signing out..." : "Force Local Sign Out"}
+                    {signingOut()
+                      ? t("settings.signing_out")
+                      : t("settings.force_sign_out_btn")}
                   </button>
                 </Show>
               </div>
 
               <Show when={confirmSignOut()}>
                 <div class="space-y-3">
-                  <AlertMessage type="warning" title="Confirm Local Sign Out">
-                    This clears cached local upload tokens on this device; they
-                    will be re-issued automatically on your next game login.
+                  <AlertMessage
+                    type="warning"
+                    title={t("settings.confirm_sign_out_title")}
+                  >
+                    {t("settings.confirm_sign_out_desc")}
                   </AlertMessage>
                   <div class="flex items-center justify-end gap-2">
                     <button
@@ -554,7 +597,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                       onClick={() => setConfirmSignOut(false)}
                       disabled={signingOut()}
                     >
-                      Cancel
+                      {t("common.cancel")}
                     </button>
                     <button
                       type="button"
@@ -562,7 +605,9 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                       onClick={handleForceLocalSignOut}
                       disabled={signingOut()}
                     >
-                      {signingOut() ? "Signing out..." : "Confirm Sign Out"}
+                      {signingOut()
+                        ? t("settings.signing_out")
+                        : t("settings.confirm_sign_out_btn")}
                     </button>
                   </div>
                 </div>
@@ -576,11 +621,11 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
         <section class="space-y-2.5">
           <div class="flex items-center gap-2">
             <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-              Cached Game Data
+              {t("settings.cached_data_section")}
             </h2>
             <Show when={isStartMode()}>
               <span class="badge badge-xs badge-ghost">
-                Available after launch
+                {t("common.available_after_launch")}
               </span>
             </Show>
           </div>
@@ -588,10 +633,11 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
             <div class="p-4 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-0.5 min-w-0">
-                  <h3 class="text-sm font-semibold">Load All Cached Data</h3>
+                  <h3 class="text-sm font-semibold">
+                    {t("settings.load_all_title")}
+                  </h3>
                   <p class="text-xs text-base-content/65">
-                    Restore locally saved KanColle master and member response
-                    data in dependency order without querying the game server.
+                    {t("settings.load_all_desc")}
                   </p>
                 </div>
                 <button
@@ -603,7 +649,9 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                   <Show when={loadingDataKey() === "all"}>
                     <span class="loading loading-spinner loading-xs" />
                   </Show>
-                  {loadingDataKey() === "all" ? "Loading..." : "Load All Data"}
+                  {loadingDataKey() === "all"
+                    ? t("common.loading")
+                    : t("settings.load_all_btn")}
                 </button>
               </div>
               <ActionSummaryGrid summary={loadAllResult()} />
@@ -612,7 +660,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
             <details class="group" data-testid="individual-dataset-loaders">
               <summary class="px-4 py-3 flex items-center justify-between gap-2 cursor-pointer select-none text-sm font-medium text-base-content/80 hover:text-base-content hover:bg-base-200/30 transition-colors list-none">
                 <span class="flex items-center gap-2">
-                  <span>Individual Dataset Loaders</span>
+                  <span>{t("settings.individual_loaders")}</span>
                   <span class="badge badge-xs badge-ghost font-mono">
                     {DATA_LOADER_ITEMS.length}
                   </span>
@@ -657,7 +705,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                           <Show when={loadingDataKey() === item.cmd}>
                             <span class="loading loading-spinner loading-xs" />
                           </Show>
-                          Load
+                          {t("common.load")}
                         </button>
                       </div>
                     )}

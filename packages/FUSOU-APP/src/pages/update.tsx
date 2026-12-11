@@ -2,6 +2,7 @@ import { createEffect, createSignal, onMount, Show } from "solid-js";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { AlertMessage } from "ui";
+import { t } from "../utility/i18n";
 import { isTauri } from "../utility/tauri";
 
 const DOWNLOAD_PAGE_URL = "https://github.com/tsukasa-u/FUSOU/releases/latest";
@@ -195,7 +196,7 @@ export function UpdaterView(props: UpdaterProps) {
           <div class="space-y-1">
             <div class="flex items-center gap-2">
               <h1 class="text-xl font-bold tracking-tight">
-                Application Update
+                {t("update.title")}
               </h1>
               <Show when={currentVersion()}>
                 <span class="badge badge-sm badge-outline border-base-300 text-base-content/70 font-mono">
@@ -203,10 +204,7 @@ export function UpdaterView(props: UpdaterProps) {
                 </span>
               </Show>
             </div>
-            <p class="text-sm text-base-content/65">
-              Check for new releases, review changelog notes, or install
-              updates.
-            </p>
+            <p class="text-sm text-base-content/65">{t("update.subtitle")}</p>
           </div>
 
           <button
@@ -218,25 +216,24 @@ export function UpdaterView(props: UpdaterProps) {
             <Show when={checking()}>
               <span class="loading loading-spinner loading-xs" />
             </Show>
-            {checking() ? "Checking..." : "Check for Updates"}
+            {checking() ? t("common.checking") : t("update.check_btn")}
           </button>
         </div>
 
         {/* Main Update Card */}
         <div class="bg-base-100 rounded-box border border-base-300 p-5 space-y-4">
           <Show when={checking()}>
-            <AlertMessage type="info" title="Checking for updates">
+            <AlertMessage type="info" title={t("update.checking_title")}>
               <span class="inline-flex items-center gap-2">
                 <span class="loading loading-spinner loading-xs text-info" />
-                Contacting release server for the latest version...
+                {t("update.checking_desc")}
               </span>
             </AlertMessage>
           </Show>
 
           <Show when={!checking() && updateError()}>
-            <AlertMessage type="error" title="Update Error">
-              {updateError()} Try checking again or install manually from GitHub
-              Releases.
+            <AlertMessage type="error" title={t("update.error_title")}>
+              {updateError()} {t("update.error_hint")}
             </AlertMessage>
 
             <div class="flex items-center justify-end pt-1">
@@ -245,14 +242,14 @@ export function UpdaterView(props: UpdaterProps) {
                 class="btn btn-outline btn-sm"
                 onClick={handleDownloadPage}
               >
-                Open GitHub Releases
+                {t("update.open_releases")}
               </button>
             </div>
           </Show>
 
           <Show when={!checking() && installed() && !updateError()}>
-            <AlertMessage type="success" title="Update Installed">
-              Installation is complete. Restart FUSOU to apply the new version.
+            <AlertMessage type="success" title={t("update.installed_title")}>
+              {t("update.installed_desc")}
             </AlertMessage>
 
             <div class="flex items-center justify-end pt-1">
@@ -261,36 +258,43 @@ export function UpdaterView(props: UpdaterProps) {
                 class="btn btn-primary enabled:border-primary-content btn-sm"
                 onClick={handleRestart}
               >
-                Restart Application
+                {t("update.restart_btn")}
               </button>
             </div>
           </Show>
 
           <Show when={!checking() && updateAvailable() && !installed()}>
-            <AlertMessage type="info" title="New Version Available">
-              FUSOU v{updateInfo()?.version} is available to download and
-              install.
+            <AlertMessage type="info" title={t("update.available_title")}>
+              {t("update.available_desc", {
+                version: updateInfo()?.version ?? "",
+              })}
             </AlertMessage>
 
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-base-200/40 rounded-lg border border-base-300 px-3.5 py-2.5 text-xs">
               <Show when={currentVersion()}>
                 <div>
-                  <div class="text-base-content/55">Current Version</div>
+                  <div class="text-base-content/55">
+                    {t("update.current_version")}
+                  </div>
                   <div class="font-mono font-medium mt-0.5">
                     v{currentVersion()}
                   </div>
                 </div>
               </Show>
               <div>
-                <div class="text-base-content/55">Available Version</div>
+                <div class="text-base-content/55">
+                  {t("update.available_version")}
+                </div>
                 <div class="font-mono font-semibold text-primary-content dark:text-primary mt-0.5">
                   v{updateInfo()?.version}
                 </div>
               </div>
               <div>
-                <div class="text-base-content/55">Release Date</div>
+                <div class="text-base-content/55">
+                  {t("update.release_date")}
+                </div>
                 <div class="font-mono mt-0.5">
-                  {updateInfo()?.date ?? "Not specified"}
+                  {updateInfo()?.date ?? t("update.not_specified")}
                 </div>
               </div>
             </div>
@@ -298,7 +302,7 @@ export function UpdaterView(props: UpdaterProps) {
             <Show when={updateInfo()?.body}>
               <div class="space-y-1.5">
                 <div class="text-xs font-medium text-base-content/65 uppercase tracking-wider">
-                  Release Notes
+                  {t("update.release_notes")}
                 </div>
                 <div class="bg-base-200/30 border border-base-300 rounded-lg p-3 max-h-52 overflow-y-auto text-sm leading-relaxed text-base-content/85 whitespace-pre-line">
                   {updateInfo()?.body}
@@ -310,7 +314,7 @@ export function UpdaterView(props: UpdaterProps) {
               <div class="space-y-2 pt-1">
                 <div class="flex items-center justify-between text-xs">
                   <span class="font-medium text-base-content">
-                    Downloading &amp; installing update...
+                    {t("update.downloading")}
                   </span>
                   <span class="font-mono tabular-nums text-base-content/70">
                     {formatBytes(downloaded())} / {formatBytes(contentLength())}{" "}
@@ -323,8 +327,7 @@ export function UpdaterView(props: UpdaterProps) {
                   max={100}
                 />
                 <p class="text-xs text-base-content/60">
-                  The application will restart automatically after installation
-                  completes.
+                  {t("update.auto_restart_note")}
                 </p>
               </div>
             </Show>
@@ -336,14 +339,14 @@ export function UpdaterView(props: UpdaterProps) {
                   class="btn btn-primary enabled:border-primary-content btn-sm"
                   onClick={handleUpdate}
                 >
-                  Update Automatically
+                  {t("update.auto_btn")}
                 </button>
                 <button
                   type="button"
                   class="btn btn-outline btn-sm"
                   onClick={handleDownloadPage}
                 >
-                  Open GitHub Releases
+                  {t("update.open_releases")}
                 </button>
               </div>
             </Show>
@@ -360,14 +363,16 @@ export function UpdaterView(props: UpdaterProps) {
             <Show
               when={isDesktopRuntime()}
               fallback={
-                <AlertMessage type="info" title="Browser Preview Mode">
-                  Automatic update checks run inside the FUSOU desktop app. You
-                  can browse release builds directly on GitHub.
+                <AlertMessage
+                  type="info"
+                  title={t("update.browser_preview_title")}
+                >
+                  {t("update.browser_preview_desc")}
                 </AlertMessage>
               }
             >
-              <AlertMessage type="success" title="You Are Up to Date">
-                You are already running the latest version of FUSOU.
+              <AlertMessage type="success" title={t("update.up_to_date_title")}>
+                {t("update.up_to_date_desc")}
               </AlertMessage>
             </Show>
 
@@ -377,7 +382,7 @@ export function UpdaterView(props: UpdaterProps) {
                 class="btn btn-outline btn-sm"
                 onClick={handleDownloadPage}
               >
-                View GitHub Releases
+                {t("update.view_releases")}
               </button>
             </div>
           </Show>
@@ -404,7 +409,7 @@ export function UpdaterView(props: UpdaterProps) {
                 clip-rule="evenodd"
               />
             </svg>
-            Back to Launch Page
+            {t("update.back_to_launch")}
           </a>
         </div>
       </div>

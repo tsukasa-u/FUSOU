@@ -1,11 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
-import { createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { AlertMessage } from "ui";
 import { applyAppFont } from "../../utility/google_font";
+import { applyAppLocale, getResolvedLocale, t } from "../../utility/i18n";
 import { isTauri } from "../../utility/tauri";
 import { applyAppTheme, normalizeAppTheme } from "../../utility/theme";
 import { applyUiConfigFromValues } from "../../utility/ui_config";
 import { loadWindowLayoutState } from "../../utility/window_layout";
+import {
+  getLocalizedFieldDescription,
+  getLocalizedFieldLabel,
+  getLocalizedKeyLabelByLocale,
+  getLocalizedOptionLabel,
+  getLocalizedSectionDescription,
+  getLocalizedSectionTitle,
+  getLocalizedSenderDescription,
+  getLocalizedSenderLabel,
+} from "./config_i18n";
 import {
   ActionSummaryGrid,
   createDesktopRuntimeSummary,
@@ -209,6 +220,16 @@ export function ConfigEditorComponent(props: {
   onMount(() => {
     void loadConfigs();
     void loadSystemFonts();
+    const onExternalConfigUpdate = () => {
+      void loadConfigs();
+    };
+    window.addEventListener("fusou-configs-updated", onExternalConfigUpdate);
+    onCleanup(() => {
+      window.removeEventListener(
+        "fusou-configs-updated",
+        onExternalConfigUpdate,
+      );
+    });
   });
 
   const changedValues = createMemo(() => diffConfigValues(baseline(), draft()));
@@ -222,7 +243,7 @@ export function ConfigEditorComponent(props: {
     const raw = rawInputs();
     for (const [key, text] of Object.entries(raw)) {
       if (text.trim() === "" && typeof baseline()[key] === "number") {
-        errors[key] = "Value is required.";
+        errors[key] = t("config.value_required");
       }
     }
     return errors;
@@ -274,6 +295,12 @@ export function ConfigEditorComponent(props: {
     updatedKeys: readonly string[],
     updatedValues: ConfigValuesMap,
   ) => {
+    if (updatedKeys.includes("app.language.locale")) {
+      const locale = updatedValues["app.language.locale"];
+      if (typeof locale === "string") {
+        applyAppLocale(locale, { persistStorage: true });
+      }
+    }
     if (updatedKeys.includes("app.theme.theme")) {
       const theme = updatedValues["app.theme.theme"];
       if (typeof theme === "string") {
@@ -313,7 +340,7 @@ export function ConfigEditorComponent(props: {
     if (keys.length === 0) return;
 
     if (hasValidationErrors()) {
-      setSaveError("Fix validation errors before saving.");
+      setSaveError(t("config.fix_validation"));
       return;
     }
 
@@ -465,7 +492,7 @@ export function ConfigEditorComponent(props: {
         return;
       }
       if (!isTauri()) {
-        setRestartError("Desktop runtime is required to restart FUSOU.");
+        setRestartError(t("config.desktop_required_restart"));
         return;
       }
       await invoke("restart_app");
@@ -504,22 +531,24 @@ export function ConfigEditorComponent(props: {
                 for={`cfg-${spec.key}`}
                 class="text-sm font-semibold cursor-pointer"
               >
-                {spec.label}
+                {getLocalizedFieldLabel(spec, getResolvedLocale())}
               </label>
               <Show when={requiresRestart()}>
                 <span class="badge badge-xs badge-outline border-warning/60 text-warning">
-                  Restart required
+                  {t("common.restart_required")}
                 </span>
               </Show>
               <Show when={spec.linuxOnly}>
                 <span class="badge badge-xs badge-ghost">Linux / Wayland</span>
               </Show>
               <Show when={modified()}>
-                <span class="badge badge-xs badge-primary">Modified</span>
+                <span class="badge badge-xs badge-primary">
+                  {t("common.modified")}
+                </span>
               </Show>
             </div>
             <p class="text-xs text-base-content/65 leading-relaxed">
-              {spec.description}
+              {getLocalizedFieldDescription(spec, getResolvedLocale())}
             </p>
           </div>
 
@@ -549,7 +578,15 @@ export function ConfigEditorComponent(props: {
                 onChange={(e) => setDraftValue(spec.key, e.currentTarget.value)}
               >
                 <For each={spec.options ?? []}>
-                  {(opt) => <option value={opt.value}>{opt.label}</option>}
+                  {(opt) => (
+                    <option value={opt.value}>
+                      {getLocalizedOptionLabel(
+                        spec.key,
+                        opt,
+                        getResolvedLocale(),
+                      )}
+                    </option>
+                  )}
                 </For>
               </select>
             </div>
@@ -640,7 +677,7 @@ export function ConfigEditorComponent(props: {
               <Show when={pickingPathKey() === spec.key}>
                 <span class="loading loading-spinner loading-xs" />
               </Show>
-              Browse
+              {t("common.browse")}
             </button>
           </div>
         </Show>
@@ -682,11 +719,11 @@ export function ConfigEditorComponent(props: {
                 }
               }}
             >
-              <option value="">Auto Listen (Detect automatically)</option>
+              <option value="">{t("config.server_auto_listen")}</option>
               <For each={serverList()}>
                 {(srv) => <option value={srv.hostname}>{srv.label}</option>}
               </For>
-              <option value="__custom__">Custom hostname / IP...</option>
+              <option value="__custom__">{t("config.server_custom")}</option>
             </select>
 
             <Show when={customServerMode()}>
@@ -712,7 +749,7 @@ export function ConfigEditorComponent(props: {
   const renderSection = (section: ConfigSectionSpec) => (
     <section class="space-y-2.5">
       <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-        {section.title}
+        {getLocalizedSectionTitle(section, getResolvedLocale())}
       </h2>
       <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
         <For each={section.fields}>{(field) => renderFieldRow(field)}</For>
@@ -723,23 +760,17 @@ export function ConfigEditorComponent(props: {
             <div class="space-y-0.5">
               <div class="flex flex-wrap items-center gap-1.5">
                 <h3 class="text-sm font-semibold">
-                  Specialized Observation Senders
+                  {t("config.senders_title")}
                 </h3>
                 <span class="badge badge-xs badge-outline border-warning/60 text-warning">
-                  Restart required
+                  {t("common.restart_required")}
                 </span>
               </div>
               <p class="text-xs text-base-content/65">
-                Choose whether each telemetry collector uploads observations to
-                FUSOU-WEB or saves local JSON Lines (
-                <code class="font-mono text-[11px]">.jsonl</code>) files.
+                {t("config.senders_desc")}
                 <Show when={!draft()["app.auth.allow_auth"]}>
                   {" "}
-                  Remote uploads require{" "}
-                  <span class="font-medium text-base-content/85">
-                    Enable Authentication &amp; Cloud Sync
-                  </span>
-                  .
+                  {t("config.senders_auth_note")}
                 </Show>
               </p>
             </div>
@@ -760,16 +791,22 @@ export function ConfigEditorComponent(props: {
                       <div class="min-w-0 space-y-0.5">
                         <div class="flex items-center gap-1.5">
                           <span class="text-sm font-medium leading-tight">
-                            {sender.label}
+                            {getLocalizedSenderLabel(
+                              sender,
+                              getResolvedLocale(),
+                            )}
                           </span>
                           <Show when={modified()}>
                             <span class="badge badge-xs badge-primary">
-                              Modified
+                              {t("common.modified")}
                             </span>
                           </Show>
                         </div>
                         <p class="text-xs text-base-content/60">
-                          {sender.description}
+                          {getLocalizedSenderDescription(
+                            sender,
+                            getResolvedLocale(),
+                          )}
                         </p>
                       </div>
 
@@ -781,7 +818,9 @@ export function ConfigEditorComponent(props: {
                               : "cursor-not-allowed opacity-50"
                           }`}
                         >
-                          <span class="text-base-content/75">Upload</span>
+                          <span class="text-base-content/75">
+                            {t("config.sender_upload")}
+                          </span>
                           <input
                             type="checkbox"
                             class="toggle toggle-xs toggle-primary"
@@ -796,7 +835,9 @@ export function ConfigEditorComponent(props: {
                           />
                         </label>
                         <label class="flex items-center gap-2 cursor-pointer text-xs">
-                          <span class="text-base-content/75">Local JSONL</span>
+                          <span class="text-base-content/75">
+                            {t("config.sender_local_jsonl")}
+                          </span>
                           <input
                             type="checkbox"
                             class="toggle toggle-xs toggle-primary"
@@ -833,7 +874,7 @@ export function ConfigEditorComponent(props: {
           <div class="min-w-0 space-y-0.5">
             <div class="flex items-center gap-2">
               <span class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-                Configuration File
+                {t("config.file_label")}
               </span>
               <Show when={loading()}>
                 <span class="loading loading-spinner loading-xs" />
@@ -856,7 +897,7 @@ export function ConfigEditorComponent(props: {
                 void handleOpenConfigFile();
               }}
             >
-              Open configs.toml
+              {t("config.open_file")}
             </button>
             <button
               type="button"
@@ -864,14 +905,14 @@ export function ConfigEditorComponent(props: {
               disabled={loading() || saving()}
               onClick={handleResetToDefaults}
             >
-              Reset to Defaults
+              {t("config.reset_defaults")}
             </button>
           </div>
         </div>
 
         <Show when={loadError()}>
           {(err) => (
-            <AlertMessage type="error" title="Failed to Load Configuration">
+            <AlertMessage type="error" title={t("config.load_error_title")}>
               {err()}
             </AlertMessage>
           )}
@@ -879,7 +920,7 @@ export function ConfigEditorComponent(props: {
 
         <Show when={saveError()}>
           {(err) => (
-            <AlertMessage type="error" title="Could Not Save Configuration">
+            <AlertMessage type="error" title={t("config.save_error_title")}>
               {err()}
             </AlertMessage>
           )}
@@ -894,14 +935,22 @@ export function ConfigEditorComponent(props: {
           class="fusou-restart-pending-card rounded-box border p-4 space-y-3"
           data-testid="pending-restart-banner"
         >
-          <AlertMessage type="warning" title="Restart Pending">
-            Saved changes for{" "}
-            {pendingRestartKeys().map(getConfigKeyLabel).join(", ")} will take
-            effect after restarting FUSOU.
+          <AlertMessage type="warning" title={t("config.pending_restart_title")}>
+            {t("config.pending_restart_desc", {
+              keys: pendingRestartKeys()
+                .map((key) =>
+                  getLocalizedKeyLabelByLocale(
+                    key,
+                    getConfigKeyLabel(key),
+                    getResolvedLocale(),
+                  ),
+                )
+                .join(", "),
+            })}
           </AlertMessage>
           <Show when={restartError()}>
             {(err) => (
-              <AlertMessage type="error" title="Restart Failed">
+              <AlertMessage type="error" title={t("config.restart_failed_title")}>
                 {err()}
               </AlertMessage>
             )}
@@ -913,7 +962,7 @@ export function ConfigEditorComponent(props: {
               disabled={restarting()}
               onClick={() => setPendingRestartKeys([])}
             >
-              Dismiss
+              {t("common.dismiss")}
             </button>
             <button
               type="button"
@@ -926,7 +975,7 @@ export function ConfigEditorComponent(props: {
               <Show when={restarting()}>
                 <span class="loading loading-spinner loading-xs" />
               </Show>
-              {restarting() ? "Restarting..." : "Restart Now"}
+              {restarting() ? t("common.restarting") : t("config.restart_now")}
             </button>
           </div>
         </div>
@@ -940,7 +989,7 @@ export function ConfigEditorComponent(props: {
       {/* UI Visibility & Collapse Configuration (Collapsible Groups) */}
       <section class="space-y-2.5">
         <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-          UI Display &amp; Layout
+          {t("config.ui_display_section")}
         </h2>
         <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
           <For each={UI_CONFIG_SECTIONS}>
@@ -962,19 +1011,27 @@ export function ConfigEditorComponent(props: {
                   <summary class="px-4 py-3 flex items-center justify-between gap-2 cursor-pointer select-none text-sm font-medium text-base-content/85 hover:text-base-content hover:bg-base-200/30 transition-colors list-none">
                     <div class="min-w-0">
                       <div class="flex items-center gap-2">
-                        <span>{section.title}</span>
+                        <span>
+                          {getLocalizedSectionTitle(
+                            section,
+                            getResolvedLocale(),
+                          )}
+                        </span>
                         <span class="badge badge-xs badge-ghost font-mono">
                           {visibleFields().length}
                         </span>
                         <Show when={modCount() > 0}>
                           <span class="badge badge-xs badge-primary">
-                            {modCount()} modified
+                            {t("config.modified_count", { count: modCount() })}
                           </span>
                         </Show>
                       </div>
                       <Show when={section.description}>
                         <div class="text-xs font-normal text-base-content/55 mt-0.5">
-                          {section.description}
+                          {getLocalizedSectionDescription(
+                            section,
+                            getResolvedLocale(),
+                          )}
                         </div>
                       </Show>
                     </div>
@@ -1008,7 +1065,7 @@ export function ConfigEditorComponent(props: {
       {/* Advanced Configuration (Collapsible Groups) */}
       <section class="space-y-2.5">
         <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-          Advanced Configuration
+          {t("config.advanced_section")}
         </h2>
         <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
           <For each={ADVANCED_CONFIG_SECTIONS}>
@@ -1030,19 +1087,27 @@ export function ConfigEditorComponent(props: {
                   <summary class="px-4 py-3 flex items-center justify-between gap-2 cursor-pointer select-none text-sm font-medium text-base-content/85 hover:text-base-content hover:bg-base-200/30 transition-colors list-none">
                     <div class="min-w-0">
                       <div class="flex items-center gap-2">
-                        <span>{section.title}</span>
+                        <span>
+                          {getLocalizedSectionTitle(
+                            section,
+                            getResolvedLocale(),
+                          )}
+                        </span>
                         <span class="badge badge-xs badge-ghost font-mono">
                           {visibleFields().length}
                         </span>
                         <Show when={modCount() > 0}>
                           <span class="badge badge-xs badge-primary">
-                            {modCount()} modified
+                            {t("config.modified_count", { count: modCount() })}
                           </span>
                         </Show>
                       </div>
                       <Show when={section.description}>
                         <div class="text-xs font-normal text-base-content/55 mt-0.5">
-                          {section.description}
+                          {getLocalizedSectionDescription(
+                            section,
+                            getResolvedLocale(),
+                          )}
                         </div>
                       </Show>
                     </div>
@@ -1086,26 +1151,29 @@ export function ConfigEditorComponent(props: {
           <div class="space-y-0.5 min-w-0">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-semibold">
-                {changedKeys().length} unsaved{" "}
-                {changedKeys().length === 1 ? "change" : "changes"}
+                {changedKeys().length === 1
+                  ? t("config.unsaved_one")
+                  : t("config.unsaved_other", { count: changedKeys().length })}
               </span>
               <Show
                 when={changedRestartKeys().length > 0}
                 fallback={
                   <span class="badge badge-xs badge-outline border-success/60 text-success">
-                    Applies immediately
+                    {t("common.applies_immediately")}
                   </span>
                 }
               >
                 <span class="badge badge-xs badge-outline border-warning/60 text-warning">
-                  Restart required ({changedRestartKeys().length})
+                  {t("config.restart_required_count", {
+                    count: changedRestartKeys().length,
+                  })}
                 </span>
               </Show>
             </div>
             <p class="text-xs text-base-content/65">
               {hasValidationErrors()
-                ? "Fix highlighted validation errors before saving."
-                : "Changes are written to configs.toml when you save."}
+                ? t("config.fix_validation")
+                : t("config.save_hint")}
             </p>
           </div>
 
@@ -1116,7 +1184,7 @@ export function ConfigEditorComponent(props: {
               disabled={saving()}
               onClick={handleDiscard}
             >
-              Discard
+              {t("common.discard")}
             </button>
             <button
               type="button"
@@ -1129,7 +1197,7 @@ export function ConfigEditorComponent(props: {
               <Show when={saving()}>
                 <span class="loading loading-spinner loading-xs" />
               </Show>
-              {saving() ? "Saving..." : "Save Changes"}
+              {saving() ? t("common.saving") : t("config.save_changes")}
             </button>
           </div>
         </div>
@@ -1137,7 +1205,13 @@ export function ConfigEditorComponent(props: {
 
       <RestartRequiredModal
         open={restartModalOpen()}
-        changedLabels={restartModalKeys().map(getConfigKeyLabel)}
+        changedLabels={restartModalKeys().map((key) =>
+          getLocalizedKeyLabelByLocale(
+            key,
+            getConfigKeyLabel(key),
+            getResolvedLocale(),
+          ),
+        )}
         restarting={restarting()}
         error={restartError()}
         onRestartNow={() => {

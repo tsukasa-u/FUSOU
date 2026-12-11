@@ -12,6 +12,7 @@ import {
   createConfigDisclosure,
   useUiConfig,
 } from "../../utility/ui_config.ts";
+import { t } from "../../utility/i18n";
 import {
   material_icon_name_by_number,
   material_icon_number_by_index,
@@ -39,14 +40,12 @@ export function MaterialsComponent() {
     <>
       <li>
         <details open={isOpen()} onToggle={onToggle}>
-          <summary>Materials</summary>
+          <summary>{t("materials.title")}</summary>
           <ul class="pl-0">
             <Show
               when={show_materials()}
               fallback={
-                <li class="text-xs py-2">
-                  Loading Material Data ... or resources are completely depleted
-                </li>
+                <li class="text-xs py-2">{t("materials.empty")}</li>
               }
             >
               <li class="h-auto">

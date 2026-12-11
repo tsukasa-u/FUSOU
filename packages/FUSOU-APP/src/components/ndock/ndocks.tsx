@@ -15,6 +15,7 @@ import {
   createConfigDisclosure,
   useUiConfig,
 } from "../../utility/ui_config.ts";
+import { t } from "../../utility/i18n";
 import {
   ComponentColorBarLabel,
   ComponentShipModal,
@@ -90,7 +91,7 @@ export function NDocksComponent(props: NDocksComponentProps = {}) {
     <li>
       <details open={isOpen()} onToggle={onToggle}>
         <summary class="flex items-center">
-          <span>Repair Docks</span>
+          <span>{t("ndock.title")}</span>
           <Show when={ndocks.n_docks.length > 0}>
             <span class="badge badge-xs border-base-300 tabular-nums ml-1.5">
               {activeRepairCount()} / {unlockedDockCount()}

@@ -36,6 +36,7 @@ import { PolicyPanelComponent } from "../components/policy/policy_panel.tsx";
 import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { location_route } from "../utility/location";
 import { LogViewerComponent } from "../components/logger/log-viewer.tsx";
+import { t, type TranslationKey } from "../utility/i18n/index.ts";
 import { loadUiConfig, useUiConfig } from "../utility/ui_config.ts";
 
 type AppTabKey =
@@ -51,19 +52,19 @@ type AppTabKey =
 
 type TabDefinition = {
   key: AppTabKey;
-  label: string;
+  labelKey: TranslationKey;
 };
 
 const TAB_DEFINITIONS: TabDefinition[] = [
-  { key: "fleet", label: "Fleet" },
-  { key: "ship", label: "Ship" },
-  { key: "equip", label: "Equip" },
-  { key: "item", label: "Item" },
-  { key: "quest", label: "Quest" },
-  { key: "data_collection", label: "Uploads" },
-  { key: "settings", label: "Settings" },
-  { key: "logs", label: "Logs" },
-  { key: "policy", label: "Policy" },
+  { key: "fleet", labelKey: "tabs.fleet" },
+  { key: "ship", labelKey: "tabs.ship" },
+  { key: "equip", labelKey: "tabs.equip" },
+  { key: "item", labelKey: "tabs.item" },
+  { key: "quest", labelKey: "tabs.quest" },
+  { key: "data_collection", labelKey: "tabs.uploads" },
+  { key: "settings", labelKey: "tabs.settings" },
+  { key: "logs", labelKey: "tabs.logs" },
+  { key: "policy", labelKey: "tabs.policy" },
 ];
 
 function AppProviders(props: { children: JSX.Element }) {
@@ -174,7 +175,7 @@ function App() {
                     aria-selected={activeTab() === tab.key}
                     onClick={() => setActiveTab(tab.key)}
                   >
-                    {tab.label}
+                    {t(tab.labelKey)}
                   </button>
                 );
               }}
