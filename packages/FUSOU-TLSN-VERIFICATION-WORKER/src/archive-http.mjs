@@ -40,8 +40,7 @@ function archiveResponseEncoding(acceptEncoding) {
   return "not-acceptable";
 }
 
-function archiveHttpResponse(request, body, headers) {
-  const encoding = archiveResponseEncoding(request.headers.get("accept-encoding"));
+function archiveHttpResponse(body, headers, encoding) {
   if (encoding === "not-acceptable") {
     throw new ArchiveTransportError("ARCHIVE_HTTP_ACCEPT_ENCODING_NOT_SUPPORTED", 406);
   }
@@ -82,6 +81,9 @@ export async function handleArchiveHttp(request, {
     transportRequire(claims.workflow_sha === grant.workflow_sha && claims.run_id === String(grant.run_id) &&
       claims.run_attempt === String(grant.run_attempt), "ARCHIVE_OIDC_EXECUTION_MISMATCH", 403);
     transportRequire(typeof bucket?.get === "function", "ARCHIVE_HTTP_BINDING_NOT_REGISTERED", 503);
+    const responseEncoding = archiveResponseEncoding(request.headers.get("accept-encoding"));
+    transportRequire(responseEncoding !== "not-acceptable",
+      "ARCHIVE_HTTP_ACCEPT_ENCODING_NOT_SUPPORTED", 406);
     const backend = await createAuthorityCatalogReadback({ authority, captureId: grant.capture_id, sourceSha: grant.source_sha,
       lookup: grant.lookup, backendId: policy.endpoint, restoreResultReference, bucket: { get: async (key) => {
         let object;
@@ -128,7 +130,7 @@ export async function handleArchiveHttp(request, {
         catalog: backend.catalog,
         bytes: encodeArchiveBytes(observed.bytes),
       };
-    return archiveHttpResponse(request, archivePolicyBytes(response), headers);
+    return archiveHttpResponse(archivePolicyBytes(response), headers, responseEncoding);
   } catch (error) {
     if (error instanceof ArchiveCatalogError) return new Response(JSON.stringify({ error: "ARCHIVE_HTTP_CATALOG_UNAVAILABLE" }), { status: 404, headers });
     if (!(error instanceof ArchiveTransportError)) throw error;

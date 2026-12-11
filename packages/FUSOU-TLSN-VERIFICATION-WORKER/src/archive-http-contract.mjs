@@ -185,7 +185,7 @@ export async function verifyArchiveHttpResponse(raw, { spec, policy, request, ex
   const bytes = decodeArchiveBytes(response.bytes);
   transportRequire(bytes.byteLength === snapshot.byte_length && await sha256Base64Url(bytes) === snapshot.sha256,
     "ARCHIVE_HTTP_RESPONSE_RAW_BYTES_MISMATCH");
-  return { ...identity, byte_length: bytes.byteLength, bytes, retention_status: "NOT_CHECKED" };
+  return { ...identity, catalog: response.catalog, byte_length: bytes.byteLength, bytes, retention_status: "NOT_CHECKED" };
 }
 
 export async function verifyArchiveHttpResultRangeReferenceResponse(

@@ -753,7 +753,7 @@ async function createServiceCertificate(run) {
     "-addext",
     "basicConstraints=critical,CA:TRUE",
     "-addext",
-    "subjectAltName=DNS:supabase.fusou.test,DNS:tlsn-web.fusou.test",
+    "subjectAltName=DNS:supabase.fusou.test,DNS:tlsn-web.fusou.test,DNS:archive.fusou.test",
     "-addext",
     "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign,cRLSign",
     "-addext",
@@ -1195,6 +1195,65 @@ async function buildWorkerBundle(run) {
     );
     source = replaceSourceExactlyOnce(
       source,
+      `    return await handleArchiveHttp(c.req.raw, {
+      policyRaw: c.env.TLSN_ARCHIVE_TRANSPORT_POLICY,
+      policySha256: c.env.TLSN_ARCHIVE_TRANSPORT_POLICY_SHA256,
+      authority: new DurableObjectBindingAuthority(c.env.TLSN_BINDINGS),
+      bucket: c.env.TLSN_PRESENTATIONS,
+      restoreResultReference: (input) => restoreCatalogResultReference(c.env, input),
+    });`,
+      `    const archiveMetrics = {
+      get_requests: 0,
+      bytes_read: 0,
+      get_duration_ms: 0,
+      array_buffer_duration_ms: 0,
+    };
+    const measuredArchiveBucket = {
+      async get(key, options) {
+        archiveMetrics.get_requests += 1;
+        const getStartedAt = performance.now();
+        const object = await c.env.TLSN_PRESENTATIONS.get(key, options);
+        archiveMetrics.get_duration_ms += performance.now() - getStartedAt;
+        if (!object) return null;
+        return new Proxy(object, {
+          get(target, property) {
+            if (property === "arrayBuffer") {
+              return async (...args) => {
+                const readStartedAt = performance.now();
+                const bytes = await target.arrayBuffer(...args);
+                archiveMetrics.bytes_read += bytes.byteLength;
+                archiveMetrics.array_buffer_duration_ms += performance.now() - readStartedAt;
+                return bytes;
+              };
+            }
+            const value = Reflect.get(target, property, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      },
+    };
+    const archiveResponse = await handleArchiveHttp(c.req.raw, {
+      policyRaw: c.env.TLSN_ARCHIVE_TRANSPORT_POLICY,
+      policySha256: c.env.TLSN_ARCHIVE_TRANSPORT_POLICY_SHA256,
+      authority: new DurableObjectBindingAuthority(c.env.TLSN_BINDINGS),
+      bucket: measuredArchiveBucket,
+      restoreResultReference: (input) => restoreCatalogResultReference(c.env, input),
+    });
+    const archiveHeaders = new Headers(archiveResponse.headers);
+    archiveHeaders.set("x-fusou-local-r2-get-requests", String(archiveMetrics.get_requests));
+    archiveHeaders.set("x-fusou-local-r2-bytes-read", String(archiveMetrics.bytes_read));
+    archiveHeaders.set("x-fusou-local-r2-get-duration-ms", String(archiveMetrics.get_duration_ms));
+    archiveHeaders.set("x-fusou-local-r2-array-buffer-duration-ms", String(archiveMetrics.array_buffer_duration_ms));
+    return new Response(archiveResponse.body, {
+      status: archiveResponse.status,
+      statusText: archiveResponse.statusText,
+      headers: archiveHeaders,
+      encodeBody: "manual",
+    });`,
+      "actual Worker Archive R2 operation measurement",
+    );
+    source = replaceSourceExactlyOnce(
+      source,
       `      restoreResultReference: (input) => restoreCatalogResultReference(c.env, input),
     });`,
       `      restoreResultReference: (input) => restoreCatalogResultReference(c.env, input),
@@ -1513,7 +1572,15 @@ ${failureMarker}`);
   };
 }
 
-async function startRuntime(run, serviceCertificate) {
+async function startRuntime(
+  run,
+  serviceCertificate,
+  {
+    httpsListener = false,
+    adminToken: suppliedAdminToken,
+    queueBarrier: suppliedQueueBarrier,
+  } = {},
+) {
   const config = await readJson(join(run, "local-test-config.json"));
   const workerEnvironment = parseEnvFile(await readFile(join(run, "worker.env"), "utf8"));
   const trustSummary = await readJson(join(run, "production-trust-summary.json"));
@@ -1568,8 +1635,8 @@ async function startRuntime(run, serviceCertificate) {
     TLSN_LOCAL_PRODUCTION_QUEUE_BARRIER_ENABLED:
       process.env.FUSOU_LOCAL_PRODUCTION_QUEUE_LEASE_BARRIER === "true" ? "true" : "false",
   };
-  const queueBarrier = createQueueBarrier();
-  const adminToken = randomBytes(32).toString("base64url");
+  const queueBarrier = suppliedQueueBarrier ?? createQueueBarrier();
+  const adminToken = suppliedAdminToken ?? randomBytes(32).toString("base64url");
   const outboundService = (request) => {
     const url = new URL(request.url);
     if (url.href === GITHUB_OIDC_JWKS) {
@@ -1660,6 +1727,12 @@ async function startRuntime(run, serviceCertificate) {
     isolatedResourcePersistencePath: join(stateDirectory, "isolated"),
     resourceTmpPath: join(stateDirectory, "resource-tmp"),
     telemetry: { enabled: false },
+    ...(httpsListener
+      ? {
+        httpsKey: await readFile(join(run, "service-relay.key"), "utf8"),
+        httpsCert: serviceCertificate.toString("utf8"),
+      }
+      : {}),
     workers: [workerOptions, dispatcherOptions],
   });
   const miniflare = new Miniflare(options);
@@ -1703,6 +1776,8 @@ async function startRuntime(run, serviceCertificate) {
     adminToken,
     dispatchToken: bundle.dispatchToken,
     wasmSha256: bundle.wasmSha256,
+    serviceCertificate,
+    archiveHttpsReady: httpsListener,
   };
 }
 
@@ -1774,12 +1849,25 @@ function expectArchiveHttpRejection(response, status, code) {
   if (response.status !== status) {
     throw new Error(`archive HTTP negative case returned unexpected status ${response.status}`);
   }
-  return response.text().then((text) => {
+  return response.arrayBuffer().then((bodyBuffer) => {
+    let bodyBytes = new Uint8Array(bodyBuffer);
+    const contentEncoding = response.headers.get("content-encoding")?.trim().toLowerCase();
+    if (contentEncoding === "gzip") {
+      bodyBytes = new Uint8Array(gunzipSync(bodyBytes, { maxOutputLength: 64 * 1024 }));
+    } else if (contentEncoding !== null && contentEncoding !== undefined && contentEncoding !== "identity") {
+      throw new Error(`archive HTTP negative case used an unsupported content encoding: ${contentEncoding}`);
+    }
     let body;
     try {
-      body = JSON.parse(text);
+      body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bodyBytes));
     } catch {
-      throw new Error("archive HTTP negative case returned a malformed response");
+      throw new Error(`archive HTTP negative case returned a malformed response (${JSON.stringify({
+        content_type: response.headers.get("content-type"),
+        content_encoding: response.headers.get("content-encoding"),
+        content_length: response.headers.get("content-length"),
+        body_bytes: bodyBytes.byteLength,
+        body_prefix_hex: Buffer.from(bodyBytes.subarray(0, 8)).toString("hex"),
+      })})`);
     }
     if (body?.error !== code) throw new Error("archive HTTP negative case returned an unexpected error code");
   });
@@ -1902,6 +1990,510 @@ async function dispatchRawArchiveHttpRequest(token, body, context, acceptEncodin
     await new Promise((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve());
     });
+  }
+}
+
+async function dispatchWorkerArchiveHttpRequest(token, body, context) {
+  const endpoint = new URL(context.endpoint);
+  const requestBody = Buffer.from(JSON.stringify(body));
+  const startedAt = performance.now();
+  const raw = await new Promise((resolve, reject) => {
+    const request = https.request({
+      hostname: "127.0.0.1",
+      port: context.listenerPort,
+      servername: endpoint.hostname,
+      path: `${endpoint.pathname}${endpoint.search}`,
+      method: "POST",
+      agent: context.agent,
+      rejectUnauthorized: true,
+      headers: {
+        Host: endpoint.host,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        "Content-Type": "application/json",
+        "Accept-Encoding": "gzip",
+        "Content-Length": requestBody.byteLength,
+      },
+    }, (response) => {
+      const chunks = [];
+      let receivedBytes = 0;
+      response.on("data", (chunk) => {
+        receivedBytes += chunk.byteLength;
+        if (receivedBytes > 16 * 1024 * 1024) {
+          response.destroy(new Error("Archive HTTP response exceeds the local measurement limit"));
+          return;
+        }
+        chunks.push(Buffer.from(chunk));
+      });
+      response.once("error", reject);
+      response.once("end", () => {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (typeof value === "string") headers.set(name, value);
+          else if (Array.isArray(value)) headers.set(name, value.join(", "));
+        }
+        const wireBody = Buffer.concat(chunks);
+        const contentLength = headers.get("content-length");
+        if (
+          contentLength !== null &&
+          (!/^(0|[1-9]\d*)$/.test(contentLength) ||
+            Number(contentLength) !== wireBody.byteLength)
+        ) {
+          reject(new Error("raw Worker Archive HTTP body length differs from Content-Length"));
+          return;
+        }
+        resolve({
+          status: response.statusCode ?? 500,
+          headers,
+          wireBody,
+          duration_ms: performance.now() - startedAt,
+          socket_reused: request.reusedSocket,
+        });
+      });
+    });
+    request.once("error", reject);
+    request.end(requestBody);
+  });
+  return raw;
+}
+
+function archiveListenerR2Metrics(response) {
+  const integerHeader = (name) => {
+    const value = response.headers.get(name);
+    if (value === null || !/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
+      throw new Error(`actual Worker Archive HTTP response omitted valid ${name}`);
+    }
+    return Number(value);
+  };
+  const durationHeader = (name) => {
+    const value = response.headers.get(name);
+    if (value === null || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value))) {
+      throw new Error(`actual Worker Archive HTTP response omitted valid ${name}`);
+    }
+    return Number(value);
+  };
+  return {
+    get_requests: integerHeader("x-fusou-local-r2-get-requests"),
+    bytes_read: integerHeader("x-fusou-local-r2-bytes-read"),
+    get_duration_ms: durationHeader("x-fusou-local-r2-get-duration-ms"),
+    array_buffer_duration_ms: durationHeader("x-fusou-local-r2-array-buffer-duration-ms"),
+  };
+}
+
+async function measureArchiveHttpListener({
+  run,
+  runtime,
+  archiveConfig,
+  archiveContext,
+  expected,
+  catalog,
+  catalogRecord,
+  token,
+  wrongAudienceToken,
+  originalPresentation,
+  originalResult,
+  resultVerificationConfig,
+  session,
+  identity,
+  trust,
+}) {
+  if (!runtime.archiveHttpsReady || !runtime.serviceCertificate) {
+    throw new Error("actual Worker Archive HTTP listener is not running with the local TLS certificate");
+  }
+  const endpoint = new URL(archiveConfig.endpoint);
+  const listenerPort = Number(new URL(runtime.config.worker_url).port);
+  if (
+    endpoint.protocol !== "https:" ||
+    endpoint.hostname !== "archive.fusou.test" ||
+    !Number.isSafeInteger(listenerPort) ||
+    listenerPort < 1
+  ) {
+    throw new Error("actual Worker Archive HTTP listener does not match the pinned local endpoint");
+  }
+  const artifactWasmSha256 = sha256(await readFile(
+    join(workerRoot, "src/wasm/fusou_tlsn_verifier_bg.wasm"),
+  ));
+  if (
+    runtime.wasmSha256 !== artifactWasmSha256 ||
+    runtime.trustSummary.source_commit_sha !== catalog.source_sha
+  ) {
+    throw new Error("actual Worker WASM or source commit differs from the artifact and DO catalog pins");
+  }
+  const makeAgent = () => new https.Agent({
+    keepAlive: true,
+    maxSockets: 1,
+    ca: runtime.serviceCertificate,
+    rejectUnauthorized: true,
+  });
+  const probeAgent = makeAgent();
+  const probeContext = { endpoint: archiveConfig.endpoint, listenerPort, agent: probeAgent };
+  const probeRequest = archiveReadRequest(archiveContext, expected, "presentation");
+  const probeRejections = {};
+  const verifyRejection = async (name, rawResponse, status, code) => {
+    const response = new Response(rawResponse.wireBody, {
+      status: rawResponse.status,
+      headers: rawResponse.headers,
+    });
+    await expectArchiveHttpRejection(response, status, code);
+    const r2 = archiveListenerR2Metrics(rawResponse);
+    if (r2.get_requests !== 0 || r2.bytes_read !== 0) {
+      throw new Error(`rejected actual Worker Archive HTTP request ${name} accessed R2`);
+    }
+    probeRejections[name] = {
+      status,
+      error: code,
+      response_body_bytes: rawResponse.wireBody.byteLength,
+      r2_get_requests: r2.get_requests,
+      r2_bytes_read: r2.bytes_read,
+      evidence_returned: false,
+    };
+  };
+  try {
+    await verifyRejection(
+      "missing-token",
+      await dispatchWorkerArchiveHttpRequest(undefined, probeRequest, probeContext),
+      401,
+      "ARCHIVE_OIDC_TOKEN_MISSING",
+    );
+    await verifyRejection(
+      "wrong-audience",
+      await dispatchWorkerArchiveHttpRequest(wrongAudienceToken, probeRequest, probeContext),
+      401,
+      "ARCHIVE_OIDC_VERIFICATION_FAILED",
+    );
+    const invalidRequest = {
+      ...archiveReadRequest(archiveContext, expected, "result", "range-reference"),
+      result_representation: "unsupported",
+    };
+    await verifyRejection(
+      "unsupported-result-representation",
+      await dispatchWorkerArchiveHttpRequest(token, invalidRequest, probeContext),
+      400,
+      "ARCHIVE_HTTP_REQUEST_INVALID",
+    );
+  } finally {
+    probeAgent.destroy();
+  }
+
+  const trialOrder = [
+    ["canonical-gzip", "result-reference-gzip"],
+    ["result-reference-gzip", "canonical-gzip"],
+    ["canonical-gzip", "result-reference-gzip"],
+  ];
+  const agents = {
+    "canonical-gzip": makeAgent(),
+    "result-reference-gzip": makeAgent(),
+  };
+  const methodSamples = {
+    "canonical-gzip": [],
+    "result-reference-gzip": [],
+  };
+  let representativePresentationWireBody;
+  const assertResponseHeaders = (response) => {
+    if (
+      response.status !== 200 ||
+      response.headers.get("content-encoding") !== "gzip" ||
+      response.headers.get("cache-control") !== "no-store" ||
+      !response.headers.get("vary")?.toLowerCase().includes("accept-encoding")
+    ) {
+      throw new Error("actual Worker Archive HTTP response violated the gzip/no-store contract");
+    }
+  };
+  const readCanonical = async (role, request, requestMethod, r2Reads) => {
+    const response = await dispatchWorkerArchiveHttpRequest(token, request, {
+      endpoint: archiveConfig.endpoint,
+      listenerPort,
+      agent: agents[requestMethod],
+    });
+    assertResponseHeaders(response);
+    const r2 = archiveListenerR2Metrics(response);
+    r2Reads.push(r2);
+    const expandedBody = new Uint8Array(gunzipSync(response.wireBody, {
+      maxOutputLength: 16 * 1024 * 1024,
+    }));
+    const restored = await verifyArchiveHttpResponse(expandedBody, {
+      spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
+      policy: archiveConfig.policy,
+      request,
+      expected,
+      nowMs: Date.now(),
+    });
+    if (canonicalJson(restored.catalog) !== canonicalJson(catalog)) {
+      throw new Error(`actual Worker ${role} response changed the authorized Durable Object catalog`);
+    }
+    return {
+      response,
+      expandedBody,
+      restoredBytes: Buffer.from(restored.bytes),
+    };
+  };
+  const readResultReference = async (request, r2Reads) => {
+    const response = await dispatchWorkerArchiveHttpRequest(token, request, {
+      endpoint: archiveConfig.endpoint,
+      listenerPort,
+      agent: agents["result-reference-gzip"],
+    });
+    assertResponseHeaders(response);
+    const r2 = archiveListenerR2Metrics(response);
+    r2Reads.push(r2);
+    const expandedBody = new Uint8Array(gunzipSync(response.wireBody, {
+      maxOutputLength: 16 * 1024 * 1024,
+    }));
+    const restored = await verifyArchiveHttpResultRangeReferenceResponse(expandedBody, {
+      spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
+      policy: archiveConfig.policy,
+      request,
+      expected,
+      nowMs: Date.now(),
+    });
+    if (canonicalJson(restored.catalog) !== canonicalJson(catalog)) {
+      throw new Error("actual Worker Result-reference response changed the authorized Durable Object catalog");
+    }
+    return { response, expandedBody, referenceBytes: restored.referenceBytes };
+  };
+  const runSample = async (method, trialIndex) => {
+    const startedAt = performance.now();
+    const r2Reads = [];
+    const presentationRequest = archiveReadRequest(archiveContext, expected, "presentation");
+    const presentationStartedAt = performance.now();
+    const presentationResponse = await dispatchWorkerArchiveHttpRequest(token, presentationRequest, {
+      endpoint: archiveConfig.endpoint,
+      listenerPort,
+      agent: agents[method],
+    });
+    assertResponseHeaders(presentationResponse);
+    representativePresentationWireBody ??= Buffer.from(presentationResponse.wireBody);
+    const presentationR2 = archiveListenerR2Metrics(presentationResponse);
+    r2Reads.push(presentationR2);
+    const presentationExpanded = new Uint8Array(gunzipSync(presentationResponse.wireBody, {
+      maxOutputLength: 16 * 1024 * 1024,
+    }));
+    const presentation = await verifyArchiveHttpResponse(presentationExpanded, {
+      spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
+      policy: archiveConfig.policy,
+      request: presentationRequest,
+      expected,
+      nowMs: Date.now(),
+    });
+    const presentationDurationMs = performance.now() - presentationStartedAt;
+    if (
+      canonicalJson(presentation.catalog) !== canonicalJson(catalog) ||
+      presentation.bytes.byteLength !== catalog.objects.presentation.byte_length ||
+      sha256(presentation.bytes) !== catalog.objects.presentation.sha256 ||
+      !Buffer.from(presentation.bytes).equals(Buffer.from(originalPresentation))
+    ) {
+      throw new Error(`actual Worker Presentation readback did not match the exact catalog-fixed bytes (${JSON.stringify({
+        catalog_matches: canonicalJson(presentation.catalog) === canonicalJson(catalog),
+        catalog_difference_keys: [...new Set([
+          ...Object.keys(presentation.catalog ?? {}),
+          ...Object.keys(catalog ?? {}),
+        ])].filter((key) =>
+          !Object.hasOwn(presentation.catalog ?? {}, key) ||
+          !Object.hasOwn(catalog ?? {}, key) ||
+          canonicalJson(presentation.catalog[key]) !== canonicalJson(catalog[key])
+        ),
+        actual_bytes: presentation.bytes.byteLength,
+        expected_bytes: originalPresentation.byteLength,
+        catalog_bytes: catalog.objects.presentation.byte_length,
+        actual_sha256: sha256(presentation.bytes),
+        expected_sha256: sha256(originalPresentation),
+        catalog_sha256: catalog.objects.presentation.sha256,
+      })})`);
+    }
+
+    let resultBytes;
+    let resultReference;
+    let resultResponse;
+    let resultExpandedBody;
+    let resultRequest;
+    let resultDurationMs;
+    if (method === "canonical-gzip") {
+      resultRequest = archiveReadRequest(archiveContext, expected, "result");
+      const resultStartedAt = performance.now();
+      const resultRead = await readCanonical("result", resultRequest, method, r2Reads);
+      resultDurationMs = performance.now() - resultStartedAt;
+      resultResponse = resultRead.response;
+      resultExpandedBody = resultRead.expandedBody;
+      resultBytes = resultRead.restoredBytes;
+    } else {
+      resultRequest = archiveReadRequest(archiveContext, expected, "result", "range-reference");
+      const resultStartedAt = performance.now();
+      resultReference = await readResultReference(resultRequest, r2Reads);
+      resultDurationMs = performance.now() - resultStartedAt;
+      resultResponse = resultReference.response;
+      resultExpandedBody = resultReference.expandedBody;
+    }
+
+    const presentationPath = join(run, "archive-worker-listener-presentation.bin");
+    await writePrivateFile(presentationPath, presentation.bytes);
+    const cliStartedAt = performance.now();
+    const independent = await runIndependentRequireInfoCli(
+      presentationPath,
+      run,
+      resultVerificationConfig,
+      session,
+      identity,
+      trust,
+    );
+    const independentCliDurationMs = performance.now() - cliStartedAt;
+    let resultRestoreDurationMs = 0;
+    if (method === "result-reference-gzip") {
+      const restoreStartedAt = performance.now();
+      resultBytes = Buffer.from(await restoreArchivedResultRangeReference({
+        referenceBytes: resultReference.referenceBytes,
+        presentationBytes: presentation.bytes,
+        unsignedResultCanonicalJson: independent.unsignedResultCanonicalJson,
+        expectedPresentationSha256: catalog.objects.presentation.sha256,
+        expectedResultSha256: catalog.objects.result.sha256,
+        expectedResultByteLength: catalog.objects.result.byte_length,
+        attachResultSignature: (unsignedJson, signatureBytes) =>
+          attach_verifier_result_signature(unsignedJson, signatureBytes),
+      }));
+      resultRestoreDurationMs = performance.now() - restoreStartedAt;
+    }
+    const verificationStartedAt = performance.now();
+    if (
+      resultBytes.byteLength !== catalog.objects.result.byte_length ||
+      sha256(resultBytes) !== catalog.objects.result.sha256 ||
+      !resultBytes.equals(Buffer.from(originalResult))
+    ) {
+      throw new Error("actual Worker Result readback did not match the exact catalog-fixed signed bytes");
+    }
+    const verifiedMemberId = verifyArchivedResult(
+      resultBytes,
+      presentation.bytes,
+      resultVerificationConfig,
+      session,
+      identity,
+      catalogRecord,
+    );
+    if (verifiedMemberId !== independent.memberId) {
+      throw new Error("actual Worker Archive HTTP member ID differs from independent CLI verification");
+    }
+    const verificationDurationMs = performance.now() - verificationStartedAt;
+    const totalDurationMs = performance.now() - startedAt;
+    return {
+      method,
+      trial: trialIndex + 1,
+      phase: trialIndex === 0 ? "initial" : "warmed",
+      total_duration_ms: totalDurationMs,
+      presentation_http_and_verify_ms: presentationDurationMs,
+      result_http_and_decode_ms: resultDurationMs,
+      independent_cli_ms: independentCliDurationMs,
+      result_reference_restore_ms: resultRestoreDurationMs,
+      signature_receipt_session_verify_ms: verificationDurationMs,
+      presentation_wire_body_bytes: presentationResponse.wireBody.byteLength,
+      result_wire_body_bytes: resultResponse.wireBody.byteLength,
+      presentation_expanded_response_bytes: presentationExpanded.byteLength,
+      result_expanded_response_bytes: resultExpandedBody.byteLength,
+      http_content_length_matches: [presentationResponse, resultResponse].every((response) => {
+        const contentLength = response.headers.get("content-length");
+        return contentLength === null || Number(contentLength) === response.wireBody.byteLength;
+      }),
+      r2_get_requests: r2Reads.reduce((total, item) => total + item.get_requests, 0),
+      r2_bytes_read: r2Reads.reduce((total, item) => total + item.bytes_read, 0),
+      r2_get_duration_ms: r2Reads.reduce((total, item) => total + item.get_duration_ms, 0),
+      r2_array_buffer_duration_ms: r2Reads.reduce((total, item) => total + item.array_buffer_duration_ms, 0),
+      socket_reused: [presentationResponse.socket_reused, resultResponse.socket_reused],
+      exact_presentation_and_signed_result_bytes: true,
+      signature_consume_receipt_session_binding: "VERIFIED",
+      independent_cli: "VERIFIED",
+      member_id_matches: true,
+    };
+  };
+  try {
+    for (let trialIndex = 0; trialIndex < trialOrder.length; trialIndex += 1) {
+      for (const method of trialOrder[trialIndex]) {
+        methodSamples[method].push(await runSample(method, trialIndex));
+      }
+    }
+    const firstSuccess = methodSamples["canonical-gzip"][0];
+    if (!representativePresentationWireBody) {
+      throw new Error("actual Worker Archive HTTP measurement did not capture a Presentation body");
+    }
+    let truncatedGzipRejected = false;
+    let corruptGzipRejected = false;
+    let expansionLimitRejected = false;
+    try {
+      gunzipSync(representativePresentationWireBody.subarray(0, -1), {
+        maxOutputLength: 16 * 1024 * 1024,
+      });
+    } catch {
+      truncatedGzipRejected = true;
+    }
+    try {
+      const corrupt = Buffer.from(representativePresentationWireBody);
+      corrupt[corrupt.length - 1] ^= 1;
+      gunzipSync(corrupt, { maxOutputLength: 16 * 1024 * 1024 });
+    } catch {
+      corruptGzipRejected = true;
+    }
+    try {
+      gunzipSync(representativePresentationWireBody, {
+        maxOutputLength: firstSuccess.presentation_expanded_response_bytes - 1,
+      });
+    } catch {
+      expansionLimitRejected = true;
+    }
+    if (!truncatedGzipRejected || !corruptGzipRejected || !expansionLimitRejected) {
+      throw new Error("bounded client-side Archive HTTP gzip reader accepted a malformed or oversized body");
+    }
+    const summarize = (samples) => {
+      const median = (values) => {
+        const sorted = [...values].sort((left, right) => left - right);
+        return sorted[Math.floor(sorted.length / 2)];
+      };
+      const warmed = samples.filter((sample) => sample.phase === "warmed");
+      return {
+        samples: samples.length,
+        initial_total_ms: samples[0].total_duration_ms,
+        warmed_total_median_ms: median(warmed.map((sample) => sample.total_duration_ms)),
+        warmed_total_max_ms: Math.max(...warmed.map((sample) => sample.total_duration_ms)),
+        median_total_ms: median(samples.map((sample) => sample.total_duration_ms)),
+        max_total_ms: Math.max(...samples.map((sample) => sample.total_duration_ms)),
+        presentation_wire_body_bytes: samples[0].presentation_wire_body_bytes,
+        result_wire_body_bytes: samples[0].result_wire_body_bytes,
+        total_wire_body_bytes:
+          samples[0].presentation_wire_body_bytes + samples[0].result_wire_body_bytes,
+        presentation_expanded_response_bytes: samples[0].presentation_expanded_response_bytes,
+        result_expanded_response_bytes: samples[0].result_expanded_response_bytes,
+        r2_get_requests: samples[0].r2_get_requests,
+        r2_bytes_read: samples[0].r2_bytes_read,
+        warmed_r2_get_duration_median_ms: median(warmed.map((sample) => sample.r2_get_duration_ms)),
+        warmed_r2_array_buffer_duration_median_ms: median(
+          warmed.map((sample) => sample.r2_array_buffer_duration_ms),
+        ),
+        all_trials_verified: samples.every((sample) =>
+          sample.exact_presentation_and_signed_result_bytes &&
+          sample.signature_consume_receipt_session_binding === "VERIFIED" &&
+          sample.independent_cli === "VERIFIED"
+        ),
+      };
+    };
+    return {
+      execution: "raw HTTPS requests to the actual Miniflare Worker listener; certificate chain, SNI, and Host verified",
+      worker_wasm_sha256: runtime.wasmSha256,
+      catalog_source_sha: catalog.source_sha,
+      request_order: trialOrder,
+      measurement_window: "before first Presentation request through exact-byte, signature/receipt/Session checks and one independent CLI completion",
+      r2_metrics_source: "test-only headers added by the actual Worker route around its bound R2 operations",
+      transport: "gzip entity-body bytes measured before client decompression; Content-Length checked when present",
+      by_method: {
+        canonical_gzip: summarize(methodSamples["canonical-gzip"]),
+        result_reference_gzip: summarize(methodSamples["result-reference-gzip"]),
+      },
+      trials: [
+        ...methodSamples["canonical-gzip"],
+        ...methodSamples["result-reference-gzip"],
+      ].sort((left, right) => left.trial - right.trial || left.method.localeCompare(right.method)),
+      negatives: {
+        actual_listener_rejections: probeRejections,
+        truncated_gzip_rejected: truncatedGzipRejected,
+        corrupted_gzip_rejected: corruptGzipRejected,
+        decompression_limit_rejected: expansionLimitRejected,
+      },
+    };
+  } finally {
+    for (const agent of Object.values(agents)) agent.destroy();
   }
 }
 
@@ -2811,6 +3403,23 @@ async function performArchiveReadback(run, runtime, sessionId) {
     exact_result_bytes: true,
     result_signature_and_receipt_reverified: true,
   };
+  const archiveWorkerListenerComparison = await measureArchiveHttpListener({
+    run,
+    runtime,
+    archiveConfig,
+    archiveContext,
+    expected,
+    catalog,
+    catalogRecord,
+    token,
+    wrongAudienceToken,
+    originalPresentation,
+    originalResult: consumed.bytes,
+    resultVerificationConfig,
+    session,
+    identity,
+    trust,
+  });
   const presentationObject = await runtime.bucket.get(catalog.objects.presentation.object_key);
   const resultObject = await runtime.bucket.get(catalog.objects.result.object_key);
   const archiveFormat = archiveConfig.archive_format ?? "gzip";
@@ -2832,7 +3441,7 @@ async function performArchiveReadback(run, runtime, sessionId) {
   const observations = {
     archive_readback: "PASS",
     catalog_source: "Production Durable Object commitVerifiedResult",
-    archive_http_execution: "Miniflare Worker route with the actual DO/R2 bindings and normal OIDC verifier",
+    archive_http_execution: "raw verified HTTPS request to the actual Miniflare Worker listener; direct-handler diagnostics are separate",
     oidc: "RS256, pinned synthetic JWKS, normal verifier and claims checks",
     synthetic_origin_trust_root: "explicit local-only harness seam",
     presentation_sha256: sha256(artifacts.presentation),
@@ -2856,6 +3465,7 @@ async function performArchiveReadback(run, runtime, sessionId) {
     result_archive_http_ms: archiveHttpMetrics.result.gzip_duration_ms,
     result_archive_http_response_bytes: archiveHttpMetrics.result.gzip_response_body_bytes,
     archive_http_transfer: archiveHttpMetrics,
+    archive_http_worker_listener_comparison: archiveWorkerListenerComparison,
     archive_http_result_range_reference: {
       transport: referenceTransportMetrics,
       pair_optimization: referencePairOptimization,
@@ -3368,7 +3978,7 @@ async function measureResultRangeReferenceCandidate({
   };
 }
 
-async function startAdminServer(run, runtime, token) {
+async function startAdminServer(run, runtime, token, enableArchiveHttps) {
   await writePrivateFile(join(run, "production-queue-admin-token"), `${token}\n`);
   const server = http.createServer((request, response) => {
     void (async () => {
@@ -3416,6 +4026,7 @@ async function startAdminServer(run, runtime, token) {
         return;
       }
       if (request.method === "POST" && request.url === "/archive-readback") {
+        await enableArchiveHttps();
         const result = await performArchiveReadback(run, runtime, body.session_id);
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(result));
@@ -3476,7 +4087,24 @@ async function serve() {
   let admin;
   try {
     runtime = await startRuntime(run, serviceCertificate);
-    admin = await startAdminServer(run, runtime, runtime.adminToken);
+    const enableArchiveHttps = async () => {
+      if (runtime.archiveHttpsReady) return;
+      const previousRuntime = runtime;
+      await previousRuntime.miniflare.dispose();
+      const httpsRuntime = await startRuntime(run, serviceCertificate, {
+        httpsListener: true,
+        adminToken: previousRuntime.adminToken,
+        queueBarrier: previousRuntime.barrier,
+      });
+      Object.assign(runtime, httpsRuntime);
+      process.stdout.write(JSON.stringify({
+        event: "local-production-queue-worker-restarted",
+        listener: "verified-https",
+        archive_endpoint: archiveEndpoint,
+        wasm_sha256: runtime.wasmSha256,
+      }) + "\n");
+    };
+    admin = await startAdminServer(run, runtime, runtime.adminToken, enableArchiveHttps);
     process.stdout.write(JSON.stringify({
       event: "local-production-queue-worker-ready",
       worker_url: runtime.config.worker_url,
