@@ -18,12 +18,14 @@ mod auth;
 mod builder_setup;
 mod cmd;
 mod events;
+mod i18n;
 mod integration;
 mod map_cell_labels;
 mod notify;
 mod scheduler;
 mod senders;
 mod sequence;
+mod setup_wizard;
 mod storage;
 mod util;
 mod window;
@@ -169,11 +171,14 @@ pub async fn run() {
             #[cfg(feature = "gdrive")]
             cmd::tauri_cmd::set_refresh_token,
             cmd::tauri_cmd::check_open_window,
+            cmd::tauri_cmd::get_app_locale,
             cmd::tauri_cmd::get_app_theme,
             cmd::tauri_cmd::get_app_font,
             cmd::tauri_cmd::get_kc_server_name,
             cmd::config_cmd::get_app_configs,
             cmd::config_cmd::save_app_configs,
+            cmd::config_cmd::get_setup_wizard_status,
+            cmd::config_cmd::complete_setup_wizard,
             cmd::config_cmd::restart_app,
             cmd::config_cmd::open_config_file,
             cmd::config_cmd::open_external_url,
@@ -276,7 +281,17 @@ pub async fn run() {
             }
 
             // Ensure user config file path is initialized before reading retry and window layout settings.
-            builder_setup::setup::setup_configs()?;
+            let config_existed_before_startup = builder_setup::setup::setup_configs()?;
+            let wizard_launch_status =
+                setup_wizard::load_launch_status(config_existed_before_startup);
+            tracing::info!(
+                should_show = wizard_launch_status.should_show,
+                trigger_reason = %wizard_launch_status.trigger_reason,
+                completed_version = wizard_launch_status.completed_version,
+                current_version = wizard_launch_status.current_version,
+                "initialized setup wizard launch status"
+            );
+            app.manage(setup_wizard::SetupWizardState::new(wizard_launch_status));
             window::host::init_primary_window(app.handle());
 
             // Kick retry on startup and keep retrying on configured interval.

@@ -322,7 +322,6 @@ pub async fn check_auth_session_health(
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn force_local_sign_out(
-    window: tauri::Window,
     auth_manager: tauri::State<'_, Arc<Mutex<AuthManager<FileStorage>>>>,
 ) -> Result<(), String> {
     let manager = {
@@ -338,13 +337,6 @@ pub async fn force_local_sign_out(
         .map_err(|e| e.to_string())?;
     let _ = manager.clear().await;
     crate::util::clear_auth_attempt_flag();
-
-    // Tell frontend to drop any legacy cached tokens immediately.
-    let _ = window.app_handle().emit_to(
-        "main",
-        events::SET_SUPABASE_TOKENS,
-        vec![String::new(), String::new()],
-    );
 
     Ok(())
 }
@@ -443,6 +435,13 @@ pub async fn check_open_window(window: tauri::Window, label: &str) -> Result<boo
     }
 
     Err(())
+}
+
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
+pub async fn get_app_locale(_window: tauri::Window) -> Result<String, ()> {
+    let locale = configs::get_user_configs_for_app().language.get_locale();
+    Ok(locale)
 }
 
 #[tauri::command]

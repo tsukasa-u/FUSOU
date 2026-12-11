@@ -9,6 +9,9 @@ use tokio_cron_scheduler::JobBuilder;
 use url::Url;
 
 use crate::builder_setup::setup::AppShutdownController;
+use crate::setup_wizard::{
+    persist_completed_version, SetupWizardState, SetupWizardStatus, CURRENT_SETUP_WIZARD_VERSION,
+};
 use crate::util::get_ROAMING_DIR;
 
 #[derive(Debug, Clone, Copy)]
@@ -19,6 +22,10 @@ struct ConfigKeySpec {
 
 const EDITABLE_CONFIG_SPECS: &[ConfigKeySpec] = &[
     // General & Appearance
+    ConfigKeySpec {
+        key: "app.language.locale",
+        requires_restart: false,
+    },
     ConfigKeySpec {
         key: "app.theme.theme",
         requires_restart: false,
@@ -588,6 +595,13 @@ fn validate_config_entry(key: &str, value: &ConfigPatchValue) -> Result<(), Stri
     }
 
     match (key, value) {
+        ("app.language.locale", ConfigPatchValue::String(locale)) => {
+            if !matches!(locale.as_str(), "auto" | "ja" | "en") {
+                return Err(
+                    "app.language.locale must be 'auto', 'ja', or 'en'".to_string()
+                );
+            }
+        }
         ("app.theme.theme", ConfigPatchValue::String(theme)) => {
             if !matches!(theme.as_str(), "light" | "dark") {
                 return Err("app.theme.theme must be 'light' or 'dark'".to_string());
@@ -809,9 +823,8 @@ pub async fn get_app_configs() -> Result<AppConfigsResponse, String> {
     })
 }
 
-#[tauri::command(rename_all = "snake_case")]
-pub async fn save_app_configs(
-    app: tauri::AppHandle,
+fn apply_config_updates_internal(
+    app: &tauri::AppHandle,
     updates: BTreeMap<String, ConfigPatchValue>,
 ) -> Result<SaveAppConfigsResponse, String> {
     let current_values = configs::export_user_config_values()
@@ -845,7 +858,17 @@ pub async fn save_app_configs(
             "app.kc_window.dock_position" | "app.kc_window.dock_panel_ratio_percent"
         )
     }) {
-        crate::window::host::apply_config_layout_updates(&app);
+        crate::window::host::apply_config_layout_updates(app);
+    }
+    if updated_keys.iter().any(|k| {
+        matches!(
+            k.as_str(),
+            "app.language.locale"
+                | "app.autostart.enable"
+                | "app.database.allow_data_to_local"
+        )
+    }) {
+        crate::builder_setup::setup::refresh_tray_menu(app);
     }
     let restart_required_keys: Vec<String> = updated_keys
         .iter()
@@ -862,6 +885,36 @@ pub async fn save_app_configs(
         restart_required: !restart_required_keys.is_empty(),
         restart_required_keys,
     })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_app_configs(
+    app: tauri::AppHandle,
+    updates: BTreeMap<String, ConfigPatchValue>,
+) -> Result<SaveAppConfigsResponse, String> {
+    apply_config_updates_internal(&app, updates)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn get_setup_wizard_status(
+    wizard_state: tauri::State<'_, SetupWizardState>,
+) -> Result<SetupWizardStatus, String> {
+    Ok(wizard_state.snapshot())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn complete_setup_wizard(
+    app: tauri::AppHandle,
+    wizard_state: tauri::State<'_, SetupWizardState>,
+    updates: BTreeMap<String, ConfigPatchValue>,
+    mark_completed: bool,
+) -> Result<SaveAppConfigsResponse, String> {
+    let response = apply_config_updates_internal(&app, updates)?;
+    if mark_completed {
+        persist_completed_version(CURRENT_SETUP_WIZARD_VERSION)?;
+        wizard_state.mark_completed(CURRENT_SETUP_WIZARD_VERSION);
+    }
+    Ok(response)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1121,6 +1174,27 @@ mod tests {
     #[test]
     fn validation_accepts_valid_and_rejects_invalid_values() {
         assert!(validate_config_entry(
+            "app.language.locale",
+            &ConfigPatchValue::String("ja".to_string())
+        )
+        .is_ok());
+        assert!(validate_config_entry(
+            "app.language.locale",
+            &ConfigPatchValue::String("en".to_string())
+        )
+        .is_ok());
+        assert!(validate_config_entry(
+            "app.language.locale",
+            &ConfigPatchValue::String("auto".to_string())
+        )
+        .is_ok());
+        assert!(validate_config_entry(
+            "app.language.locale",
+            &ConfigPatchValue::String("fr".to_string())
+        )
+        .is_err());
+
+        assert!(validate_config_entry(
             "app.theme.theme",
             &ConfigPatchValue::String("dark".to_string())
         )
@@ -1174,6 +1248,11 @@ mod tests {
 
     #[test]
     fn immediate_vs_restart_classification_matches_runtime_behavior() {
+        assert!(
+            !lookup_spec("app.language.locale")
+                .unwrap()
+                .requires_restart
+        );
         assert!(!lookup_spec("app.theme.theme").unwrap().requires_restart);
         assert!(
             !lookup_spec("app.font.font_family")

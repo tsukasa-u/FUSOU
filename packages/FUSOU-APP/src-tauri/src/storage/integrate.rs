@@ -32,7 +32,7 @@ pub fn integrate_port_table(
 
         let _guard = acquire_port_table_guard().await;
 
-        tracing::info!("Start to integrate port table in cloud storage");
+        tracing::info!("Start to compact port table in local storage");
 
         let Some(pariod_tag) = period_tag::get_period_tag().await else {
             tracing::warn!("integrate: kc-period tag is unavailable; skipping port table integration to protect data integrity");
