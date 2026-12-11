@@ -243,6 +243,28 @@ impl ConfigsAppAutostart {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct ConfigsAppLanguage {
+    locale: Option<String>,
+}
+
+impl ConfigsAppLanguage {
+    pub fn get_locale(&self) -> String {
+        let raw = self.locale.as_deref().or_else(|| {
+            get_default_configs()
+                .app
+                .language
+                .locale
+                .as_deref()
+        });
+        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("ja") => "ja".to_string(),
+            Some("en") => "en".to_string(),
+            _ => "auto".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ConfigsAppTheme {
     theme: Option<String>,
@@ -439,11 +461,9 @@ pub struct ConfigsAppAssetSync {
     scan_interval_seconds: Option<u64>,
     asset_upload_endpoint: Option<String>,
     fleet_snapshot_endpoint: Option<String>,
-    r2_upload_endpoint: Option<String>,
     kc_period_endpoint: Option<String>,
     asset_skip_extensions: Option<Vec<String>>,
     asset_existing_keys_endpoint: Option<String>,
-    finder_tag: Option<String>,
     pub retry: ConfigsAppAssetSyncRetry,
 }
 
@@ -569,14 +589,6 @@ impl ConfigsAppAssetSync {
         }
     }
 
-    /// New R2 upload endpoint
-    pub fn get_r2_upload_endpoint(&self) -> Option<String> {
-        match self.r2_upload_endpoint {
-            Some(ref v) if !v.trim().is_empty() => Some(v.trim().to_string()),
-            _ => None,
-        }
-    }
-
     // Backward-compatible wrapper
     pub fn get_asset_sync_snapshot_endpoint(&self) -> Option<String> {
         self.get_fleet_snapshot_endpoint()
@@ -641,10 +653,6 @@ impl ConfigsAppAssetSync {
     // Backward-compatible wrapper
     pub fn get_asset_sync_existing_keys_endpoint(&self) -> Option<String> {
         self.get_asset_existing_keys_endpoint()
-    }
-
-    pub fn get_finder_tag(&self) -> Option<String> {
-        self.finder_tag.clone()
     }
 }
 
@@ -1401,6 +1409,8 @@ pub struct ConfigsApp {
     pub connect_kc_server: ConfigsAppConnectKcServer,
     pub browser: ConfigsAppBrowser,
     pub autostart: ConfigsAppAutostart,
+    #[serde(default)]
+    pub language: ConfigsAppLanguage,
     pub theme: ConfigsAppTheme,
     pub font: ConfigAppFont,
     pub discord: ConfigsAppDiscord,
@@ -1895,7 +1905,7 @@ mod tests {
 
     fn remove_test_config_files(path: &Path) {
         let _ = fs::remove_file(path);
-        for label in ["v0", "v1", "0.5.0", "0.5.1", "0.5.2"] {
+        for label in ["v0", "v1", "0.5.0", "0.5.1", "0.5.2", "0.5.3"] {
             let backup_path = path.with_extension(format!("toml.{label}.bak"));
             let _ = fs::remove_file(backup_path);
         }
@@ -2124,6 +2134,36 @@ mod tests {
             "autostart enable getter should return configs.toml default"
         );
 
+        // Test App Language defaults
+        let empty_language = ConfigsAppLanguage { locale: None };
+        assert_eq!(
+            empty_language.get_locale(),
+            default_configs.app.language.get_locale(),
+            "language locale getter should return configs.toml default"
+        );
+        assert_eq!(default_configs.app.language.get_locale(), "auto");
+        assert_eq!(
+            (ConfigsAppLanguage {
+                locale: Some("ja".to_string())
+            })
+            .get_locale(),
+            "ja"
+        );
+        assert_eq!(
+            (ConfigsAppLanguage {
+                locale: Some("en".to_string())
+            })
+            .get_locale(),
+            "en"
+        );
+        assert_eq!(
+            (ConfigsAppLanguage {
+                locale: Some("invalid".to_string())
+            })
+            .get_locale(),
+            "auto"
+        );
+
         // Test App Theme defaults
         let empty_theme = ConfigsAppTheme { theme: None };
 
@@ -2218,11 +2258,9 @@ mod tests {
             scan_interval_seconds: None,
             asset_upload_endpoint: None,
             fleet_snapshot_endpoint: None,
-            r2_upload_endpoint: None,
             kc_period_endpoint: None,
             asset_skip_extensions: None,
             asset_existing_keys_endpoint: None,
-            finder_tag: None,
             retry: default_configs.app.asset_sync.retry.clone(),
         };
 
@@ -2805,6 +2843,39 @@ page_size = 50
             Some(18080)
         );
         assert!(path.with_extension("toml.0.5.0.bak").exists());
+
+        remove_test_config_files(&path);
+    }
+
+    #[test]
+    fn test_0_5_2_migration_adds_language_and_preserves_existing_values() {
+        let mut path = std::env::temp_dir();
+        path.push(format!(
+            "fusou-configs-0-5-2-migration-{}.toml",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::write(
+            &path,
+            r#"
+version = "0.5.2"
+
+[proxy.network]
+proxy_server_port = 3128
+
+[app.ui.fleets]
+show_condition_value = false
+"#,
+        )
+        .unwrap();
+
+        let loaded = get_configs(path.to_str().unwrap()).unwrap();
+        assert_eq!(loaded.app.language.get_locale(), "auto");
+        assert_eq!(loaded.proxy.network.get_proxy_server_port(), 3128);
+        assert!(!loaded.app.ui.fleets.get_show_condition_value());
+        assert_eq!(loaded.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
 
         remove_test_config_files(&path);
     }

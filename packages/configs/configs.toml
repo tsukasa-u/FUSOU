@@ -3,7 +3,7 @@
 # Settings marked with "Requires restart to take effect." apply after restarting FUSOU.
 
 # Must match the configs crate version. Configurations without this field are treated as v0.
-version = "0.5.2"
+version = "0.5.3"
 
 [proxy]
 # Whether to save KanColle API requests
@@ -153,6 +153,12 @@ save_file_location = ""
     # default is false
     # Requires restart to take effect.
     enable = false
+
+
+    [app.language]
+    # The display language for the application
+    # you can choose between "auto", "ja", and "en"
+    locale = "auto"
 
 
     [app.theme]
