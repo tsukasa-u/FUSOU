@@ -103,3 +103,61 @@
     var(--color-base-300)
   );
 }
+
+/* Setup Wizard stepper: refined DaisyUI .steps with thin 2px line & crisp nodes */
+.steps.steps-horizontal.fusou-wizard-steps {
+  overflow: visible;
+}
+
+.steps.steps-horizontal.fusou-wizard-steps .step {
+  grid-template-rows: 34px 1fr;
+  min-width: 0;
+  gap: 2px;
+}
+
+.steps.steps-horizontal.fusou-wizard-steps .step::before {
+  height: 2px;
+  border: 0;
+  transition: background-color 180ms ease;
+}
+
+.steps.steps-horizontal.fusou-wizard-steps .step::after {
+  width: 1.5rem;
+  height: 1.5rem;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.steps.steps-horizontal.fusou-wizard-steps .step:not(.step-secondary)::after {
+  background-color: var(--color-base-100);
+  border: 1.5px solid var(--color-base-300);
+  color: color-mix(in oklch, var(--color-base-content) 55%, transparent);
+}
+
+.steps.steps-horizontal.fusou-wizard-steps
+  .step:not(.step-secondary):not(.is-disabled):hover::after {
+  border-color: color-mix(
+    in oklch,
+    var(--color-secondary) 65%,
+    var(--color-base-300)
+  );
+  color: var(--color-base-content);
+}
+
+.steps.steps-horizontal.fusou-wizard-steps .step.is-active::after {
+  box-shadow: 0 0 0 4px
+    color-mix(in oklch, var(--color-secondary) 28%, transparent);
+  font-weight: 700;
+}
+
+.steps.steps-horizontal.fusou-wizard-steps .step.is-skipped::after {
+  background-color: var(--color-base-100);
+  border: 1.5px dashed var(--color-base-300);
+  color: color-mix(in oklch, var(--color-base-content) 45%, transparent);
+}

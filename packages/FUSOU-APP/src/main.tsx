@@ -17,6 +17,10 @@ import {
 
 import { APP_FONT_STORAGE_KEY, applyAppFont } from "./utility/google_font.ts";
 import {
+  APP_LOCALE_STORAGE_KEY,
+  applyAppLocale,
+} from "./utility/i18n/index.ts";
+import {
   APP_THEME_STORAGE_KEY,
   applyAppTheme,
   normalizeAppTheme,
@@ -33,6 +37,7 @@ import { ErrorFallback } from "./utility/ErrorFallback.tsx";
 import { CustomTitlebar } from "./components/ui/titlebar.tsx";
 import { WindowResizeBorders } from "./components/ui/window_resize_borders.tsx";
 import { SplitHandle } from "./components/ui/split_handle.tsx";
+import { SetupWizardHost } from "./components/settings/wizard/SetupWizardHost.tsx";
 
 const App = lazy(() => import("./pages/app.tsx"));
 const Start = lazy(() => import("./pages/start.tsx"));
@@ -89,7 +94,12 @@ render(
         applyAppTheme(cachedTheme);
       }
 
-      // Sync theme and font changes across chrome and main webviews
+      const cachedLocale = localStorage.getItem(APP_LOCALE_STORAGE_KEY);
+      if (cachedLocale) {
+        applyAppLocale(cachedLocale, { persistStorage: false });
+      }
+
+      // Sync theme, font, and locale changes across chrome and main webviews
       const onStorage = (event: StorageEvent) => {
         if (
           event.key === APP_THEME_STORAGE_KEY &&
@@ -100,6 +110,8 @@ render(
           void applyAppFont(event.newValue ?? "").catch((error) => {
             console.warn("Error syncing app font:", error);
           });
+        } else if (event.key === APP_LOCALE_STORAGE_KEY) {
+          applyAppLocale(event.newValue ?? "auto", { persistStorage: false });
         }
       };
       window.addEventListener("storage", onStorage);
@@ -174,6 +186,15 @@ render(
           console.warn("Failed to listen window resize:", e);
         });
 
+      invoke<string>("get_app_locale", {})
+        .then((locale) => {
+          if (disposed || locale === "") return;
+          applyAppLocale(locale, { persistStorage: true });
+        })
+        .catch((error) => {
+          console.error("Error fetching app locale:", error);
+        });
+
       invoke<string>("get_app_theme", {})
         .then((theme) => {
           if (disposed || theme === "" || cachedTheme) return;
@@ -238,6 +259,7 @@ render(
                 <div class="window-content-container">
                   <Suspense>{props.children}</Suspense>
                 </div>
+                <SetupWizardHost />
               </>
             )}
           >

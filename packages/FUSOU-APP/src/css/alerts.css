@@ -1,16 +1,23 @@
 /* Unified soft-tinted alert styling matching FUSOU-WEB */
 
-.alert {
-  border-radius: 0.75rem;
-  border-width: 1px;
-  border-style: solid;
-  border-color: var(--color-base-300);
-  background-color: var(--color-base-100);
-  color: color-mix(in oklch, var(--color-base-content) 85%, transparent);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  box-shadow: none;
-  background-image: none;
+@layer components {
+  .alert {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    text-align: left;
+    border-radius: 0.75rem;
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--color-base-300);
+    background-color: var(--color-base-100);
+    color: color-mix(in oklch, var(--color-base-content) 85%, transparent);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    box-shadow: none;
+    background-image: none;
+  }
 }
 
 .alert.alert-info {
@@ -19,7 +26,8 @@
   color: color-mix(in oklch, var(--color-base-content) 85%, transparent);
 }
 
-.alert.alert-info > svg {
+.alert.alert-info > svg,
+.alert.alert-info > span > svg {
   color: var(--color-info);
 }
 
@@ -29,7 +37,8 @@
   color: color-mix(in oklch, var(--color-base-content) 85%, transparent);
 }
 
-.alert.alert-success > svg {
+.alert.alert-success > svg,
+.alert.alert-success > span > svg {
   color: var(--color-success);
 }
 
@@ -39,7 +48,8 @@
   color: color-mix(in oklch, var(--color-base-content) 85%, transparent);
 }
 
-.alert.alert-warning > svg {
+.alert.alert-warning > svg,
+.alert.alert-warning > span > svg {
   color: var(--color-warning);
 }
 
@@ -49,7 +59,8 @@
   color: color-mix(in oklch, var(--color-base-content) 85%, transparent);
 }
 
-.alert.alert-error > svg {
+.alert.alert-error > svg,
+.alert.alert-error > span > svg {
   color: var(--color-error);
 }
 
