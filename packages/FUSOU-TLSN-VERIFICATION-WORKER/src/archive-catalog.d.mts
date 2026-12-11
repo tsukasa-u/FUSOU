@@ -47,7 +47,7 @@ export function createAuthorityCatalogReadback(options: {
   bucket: { get(key: string): Promise<{ version: string; customMetadata?: Record<string, string>; arrayBuffer(): Promise<ArrayBuffer> } | null> };
   restoreResultReference?: (input: ResultReferenceRestoreInput) => Promise<Uint8Array>;
 }): Promise<{ catalog: ConsumedArchiveCatalog; record: CatalogBinding;
-  get(request: { role: "presentation" | "result"; object_key: string }): Promise<{
+  get(request: { role: "presentation" | "result"; object_key: string; representation?: "range-reference" }): Promise<{
   role: "presentation" | "result"; source_sha: string; session_id: string; job_id: string; verification_attempt_id: string;
   binding_id: string; object_key: string; version_id: string; capture_id: string; backend_id: string; sha256: string;
   storage_format: "identity" | "gzip" | "deflate-raw" | "result-reference"; bytes: Uint8Array; retention_status: "NOT_CHECKED";

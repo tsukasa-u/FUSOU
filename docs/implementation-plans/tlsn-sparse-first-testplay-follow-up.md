@@ -1,6 +1,193 @@
 # 初回テストプレイ後のSparse実装と未完了要件
 
-## 2026-12-12 同一証拠のArchive保存・転送最適化
+## 2026-12-12 Clean-commit WASMとArchive保存・転送の最新結果
+
+専用のclean source commit
+`ccad15d70d10f004c90cc21b6b9c8bb231f698b9`からWorker WASMを生成し、
+`source_commit_binding=VERIFIED` を確認した。Build provenanceは
+801,966 B、SHA-256/base64url
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY`。Rust 1.98.1、
+wasm-pack 0.15.1、wasm-bindgen 0.2.128、wasm-opt 133、Clang 18.1.3を
+使用し、起動Workerのdigestと一致した。実DO catalogのsource SHAも同じ
+commitを示した。
+
+169,994 B・18チャンクの合成応答から作った同一の
+177,139 B Presentation (`oE3kA8Yxt-5wv3dqx9ZJrYMSGbmeDecHSuqnllKplTw`)と
+229,222 B署名済みResult
+(`WPifsnqPvUY-bM_uZ7JONNTfwaKHZeHcKpWNEaz80Q8`)を全比較で固定した。
+Queueの `/verify/tlsn` は202を返し、実Queue consumer、実DO
+`commitVerifiedResult`、RS256 OIDC Archive HTTP、R2読戻し、Result署名・
+consume receipt・Session/device/challenge照合、別プロセス
+`verify_tlsn_require_info` まで成功した。
+
+| 同一証拠のR2形式 | Presentation | Result/reference | object数 | 実R2合計 |
+|---|---:|---:|---:|---:|
+| identity | 177,139 B | 229,222 B | 2 | 406,361 B |
+| full Result gzip | 4,986 B | 2,541 B | 2 | 7,527 B |
+| gzip Presentation + Result reference (実Queue) | 4,986 B | 1,410 B | 2 | 6,396 B |
+| raw-deflate Presentation + Result reference (比較候補) | 4,968 B | 1,410 B | 2 | 6,378 B |
+
+実Queueの参照形式は同じcatalogが固定したPresentationからResultのexact
+bytesを復元し、署名とconsume receiptを再検証した。追加GETを含め2 GET。
+full Result gzip比1,131 B (15.02%)減。raw-deflateはgzip+reference比18 B
+(0.28%)だけの減少なのでローカル候補に留め、製品既定には採用しない。
+
+通常Archive HTTPの同一証拠・同一認可でのbody実測:
+
+| object | identity | gzip wire body | 削減率 | identity/gzip読戻し時間 |
+|---|---:|---:|---:|---:|
+| Presentation | 238,898 B | 6,947 B | 97.09% | 83.90 / 48.13 ms |
+| Result | 308,342 B | 4,986 B | 98.38% | 317.21 / 218.35 ms |
+
+圧縮bodyはraw loopback HTTPで取得しContent-Lengthと照合した。展開後は
+canonical JSONと完全一致。no-store、OIDC、grant、catalog世代、digest、
+応答上限を維持し、非圧縮を要求する既存クライアントにはidentityを返す。
+4 OIDC負例・3 Archive HTTP負例、破損・切断gzip、署名差替え、Session不一致
+を拒否した。Queue再配送はackされ、R2は2 objectのまま、catalogも不変。
+Focused Archive tests 9/9、Worker/coordinator typecheck、provenance検証に成功。
+
+メモリ値は混同しない。以前の長寿命Notary試験は4 KiB BLAKE3、batch 1、
+`MALLOC_TRIM_THRESHOLD_=4194304`、1論理CPU、swapなし、両role各
+200,000,000 B上限で10/10成功。Prover peak 165,416,960 B、Notary peak
+154,714,112 B、交換中央値17.523秒。今回の単発fixtureは同じprofileで
+Notary cap 200,000,000 B、交換14.778秒だが、Prover cap/peakの新規測定ではない。
+固定WASMでの `verify-logs` 再実行結果と、3種類の同一証拠比較は後続節を参照。
+
+再実行は[Readinessのclean-commit closeout](../../packages/FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md)
+に、WASM build/provenanceと既存local Queue harnessのコマンドを記録した。
+保存比較の前にPresentationを再生成せず、同じlocal Queue/DO/R2 stateを維持する。
+製品既定値、Sparse受付、Production acceptance、Stage A/B/Cは変更しない。
+
+再現時はclean code commitをcheckoutし、候補workflowのchecksum検証済みtoolchain
+をPATHに設定する。
+
+```sh
+export FUSOU_RELEASE_SOURCE_SHA=ccad15d70d10f004c90cc21b6b9c8bb231f698b9
+export FUSOU_RELEASE_ALLOW_WASM_BUILD=1
+export RUSTUP_TOOLCHAIN=1.98.1 CARGO_NET_OFFLINE=true RUSTUP_AUTO_INSTALL=0
+export CC_wasm32_unknown_unknown=clang-18
+export PATH="$HOME/.cache/fusou-wasm-toolchain-20261212/wasm-pack-0.15.1/bin:$HOME/.cache/fusou-wasm-toolchain-20261212/binaryen-133/bin:$PATH"
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run build:wasm
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run verify:wasm-provenance
+
+export FUSOU_LOCAL_TEST_RUN_DIR="$RUN"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs configure-archive-readback "$SESSION_ID" result-reference
+# Keep the local Worker/Queue state persistent and point it at the private fixture Presentation.
+FUSOU_TEST_MALLOC_TRIM_THRESHOLD=4194304 node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs prepare-fixture "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs submit "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs status "$JOB_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-readback "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-storage-comparison "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs redeliver "$JOB_ID"
+```
+
+`$RUN`, `$SESSION_ID`, and `$JOB_ID` are private local test values. Keep the
+same Session and Presentation for all storage comparisons; never regenerate
+proof bytes between formats.
+
+## 2026-12-12 3種類の合成入力とResult-reference HTTP — local-only
+
+### 固定WASMでの `verify-logs`
+
+WASM `nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY` (801,966 B) を読み込んだ
+Workerで、容量比較とは別の合成負例jobを検査した。`verify-logs` は実Queue
+delivery 1件、同じjobのcontrolled handler delivery 13件、WASM到達後の失敗を
+認識した。`failure_stage=wasm_verification`、`failure_code=verifier_failed`、
+診断 `certificate_path_invalid`、`exception_kind=wasm_string`。DOは
+`not_verified`、成功archive object数0、Result未commit、Queue backlog 0。
+このWASMはclean source commit `ccad15d70d10f004c90cc21b6b9c8bb231f698b9`
+から生成した固定artifactで、起動Workerのdigestと一致する。今回のArchive
+HTTP／test harness変更は未commitのJavaScriptであり、WASM provenanceが
+この作業ツリー全体をclean commitへbindingしたとは扱わない。
+
+### 同一証拠での3 profile比較
+
+3種類ともHTTP/1.1 chunked、identity coding、18 chunks。目標169,994 Bから
+構造を維持したまま最も近い実長を選び、埋め草は追加していない。各profileで
+Presentationと署名済みResultを1組だけ生成し、以下の全方式で同じ正本を使った。
+SHA-256はbase64url。member ID、認証値、応答本文は記録しない。
+
+| profile | wire / gzip wire | 固定Presentation | 固定署名済みResult |
+|---|---:|---|---|
+| repeated | 169,966 / 1,246 B | 177,111 B · `n5GDAvRsowhyjV77q-6XfBeY4zNPs_EFUBx7TKL9TTA` | 229,178 B · `6TX1YofH9Sn-2Lagpw9l9xb7eNDKSVLCcMAUHWYGrig` |
+| structured | 169,960 / 16,209 B | 177,106 B · `c1gT3qJiCZUw7Lq2-cbnO833ZbwLE7r0le-_0rI5skc` | 229,170 B · `xF3mmiR3xsah60jNvTsl7sGepzGj6lgznc-H0dujqDQ` |
+| lower-compressibility | 170,012 / 24,732 B | 177,157 B · `keUXRJeckq5NLp6JLepzWnDzMAHCcLDpDrR2eEzSTsk` | 229,239 B · `xHXpsPhDkHj5Wv4JJGJxFk07O2ttEttMFYjxo7a1Cr8` |
+
+| profile | R2 identity P+Result | full gzip P+Result | Queueのgzip P+reference | gzip比のR2削減 |
+|---|---:|---:|---:|---:|
+| repeated | 177,111 + 229,178 = 406,289 B | 5,791 + 3,975 = 9,766 B | 5,791 + 1,407 = 7,198 B | 2,568 B / 26.3% |
+| structured | 177,106 + 229,170 = 406,276 B | 21,570 + 24,062 = 45,632 B | 21,570 + 1,402 = 22,972 B | 22,660 B / 49.7% |
+| lower-compressibility | 177,157 + 229,239 = 406,396 B | 30,492 + 33,499 = 63,991 B | 30,492 + 1,404 = 31,896 B | 32,095 B / 50.2% |
+
+全形式2 objectsで補助objectはない。identity/full-gzip値は同一正本を使った
+隔離比較bucket、reference値はWorker Queueが実R2へ保存したobjectの実サイズ。
+Result referenceは同じDO catalogが固定したPresentationからexact Resultを復元する。
+
+Archive HTTPのbodyはraw loopbackで計測し、`Content-Length`と受信wire bodyを
+一致確認した。Result-reference要求は明示opt-inで、既存canonical JSON応答と
+identity/gzip negotiationを変更しない。
+
+| profile | Presentation identity / gzip | canonical Result identity / gzip | reference identity / gzip | gzip pair: canonical → reference | R2 pair: GET / bytes |
+|---|---:|---:|---:|---:|---:|
+| repeated | 238,860 / 8,384 B | 308,283 / 8,916 B | 6,475 / 3,471 B | 17,300 → 11,855 B (31.47%) | 3 / 12,989 → 2 / 7,198 |
+| structured | 238,854 / 28,877 B | 308,272 / 34,421 B | 6,475 / 3,466 B | 63,298 → 32,343 B (48.9%) | 3 / 44,542 → 2 / 22,972 |
+| lower-compressibility | 238,922 / 38,432 B | 308,364 / 45,038–45,039 B | 6,475 / 3,470–3,471 B | 83,470–83,471 → 41,902–41,903 B (49.8%) | 3 / 62,388 → 2 / 31,896 |
+
+Reference responseの展開後は全profile 6,475 B。後続のstrict regressionではgzip
+wire 3,472 B、`Content-Length`一致。Resultだけをcanonical化する旧経路はPと
+reference objectを取得する2 GET、先に同じcatalogのPresentationを得ている
+reference経路はResult objectの1 GETで復元可能。上表のpairでは3 GETから2 GETへ
+減り、別Session/cacheは使わない。
+
+各profile 3回のreadbackを実施。初回と後続2回のwarm medianを分け、全3回のmedian/max
+も記録した。時間はローカルloopback。reference totalにはreference応答、独立CLI、
+Result復元を含む。Hosted/R2請求時間ではない。
+
+| profile | 初回 canonical / reference total | warm median canonical / reference total | 3回 canonical median / max | 3回 reference total median / max |
+|---|---:|---:|---:|---:|
+| repeated | 261.66 / 204.81 ms | 249.97 / 197.64 ms | 253.19 / 261.66 ms | 198.77 / 204.81 ms |
+| structured | 244.41 / 196.29 ms | 238.98 / 202.53 ms | 242.37 / 244.41 ms | 199.31 / 205.75 ms |
+| lower-compressibility | 245.40 / 209.16 ms | 239.85 / 196.97 ms | 244.81 / 245.40 ms | 198.57 / 209.16 ms |
+
+Result参照opt-inはResultだけの転送を6.5 KB identity / 約3.47 KB gzipに抑え、
+Presentation gzipと組み合わせたpairでも31.47–49.8%削減した。保存量でも3入力
+すべてgzip基準を下回ったので、このlocal候補は採用条件を満たす。保存表現を
+自動選択したり、製品既定値を変えたりはしていない。
+
+独立CLIはArchive HTTPから実際に取得したPresentationを検証し、Resultの全byte、
+署名、consume receipt、Session/device/challenge結合も再検証した。OIDC負例5件、
+Archive負例5件を拒否。追加したgzip-only Resultに対するreference要求は406で、
+error field以外のbodyを返さない。Queue再配送は`ack`、DO/catalog不変、R2 object
+数9→9、backlog 0。Result署名・receipt・CLIはすべて`VERIFIED`。
+
+Focused結果は`archive-storage.test.mjs` 8/8、Worker `typecheck`、test harness
+syntax checkが成功。WASM verifier本体は変更なし。詳細な実行順は
+[実験README](../../packages/FUSOU-TLSN-VERIFIER/experiments/sparse-proof-study/README.md)
+に記録し、試験後の合成Auth/ローカル状態は削除した。
+
+再実行の骨子は新しいprivate `$RUN`と新規の合成Auth/Sessionを使う。全profileの
+同形responseは以下で生成される。
+
+```sh
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/synthetic-require-info-response.mjs "$RUN/responses"
+export FUSOU_LOCAL_TEST_RUN_DIR="$RUN"
+export FUSOU_LOCAL_DEVICE_IDENTITY="$RUN/identity-$PROFILE.json"
+export FUSOU_LOCAL_PRESENTATION_FILE="profiles/$PROFILE/presentation.bin"
+export FUSOU_TEST_ORIGIN_RESPONSE_INPUT="responses/response-$PROFILE.http"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs configure-archive-readback "$SESSION_ID" result-reference
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs prepare-fixture "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs submit "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs status "$JOB_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-readback "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-storage-comparison "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs redeliver "$JOB_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs verify-logs "$NEGATIVE_JOB_ID"
+```
+
+readback trialは同じSession/Presentationのまま3回繰り返す。各profileを比較する時も
+新しいSessionを消費し直さず、別々の初回Queue evidenceを生成する。
+
+## Historical 2026-12-12 pre-clean-commit 同一証拠のArchive保存・転送
 
 169,994 B・18チャンクの合成 `require_info` から得た同一の
 177,139 B Presentation と229,222 B署名済みResultを固定し、実Queue、

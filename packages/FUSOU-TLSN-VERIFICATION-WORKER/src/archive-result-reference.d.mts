@@ -15,6 +15,14 @@ export function decodeResultRangeReferenceStorage(
   customMetadata?: Record<string, string>,
   maxCanonicalBytes?: number,
 ): Promise<Uint8Array>;
+export function assertResultRangeReferenceCatalogBinding(
+  referenceBytes: Uint8Array,
+  expected: {
+    presentationSha256: string;
+    resultSha256: string;
+    resultByteLength: number;
+  },
+): Record<string, unknown>;
 export function restoreResultRangeReference(input: {
   referenceBytes: Uint8Array;
   presentationBytes: Uint8Array;

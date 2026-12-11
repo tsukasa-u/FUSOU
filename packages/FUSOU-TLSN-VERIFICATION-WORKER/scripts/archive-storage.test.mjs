@@ -4,6 +4,8 @@ import test from "node:test";
 import { createAuthorityCatalogReadback, createConsumedArchiveCatalog, archiveObjectSnapshot } from "../src/archive-catalog.mjs";
 import { archiveCustomMetadata, createR2ArchiveReadbackBackend } from "../src/archive-readback.mjs";
 import {
+  ArchiveResultReferenceError,
+  assertResultRangeReferenceCatalogBinding,
   encodeResultRangeReferenceStorage,
   restoreResultRangeReference,
 } from "../src/archive-result-reference.mjs";
@@ -192,12 +194,33 @@ test("gzip Result range references restore the exact Result and reject range-man
   const encoded = await encodeResultRangeReferenceStorage(fixture.resultBytes, presentationSha256);
   const decoded = await decodeArchiveStorage(encoded.bytes, encoded.metadata);
   assert.equal(decoded.format, "result-reference");
+  const resultSha256 = sha256Base64Url(fixture.resultBytes);
+  assert.doesNotThrow(() => assertResultRangeReferenceCatalogBinding(decoded.bytes, {
+    presentationSha256,
+    resultSha256,
+    resultByteLength: fixture.resultBytes.byteLength,
+  }));
+  assert.throws(() => assertResultRangeReferenceCatalogBinding(decoded.bytes, {
+    presentationSha256: sha256Base64Url(new TextEncoder().encode("another Presentation")),
+    resultSha256,
+    resultByteLength: fixture.resultBytes.byteLength,
+  }), ArchiveResultReferenceError);
+  assert.throws(() => assertResultRangeReferenceCatalogBinding(decoded.bytes, {
+    presentationSha256,
+    resultSha256: sha256Base64Url(new TextEncoder().encode("another Result")),
+    resultByteLength: fixture.resultBytes.byteLength,
+  }), ArchiveResultReferenceError);
+  assert.throws(() => assertResultRangeReferenceCatalogBinding(decoded.bytes, {
+    presentationSha256,
+    resultSha256,
+    resultByteLength: fixture.resultBytes.byteLength + 1,
+  }), ArchiveResultReferenceError);
   const restored = await restoreResultRangeReference({
     referenceBytes: decoded.bytes,
     presentationBytes: presentation,
     unsignedResultCanonicalJson: fixture.unsignedResultCanonicalJson,
     expectedPresentationSha256: presentationSha256,
-    expectedResultSha256: sha256Base64Url(fixture.resultBytes),
+    expectedResultSha256: resultSha256,
     expectedResultByteLength: fixture.resultBytes.byteLength,
     attachResultSignature: fixture.attachResultSignature,
   });
@@ -218,7 +241,7 @@ test("gzip Result range references restore the exact Result and reject range-man
       presentationBytes: presentation,
       unsignedResultCanonicalJson: fixture.unsignedResultCanonicalJson,
       expectedPresentationSha256: presentationSha256,
-      expectedResultSha256: sha256Base64Url(fixture.resultBytes),
+      expectedResultSha256: resultSha256,
       expectedResultByteLength: fixture.resultBytes.byteLength,
       attachResultSignature: fixture.attachResultSignature,
     }), /range reference fields differ/);
@@ -228,7 +251,7 @@ test("gzip Result range references restore the exact Result and reject range-man
     presentationBytes: new TextEncoder().encode("another Presentation"),
     unsignedResultCanonicalJson: fixture.unsignedResultCanonicalJson,
     expectedPresentationSha256: presentationSha256,
-    expectedResultSha256: sha256Base64Url(fixture.resultBytes),
+    expectedResultSha256: resultSha256,
     expectedResultByteLength: fixture.resultBytes.byteLength,
     attachResultSignature: fixture.attachResultSignature,
   }), /catalog-pinned evidence/);

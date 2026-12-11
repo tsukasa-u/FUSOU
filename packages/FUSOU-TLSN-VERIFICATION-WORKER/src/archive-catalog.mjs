@@ -1,4 +1,5 @@
 import { archiveCustomMetadata, createR2ArchiveReadbackBackend } from "./archive-readback.mjs";
+import { assertResultRangeReferenceCatalogBinding } from "./archive-result-reference.mjs";
 import { canonicalJson, sha256Base64Url } from "./origin-trust-contract.mjs";
 
 export const ARCHIVE_CATALOG_STORAGE_KEY = "archive-catalog";
@@ -117,10 +118,32 @@ export async function createAuthorityCatalogReadback({
   return { catalog: structuredClone(catalog), record, get: async (request) => {
     const pinned = ["presentation", "result"].includes(request?.role) ? catalog.objects[request.role] : undefined;
     if (!pinned || request.object_key !== pinned.object_key) throw new ArchiveCatalogError("arbitrary archive key/role is forbidden");
+    if (request.representation !== undefined && request.representation !== "range-reference") {
+      throw new ArchiveCatalogError("archive representation is unsupported");
+    }
+    if (request.representation === "range-reference" && request.role !== "result") {
+      throw new ArchiveCatalogError("Result range-reference representation requires the Result role");
+    }
     const observed = await backend.get({ object_key: pinned.object_key });
     if (observed.storage_format === "result-reference") {
       if (request.role !== "result" || typeof restoreResultReference !== "function") {
+        if (request.representation === "range-reference") {
+          assertResultRangeReferenceCatalogBinding(observed.bytes, {
+            presentationSha256: catalog.objects.presentation.sha256,
+            resultSha256: pinned.sha256,
+            resultByteLength: pinned.byte_length,
+          });
+          return observed;
+        }
         throw new ArchiveCatalogError("result range reference restoration is not available");
+      }
+      if (request.representation === "range-reference") {
+        assertResultRangeReferenceCatalogBinding(observed.bytes, {
+          presentationSha256: catalog.objects.presentation.sha256,
+          resultSha256: pinned.sha256,
+          resultByteLength: pinned.byte_length,
+        });
+        return observed;
       }
       const presentationPin = catalog.objects.presentation;
       const presentation = await backend.get({ object_key: presentationPin.object_key });

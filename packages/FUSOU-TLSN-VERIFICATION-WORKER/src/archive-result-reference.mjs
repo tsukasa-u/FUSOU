@@ -84,6 +84,22 @@ function rangeDescriptors(value) {
   });
 }
 
+function rangeManifestDescriptors(value) {
+  if (!Array.isArray(value)) {
+    throw new ArchiveResultReferenceError("Result range reference manifest is invalid");
+  }
+  return value.map((range) => {
+    if (!hasExactKeys(range, ["start", "length"]) ||
+        typeof range.start !== "string" || !DECIMAL.test(range.start) ||
+        typeof range.length !== "string" || !DECIMAL.test(range.length) ||
+        !Number.isSafeInteger(Number(range.start)) || !Number.isSafeInteger(Number(range.length)) ||
+        Number(range.length) <= 0 || Number(range.length) > MAX_ARCHIVE_CANONICAL_BYTES) {
+      throw new ArchiveResultReferenceError("Result range reference manifest contains an invalid range");
+    }
+    return { start: range.start, length: range.length };
+  });
+}
+
 function rangeSummary(result) {
   const summary = {};
   for (const field of RANGE_FIELDS) {
@@ -103,6 +119,64 @@ function rangeSummary(result) {
     decoded_bytes: summary.revealed_request_ranges.decoded_bytes + summary.revealed_response_ranges.decoded_bytes,
     json_bytes: summary.revealed_request_ranges.json_bytes + summary.revealed_response_ranges.json_bytes,
   };
+}
+
+export function assertResultRangeReferenceCatalogBinding(referenceBytes, {
+  presentationSha256,
+  resultSha256,
+  resultByteLength,
+}) {
+  if (!(referenceBytes instanceof Uint8Array) || referenceBytes.byteLength === 0 ||
+      referenceBytes.byteLength > MAX_ARCHIVE_CANONICAL_BYTES ||
+      !SHA256_BASE64URL.test(presentationSha256 ?? "") ||
+      !SHA256_BASE64URL.test(resultSha256 ?? "") ||
+      !Number.isSafeInteger(resultByteLength) || resultByteLength <= 0 ||
+      resultByteLength > MAX_ARCHIVE_CANONICAL_BYTES) {
+    throw new ArchiveResultReferenceError("Result range reference catalog binding inputs are invalid");
+  }
+  const reference = parseJson(referenceBytes, "Result range reference");
+  if (!hasExactKeys(reference, [
+    "schema_version",
+    "format",
+    "canonical_result_byte_length",
+    "canonical_result_sha256",
+    "presentation_sha256",
+    "omitted_ranges",
+    "range_manifest",
+    "envelope",
+  ]) ||
+      reference.schema_version !== 1 ||
+      reference.format !== ARCHIVE_RESULT_REFERENCE_FORMAT ||
+      reference.canonical_result_byte_length !== resultByteLength ||
+      reference.canonical_result_sha256 !== resultSha256 ||
+      reference.presentation_sha256 !== presentationSha256 ||
+      !hasExactKeys(reference.range_manifest, RANGE_FIELDS) ||
+      !hasExactKeys(reference.omitted_ranges, ["request_count", "response_count", "decoded_bytes", "json_bytes"]) ||
+      !hasExactKeys(reference.envelope, ENVELOPE_FIELDS) ||
+      reference.envelope.verified !== true ||
+      !isRecord(reference.envelope.result) ||
+      reference.envelope.signature_algorithm !== "Ed25519" ||
+      !/^[A-Za-z0-9._-]{1,128}$/.test(reference.envelope.signer_key_id ?? "") ||
+      !isRecord(reference.envelope.consume_receipt) ||
+      !/^[a-f0-9]{64}$/.test(reference.envelope.device_replay_digest_hex ?? "") ||
+      typeof reference.envelope.result.signature !== "string" ||
+      Object.hasOwn(reference.envelope.result, "revealed_request_ranges") ||
+      Object.hasOwn(reference.envelope.result, "revealed_response_ranges")) {
+    throw new ArchiveResultReferenceError("Result range reference does not match the catalog-pinned evidence");
+  }
+  const requestRanges = rangeManifestDescriptors(reference.range_manifest.revealed_request_ranges);
+  const responseRanges = rangeManifestDescriptors(reference.range_manifest.revealed_response_ranges);
+  const requestBytes = requestRanges.reduce((total, range) => total + Number(range.length), 0);
+  const responseBytes = responseRanges.reduce((total, range) => total + Number(range.length), 0);
+  if (reference.omitted_ranges.request_count !== requestRanges.length ||
+      reference.omitted_ranges.response_count !== responseRanges.length ||
+      reference.omitted_ranges.decoded_bytes !== requestBytes + responseBytes ||
+      !Number.isSafeInteger(reference.omitted_ranges.json_bytes) ||
+      reference.omitted_ranges.json_bytes < 0) {
+    throw new ArchiveResultReferenceError("Result range reference summary does not match its manifest");
+  }
+  decodeBase64Url(reference.envelope.result.signature, 64);
+  return reference;
 }
 
 function resultWithoutDisclosedRanges(result) {

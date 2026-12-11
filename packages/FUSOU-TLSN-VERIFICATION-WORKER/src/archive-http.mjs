@@ -95,15 +95,40 @@ export async function handleArchiveHttp(request, {
       } } });
     assertCatalogGrant(backend.catalog, grant, policy, nowMs);
     let observed;
-    try { observed = await backend.get({ role: input.role, object_key: backend.catalog.objects[input.role].object_key }); }
+    try {
+      observed = await backend.get({
+        role: input.role,
+        object_key: backend.catalog.objects[input.role].object_key,
+        representation: input.result_representation,
+      });
+    }
     catch (error) {
       if (!(error instanceof ArchiveCatalogError || error instanceof ArchiveReadbackError ||
           error instanceof ArchiveResultReferenceError || error instanceof ArchiveTransportError)) throw error;
       throw new ArchiveTransportError("ARCHIVE_HTTP_READBACK_MISMATCH", 502);
     }
-    return archiveHttpResponse(request, archivePolicyBytes({ schema_version: 1, scope: "fusou-archive-http-response-v1",
-      authorization: archiveAuthorization(policy, spec.policy_sha256, input), observed_at_ms: nowMs,
-      catalog: backend.catalog, bytes: encodeArchiveBytes(observed.bytes) }), headers);
+    if (input.result_representation === "range-reference" && observed.storage_format !== "result-reference") {
+      throw new ArchiveTransportError("ARCHIVE_HTTP_RESULT_REFERENCE_NOT_AVAILABLE", 406);
+    }
+    const response = input.result_representation === "range-reference"
+      ? {
+        schema_version: 1,
+        scope: "fusou-archive-http-result-range-reference-response-v1",
+        authorization: archiveAuthorization(policy, spec.policy_sha256, input),
+        observed_at_ms: nowMs,
+        catalog: backend.catalog,
+        result_representation: "range-reference",
+        bytes: encodeArchiveBytes(observed.bytes),
+      }
+      : {
+        schema_version: 1,
+        scope: "fusou-archive-http-response-v1",
+        authorization: archiveAuthorization(policy, spec.policy_sha256, input),
+        observed_at_ms: nowMs,
+        catalog: backend.catalog,
+        bytes: encodeArchiveBytes(observed.bytes),
+      };
+    return archiveHttpResponse(request, archivePolicyBytes(response), headers);
   } catch (error) {
     if (error instanceof ArchiveCatalogError) return new Response(JSON.stringify({ error: "ARCHIVE_HTTP_CATALOG_UNAVAILABLE" }), { status: 404, headers });
     if (!(error instanceof ArchiveTransportError)) throw error;

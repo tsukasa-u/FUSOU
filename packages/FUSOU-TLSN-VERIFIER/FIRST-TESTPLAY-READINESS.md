@@ -1,6 +1,123 @@
 # First real APP TLSN testplay: current readiness boundary
 
-## 2026-12-12 Archive transfer and storage closeout — current status
+## 2026-12-12 Clean-commit WASM and Archive closeout — current status
+
+A fresh 169,994 B synthetic, 18-chunk `require_info` response passed the
+clean-commit Worker Queue path, the Production Durable Object's
+`commitVerifiedResult` catalog, normal RS256 OIDC Archive HTTP, R2 restoration,
+Result signature and consume-receipt checks, and a separate
+`verify_tlsn_require_info` CLI. The `/verify/tlsn` request returned 202 for
+acceptance and later reached terminal `verified`. No raw member ID, token,
+private key, or response body was logged.
+
+The Worker WASM was built from clean source commit
+`ccad15d70d10f004c90cc21b6b9c8bb231f698b9`; `source_commit_binding=VERIFIED`.
+The 801,966 B artifact has SHA-256/base64url
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY`. The build used Rust 1.98.1,
+wasm-pack 0.15.1, wasm-bindgen 0.2.128, wasm-opt 133, and Clang 18.1.3. Worker
+startup reported the same WASM digest, and the actual DO catalog source SHA
+matched the clean commit.
+
+The fixed canonical pair was a 177,139 B Presentation
+(`oE3kA8Yxt-5wv3dqx9ZJrYMSGbmeDecHSuqnllKplTw`) and a 229,222 B signed Result
+(`WPifsnqPvUY-bM_uZ7JONNTfwaKHZeHcKpWNEaz80Q8`). All storage formats below
+used those exact bytes:
+
+| Same-evidence R2 format | Presentation object | Result/reference object | Objects | Actual R2 total |
+|---|---:|---:|---:|---:|
+| Identity | 177,139 B | 229,222 B | 2 | 406,361 B |
+| Full Result gzip | 4,986 B | 2,541 B | 2 | 7,527 B |
+| Gzip Presentation + Result reference (Queue path) | 4,986 B | 1,410 B | 2 | 6,396 B |
+| Raw-deflate Presentation + Result reference (local comparison only) | 4,968 B | 1,410 B | 2 | 6,378 B |
+
+The Queue's gzip-plus-reference objects were read by the normal Archive reader.
+The Result was reconstructed only from the catalog-pinned Presentation; the
+original Result bytes, signature, receipt, Session/device/challenge binding,
+and independent CLI verification all matched. This uses two R2 GETs, one more
+than storing the full Result. Raw deflate saves only 18 B (0.28%) relative to
+gzip-plus-reference and remains a local comparison candidate, not a product
+default.
+
+Normal Archive HTTP measurements used the same evidence and authorization:
+
+| Object | Identity response body | Gzip wire body | Reduction | Identity / gzip readback |
+|---|---:|---:|---:|---:|
+| Presentation | 238,898 B | 6,947 B | 97.09% | 83.90 / 48.13 ms |
+| Result | 308,342 B | 4,986 B | 98.38% | 317.21 / 218.35 ms |
+
+Gzip sizes were captured from raw loopback HTTP; each matched `Content-Length`
+and expanded to the same canonical JSON response. Existing clients still get
+identity unless they explicitly negotiate gzip. `no-store`, OIDC, grant,
+catalog-generation, digest, and response-size checks remain in force. Four
+OIDC negatives, three Archive HTTP negatives, corrupt/truncated storage
+variants, and Queue redelivery were rejected or acknowledged without changing
+the catalog or the two committed objects. Focused archive tests passed 9/9;
+Worker and coordinator typechecks and clean-commit provenance verification
+passed.
+
+The earlier long-lived Notary result remains the dual-role memory evidence:
+10/10 sequential Sessions at 200,000,000 B per role, Prover peak 165,416,960 B,
+Notary peak 154,714,112 B, and 17.523 s exchange median. This fresh one-off
+fixture used the same 4 KiB BLAKE3 / batch-1 / 4 MiB trim profile and an
+explicit 200,000,000 B Notary cap; its 14.778 s exchange is not a new Prover
+peak or a repeat of the 10-Session cap test. The earlier `verify-logs` caveat
+was superseded by the fixed-artifact rerun in the three-profile follow-up below.
+
+The detailed clean-commit record and rerun commands are at the end of this
+file. The earlier pre-clean-commit record below is retained as history.
+
+## 2026-12-12 Three-profile Result-reference HTTP follow-up — local-only
+
+The fixed 801,966 B WASM
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY` was rerun on a separate
+synthetic negative Queue job. Its source artifact was built from clean commit
+`ccad15d70d10f004c90cc21b6b9c8bb231f698b9`, and the Queue Worker startup
+reported the same digest. `verify-logs` accepted one actual Queue delivery,
+13 controlled deliveries for the same job, and a WASM-stage failure:
+`failure_stage=wasm_verification`, `failure_code=verifier_failed`,
+`diagnostic_code=certificate_path_invalid`, `exception_kind=wasm_string`.
+The final DO state was `not_verified`; successful archive object count was
+zero, no Result was committed, and the queue backlog was zero. This confirms
+the current failure predicate; it is not an APP/prod acceptance signal.
+
+Three fixed-evidence synthetic profiles passed actual Worker Queue
+verification, the Production DO catalog, RS256 OIDC Archive HTTP, R2
+readback, Result signature/consume receipt/session-device-challenge checks,
+and separate-process `verify_tlsn_require_info`. Their R2 and HTTP outcomes:
+
+| Profile | Identity / gzip / Queue reference R2 total | gzip HTTP pair canonical → reference | R2 pair GETs canonical → reference | gzip transfer reduction |
+|---|---:|---:|---:|---:|
+| repeated | 406,289 / 9,766 / 7,198 B | 17,300 → 11,855 B | 3 → 2 | 31.47% |
+| structured | 406,276 / 45,632 / 22,972 B | 63,298 → 32,343 B | 3 → 2 | 48.9% |
+| lower-compressibility | 406,396 / 63,991 / 31,896 B | 83,470–83,471 → 41,902–41,903 B | 3 → 2 | 49.8% |
+
+The R2 rows contain two objects with no extra metadata object; each reference
+Result is restored from the catalog-pinned Presentation. Per-profile
+canonical Result gzip readback median/max was 253.19/261.66 ms,
+242.37/244.41 ms, and 244.81/245.40 ms. Explicit-reference response plus
+client restore/independent CLI median/max was 198.77/204.81 ms,
+199.31/205.75 ms, and 198.57/209.16 ms, respectively. Raw loopback bodies
+matched `Content-Length`; the expanded reference JSON was 6,475 B. Timings
+are local only.
+
+The opt-in `result_representation: "range-reference"` path reduced the
+presentation-plus-Result HTTP body for all three profiles, while preserving
+the existing canonical identity/gzip default. Five OIDC and five Archive
+HTTP negatives passed, including a gzip-only Result-reference request that
+returns 406 with only an error body. Queue redelivery was acked without
+changing the DO catalog or R2 object count (9→9); Result signature, receipt,
+and independent CLI remained verified. `archive-storage.test.mjs` passed
+8/8, Worker typecheck passed, and the updated harness passed `node --check`.
+
+The WASM was not changed by the later uncommitted JavaScript Archive/test
+changes; the verified source binding applies to the fixed WASM artifact, not
+to the entire current uncommitted tree. The detailed canonical digests,
+per-object transfer sizes, first/warm timings, negative cases, and rerun
+commands are in the [sparse proof experiment README](./experiments/sparse-proof-study/README.md)
+and [implementation plan](../../docs/implementation-plans/tlsn-sparse-first-testplay-follow-up.md).
+Synthetic Auth and local test state were cleaned up after the recorded runs.
+
+## Historical 2026-12-12 pre-clean-commit Archive measurements
 
 A 169,994 B synthetic chunked response (18 chunks) passed the Worker
 `/verify/tlsn` Queue path, the Production Durable Object
@@ -9464,3 +9581,47 @@ passed 8/8; both package type checks passed. The implementation plan contains
 the reproduction commands and detailed timings. Product storage defaults,
 existing archives, APP behavior, product Sparse enablement, Stage A/B/C, and
 Production acceptance remain unchanged.
+
+## 2026-12-12 Clean-commit WASM and Archive closeout
+
+This is the latest closeout corresponding to the current-status summary at the
+top of this file; earlier pre-clean-commit records remain historical. Commit
+`ccad15d70d10f004c90cc21b6b9c8bb231f698b9` produced the clean-bound,
+801,966 B Worker WASM with SHA-256/base64url
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY` using Rust 1.98.1,
+wasm-pack 0.15.1, wasm-bindgen 0.2.128, wasm-opt 133, and Clang 18.1.3.
+Worker startup and the actual DO catalog matched that commit/artifact.
+
+The fixed canonical evidence was the 177,139 B Presentation
+`oE3kA8Yxt-5wv3dqx9ZJrYMSGbmeDecHSuqnllKplTw` and 229,222 B signed Result
+`WPifsnqPvUY-bM_uZ7JONNTfwaKHZeHcKpWNEaz80Q8` from a 169,994 B synthetic
+response. Actual same-evidence R2 totals were 406,361 B identity, 7,527 B
+full-Result gzip, 6,396 B gzip Presentation plus Result reference, and 6,378 B
+raw-deflate Presentation plus reference. The actual Queue used the
+gzip-plus-reference format. The normal Archive HTTP reader fetched the
+catalog-pinned Presentation, reconstructed and verified the exact Result
+signature and consume receipt, and returned the Presentation to an independent
+CLI. It used two R2 GETs.
+
+Raw loopback HTTP measured Presentation identity/gzip bodies of 238,898/6,947 B
+(97.09% smaller) and Result bodies of 308,342/4,986 B (98.38% smaller).
+Readback times were Presentation 83.90/48.13 ms and Result 317.21/218.35 ms.
+Gzip expanded to the same canonical JSON bytes; `Content-Length`, `no-store`,
+OIDC, grant, catalog, digest, and size checks remained enforced. Four OIDC
+negative cases, three Archive HTTP negatives, storage corruption/substitution
+cases, and Queue redelivery passed without changing the catalog or increasing
+the two committed R2 objects. Focused Archive tests passed 9/9 and both
+Worker/coordinator typechecks passed.
+
+The dual-role memory result is the earlier separate 10/10 long-lived Notary
+test under 200,000,000 B per role: Prover peak 165,416,960 B, Notary peak
+154,714,112 B, exchange median 17.523 s. The new one-off fixture took
+14.778 s with an explicit 200,000,000 B Notary cap but did not independently
+cap or measure Prover memory. The previous `verify-logs` result used an older
+WASM digest and was not rerun here. Full commands and the verified local
+toolchain-cache path are in the clean-commit closeout above and in the
+[implementation plan](../../docs/implementation-plans/tlsn-sparse-first-testplay-follow-up.md)
+and [experiment rerun record](experiments/sparse-proof-study/README.md).
+
+No product defaults, production settings, existing archives, Sparse
+acceptance, or Stage A/B/C status changed.

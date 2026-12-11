@@ -1,4 +1,8 @@
 import { canonicalJson, sha256Base64Url } from "./origin-trust-contract.mjs";
+import {
+  ArchiveResultReferenceError,
+  assertResultRangeReferenceCatalogBinding,
+} from "./archive-result-reference.mjs";
 
 export const ARCHIVE_HTTP_PATH = "/internal/tlsn/archive-readback/v1";
 export const GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
@@ -62,7 +66,12 @@ export async function validateArchiveTransportSpec(spec) {
 export function archiveTransportGrant(policy, request, nowMs) {
   const keys = ["source_sha", "workflow_sha", "run_id", "run_attempt", "capture_id", "session_id", "job_id",
     "verification_attempt_id", "binding_id", "role"];
-  transportRequire(request && Object.keys(request).length === keys.length && keys.every((key) => Object.hasOwn(request, key)) &&
+  const requestKeys = request && typeof request === "object" && !Array.isArray(request) ? Object.keys(request) : [];
+  const hasRangeReference = Object.hasOwn(request ?? {}, "result_representation");
+  transportRequire(request && (requestKeys.length === keys.length ||
+    requestKeys.length === keys.length + 1 && hasRangeReference) &&
+    keys.every((key) => Object.hasOwn(request, key)) &&
+    (!hasRangeReference || request.role === "result" && request.result_representation === "range-reference") &&
     ["presentation", "result"].includes(request.role) && timestamp(nowMs), "ARCHIVE_HTTP_REQUEST_INVALID", 400);
   const grant = policy.grants.find((g) => ["source_sha", "workflow_sha", "run_id", "run_attempt", "capture_id", "binding_id",
     "verification_attempt_id"].every((key) => g[key] === request[key]) &&
@@ -131,13 +140,16 @@ export function archiveAuthorization(policy, policySha256, request) {
     repository: policy.repository, repository_id: policy.repository_id, repository_owner_id: policy.repository_owner_id,
     workflow_ref: policy.workflow_ref,
     workflow_sha: request.workflow_sha, run_id: request.run_id, run_attempt: request.run_attempt,
-    source_sha: request.source_sha, capture_id: request.capture_id, policy_sha256: policySha256 };
+    source_sha: request.source_sha, capture_id: request.capture_id, policy_sha256: policySha256,
+    ...(request.result_representation === undefined ? {} : { result_representation: request.result_representation }) };
 }
-export function archiveReadRequest(context, expected, role) {
+export function archiveReadRequest(context, expected, role, resultRepresentation) {
   const o = expected.objects[role];
-  return { source_sha: context.source_sha, workflow_sha: context.workflow_sha, run_id: context.run_id, run_attempt: context.run_attempt,
+  const request = { source_sha: context.source_sha, workflow_sha: context.workflow_sha, run_id: context.run_id, run_attempt: context.run_attempt,
     capture_id: expected.capture_id, session_id: expected.session_id, job_id: o.job_id, verification_attempt_id: o.verification_attempt_id,
     binding_id: o.binding_id, role };
+  if (resultRepresentation !== undefined) request.result_representation = resultRepresentation;
+  return request;
 }
 export function decodeArchiveBytes(value) {
   transportRequire(typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value), "ARCHIVE_HTTP_BYTES_INVALID");
@@ -157,7 +169,8 @@ export function encodeArchiveBytes(bytes) {
 }
 export async function verifyArchiveHttpResponse(raw, { spec, policy, request, expected, nowMs }) {
   const grant = archiveTransportGrant(policy, request, nowMs), response = parseArchiveJson(raw);
-  transportRequire(exactKeys(response, ["schema_version", "scope", "authorization", "observed_at_ms", "catalog", "bytes"]) &&
+  transportRequire(request.result_representation === undefined &&
+    exactKeys(response, ["schema_version", "scope", "authorization", "observed_at_ms", "catalog", "bytes"]) &&
     new TextDecoder().decode(raw) === canonicalJson(response) &&
     response.schema_version === 1 && response.scope === "fusou-archive-http-response-v1" &&
     canonicalJson(response.authorization) === canonicalJson(archiveAuthorization(policy, spec.policy_sha256, request)) &&
@@ -173,4 +186,53 @@ export async function verifyArchiveHttpResponse(raw, { spec, policy, request, ex
   transportRequire(bytes.byteLength === snapshot.byte_length && await sha256Base64Url(bytes) === snapshot.sha256,
     "ARCHIVE_HTTP_RESPONSE_RAW_BYTES_MISMATCH");
   return { ...identity, byte_length: bytes.byteLength, bytes, retention_status: "NOT_CHECKED" };
+}
+
+export async function verifyArchiveHttpResultRangeReferenceResponse(
+  raw,
+  { spec, policy, request, expected, nowMs },
+) {
+  const grant = archiveTransportGrant(policy, request, nowMs), response = parseArchiveJson(raw);
+  transportRequire(request.role === "result" && request.result_representation === "range-reference" &&
+    exactKeys(response, [
+      "schema_version",
+      "scope",
+      "authorization",
+      "observed_at_ms",
+      "catalog",
+      "result_representation",
+      "bytes",
+    ]) &&
+    new TextDecoder().decode(raw) === canonicalJson(response) &&
+    response.schema_version === 1 &&
+    response.scope === "fusou-archive-http-result-range-reference-response-v1" &&
+    response.result_representation === "range-reference" &&
+    canonicalJson(response.authorization) === canonicalJson(archiveAuthorization(policy, spec.policy_sha256, request)) &&
+    timestamp(response.observed_at_ms) && response.observed_at_ms <= nowMs &&
+    response.observed_at_ms >= grant.not_before_ms && response.observed_at_ms < grant.expires_at_ms &&
+    Number.isSafeInteger(expected.max_age_ms) && nowMs - response.observed_at_ms <= expected.max_age_ms,
+  "ARCHIVE_HTTP_RESULT_REFERENCE_RESPONSE_CONTEXT");
+  assertCatalogGrant(response.catalog, grant, policy, nowMs);
+  const snapshot = response.catalog.objects.result, identity = expected.objects.result;
+  transportRequire(["role", "source_sha", "binding_id", "verification_attempt_id", "session_id", "job_id", "object_key", "version_id", "sha256"]
+    .every((key) => snapshot[key] === identity[key]) && identity.capture_id === response.catalog.capture_id &&
+    identity.backend_id === policy.endpoint, "ARCHIVE_HTTP_RESPONSE_INDEPENDENT_CATALOG_MISMATCH");
+  const referenceBytes = decodeArchiveBytes(response.bytes);
+  try {
+    assertResultRangeReferenceCatalogBinding(referenceBytes, {
+      presentationSha256: response.catalog.objects.presentation.sha256,
+      resultSha256: snapshot.sha256,
+      resultByteLength: snapshot.byte_length,
+    });
+  } catch (error) {
+    if (!(error instanceof ArchiveResultReferenceError)) throw error;
+    throw new ArchiveTransportError("ARCHIVE_HTTP_RESULT_REFERENCE_INVALID");
+  }
+  return {
+    catalog: response.catalog,
+    referenceBytes,
+    referenceByteLength: referenceBytes.byteLength,
+    canonicalResultByteLength: snapshot.byte_length,
+    canonicalResultSha256: snapshot.sha256,
+  };
 }

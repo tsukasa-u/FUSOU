@@ -99,7 +99,40 @@ async function getCanonicalBytes(bucket, key, expectedSha256, label) {
   return bytes;
 }
 
+function measureBucketOperations(bucket) {
+  const metrics = { put: 0, get: 0, head: 0, list: 0, bytes_read: 0 };
+  const measuredBucket = new Proxy(bucket, {
+    get(target, property) {
+      const method = Reflect.get(target, property, target);
+      if (!["put", "get", "head", "list"].includes(property) || typeof method !== "function") {
+        return typeof method === "function" ? method.bind(target) : method;
+      }
+      return async (...args) => {
+        metrics[property] += 1;
+        const result = await method.apply(target, args);
+        if (property !== "get" || !result) return result;
+        return new Proxy(result, {
+          get(object, key) {
+            if (key === "arrayBuffer") {
+              return async (...bufferArgs) => {
+                const bytes = await object.arrayBuffer(...bufferArgs);
+                metrics.bytes_read += bytes.byteLength;
+                return bytes;
+              };
+            }
+            const value = Reflect.get(object, key, object);
+            return typeof value === "function" ? value.bind(object) : value;
+          },
+        });
+      };
+    },
+  });
+  return { bucket: measuredBucket, metrics };
+}
+
 async function archiveVariant({ format, bucket, record, context, keys, presentationBytes, resultBytes, policyContext, sourceSha }) {
+  const bucketMeasurement = measureBucketOperations(bucket);
+  bucket = bucketMeasurement.bucket;
   const phaseTimings = [];
   const onTiming = (phase, durationMs) => phaseTimings.push({ phase, duration_ms: durationMs });
   const startedAt = performance.now();
@@ -174,6 +207,10 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
     const request = { ...policyContext.request, role };
     const responses = {};
     for (const encoding of ["identity", "gzip"]) {
+      const r2ReadsBefore = {
+        get: bucketMeasurement.metrics.get,
+        bytes_read: bucketMeasurement.metrics.bytes_read,
+      };
       const started = performance.now();
       const response = await handleArchiveHttp(
         new Request(comparisonEndpoint, {
@@ -240,6 +277,8 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
         wire_bytes: wireBytes.byteLength,
         duration_ms: performance.now() - started,
         sha256: decoded.sha256,
+        r2_get_requests: bucketMeasurement.metrics.get - r2ReadsBefore.get,
+        r2_bytes_read: bucketMeasurement.metrics.bytes_read - r2ReadsBefore.bytes_read,
       };
     }
     if (!Buffer.from(responses.identity.canonical_response_bytes)
@@ -256,6 +295,10 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
       canonical_response_bytes: responses.identity.canonical_response_bytes.byteLength,
       identity_response_body_bytes: responses.identity.wire_bytes,
       gzip_response_body_bytes: responses.gzip.wire_bytes,
+      identity_r2_get_requests: responses.identity.r2_get_requests,
+      identity_r2_bytes_read: responses.identity.r2_bytes_read,
+      gzip_r2_get_requests: responses.gzip.r2_get_requests,
+      gzip_r2_bytes_read: responses.gzip.r2_bytes_read,
       gzip_reduction_percent: Number((
         (responses.identity.wire_bytes - responses.gzip.wire_bytes) /
         responses.identity.wire_bytes * 100
@@ -313,7 +356,7 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
     save_and_immediate_readback_ms: saveAndVerifyMs,
     phase_timings: phaseTimings,
     archive_http_readback_ms: readbackTimings,
-    r2_operations: { put: 2, get: 6, head: 2, list: 1 },
+    r2_operations: bucketMeasurement.metrics,
     restored,
     mismatched_session_rejected: true,
     source_sha: sourceSha,

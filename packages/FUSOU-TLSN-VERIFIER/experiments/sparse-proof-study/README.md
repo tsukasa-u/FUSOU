@@ -9,7 +9,231 @@ The MPC fixture uses an in-process synthetic signing endpoint and certificate
 authority. It runs the pinned MPC protocol over paired local streams. In this
 fixture the expected member ID and Notary signing seed are test constants.
 
-## 2026-12-12 Full-size Archive storage and transfer — local-only
+## 2026-12-12 Clean-commit WASM, R2 storage, and Archive HTTP — local-only
+
+Clean code commit `ccad15d70d10f004c90cc21b6b9c8bb231f698b9` built the Worker
+WASM with `source_commit_binding=VERIFIED`. Toolchain: Rust 1.98.1,
+wasm-pack 0.15.1, wasm-bindgen 0.2.128, wasm-opt 133, Clang 18.1.3. The
+801,966 B artifact SHA-256/base64url was
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY`; Worker startup reported the
+same digest.
+
+A fresh 169,994 B, 18-chunk synthetic response passed `/verify/tlsn` (202
+accepted, then terminal verified), the actual Queue consumer, the Production
+DO's `commitVerifiedResult` catalog, pinned RS256 OIDC, normal Archive HTTP,
+R2 readback, Result signature and consume-receipt checks, and a separate
+`verify_tlsn_require_info` process. The canonical Presentation was 177,139 B
+(`oE3kA8Yxt-5wv3dqx9ZJrYMSGbmeDecHSuqnllKplTw`) and the signed Result was
+229,222 B (`WPifsnqPvUY-bM_uZ7JONNTfwaKHZeHcKpWNEaz80Q8`). Member ID was
+compared internally and not logged.
+
+| Same canonical bytes in R2 | Presentation | Result/reference | Objects | Actual total |
+|---|---:|---:|---:|---:|
+| Identity | 177,139 B | 229,222 B | 2 | 406,361 B |
+| Full Result gzip | 4,986 B | 2,541 B | 2 | 7,527 B |
+| Gzip Presentation + Result reference (Queue) | 4,986 B | 1,410 B | 2 | 6,396 B |
+| Raw-deflate Presentation + Result reference (local candidate) | 4,968 B | 1,410 B | 2 | 6,378 B |
+
+The Queue reader restored the exact signed Result only from the
+catalog-pinned Presentation. It used two R2 GETs, one more than a full Result
+object. The actual pair saves 1,131 B (15.02%) versus full-Result gzip. Raw
+deflate saves just 18 B (0.28%) versus gzip-plus-reference, so it remains a
+local comparison candidate and does not change product defaults.
+
+| Archive HTTP body | Identity | Gzip wire body | Reduction | Readback identity / gzip |
+|---|---:|---:|---:|---:|
+| Presentation | 238,898 B | 6,947 B | 97.09% | 83.90 / 48.13 ms |
+| Result | 308,342 B | 4,986 B | 98.38% | 317.21 / 218.35 ms |
+
+Gzip entity sizes came from raw loopback HTTP and matched `Content-Length`;
+decompression restored the canonical JSON byte-for-byte. Existing clients
+that do not negotiate gzip still receive identity. Four OIDC negatives, three
+Archive HTTP negatives, replacement bytes, changed Result signature,
+truncated gzip, mismatched Session, and unacceptable encoding were rejected.
+Queue redelivery was acknowledged without changing the catalog or the two R2
+objects. Focused archive tests passed 9/9; Worker/coordinator typechecks and
+the clean-commit provenance verifier passed.
+
+The low-memory result is a separate prior measurement: one long-lived Notary,
+10/10 sequential Sessions, one logical CPU, no swap, 4 KiB BLAKE3 / batch 1,
+`MALLOC_TRIM_THRESHOLD_=4194304`, and 200,000,000 B caps for both roles.
+Prover peak was 165,416,960 B, Notary peak 154,714,112 B, and exchange median
+17.523 s. The fresh Queue fixture's 14.778 s exchange had an explicit Notary
+cap but did not independently cap or measure the Prover. The initial closeout
+had not rerun `verify-logs` with this artifact; the fixed-artifact rerun is
+recorded in the three-profile follow-up below.
+
+Re-run the clean-commit build/provenance commands from the repository root
+with the candidate workflow's checksum-verified toolchain:
+
+```sh
+export FUSOU_RELEASE_SOURCE_SHA=ccad15d70d10f004c90cc21b6b9c8bb231f698b9
+export FUSOU_RELEASE_ALLOW_WASM_BUILD=1
+export RUSTUP_TOOLCHAIN=1.98.1
+export CARGO_NET_OFFLINE=true
+export RUSTUP_AUTO_INSTALL=0
+export CC_wasm32_unknown_unknown=clang-18
+export PATH="$HOME/.cache/fusou-wasm-toolchain-20261212/wasm-pack-0.15.1/bin:$HOME/.cache/fusou-wasm-toolchain-20261212/binaryen-133/bin:$PATH"
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run build:wasm
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run verify:wasm-provenance
+```
+
+For integration, prepare the local synthetic fixture and identity, start the
+local WEB/Worker services, and issue one Session. Select the Result-reference
+format before starting/restarting the Worker, with persistent Queue state and
+the private Presentation output path:
+
+```sh
+export FUSOU_LOCAL_TEST_RUN_DIR="$RUN"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs configure-archive-readback "$SESSION_ID" result-reference
+# Start/restart the Worker with FUSOU_LOCAL_PRESENTATION_FILE set to the private fixture path.
+FUSOU_TEST_MALLOC_TRIM_THRESHOLD=4194304 node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs prepare-fixture "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs submit "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs status "$JOB_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-readback "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-storage-comparison "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs redeliver "$JOB_ID"
+```
+
+Obtain `$SESSION_ID` from Session issuance and `$JOB_ID` from the 202 submit
+response. Keep the same Presentation between storage comparisons. The full
+build, provenance, service setup, and replay sequence is also in
+[FIRST-TESTPLAY-READINESS.md](../../FIRST-TESTPLAY-READINESS.md).
+
+All evidence is synthetic/local. Product archive defaults, Sparse acceptance,
+Stage A/B/C, and Production acceptance remain unchanged.
+
+## 2026-12-12 Three-profile Result-reference HTTP follow-up — local-only
+
+### Fixed-WASM `verify-logs`
+
+The separate synthetic negative job used the 801,966 B WASM
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY`, generated from clean source
+commit `ccad15d70d10f004c90cc21b6b9c8bb231f698b9`; the Queue Worker startup
+reported the same digest. `verify-logs` accepted one actual Queue delivery,
+13 controlled handler deliveries for that job, and a failure observed after
+the WASM stage. It recorded `failure_stage=wasm_verification`,
+`failure_code=verifier_failed`, `diagnostic_code=certificate_path_invalid`,
+and `exception_kind=wasm_string`. The DO ended `not_verified`, with zero
+successful archive objects, no committed Result, and no Queue backlog. The
+WASM was unchanged by the following JavaScript Archive HTTP/test-harness
+changes; the current uncommitted JS tree is not claimed to have a new
+clean-commit provenance binding.
+
+### Fixed canonical pairs and actual R2 sizes
+
+Three deterministic synthetic `require_info` responses retained the same
+HTTP/1.1 chunked framing, identity content coding, and 18 chunks. Each was
+within 34 B of the 169,994 B target without filler. One Presentation and one
+signed Result were generated per profile and held byte-identical across every
+storage comparison. Hashes below are SHA-256/base64url; no raw member ID,
+credentials, or response body is recorded.
+
+| Profile | Wire / gzip wire | Fixed Presentation bytes / SHA-256 | Fixed signed Result bytes / SHA-256 |
+|---|---:|---|---|
+| repeated | 169,966 / 1,246 B | 177,111 / `n5GDAvRsowhyjV77q-6XfBeY4zNPs_EFUBx7TKL9TTA` | 229,178 / `6TX1YofH9Sn-2Lagpw9l9xb7eNDKSVLCcMAUHWYGrig` |
+| structured | 169,960 / 16,209 B | 177,106 / `c1gT3qJiCZUw7Lq2-cbnO833ZbwLE7r0le-_0rI5skc` | 229,170 / `xF3mmiR3xsah60jNvTsl7sGepzGj6lgznc-H0dujqDQ` |
+| lower-compressibility | 170,012 / 24,732 B | 177,157 / `keUXRJeckq5NLp6JLepzWnDzMAHCcLDpDrR2eEzSTsk` | 229,239 / `xHXpsPhDkHj5Wv4JJGJxFk07O2ttEttMFYjxo7a1Cr8` |
+
+| Profile | Identity P + Result | Full gzip P + Result | Queue R2 gzip P + Result reference | R2 reduction vs gzip |
+|---|---:|---:|---:|---:|
+| repeated | 177,111 + 229,178 = 406,289 B | 5,791 + 3,975 = 9,766 B | 5,791 + 1,407 = 7,198 B | 2,568 B / 26.3% |
+| structured | 177,106 + 229,170 = 406,276 B | 21,570 + 24,062 = 45,632 B | 21,570 + 1,402 = 22,972 B | 22,660 B / 49.7% |
+| lower-compressibility | 177,157 + 229,239 = 406,396 B | 30,492 + 33,499 = 63,991 B | 30,492 + 1,404 = 31,896 B | 32,095 B / 50.2% |
+
+Each format used two R2 objects and no auxiliary object. Identity and full-gzip
+rows were written to isolated comparison buckets using the fixed bytes; the
+Result-reference row is the physical object set written by the actual Queue
+path. The reference is resolved only against the Presentation digest and
+generation in the same DO catalog.
+
+### Raw Archive HTTP transfer and GET cost
+
+Transfer sizes are raw loopback HTTP entity bodies; every wire-body length
+matched `Content-Length`. The default canonical JSON response is unchanged.
+`result_representation: "range-reference"` is opt-in and returns the
+catalog-bound reference response; its 6,475 B expanded JSON contains no full
+Result. The client uses the already fetched catalog Presentation to restore
+and verify the exact signed Result.
+
+| Profile | Presentation identity / gzip | Canonical Result identity / gzip | Reference identity / gzip | Gzip pair canonical → reference | R2 pair canonical → reference |
+|---|---:|---:|---:|---:|---:|
+| repeated | 238,860 / 8,384 B | 308,283 / 8,916 B | 6,475 / 3,471 B | 17,300 → 11,855 B (31.47%) | 3 GET / 12,989 B → 2 GET / 7,198 B |
+| structured | 238,854 / 28,877 B | 308,272 / 34,421 B | 6,475 / 3,466 B | 63,298 → 32,343 B (48.9%) | 3 GET / 44,542 B → 2 GET / 22,972 B |
+| lower-compressibility | 238,922 / 38,432 B | 308,364 / 45,038–45,039 B | 6,475 / 3,470–3,471 B | 83,470–83,471 → 41,902–41,903 B (49.8%) | 3 GET / 62,388 B → 2 GET / 31,896 B |
+
+The final strict negative regression measured a 3,472 B gzip reference body,
+expanded to 6,475 B with matching `Content-Length`. The full-result route
+needs two GETs to restore a Result-reference archive object; the explicit
+reference route uses one GET when the same catalog Presentation is already
+available. Thus the P+Result pair saves one GET and avoids rereading the
+Presentation. No cross-session cache or omitted generation/digest check is
+used.
+
+Three same-evidence readbacks per profile separated the first observation
+from the median of the two warmed observations. The full-result column is the
+canonical Result gzip readback; the reference total includes the reference
+response, independent CLI verification, and exact-byte Result restoration.
+These are local loopback timings, not hosted/R2 service latency or billing.
+
+| Profile | First canonical / reference total | Warm median canonical / reference total | Three-run canonical median / max | Three-run reference total median / max |
+|---|---:|---:|---:|---:|
+| repeated | 261.66 / 204.81 ms | 249.97 / 197.64 ms | 253.19 / 261.66 ms | 198.77 / 204.81 ms |
+| structured | 244.41 / 196.29 ms | 238.98 / 202.53 ms | 242.37 / 244.41 ms | 199.31 / 205.75 ms |
+| lower-compressibility | 245.40 / 209.16 ms | 239.85 / 196.97 ms | 244.81 / 245.40 ms | 198.57 / 209.16 ms |
+
+### Adoption and negative cases
+
+The explicit reference response reduced the gzip P+Result transfer by
+31.47–49.8%, reduced actual Queue-R2 pair reads from three GETs to two, and
+reduced R2 storage below the full-gzip baseline for all three profiles.
+Storage selection remains explicit; no product default changed. Existing
+canonical identity/gzip clients remain compatible.
+
+All three profile readbacks passed the normal Worker Queue/DO-catalog/RS256
+OIDC/Archive HTTP path. Restored Presentation and Result matched the fixed
+canonical lengths and digests; Result signature, consume receipt,
+Session/device/challenge binding, and separate `verify_tlsn_require_info`
+CLI verification passed. Five OIDC and five Archive HTTP negative cases were
+rejected. The added gzip-only Result-reference case returned 406 and a body
+containing only its error field. Queue redelivery was acked; DO/catalog state
+was unchanged, R2 object count remained 9→9, and backlog remained zero.
+
+Focused validation: `node --test scripts/archive-storage.test.mjs` (8/8),
+Worker `npm run typecheck`, and `node --check` on the updated local Queue
+harness passed. Synthetic Auth, local Supabase, Worker, and comparison state
+were removed/stopped after recording these aggregate results.
+
+### Reproduction
+
+Use a new private `$RUN`, isolated local Supabase/Worker state, and fresh
+synthetic Auth/Session identities. The generator writes all three fixtures
+and a manifest to a new directory:
+
+```sh
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/synthetic-require-info-response.mjs "$RUN/responses"
+export FUSOU_LOCAL_TEST_RUN_DIR="$RUN"
+export FUSOU_LOCAL_DEVICE_IDENTITY="$RUN/identity-$PROFILE.json"
+export FUSOU_LOCAL_PRESENTATION_FILE="profiles/$PROFILE/presentation.bin"
+export FUSOU_TEST_ORIGIN_RESPONSE_INPUT="responses/response-$PROFILE.http"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs configure-archive-readback "$SESSION_ID" result-reference
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs prepare-fixture "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs submit "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs status "$JOB_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-readback "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-storage-comparison "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs redeliver "$JOB_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs verify-logs "$NEGATIVE_JOB_ID"
+```
+
+Repeat `archive-readback` on each Session for three measurements without
+reissuing it or regenerating its Presentation. Use a distinct Session/job
+for the negative `verify-logs` case. `$RUN`, IDs, credentials, JWTs, and
+presentations are private test values; never copy them into logs or commit
+them. The full comparison record and Japanese implementation note are in
+[the implementation plan](../../../../docs/implementation-plans/tlsn-sparse-first-testplay-follow-up.md).
+
+## Historical pre-clean-commit 2026-12-12 Archive storage and transfer — local-only
 
 A 169,994 B synthetic, 18-chunk `require_info` response passed the actual
 Worker `/verify/tlsn` Queue path and the Production Durable Object's
