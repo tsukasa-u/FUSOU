@@ -1316,10 +1316,6 @@ mod tests {
             Self::new_with_disclosure(false).await
         }
 
-        async fn new_sparse() -> Self {
-            Self::new_with_disclosure(true).await
-        }
-
         async fn new_with_disclosure(sparse_disclosure: bool) -> Self {
             let root_key = signing_key(11);
             let result_key = signing_key(12);
@@ -3215,35 +3211,55 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn sparse_result_generates_semantic_report_and_reverifies_without_full_digests() {
-        let mut fixture = SyntheticBundleFixture::new_sparse().await;
-        fixture.external_files.remove("semantic_verification");
-        fixture.write_material();
-        run_node_semantic_contract("prepare", &fixture.material().join("manifest.json"));
-
-        let output = fixture.output("sparse-semantic-generation");
-        let report = finalize_candidate(
-            fixture.candidate(),
-            fixture.material(),
-            &output,
-            &fixture.options,
+    async fn sparse_presentation_with_hidden_json_value_is_rejected_before_result_signing() {
+        let session_key = signing_key(13);
+        let session_public_key_spki = public_key_spki(&session_key);
+        let session_authority_public_key_spki =
+            URL_SAFE_NO_PAD.decode(&session_public_key_spki).unwrap();
+        let session_id = uuid::Uuid::parse_str("123e4567-e89b-42d3-a456-426614174000").unwrap();
+        let binding_value = fixture_binding_value(&session_id);
+        let device_challenge = [9_u8; 32];
+        let mut grant = crate::session_context::SessionContextGrant::signing_bytes_for(
+            FIXTURE_SESSION_AUTHORITY_KEY_ID,
+            &session_id.to_string(),
+            &binding_value,
+            crate::session_context::device_id_commitment(FIXTURE_DEVICE_ID).unwrap(),
+            device_challenge,
+            FIXTURE_SESSION_ISSUED_AT_MS,
+            FIXTURE_SESSION_EXPIRES_AT_MS,
         )
-        .expect("sparse Result must generate and verify its semantic report");
-        assert_eq!(report["status"], "VERIFIED");
+        .unwrap();
+        let grant_signature = session_key.sign(&grant);
+        grant.extend_from_slice(grant_signature.as_ref());
 
-        let result = parse_result_profile(&fixture.candidate_files["result.json"]).unwrap();
-        assert!(result.view().is_sparse());
-        let semantic_raw = fs::read(output.join("artifacts/semantic_verification.bin")).unwrap();
-        let semantic: Value = serde_json::from_slice(&semantic_raw).unwrap();
-        assert_eq!(semantic["generation_origin"], "offline_finalizer");
-        assert!(semantic["derived_from_presentation"]["request_transcript_sha256"].is_null());
-        assert!(semantic["derived_from_presentation"]["response_transcript_sha256"].is_null());
-        assert_eq!(
-            semantic["derived_from_presentation"]["revealed_response_ranges"],
-            semantic["semantic_result"]["revealed_response_ranges"]
-        );
-        crate::evidence_bundle::verify_bundle(&output, &fixture.options)
-            .expect("published sparse Bundle must pass the ordinary independent verifier");
-        run_node_semantic_contract("validate", &output);
+        let generated = crate::prover_transport::tests::build_synthetic_presentation(
+            FIXTURE_SERVER_IDENTITY,
+            true,
+            grant,
+            session_authority_public_key_spki.clone(),
+            FIXTURE_SESSION_AUTHORITY_KEY_ID.to_owned(),
+        )
+        .await;
+        let authenticated =
+            crate::tlsn_alpha15::verify_alpha15_presentation_with_trusted_notary_key_and_trust_anchor(
+                &generated.presentation,
+                &generated.trust_anchor_der,
+                &generated.notary_key,
+            )
+            .unwrap();
+        let profile =
+            crate::tlsn_alpha15::SessionExtensionRequireInfoDisclosureProfile::from_server_identity_and_session_authority(
+                FIXTURE_SERVER_IDENTITY,
+                FIXTURE_SESSION_AUTHORITY_KEY_ID,
+                &session_authority_public_key_spki,
+            )
+            .unwrap();
+
+        assert!(authenticated
+            .verify_require_info_sparse_with_session_extension(
+                &profile,
+                &crate::ParserLimits::default(),
+            )
+            .is_err());
     }
 }

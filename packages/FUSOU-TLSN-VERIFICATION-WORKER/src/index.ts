@@ -41,8 +41,12 @@ import {
 } from "./production_queue_receipt.js";
 import { canaryVerifierExecutionReceiptCapabilityAvailable } from "./execution_boundary.js";
 import { persistAndVerifyPresentationArchive, persistAndVerifyResultArchive } from "./result_archive.js";
-import type { ArchiveObjectSnapshot } from "./archive-catalog.mjs";
+import type { ArchiveObjectSnapshot, ResultReferenceRestoreInput } from "./archive-catalog.mjs";
 import { handleArchiveHttp } from "./archive-http.mjs";
+import {
+  ArchiveResultReferenceError,
+  restoreResultRangeReference,
+} from "./archive-result-reference.mjs";
 import {
   verificationCallbackSchema,
   verificationFinalResponseSchema,
@@ -104,6 +108,8 @@ export type Bindings = ProductionQueueReceiptBindings & {
   TLSN_PRODUCTION_ORIGIN_INVENTORY_SHA256?: string;
   TLSN_PRODUCTION_TARGET_APPROVAL_ARTIFACT_SHA256?: string;
   TLSN_ENVIRONMENT: string;
+  TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT?: string;
+  TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT?: string;
   CF_VERSION_METADATA?: {
     id: string;
     tag: string;
@@ -176,6 +182,8 @@ export type Bindings = ProductionQueueReceiptBindings & {
   TLSN_TEST_BINDING_VALUES?: string;
   TLSN_TEST_DEVICE_ID?: string;
   TLSN_TEST_DEVICE_PUBLIC_KEY?: string;
+  TLSN_TEST_GZIP_INPUT_ENABLED?: string;
+  TLSN_TEST_PRESERVE_PRESENTATION_INPUT?: string;
   TLSN_TEST_WORKER_NAME?: string;
   TLSN_BENCHMARK_TIMINGS?: string;
   TLSN_CANDIDATE_SERVER_IDENTITY?: string;
@@ -575,6 +583,138 @@ app.use("*", async (c, next) => {
   }
   return await next();
 });
+async function restoreCatalogResultReference(
+  env: Bindings,
+  input: ResultReferenceRestoreInput,
+): Promise<Uint8Array> {
+  const { record } = input;
+  if (
+    record.verification_profile !== "complete" ||
+    !record.canonical_user_id ||
+    !record.device_id ||
+    !record.tlsn_device_challenge ||
+    !record.nonce ||
+    !record.binding_value ||
+    !record.presentation_id ||
+    !record.used_at ||
+    record.presentation_id !== input.presentationSha256 ||
+    record.result_sha256 !== input.resultSha256
+  ) {
+    throw new ArchiveResultReferenceError("Result reference authority binding is incomplete");
+  }
+  const config = await readConfig(env);
+  if (!config || !config.resultPublicKeySpki) {
+    throw new ArchiveResultReferenceError("Result reference verification configuration is unavailable");
+  }
+  await ensureWasmInitialized();
+  const verification = await verifyPresentationToPreparedResult(
+    config,
+    "complete",
+    input.presentationBytes,
+    record.canonical_user_id,
+    record.device_id,
+    decodeBase64Url(record.tlsn_device_challenge, 32),
+  );
+  const prepared = verification.prepared;
+  const unsignedResult = JSON.parse(prepared.unsigned_result) as Record<string, unknown>;
+  const authenticatedResult = authenticatedResultSchema.safeParse(unsignedResult);
+  if (
+    !authenticatedResult.success ||
+    authenticatedResult.data.attestation_session_id !== record.session_id ||
+    authenticatedResult.data.canonical_user_id !== record.canonical_user_id ||
+    authenticatedResult.data.device_id !== record.device_id ||
+    authenticatedResult.data.device_challenge !== record.tlsn_device_challenge ||
+    authenticatedResult.data.binding_nonce !== record.nonce ||
+    authenticatedResult.data.binding_value !== record.binding_value
+  ) {
+    throw new ArchiveResultReferenceError("Presentation-derived Result does not match the consumed Session");
+  }
+  const signingBytes = decodeBase64Url(prepared.signing_bytes, MAX_RESULT_JSON_BYTES);
+  const derivedSigningBytes = derive_verifier_result_signing_bytes(prepared.unsigned_result);
+  if (!hasSameBytes(derivedSigningBytes, signingBytes)) {
+    throw new ArchiveResultReferenceError("Presentation-derived Result signing bytes are inconsistent");
+  }
+  const restored = await restoreResultRangeReference({
+    referenceBytes: input.referenceBytes,
+    presentationBytes: input.presentationBytes,
+    unsignedResultCanonicalJson: prepared.unsigned_result,
+    expectedPresentationSha256: input.presentationSha256,
+    expectedResultSha256: input.resultSha256,
+    expectedResultByteLength: input.resultByteLength,
+    attachResultSignature: (unsignedJson, signatureBytes) =>
+      attach_verifier_result_signature(unsignedJson, signatureBytes),
+  });
+  let finalResponse: z.infer<typeof verificationFinalResponseSchema>;
+  try {
+    finalResponse = verificationFinalResponseSchema.parse(
+      JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(restored)) as unknown,
+    );
+  } catch (cause) {
+    throw new ArchiveResultReferenceError("restored Result envelope is invalid", { cause });
+  }
+  const consumeReceipt = finalResponse.consume_receipt;
+  if (
+    finalResponse.signer_key_id !== (config.resultSignerKeyId ?? config.verifierKeyId) ||
+    finalResponse.device_replay_digest_hex !== record.device_replay_digest_hex ||
+    consumeReceipt["signer_key_id"] !== config.bindingAuthorityKeyId ||
+    consumeReceipt["schema_version"] !== 1 ||
+    consumeReceipt["type"] !== "attestation-binding-consumed" ||
+    consumeReceipt["signature_algorithm"] !== "Ed25519" ||
+    consumeReceipt["session_id"] !== record.session_id ||
+    consumeReceipt["canonical_user_id"] !== record.canonical_user_id ||
+    consumeReceipt["device_id"] !== record.device_id ||
+    consumeReceipt["nonce"] !== record.nonce ||
+    consumeReceipt["binding_value"] !== record.binding_value ||
+    consumeReceipt["presentation_id"] !== record.presentation_id ||
+    consumeReceipt["used_at"] !== record.used_at
+  ) {
+    throw new ArchiveResultReferenceError("restored Result receipt does not match the consumed Session");
+  }
+  const resultPublicKey = await crypto.subtle.importKey(
+    "spki",
+    decodeBase64Url(config.resultPublicKeySpki, 4096),
+    { name: "Ed25519" },
+    false,
+    ["verify"],
+  );
+  const resultSignature = decodeBase64Url(String(finalResponse.result["signature"] ?? ""), 64);
+  if (!(await crypto.subtle.verify(
+    { name: "Ed25519" },
+    resultPublicKey,
+    resultSignature,
+    signingBytes,
+  ))) {
+    throw new ArchiveResultReferenceError("restored Result signature did not verify");
+  }
+  const bindingAuthorityPublicKey = await crypto.subtle.importKey(
+    "spki",
+    decodeBase64Url(config.bindingAuthorityPublicKeySpki, 4096),
+    { name: "Ed25519" },
+    false,
+    ["verify"],
+  );
+  const consumeReceiptSignature = decodeBase64Url(String(consumeReceipt["signature"] ?? ""), 64);
+  const consumeReceiptSigningBytes = attestationConsumeReceiptSigningBytes({
+    signerKeyId: config.bindingAuthorityKeyId,
+    sessionId: record.session_id,
+    canonicalUserId: record.canonical_user_id,
+    deviceId: record.device_id,
+    nonce: record.nonce,
+    bindingValue: record.binding_value,
+    presentationId: record.presentation_id,
+    usedAt: record.used_at,
+  });
+  if (!(await crypto.subtle.verify(
+    { name: "Ed25519" },
+    bindingAuthorityPublicKey,
+    consumeReceiptSignature,
+    consumeReceiptSigningBytes,
+  ))) {
+    throw new ArchiveResultReferenceError("restored consume receipt signature did not verify");
+  }
+  return restored;
+}
+
 app.all("/internal/tlsn/archive-readback/v1", async (c) => {
   try {
     return await handleArchiveHttp(c.req.raw, {
@@ -582,6 +722,7 @@ app.all("/internal/tlsn/archive-readback/v1", async (c) => {
       policySha256: c.env.TLSN_ARCHIVE_TRANSPORT_POLICY_SHA256,
       authority: new DurableObjectBindingAuthority(c.env.TLSN_BINDINGS),
       bucket: c.env.TLSN_PRESENTATIONS,
+      restoreResultReference: (input) => restoreCatalogResultReference(c.env, input),
     });
   } catch (error) {
     if (!(error instanceof BindingAuthorityError)) throw error;
@@ -597,6 +738,25 @@ export function benchmarkEnabled(env: Bindings): boolean {
     env.TLSN_ENVIRONMENT === "test" ||
     (env.TLSN_ENVIRONMENT === "production" && env.TLSN_DEPLOYMENT_ROLE === "canary")
   );
+}
+
+function localQueueArchiveFormat(
+  env: Bindings,
+  productionInventoryMode: boolean,
+): "identity" | "gzip" | "result-reference" {
+  const requested = env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT;
+  if (requested === undefined) return "identity";
+  if (
+    env.TLSN_ENVIRONMENT !== "production" ||
+    env.TLSN_DEPLOYMENT_ROLE !== "production" ||
+    env.TLSN_PRODUCTION_EXECUTION_MODE !== "queue" ||
+    env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT !== "true" ||
+    !productionInventoryMode ||
+    !["identity", "gzip", "result-reference"].includes(requested)
+  ) {
+    throw new Error("local archive format override is restricted to the synthetic Production Queue test runtime");
+  }
+  return requested as "identity" | "gzip" | "result-reference";
 }
 
 function benchmarkRegister(
@@ -2179,6 +2339,37 @@ export async function readRawBytes(request: Request, maximumBytes: number): Prom
   return raw;
 }
 
+async function readStreamWithLimit(
+  stream: ReadableStream<Uint8Array>,
+  maximumBytes: number,
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maximumBytes) {
+        await reader.cancel();
+        throw new Error("decompressed request body exceeds limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (totalBytes === 0) throw new Error("decompressed request body is empty");
+  const output = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+
 export async function readRawBody(request: Request, maximumBytes: number): Promise<string> {
   const raw = await readRawBytes(request, maximumBytes);
   const body = new TextDecoder().decode(raw);
@@ -3691,6 +3882,20 @@ async function completeVerification(
       source_sha: c.env.TLSN_GIT_COMMIT_SHA ?? "", session_id: completionRecord.session_id,
       job_id: callback.job_id, verification_attempt_id: verificationAttemptId, binding_id: callback.binding_id,
     } : undefined;
+    const archiveFormat = localQueueArchiveFormat(c.env, config.productionInventoryMode);
+    const presentationArchiveFormat = archiveFormat === "result-reference" ? "gzip" : archiveFormat;
+    const resultArchiveOptions = archiveFormat === "result-reference"
+      ? {
+        format: archiveFormat,
+        resultReference: {
+          presentationBytes: storedPresentation,
+          presentationSha256: storedPresentationId,
+          unsignedResultCanonicalJson: prepared.unsigned_result,
+          attachResultSignature: (unsignedJson: string, signatureBytes: Uint8Array) =>
+            attach_verifier_result_signature(unsignedJson, signatureBytes),
+        },
+      }
+      : { format: archiveFormat };
     const archiveSnapshots: ArchiveObjectSnapshot[] = [];
     if (config.productionInventoryMode) {
       benchmarkR2Operation(c.env, callback.job_id, "presentation_archive_put");
@@ -3700,11 +3905,19 @@ async function completeVerification(
         storedPresentation,
         storedPresentationId,
         archiveContext,
+        { format: presentationArchiveFormat },
       );
       if (snapshot) archiveSnapshots.push(snapshot);
     }
     benchmarkR2Operation(c.env, callback.job_id, "result_archive_put");
-    const resultSnapshot = await persistAndVerifyResultArchive(c.env.TLSN_PRESENTATIONS, attemptResultKey, finalResponseBytes, resultSha256, archiveContext);
+    const resultSnapshot = await persistAndVerifyResultArchive(
+      c.env.TLSN_PRESENTATIONS,
+      attemptResultKey,
+      finalResponseBytes,
+      resultSha256,
+      archiveContext,
+      resultArchiveOptions,
+    );
     if (resultSnapshot) archiveSnapshots.push(resultSnapshot);
     if (config.productionInventoryMode) commitInput.archive_snapshots = archiveSnapshots;
     const doCommitStartedAt = performance.now();
@@ -3747,6 +3960,11 @@ async function completeVerification(
     }
     const cleanupInput = async (): Promise<void> => {
       if (verificationInputSource !== "r2" || !completionRecord.verification_input_key) return;
+      if (
+        c.env.TLSN_ENVIRONMENT === "test" &&
+        c.env.TLSN_DEPLOYMENT_ROLE === "test" &&
+        c.env.TLSN_TEST_PRESERVE_PRESENTATION_INPUT === "true"
+      ) return;
       benchmarkRecord(c.env, callback.job_id, "input_cleanup_started");
       benchmarkR2Operation(c.env, callback.job_id, "input_delete");
       await c.env.TLSN_PRESENTATIONS.delete(completionRecord.verification_input_key).catch(() => undefined);
@@ -4915,6 +5133,51 @@ const handleTlsnVerification = async (c: Context<{ Bindings: Bindings }>) => {
 
 app.post("/verify/tlsn", handleTlsnVerification);
 app.post("/verify/tlsn/sparse", handleTlsnVerification);
+app.post("/test/verify/tlsn-gzip", async (c) => {
+  if (
+    c.env.TLSN_ENVIRONMENT !== "test" ||
+    c.env.TLSN_DEPLOYMENT_ROLE !== "test" ||
+    c.env.TLSN_TEST_GZIP_INPUT_ENABLED !== "true"
+  ) {
+    return c.notFound();
+  }
+  if (c.req.header("Content-Encoding")?.trim().toLowerCase() !== "gzip") {
+    return c.json({ error: "unsupported_content_encoding" }, 415);
+  }
+  let compressedBytes: Uint8Array;
+  try {
+    compressedBytes = await readRawBytes(c.req.raw, MAX_REQUEST_JSON_BYTES);
+  } catch {
+    return c.json({ error: "compressed_request_too_large" }, 413);
+  }
+  let requestBytes: Uint8Array;
+  try {
+    requestBytes = await readStreamWithLimit(
+      new Blob([compressedBytes]).stream().pipeThrough(new DecompressionStream("gzip")),
+      MAX_REQUEST_JSON_BYTES,
+    );
+  } catch (error) {
+    return c.json({
+      error: error instanceof Error && error.message === "decompressed request body exceeds limit"
+        ? "decompressed_request_too_large"
+        : "invalid_compressed_request",
+    }, error instanceof Error && error.message === "decompressed request body exceeds limit" ? 413 : 400);
+  }
+  const headers = new Headers(c.req.raw.headers);
+  headers.delete("Content-Encoding");
+  headers.delete("Content-Length");
+  headers.set("Content-Type", "application/json");
+  return app.fetch(
+    new Request(new URL("/verify/tlsn", c.req.url), {
+      method: "POST",
+      headers,
+      body: requestBytes,
+      redirect: "manual",
+    }),
+    c.env,
+    c.executionCtx,
+  );
+});
 
 const QUEUE_RETRY_DELAY_SECONDS = 15;
 

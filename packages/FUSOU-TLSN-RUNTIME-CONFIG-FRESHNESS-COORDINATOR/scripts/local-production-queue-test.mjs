@@ -2,19 +2,23 @@ import assert from "node:assert/strict";
 import {
   createHash,
   createPrivateKey,
+  createPublicKey,
   generateKeyPairSync,
   randomBytes,
   randomUUID,
   sign,
   timingSafeEqual,
+  verify,
 } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import { spawn, spawnSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { tlsnDeviceProofSigningBytes } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/device-proof-framing.ts";
@@ -30,10 +34,45 @@ import {
   productionSecurityRegistrySetPayload,
   sha256Base64Url,
 } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/origin-trust-contract.mjs";
+import {
+  attestationConsumeReceiptSigningBytes,
+  attestationSessionContextGrantSigningBytes,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/attestation_receipts.ts";
+import {
+  attach_verifier_result_signature,
+  derive_verifier_result_signing_bytes,
+  initSync as initVerifierWasm,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/wasm/fusou_tlsn_verifier.js";
+import {
+  ARCHIVE_HTTP_PATH,
+  ARCHIVE_WORKFLOW_REF,
+  GITHUB_OIDC_ISSUER,
+  archivePolicyBytes,
+  archiveReadRequest,
+  verifyArchiveHttpResponse,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/archive-http-contract.mjs";
+import { handleArchiveHttp } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/archive-http.mjs";
+import {
+  createArchiveOidcVerifier,
+  GITHUB_OIDC_JWKS,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/archive-oidc.mjs";
+import {
+  assertConsumedArchiveCatalog,
+  assertConsumedArchiveCatalogMetadata,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/archive-catalog.mjs";
+import {
+  decodeArchiveStorage,
+  encodeArchiveStorage,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/archive-storage.mjs";
+import {
+  encodeResultRangeReferenceStorage,
+  restoreResultRangeReference as restoreArchivedResultRangeReference,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/archive-result-reference.mjs";
 import { resolvePinnedProductionTargets } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/production-result-contract.mjs";
 import { serializeTargetApprovalRecord } from "../../FUSOU-TLSN-VERIFICATION-WORKER/scripts/target-approval-contract.mjs";
 import { profilesForServerIdentity } from "../../FUSOU-TLSN-VERIFICATION-WORKER/scripts/profile-canonical-contract.mjs";
 import { verificationQueueMessageSchema } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/verification_jobs.ts";
+import { runLocalArchiveStorageComparison } from "./local-archive-storage-comparison.mjs";
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const coordinatorRoot = resolve(scriptDirectory, "..");
@@ -46,6 +85,8 @@ const dispatcherName = "fusou-tlsn-local-production-queue-dispatch";
 const serverIdentity = "capture.fusou.internal";
 const notaryId = "fusou-production-notary";
 const notaryKeyId = "alpha15-k256-v1";
+const archiveEndpoint = `https://archive.fusou.test${ARCHIVE_HTTP_PATH}`;
+const archiveObjectLimit = 8 * 1024 * 1024;
 
 function runDirectory() {
   const value = process.env.FUSOU_LOCAL_TEST_RUN_DIR;
@@ -53,8 +94,50 @@ function runDirectory() {
   return resolve(value);
 }
 
+function presentationFilePath(run) {
+  const configured = process.env.FUSOU_LOCAL_PRESENTATION_FILE;
+  const path = configured
+    ? resolve(run, configured)
+    : join(run, "production-local-ca-presentation.bin");
+  const relativePath = relative(run, path);
+  if (
+    !relativePath ||
+    relativePath === ".." ||
+    relativePath.startsWith(`..${sep}`)
+  ) {
+    throw new Error("FUSOU_LOCAL_PRESENTATION_FILE must identify a file inside the private run directory");
+  }
+  return path;
+}
+
 function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("base64url");
+}
+
+function signArchiveOidcToken({ privateKey, keyId, policy, runId, runAttempt, workflowSha, overrides = {} }) {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const header = encode({ alg: "RS256", kid: keyId, typ: "JWT" });
+  const payload = encode({
+    iss: GITHUB_OIDC_ISSUER,
+    aud: policy.audience,
+    sub: `repo:${policy.repository}:workflow_run`,
+    repository: policy.repository,
+    repository_id: policy.repository_id,
+    repository_owner: policy.repository.split("/")[0],
+    repository_owner_id: policy.repository_owner_id,
+    workflow_ref: policy.workflow_ref,
+    workflow_sha: workflowSha,
+    event_name: policy.event_name,
+    ref: policy.ref,
+    run_id: String(runId),
+    run_attempt: String(runAttempt),
+    iat: nowSeconds - 1,
+    exp: nowSeconds + 300,
+    ...overrides,
+  });
+  const signingInput = `${header}.${payload}`;
+  return `${signingInput}.${sign("RSA-SHA256", Buffer.from(signingInput), privateKey).toString("base64url")}`;
 }
 
 const safeQueueObservationFields = {
@@ -285,7 +368,18 @@ function safeCommand(command, args, options = {}) {
 
 function cargoEnvironment(directory) {
   const env = {};
-  for (const key of ["HOME", "PATH", "TMP", "TEMP", "TMPDIR", "RUSTUP_HOME", "CARGO_HOME"]) {
+  for (const key of [
+    "HOME",
+    "PATH",
+    "TMP",
+    "TEMP",
+    "TMPDIR",
+    "RUSTUP_HOME",
+    "CARGO_HOME",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "FUSOU_TEST_ORIGIN_RESPONSE_INPUT",
+  ]) {
     if (process.env[key]) env[key] = process.env[key];
   }
   env.CARGO_TARGET_DIR = join(directory, "proxy-cargo-target");
@@ -507,6 +601,131 @@ async function configure() {
   }) + "\n");
 }
 
+async function configureArchiveReadback(sessionId, archiveFormat = "gzip") {
+  if (!["identity", "gzip", "result-reference"].includes(archiveFormat)) {
+    throw new Error("local archive format must be identity, gzip, or result-reference");
+  }
+  const run = runDirectory();
+  const config = await readJson(join(run, "local-test-config.json"));
+  const session = await requireSession(config, sessionId);
+  const identity = await requireIdentity(config);
+  const workerEnvPath = join(run, "worker.env");
+  const workerEnvironment = parseEnvFile(await readFile(workerEnvPath, "utf8"));
+  const expectedVerifierKeyId = workerEnvironment.TLSN_CANDIDATE_VERIFIER_KEY_ID;
+  const expectedNotaryKeyId = workerEnvironment.TLSN_CANDIDATE_NOTARY_KEY_ID;
+  const root = await readFile(join(run, "tlsn-credentials", "origin-root.der"));
+  const sourceSha = workerEnvironment.TLSN_GIT_COMMIT_SHA;
+  if (
+    !/^[0-9a-f]{40}$/.test(sourceSha ?? "") ||
+    !/^[A-Za-z0-9._-]{1,64}$/.test(expectedVerifierKeyId ?? "") ||
+    !/^[A-Za-z0-9._-]{1,64}$/.test(expectedNotaryKeyId ?? "") ||
+    root.length === 0
+  ) {
+    throw new Error("local archive readback requires the pinned Production source and synthetic origin root");
+  }
+  if (
+    session.canonical_user_id !== identity.user_id ||
+    session.device_id !== identity.device_id
+  ) {
+    throw new Error("the Session subject does not match the local identity");
+  }
+
+  const nowMs = Date.now();
+  const runId = nowMs;
+  const runAttempt = 1;
+  const workflowSha = sourceSha;
+  const jobId = randomUUID();
+  const verificationAttemptId = randomUUID();
+  const bindingId = sha256(Buffer.from(session.binding));
+  const grant = {
+    workflow_sha: workflowSha,
+    source_sha: sourceSha,
+    run_id: runId,
+    run_attempt: runAttempt,
+    capture_id: bindingId,
+    binding_id: bindingId,
+    verification_attempt_id: verificationAttemptId,
+    lookup: {
+      session_id: session.session_id,
+      canonical_user_id: identity.user_id,
+      device_id: identity.device_id,
+      verification_job_id: jobId,
+    },
+    not_before_ms: nowMs - 60_000,
+    expires_at_ms: nowMs + 24 * 60 * 60 * 1000,
+    capture_not_before_ms: nowMs - 60_000,
+    capture_max_age_ms: 24 * 60 * 60 * 1000,
+  };
+  const policy = {
+    schema_version: 1,
+    scope: "fusou-github-oidc-archive-read-v1",
+    repository: "tsukasa-u/FUSOU",
+    repository_id: "1",
+    repository_owner_id: "1",
+    workflow_ref: ARCHIVE_WORKFLOW_REF,
+    event_name: "workflow_run",
+    ref: "refs/heads/main",
+    endpoint: archiveEndpoint,
+    audience: archiveEndpoint,
+    clock_skew_seconds: 30,
+    max_token_age_seconds: 600,
+    max_object_bytes: archiveObjectLimit,
+    grants: [grant],
+  };
+  const policyRaw = new TextDecoder().decode(archivePolicyBytes(policy));
+  const policySha256 = sha256(Buffer.from(policyRaw));
+  const keyId = "fusou-local-archive-oidc-v1";
+  const keyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const publicJwk = {
+    ...keyPair.publicKey.export({ format: "jwk" }),
+    alg: "RS256",
+    kid: keyId,
+    use: "sig",
+  };
+  workerEnvironment.TLSN_TRUST_ROOT_CERTIFICATE_DER = root.toString("base64url");
+  workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT = "true";
+  workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_JOB_ID = jobId;
+  workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ATTEMPT_ID = verificationAttemptId;
+  workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT = archiveFormat;
+  workerEnvironment.TLSN_ARCHIVE_TRANSPORT_POLICY = policyRaw;
+  workerEnvironment.TLSN_ARCHIVE_TRANSPORT_POLICY_SHA256 = policySha256;
+  await writePrivateFile(workerEnvPath, envText(workerEnvironment));
+  await writePrivateFile(
+    join(run, "archive-oidc-private-key.pk8"),
+    keyPair.privateKey.export({ format: "der", type: "pkcs8" }),
+  );
+  await writePrivateFile(join(run, "archive-oidc-jwks.json"), JSON.stringify({ keys: [publicJwk] }));
+  await writeJsonPrivate(join(run, "archive-readback-test-config.json"), {
+    schema_version: 1,
+    archive_format: archiveFormat,
+    endpoint: archiveEndpoint,
+    policy,
+    policy_sha256: policySha256,
+    oidc_key_id: keyId,
+    workflow_sha: workflowSha,
+    source_sha: sourceSha,
+    run_id: runId,
+    run_attempt: runAttempt,
+    job_id: jobId,
+    verification_attempt_id: verificationAttemptId,
+    verifier_key_id: expectedVerifierKeyId,
+    notary_key_id: expectedNotaryKeyId,
+    session_id: session.session_id,
+    canonical_user_id: identity.user_id,
+    device_id: identity.device_id,
+    binding_id: bindingId,
+  });
+  process.stdout.write(JSON.stringify({
+    archive_readback_test_configured: true,
+    archive_format: archiveFormat,
+    synthetic_origin_trust_root: true,
+    oidc_signature_verification: "RS256",
+    policy_sha256: policySha256,
+    queue_job_id_preallocated: true,
+    verification_attempt_id_preallocated: true,
+  }) + "\n");
+}
+
 async function createServiceCertificate(run) {
   const keyPath = join(run, "service-relay.key");
   const certificatePath = join(run, "service-relay.crt");
@@ -610,22 +829,34 @@ async function prepareFixtureCredentials() {
   }) + "\n");
 }
 
-async function prepareFixture() {
+async function prepareFixture(sessionId) {
   const run = runDirectory();
+  const mallocTrimThreshold = process.env.FUSOU_TEST_MALLOC_TRIM_THRESHOLD ?? "0";
+  if (!/^(0|[1-9]\d*)$/.test(mallocTrimThreshold) ||
+      !Number.isSafeInteger(Number(mallocTrimThreshold))) {
+    throw new Error("FUSOU_TEST_MALLOC_TRIM_THRESHOLD must be a non-negative safe integer");
+  }
   const config = await readJson(join(run, "local-test-config.json"));
   const credentialsDirectory = join(run, "tlsn-credentials");
   const notaryKeyPath = join(run, "notary-key.bin");
   await readFile(join(credentialsDirectory, "origin-root.der"));
   await readFile(notaryKeyPath);
-  const sessionFiles = (await readdir(config.sessions_directory))
-    .filter((name) => name.endsWith(".json"));
-  if (sessionFiles.length !== 1) {
-    throw new Error("exactly one fresh Worker Session must be present before creating its Presentation");
+  let sessionInput;
+  if (sessionId) {
+    await requireSession(config, sessionId);
+    sessionInput = join(config.sessions_directory, `${sessionId}.json`);
+  } else {
+    const sessionFiles = (await readdir(config.sessions_directory))
+      .filter((name) => name.endsWith(".json"));
+    if (sessionFiles.length !== 1) {
+      throw new Error("specify the fresh Worker Session ID when multiple sessions are present");
+    }
+    sessionInput = join(config.sessions_directory, sessionFiles[0]);
   }
-  const sessionInput = join(config.sessions_directory, sessionFiles[0]);
   const session = await readJson(sessionInput);
-  const presentationPath = join(run, "production-local-ca-presentation.bin");
-  const fixtureDirectory = join(run, "production-presentation-fixture");
+  const presentationPath = presentationFilePath(run);
+  const fixtureDirectory = join(dirname(presentationPath), "fixture");
+  await mkdir(dirname(presentationPath), { recursive: true, mode: 0o700 });
   await mkdir(fixtureDirectory, { recursive: true, mode: 0o700 });
   const operationalBinary = join(cargoEnvironment(run).CARGO_TARGET_DIR, "release", "fusou-notary");
   const environment = {
@@ -639,15 +870,23 @@ async function prepareFixture() {
     FUSOU_TEST_NOTARY_ID: notaryId,
     FUSOU_TEST_NOTARY_KEY_ID: notaryKeyId,
     FUSOU_TEST_NOTARY_ENVIRONMENT: "production",
+    FUSOU_TEST_NOTARY_MEMORY_CAP_BYTES: "200000000",
+    FUSOU_TEST_TLSN_EXCHANGE_TIMEOUT_MS: "120000",
+    FUSOU_TEST_REQUIRE_INFO_CHUNKED_COMMIT: "1",
+    FUSOU_MPC_HASH_COMMIT_BATCH_SIZE: "1",
+    FUSOU_MPC_MEMORY_MEASUREMENT: "1",
+    MALLOC_TRIM_THRESHOLD_: mallocTrimThreshold,
     FUSOU_TEST_ORIGIN_IDENTITY: serverIdentity,
     FUSOU_TEST_PRESENTATION_OUTPUT: presentationPath,
     FUSOU_TEST_PRESENTATION_METADATA_OUTPUT: join(fixtureDirectory, "metadata.json"),
+    FUSOU_TEST_NOTARY_LOAD_METADATA_OUTPUT: join(fixtureDirectory, "notary-load-metadata.json"),
     FUSOU_TEST_ORIGIN_REQUEST_OUTPUT: join(fixtureDirectory, "origin-request.bin"),
     FUSOU_TEST_ORIGIN_RESPONSE_OUTPUT: join(fixtureDirectory, "origin-response.bin"),
   };
   safeCommand("cargo", [
     "test",
     "--locked",
+    "--release",
     "--manifest-path",
     join(proxyRoot, "Cargo.toml"),
     "--features",
@@ -682,6 +921,8 @@ async function prepareFixture() {
     environment: metadata.environment,
     presentation_bytes: presentation.length,
     presentation_sha256: metadata.presentation_sha256,
+    transcript_commit_chunk_bytes: 4096,
+    malloc_trim_threshold_bytes: Number(mallocTrimThreshold),
     independent_verification: metadata.independent_verification,
     result_path: presentationPath,
   }) + "\n");
@@ -690,7 +931,7 @@ async function prepareFixture() {
 async function inspectPresentationWithProductionWasm() {
   const run = runDirectory();
   const config = await readJson(join(run, "local-test-config.json"));
-  const presentationPath = join(run, "production-local-ca-presentation.bin");
+  const presentationPath = presentationFilePath(run);
   const presentationBefore = await readFile(presentationPath);
   const notaryKey = await readFile(join(run, "notary-key.bin"));
   if (sha256(notaryKey) !== config.notary_key_sha256) {
@@ -923,6 +1164,108 @@ async function buildWorkerBundle(run) {
   let patchedIndexSource;
   const patchWorkerSource = async (path) => {
     let source = await readFile(path, "utf8");
+    source = replaceSourceExactlyOnce(
+      source,
+      'import { handleArchiveHttp } from "./archive-http.mjs";',
+      'import { handleArchiveHttp } from "./archive-http.mjs";\nimport { createArchiveOidcVerifier, GITHUB_OIDC_JWKS } from "./archive-oidc.mjs";',
+      "local isolated Archive OIDC verifier",
+    );
+    source = replaceSourceExactlyOnce(
+      source,
+      `      restoreResultReference: (input) => restoreCatalogResultReference(c.env, input),
+    });`,
+      `      restoreResultReference: (input) => restoreCatalogResultReference(c.env, input),
+    }, c.env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_OIDC_JWKS === undefined ? undefined : {
+      verifyToken: createArchiveOidcVerifier({
+        fetchKeys: async (url) => {
+          if (url !== GITHUB_OIDC_JWKS) throw new Error("local Archive OIDC verifier rejected an unpinned JWKS URL");
+          return new Response(c.env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_OIDC_JWKS, {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      }),
+    });`,
+      "local isolated Archive OIDC JWKS source",
+    );
+    source = replaceSourceExactlyOnce(
+      source,
+      "const trustRootCertificateDer = production ? undefined : env.TLSN_TRUST_ROOT_CERTIFICATE_DER;",
+      `const syntheticTrustRootEnabled =
+    env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT === "true";
+  const trustRootCertificateDer =
+    production && !syntheticTrustRootEnabled ? undefined : env.TLSN_TRUST_ROOT_CERTIFICATE_DER;`,
+      "local synthetic Production trust root decoding",
+    );
+    source = replaceSourceExactlyOnce(
+      source,
+      "env.TLSN_TRUST_ROOT_CERTIFICATE_DER !== undefined ||",
+      '(env.TLSN_TRUST_ROOT_CERTIFICATE_DER !== undefined &&\n        env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT !== "true") ||',
+      "local synthetic Production trust fixture",
+    );
+    const productionIdentityBlock = `  if (config.productionInventoryMode) {
+    if (config.trustRootCertificateDerBytes) {
+      throw new Error("Production inventory verification cannot use a synthetic Origin trust root");
+    }
+    const observedIdentity = inspect_alpha15_server_identity(
+      presentationBytes,
+      config.notaryKeyBytes,
+    );
+    serverIdentity = resolveApprovedProductionIdentity(
+      observedIdentity,
+      originInventory,
+      config.approvedTargetIdentities ?? [],
+    );
+    profileSha256Bytes = await canonicalProfileSha256(profile, serverIdentity);
+    profileSha256 = encodeBase64Url(profileSha256Bytes);
+  }`;
+    source = replaceSourceExactlyOnce(
+      source,
+      productionIdentityBlock,
+      `  if (config.productionInventoryMode) {
+    if (config.trustRootCertificateDerBytes) {
+      if (config.approvedTargetIdentities?.length !== 1) {
+        throw new Error("the local synthetic trust fixture requires one pinned target");
+      }
+      serverIdentity = config.approvedTargetIdentities[0];
+    } else {
+      const observedIdentity = inspect_alpha15_server_identity(
+        presentationBytes,
+        config.notaryKeyBytes,
+      );
+      serverIdentity = resolveApprovedProductionIdentity(
+        observedIdentity,
+        originInventory,
+        config.approvedTargetIdentities ?? [],
+      );
+    }
+    profileSha256Bytes = await canonicalProfileSha256(profile, serverIdentity);
+    profileSha256 = encodeBase64Url(profileSha256Bytes);
+  }`,
+      "local synthetic Production identity selection",
+    );
+    const syntheticVerifierCondition = "config.trustRootCertificateDerBytes && !config.productionInventoryMode";
+    if (source.split(syntheticVerifierCondition).length !== 3) {
+      throw new Error("local synthetic trust verifier seam is ambiguous");
+    }
+    source = source.replaceAll(syntheticVerifierCondition, "config.trustRootCertificateDerBytes");
+    source = replaceSourceExactlyOnce(
+      source,
+      "const verificationAttemptId = callback.verification_attempt_id ?? crypto.randomUUID();",
+      `const verificationAttemptId = callback.verification_attempt_id ??
+    (c.env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT === "true"
+      ? c.env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ATTEMPT_ID ?? crypto.randomUUID()
+      : crypto.randomUUID());`,
+      "preallocated local verification attempt",
+    );
+    source = replaceSourceExactlyOnce(
+      source,
+      "const jobId = crypto.randomUUID();",
+      `const jobId = c.env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT === "true"
+      ? c.env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_JOB_ID ?? crypto.randomUUID()
+      : crypto.randomUUID();`,
+      "preallocated local Queue job",
+    );
     const deliveryMarker = 'benchmarkRecord(env, queueMessage.job_id, "queue_handler_entered");';
     if (source.split(deliveryMarker).length !== 2) throw new Error("Worker queue observation seam is ambiguous");
     source = source.replace(deliveryMarker, `${deliveryMarker}
@@ -942,10 +1285,15 @@ async function buildWorkerBundle(run) {
     c.env.TLSN_DEPLOYMENT_ROLE === "production" &&
     c.env.TLSN_LOCAL_PRODUCTION_QUEUE_BARRIER_ENABLED === "true"
   ) {
-    const barrierResponse = await fetch(
-      new Request(\`https://queue-barrier.invalid/hold?job_id=\${encodeURIComponent(callback.job_id)}\`, { method: "POST" }),
-    );
-    if (!barrierResponse.ok) throw new Error("local Production queue lease barrier failed");
+      try {
+        const barrierResponse = await fetch(
+          new Request(\`https://queue-barrier.invalid/hold?job_id=\${encodeURIComponent(callback.job_id)}\`, { method: "POST" }),
+        );
+        if (!barrierResponse.ok) throw new Error("local Production queue lease barrier failed");
+      } catch (error) {
+        await releaseVerificationLease();
+        throw error;
+      }
   }`);
     const verifierFunctionMarker = "async function verifyPresentationToPreparedResult(";
     const classifierDeclaration = classifyWasmException.toString().replace(
@@ -987,15 +1335,29 @@ ${verifierFunctionMarker}`,
     );
     source = replaceSourceExactlyOnce(
       source,
-      `    const observedIdentity = inspect_alpha15_server_identity(
-      presentationBytes,
-      config.notaryKeyBytes,
-    );`,
-      `    const observedIdentity = observeLocalProductionQueueWasmCall(
-      "inspect_alpha15_server_identity",
-      () => inspect_alpha15_server_identity(presentationBytes, config.notaryKeyBytes),
-      onLocalWasmFailure,
-    );`,
+      `    } else {
+      const observedIdentity = inspect_alpha15_server_identity(
+        presentationBytes,
+        config.notaryKeyBytes,
+      );
+      serverIdentity = resolveApprovedProductionIdentity(
+        observedIdentity,
+        originInventory,
+        config.approvedTargetIdentities ?? [],
+      );
+    }`,
+      `    } else {
+      const observedIdentity = observeLocalProductionQueueWasmCall(
+        "inspect_alpha15_server_identity",
+        () => inspect_alpha15_server_identity(presentationBytes, config.notaryKeyBytes),
+        onLocalWasmFailure,
+      );
+      serverIdentity = resolveApprovedProductionIdentity(
+        observedIdentity,
+        originInventory,
+        config.approvedTargetIdentities ?? [],
+      );
+    }`,
       "Production identity inspection call",
     );
     const preparedJsonMarker = `  const preparedJson = profile === "sparse"\n`;
@@ -1132,19 +1494,25 @@ async function startRuntime(run, serviceCertificate) {
   const config = await readJson(join(run, "local-test-config.json"));
   const workerEnvironment = parseEnvFile(await readFile(join(run, "worker.env"), "utf8"));
   const trustSummary = await readJson(join(run, "production-trust-summary.json"));
+  const syntheticTrustRootEnabled =
+    workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT === "true";
   if (
     workerEnvironment.TLSN_ENVIRONMENT !== "production" ||
     workerEnvironment.TLSN_DEPLOYMENT_ROLE !== "production" ||
     workerEnvironment.TLSN_PRODUCTION_EXECUTION_MODE !== "queue" ||
-    workerEnvironment.TLSN_TRUST_ROOT_CERTIFICATE_DER !== undefined ||
+    syntheticTrustRootEnabled !== (workerEnvironment.TLSN_TRUST_ROOT_CERTIFICATE_DER !== undefined) ||
     workerEnvironment.TLSN_CANDIDATE_SERVER_IDENTITY !== undefined ||
     !["127.0.0.1", "localhost"].includes(new URL(config.worker_url).hostname)
   ) {
-    throw new Error("local Production runtime must use the Queue role without a trust-root or static target binding");
+    throw new Error("local Production runtime must use the Queue role and the explicitly scoped trust fixture");
   }
   const workerUrl = new URL(config.worker_url);
   const workerPort = Number(workerUrl.port);
   const supabaseUrl = new URL(config.supabase_url);
+  const archiveJwksRaw = await readFile(join(run, "archive-oidc-jwks.json"), "utf8").catch((error) => {
+    if (error?.code === "ENOENT") return undefined;
+    throw error;
+  });
   const allowedOrigins = new Set([
     "https://supabase.fusou.test",
     "https://tlsn-web.fusou.test",
@@ -1153,17 +1521,45 @@ async function startRuntime(run, serviceCertificate) {
     throw new Error("Worker outbound Supabase relay must use the loopback Supabase project");
   }
   const bundle = await buildWorkerBundle(run);
+  const configuredStateDirectory = process.env.FUSOU_LOCAL_TEST_QUEUE_STATE_DIRECTORY;
+  const stateDirectory = configuredStateDirectory === undefined
+    ? bundle.runtimeRoot
+    : resolve(run, configuredStateDirectory);
+  const relativeStateDirectory = relative(run, stateDirectory);
+  if (
+    !relativeStateDirectory ||
+    relativeStateDirectory === ".." ||
+    relativeStateDirectory.startsWith(`..${sep}`)
+  ) {
+    throw new Error("local Queue persistence directory must remain inside the private run directory");
+  }
+  await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
   const bindings = {
     ...workerEnvironment,
     CF_VERSION_METADATA: { id: randomUUID(), tag: "local-queue", timestamp: new Date().toISOString() },
     TLSN_LOCAL_PRODUCTION_QUEUE_TEST_OBSERVATIONS: "true",
     TLSN_LOCAL_PRODUCTION_QUEUE_TEST_DELIVERY_MODE: "actual_queue",
-    TLSN_LOCAL_PRODUCTION_QUEUE_BARRIER_ENABLED: "true",
+    ...(archiveJwksRaw === undefined
+      ? {}
+      : { TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_OIDC_JWKS: archiveJwksRaw }),
+    TLSN_LOCAL_PRODUCTION_QUEUE_BARRIER_ENABLED:
+      process.env.FUSOU_LOCAL_PRODUCTION_QUEUE_LEASE_BARRIER === "true" ? "true" : "false",
   };
   const queueBarrier = createQueueBarrier();
   const adminToken = randomBytes(32).toString("base64url");
   const outboundService = (request) => {
     const url = new URL(request.url);
+    if (url.href === GITHUB_OIDC_JWKS) {
+      const response = archiveJwksRaw
+        ? new Response(archiveJwksRaw, { status: 200, headers: { "content-type": "application/json" } })
+        : new Response("local OIDC JWKS is not configured", { status: 503 });
+      console.error(JSON.stringify({
+        event: "local-production-oidc-jwks",
+        configured: archiveJwksRaw !== undefined,
+        status: response.status,
+      }));
+      return response;
+    }
     if (url.hostname === "queue-barrier.invalid") {
       return fetch("http://127.0.0.1:19004/barrier/hold", {
         method: "POST",
@@ -1193,7 +1589,11 @@ async function startRuntime(run, serviceCertificate) {
         useSQLite: true,
       },
     },
-    r2Buckets: { TLSN_PRESENTATIONS: "fusou-tlsn-local-production-queue-r2" },
+    r2Buckets: {
+      TLSN_PRESENTATIONS: "fusou-tlsn-local-production-queue-r2",
+      TLSN_LOCAL_ARCHIVE_IDENTITY_COMPARISON: "fusou-tlsn-local-production-queue-archive-identity",
+      TLSN_LOCAL_ARCHIVE_GZIP_COMPARISON: "fusou-tlsn-local-production-queue-archive-gzip",
+    },
     queueProducers: { TLSN_VERIFICATION_QUEUE: queueName },
     queueConsumers: {
       [queueName]: {
@@ -1232,9 +1632,9 @@ async function startRuntime(run, serviceCertificate) {
     rootPath: bundle.runtimeRoot,
     host: "127.0.0.1",
     port: workerPort,
-    resourcePersistencePath: join(bundle.runtimeRoot, "persistent"),
-    isolatedResourcePersistencePath: join(bundle.runtimeRoot, "isolated"),
-    resourceTmpPath: join(bundle.runtimeRoot, "resource-tmp"),
+    resourcePersistencePath: join(stateDirectory, "persistent"),
+    isolatedResourcePersistencePath: join(stateDirectory, "isolated"),
+    resourceTmpPath: join(stateDirectory, "resource-tmp"),
     telemetry: { enabled: false },
     workers: [workerOptions, dispatcherOptions],
   });
@@ -1251,6 +1651,14 @@ async function startRuntime(run, serviceCertificate) {
   const queue = await miniflare.getQueueProducer("TLSN_VERIFICATION_QUEUE", workerName);
   const namespace = await miniflare.getDurableObjectNamespace("TLSN_BINDINGS", workerName);
   const bucket = await miniflare.getR2Bucket("TLSN_PRESENTATIONS", workerName);
+  const identityArchiveBucket = await miniflare.getR2Bucket(
+    "TLSN_LOCAL_ARCHIVE_IDENTITY_COMPARISON",
+    workerName,
+  );
+  const gzipArchiveBucket = await miniflare.getR2Bucket(
+    "TLSN_LOCAL_ARCHIVE_GZIP_COMPARISON",
+    workerName,
+  );
   return {
     config,
     trustSummary,
@@ -1258,6 +1666,9 @@ async function startRuntime(run, serviceCertificate) {
     queue,
     namespace,
     bucket,
+    identityArchiveBucket,
+    gzipArchiveBucket,
+    runtimeBundleBytes: Buffer.from(bundle.workerModules[0].contents, "utf8"),
     dispatcher: bindingsForAdmin.TLSN_LOCAL_PRODUCTION_QUEUE_DISPATCHER,
     barrier: queueBarrier,
     adminToken,
@@ -1330,6 +1741,1008 @@ async function inspectJob(runtime, input) {
   };
 }
 
+function expectArchiveHttpRejection(response, status, code) {
+  if (response.status !== status) {
+    throw new Error(`archive HTTP negative case returned unexpected status ${response.status}`);
+  }
+  return response.text().then((text) => {
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new Error("archive HTTP negative case returned a malformed response");
+    }
+    if (body?.error !== code) throw new Error("archive HTTP negative case returned an unexpected error code");
+  });
+}
+
+async function dispatchArchiveRequest(token, body, context) {
+  const init = {
+    method: "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  };
+  if (context.miniflare) {
+    try {
+      return await context.miniflare.dispatchFetch(context.endpoint, init);
+    } catch (error) {
+      const cause = error instanceof Error && error.cause instanceof Error
+        ? error.cause
+        : undefined;
+      const causeCode = cause && "code" in cause && typeof cause.code === "string"
+        ? `, code ${cause.code}`
+        : "";
+      const detail = error instanceof Error
+        ? `${error.name}: ${error.message}${cause ? `; cause ${cause.name}${causeCode}` : ""}`
+        : "non-Error thrown";
+      throw new Error(`local Miniflare Archive HTTP dispatch failed (${detail})`);
+    }
+  }
+  const request = new Request(context.endpoint, init);
+  return handleArchiveHttp(request, context, { verifyToken: context.verifyToken });
+}
+
+function resultRangeDisclosureSummary(canonicalResultJson) {
+  const result = JSON.parse(canonicalResultJson);
+  const fields = {};
+  for (const field of ["revealed_request_ranges", "revealed_response_ranges"]) {
+    const ranges = result[field];
+    if (!Array.isArray(ranges)) {
+      throw new Error("Presentation-derived Result is missing a disclosed-range array");
+    }
+    let decodedBytes = 0;
+    let base64Bytes = 0;
+    for (const range of ranges) {
+      if (
+        typeof range?.bytes !== "string" ||
+        !/^[A-Za-z0-9_-]*$/.test(range.bytes) ||
+        typeof range.length !== "string" ||
+        !/^(0|[1-9][0-9]*)$/.test(range.length)
+      ) {
+        throw new Error("Presentation-derived Result contains an invalid disclosed range");
+      }
+      const bytes = Buffer.from(range.bytes, "base64url");
+      if (!Number.isSafeInteger(Number(range.length)) || bytes.byteLength !== Number(range.length)) {
+        throw new Error("Presentation-derived Result range length does not match its bytes");
+      }
+      decodedBytes += bytes.byteLength;
+      base64Bytes += Buffer.byteLength(range.bytes, "ascii");
+    }
+    fields[field] = {
+      range_count: ranges.length,
+      decoded_bytes: decodedBytes,
+      base64_bytes: base64Bytes,
+      json_bytes: Buffer.byteLength(JSON.stringify(ranges)),
+    };
+  }
+  return {
+    fields,
+    total_range_count: Object.values(fields).reduce((sum, item) => sum + item.range_count, 0),
+    total_decoded_bytes: Object.values(fields).reduce((sum, item) => sum + item.decoded_bytes, 0),
+    total_base64_bytes: Object.values(fields).reduce((sum, item) => sum + item.base64_bytes, 0),
+    total_json_bytes: Object.values(fields).reduce((sum, item) => sum + item.json_bytes, 0),
+  };
+}
+
+function verifyArchivedResult(resultBytes, presentationBytes, config, session, identity, record) {
+  const raw = new TextDecoder("utf-8", { fatal: true }).decode(resultBytes);
+  const envelope = JSON.parse(raw);
+  const signedResult = envelope?.result;
+  if (
+    envelope?.verified !== true ||
+    envelope.signature_algorithm !== "Ed25519" ||
+    envelope.signer_key_id !== config.result_signer_key_id ||
+    !signedResult ||
+    typeof signedResult !== "object" ||
+    Array.isArray(signedResult)
+  ) {
+    throw new Error("restored Result envelope is invalid");
+  }
+  const resultSignature = signedResult.signature;
+  if (typeof resultSignature !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(resultSignature)) {
+    throw new Error("restored Result signature encoding is invalid");
+  }
+  const resultSigningBytes = derive_verifier_result_signing_bytes(JSON.stringify(signedResult));
+  const publicKey = requirePublicKey(config.result_public_key_spki);
+  if (!verify(null, Buffer.from(resultSigningBytes), publicKey, Buffer.from(resultSignature, "base64url"))) {
+    throw new Error("restored Result signature did not verify");
+  }
+  const presentationDigest = sha256(presentationBytes);
+  const resultBindingChecks = {
+    presentation_digest: signedResult.presentation_sha256 === presentationDigest,
+    session_id: signedResult.attestation_session_id === session.session_id,
+    canonical_user_id: signedResult.canonical_user_id === identity.user_id,
+    device_id: signedResult.device_id === identity.device_id,
+    device_challenge: signedResult.device_challenge === session.device_challenge,
+    binding_value: signedResult.binding_value === session.binding,
+    verifier_key_id: signedResult.verifier_key_id === config.verifier_key_id,
+    notary_key_id: signedResult.notary_key_id === config.notary_key_id,
+    binding_nonce: signedResult.binding_nonce === envelope.consume_receipt?.nonce,
+    record_presentation_digest: record.presentation_id === presentationDigest,
+    record_result_digest: record.result_sha256 === sha256(resultBytes),
+  };
+  const resultBindingMismatches = Object.keys(resultBindingChecks).filter(
+    (field) => !resultBindingChecks[field],
+  );
+  if (resultBindingMismatches.length) {
+    throw new Error(
+      `restored Result does not match the consumed Session or Presentation (${resultBindingMismatches.join(",")})`,
+    );
+  }
+
+  const receipt = envelope.consume_receipt;
+  if (
+    receipt?.type !== "attestation-binding-consumed" ||
+    receipt.signature_algorithm !== "Ed25519" ||
+    receipt.signer_key_id !== config.binding_authority_key_id ||
+    receipt.session_id !== session.session_id ||
+    receipt.canonical_user_id !== identity.user_id ||
+    receipt.device_id !== identity.device_id ||
+    receipt.nonce !== record.nonce ||
+    receipt.binding_value !== session.binding ||
+    receipt.presentation_id !== presentationDigest ||
+    receipt.used_at !== record.used_at ||
+    envelope.device_replay_digest_hex !== record.device_replay_digest_hex ||
+    typeof receipt.signature !== "string"
+  ) {
+    throw new Error("restored consume receipt does not match the consumed Session");
+  }
+  const receiptBytes = attestationConsumeReceiptSigningBytes({
+    signerKeyId: receipt.signer_key_id,
+    sessionId: receipt.session_id,
+    canonicalUserId: receipt.canonical_user_id,
+    deviceId: receipt.device_id,
+    nonce: receipt.nonce,
+    bindingValue: receipt.binding_value,
+    presentationId: receipt.presentation_id,
+    usedAt: receipt.used_at,
+  });
+  const authorityPublicKey = requirePublicKey(config.binding_authority_public_key_spki);
+  if (!verify(null, Buffer.from(receiptBytes), authorityPublicKey, Buffer.from(receipt.signature, "base64url"))) {
+    throw new Error("restored consume receipt signature did not verify");
+  }
+  return signedResult.verified_member_id;
+}
+
+function requirePublicKey(spkiBase64Url) {
+  if (typeof spkiBase64Url !== "string" || !/^[A-Za-z0-9_-]+$/.test(spkiBase64Url)) {
+    throw new Error("local verification public key is invalid");
+  }
+  return createPublicKey({ key: Buffer.from(spkiBase64Url, "base64url"), format: "der", type: "spki" });
+}
+
+async function runIndependentRequireInfoCli(presentationPath, run, config, session, identity, trust) {
+  if (
+    typeof trust.origin_inventory_sha256 !== "string" ||
+    typeof trust.target_approval_artifact_sha256 !== "string"
+  ) {
+    throw new Error("independent require_info CLI requires the pinned Production trust digests");
+  }
+  const args = [
+    "run",
+    "--quiet",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    join(coordinatorRoot, "../FUSOU-TLSN-VERIFIER/Cargo.toml"),
+    "--bin",
+    "verify_tlsn_require_info",
+    "--",
+    "--presentation",
+    presentationPath,
+    "--server-identity",
+    config.server_identity,
+    "--profile-sha256",
+    config.profile_sha256,
+    "--verifier-key-id",
+    config.verifier_key_id,
+    "--notary-key-id",
+    config.notary_key_id,
+    "--canonical-user-id",
+    identity.user_id,
+    "--canonical-device-id",
+    identity.device_id,
+    "--device-challenge",
+    session.device_challenge,
+    "--notary-key-base64url",
+    Buffer.from(await readFile(join(run, "notary-key.bin"))).toString("base64url"),
+    "--origin-inventory-sha256",
+    trust.origin_inventory_sha256,
+    "--target-approval-artifact-sha256",
+    trust.target_approval_artifact_sha256,
+    "--trust-anchor-der",
+    join(run, "tlsn-credentials", "origin-root.der"),
+    "--session-authority-key-id",
+    config.session_authority_key_id,
+    "--session-authority-public-key-spki-base64url",
+    config.session_authority_public_key_spki,
+    "--expected-session-id",
+    session.session_id,
+  ];
+  const child = spawnSync("cargo", args, {
+    cwd: coordinatorRoot,
+    env: cargoEnvironment(run),
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+    timeout: 15 * 60 * 1000,
+  });
+  if (child.error || child.status !== 0 || !child.stdout) {
+    throw new Error(`independent require_info CLI failed with status ${child.status ?? "unavailable"}`);
+  }
+  let output;
+  try {
+    output = JSON.parse(child.stdout);
+  } catch {
+    throw new Error("independent require_info CLI returned malformed JSON");
+  }
+  if (
+    output.status !== "VERIFIED" ||
+    output.verification !== "REAL_ALPHA15_FUSOU_REQUIRE_INFO" ||
+    output.attestation_session_id !== session.session_id ||
+    output.binding_value !== session.binding ||
+    output.server_identity !== config.server_identity ||
+    typeof output.verified_member_id !== "string" ||
+    typeof output.unsigned_result_canonical_json !== "string"
+  ) {
+    throw new Error("independent require_info CLI verified the wrong Session or response");
+  }
+  let canonicalUnsignedResult;
+  try {
+    canonicalUnsignedResult = JSON.parse(output.unsigned_result_canonical_json);
+    assert.deepStrictEqual(canonicalUnsignedResult, output.unsigned_result);
+  } catch {
+    throw new Error("independent require_info CLI returned inconsistent canonical Result bytes");
+  }
+  return {
+    memberId: output.verified_member_id,
+    presentationSha256: output.unsigned_result?.presentation_sha256,
+    unsignedResultCanonicalJson: output.unsigned_result_canonical_json,
+  };
+}
+
+async function performArchiveReadback(run, runtime, sessionId) {
+  const localConfig = await readJson(join(run, "local-test-config.json"));
+  const archiveConfig = await readJson(join(run, "archive-readback-test-config.json"));
+  const identity = await requireIdentity(localConfig);
+  const session = await requireSession(localConfig, sessionId);
+  if (
+    session.session_id !== archiveConfig.session_id ||
+    session.device_id !== archiveConfig.device_id ||
+    session.canonical_user_id !== identity.user_id ||
+    identity.user_id !== archiveConfig.canonical_user_id ||
+    sha256(Buffer.from(session.binding)) !== archiveConfig.binding_id
+  ) {
+    throw new Error("archive readback Session does not match the explicitly configured grant");
+  }
+  if (
+    !/^[A-Za-z0-9._-]{1,64}$/.test(archiveConfig.verifier_key_id ?? "") ||
+    !/^[A-Za-z0-9._-]{1,64}$/.test(archiveConfig.notary_key_id ?? "")
+  ) {
+    throw new Error("archive readback trusted verifier and Notary key identifiers are missing");
+  }
+  const resultVerificationConfig = {
+    ...localConfig,
+    verifier_key_id: archiveConfig.verifier_key_id,
+    notary_key_id: archiveConfig.notary_key_id,
+  };
+  const trust = await readJson(join(run, "production-trust-summary.json"));
+  const authority = runtime.namespace.getByName(archiveConfig.binding_id);
+  const consumedLookup = {
+    session_id: session.session_id,
+    canonical_user_id: identity.user_id,
+    device_id: identity.device_id,
+    verification_job_id: archiveConfig.job_id,
+    now: Date.now(),
+  };
+  const catalogResponse = await authority.getConsumedArchiveCatalog(consumedLookup);
+  if (!catalogResponse?.ok || !catalogResponse.result?.archive_catalog) {
+    throw new Error("Production Durable Object has not committed a consumed archive catalog");
+  }
+  const catalogRecord = catalogResponse.result.record;
+  const catalog = catalogResponse.result.archive_catalog;
+  await assertConsumedArchiveCatalogMetadata(
+    catalog,
+    catalogRecord,
+    catalogResponse.result.verifier_execution_receipt_bytes,
+  );
+  const consumedResponse = await authority.getConsumedVerificationResult({
+    ...consumedLookup,
+  });
+  if (!consumedResponse?.ok || !consumedResponse.result?.bytes) {
+    throw new Error("Production Durable Object has not retained the canonical Result oracle");
+  }
+  const consumed = { ...catalogResponse.result, bytes: consumedResponse.result.bytes };
+  if (
+    catalog.capture_id !== archiveConfig.binding_id ||
+    catalog.session_id !== session.session_id ||
+    catalog.job_id !== archiveConfig.job_id ||
+    catalog.verification_attempt_id !== archiveConfig.verification_attempt_id ||
+    catalog.source_sha !== archiveConfig.source_sha
+  ) {
+    throw new Error("Durable Object catalog does not match the configured Session grant");
+  }
+
+  const archiveContext = {
+    source_sha: archiveConfig.source_sha,
+    workflow_sha: archiveConfig.workflow_sha,
+    run_id: archiveConfig.run_id,
+    run_attempt: archiveConfig.run_attempt,
+  };
+  const expected = {
+    max_age_ms: 24 * 60 * 60 * 1000,
+    capture_id: catalog.capture_id,
+    session_id: catalog.session_id,
+    objects: Object.fromEntries(["presentation", "result"].map((role) => {
+      const object = catalog.objects[role];
+      return [role, {
+        ...object,
+        capture_id: catalog.capture_id,
+        backend_id: archiveConfig.endpoint,
+      }];
+    })),
+  };
+  const privateKey = createPrivateKey({
+    key: await readFile(join(run, "archive-oidc-private-key.pk8")),
+    format: "der",
+    type: "pkcs8",
+  });
+  const token = signArchiveOidcToken({
+    privateKey,
+    keyId: archiveConfig.oidc_key_id,
+    policy: archiveConfig.policy,
+    runId: archiveConfig.run_id,
+    runAttempt: archiveConfig.run_attempt,
+    workflowSha: archiveConfig.workflow_sha,
+  });
+  const archiveJwksRaw = await readFile(join(run, "archive-oidc-jwks.json"), "utf8");
+  const archiveDispatchContext = {
+    endpoint: archiveConfig.endpoint,
+    miniflare: runtime.miniflare,
+  };
+  const archiveHandlerContext = {
+    endpoint: archiveConfig.endpoint,
+    policyRaw: new TextDecoder().decode(archivePolicyBytes(archiveConfig.policy)),
+    policySha256: archiveConfig.policy_sha256,
+    authority: {
+      getConsumedArchiveCatalog: async (captureId, lookup) => {
+        const response = await runtime.namespace.getByName(captureId).getConsumedArchiveCatalog({
+          ...lookup,
+          now: Date.now(),
+        });
+        return response?.ok ? response.result : undefined;
+      },
+    },
+    bucket: runtime.bucket,
+    verifyToken: createArchiveOidcVerifier({
+      fetchKeys: async (url) => {
+        const requestedUrl = url instanceof URL ? url.href : String(url);
+        if (requestedUrl !== GITHUB_OIDC_JWKS) {
+          throw new Error("Archive OIDC verifier requested an unpinned JWKS URL");
+        }
+        return new Response(archiveJwksRaw, {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    }),
+  };
+  const artifacts = {};
+  const archiveHttpMetrics = {};
+  const originalPresentation = await readFile(presentationFilePath(run));
+  for (const role of ["presentation", "result"]) {
+    const request = archiveReadRequest(archiveContext, expected, role);
+    const requestStartedAt = performance.now();
+    const response = await dispatchArchiveRequest(token, request, archiveDispatchContext);
+    if (!response.ok) {
+      let errorCode;
+      try {
+        errorCode = (await response.json())?.error;
+      } catch {
+        errorCode = undefined;
+      }
+      throw new Error(
+        `authorized ${role} archive readback failed with status ${response.status}${typeof errorCode === "string" ? ` (${errorCode})` : ""}`,
+      );
+    }
+    const raw = new Uint8Array(await response.arrayBuffer());
+    archiveHttpMetrics[role] = {
+      response_bytes: raw.byteLength,
+      duration_ms: performance.now() - requestStartedAt,
+    };
+    const restored = await verifyArchiveHttpResponse(raw, {
+      spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
+      policy: archiveConfig.policy,
+      request,
+      expected,
+      nowMs: Date.now(),
+    });
+    const authoritative = role === "presentation" ? originalPresentation : consumed.bytes;
+    if (
+      restored.bytes.byteLength !== catalog.objects[role].byte_length ||
+      sha256(restored.bytes) !== catalog.objects[role].sha256 ||
+      !Buffer.from(restored.bytes).equals(Buffer.from(authoritative))
+    ) {
+      throw new Error(`R2 ${role} readback did not match the authoritative catalog bytes`);
+    }
+    artifacts[role] = restored.bytes;
+  }
+
+  const request = archiveReadRequest(archiveContext, expected, "presentation");
+  const missingToken = await dispatchArchiveRequest(undefined, request, archiveDispatchContext);
+  await expectArchiveHttpRejection(missingToken, 401, "ARCHIVE_OIDC_TOKEN_MISSING");
+  const wrongAudienceToken = signArchiveOidcToken({
+    privateKey,
+    keyId: archiveConfig.oidc_key_id,
+    policy: archiveConfig.policy,
+    runId: archiveConfig.run_id,
+    runAttempt: archiveConfig.run_attempt,
+    workflowSha: archiveConfig.workflow_sha,
+    overrides: { aud: "https://wrong-audience.fusou.test" },
+  });
+  await expectArchiveHttpRejection(
+    await dispatchArchiveRequest(wrongAudienceToken, request, archiveDispatchContext),
+    401,
+    "ARCHIVE_OIDC_VERIFICATION_FAILED",
+  );
+  const otherKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const wrongSignatureToken = signArchiveOidcToken({
+    privateKey: otherKey.privateKey,
+    keyId: archiveConfig.oidc_key_id,
+    policy: archiveConfig.policy,
+    runId: archiveConfig.run_id,
+    runAttempt: archiveConfig.run_attempt,
+    workflowSha: archiveConfig.workflow_sha,
+  });
+  await expectArchiveHttpRejection(
+    await dispatchArchiveRequest(wrongSignatureToken, request, archiveDispatchContext),
+    401,
+    "ARCHIVE_OIDC_VERIFICATION_FAILED",
+  );
+  const wrongRunToken = signArchiveOidcToken({
+    privateKey,
+    keyId: archiveConfig.oidc_key_id,
+    policy: archiveConfig.policy,
+    runId: archiveConfig.run_id + 1,
+    runAttempt: archiveConfig.run_attempt,
+    workflowSha: archiveConfig.workflow_sha,
+  });
+  await expectArchiveHttpRejection(
+    await dispatchArchiveRequest(wrongRunToken, request, archiveDispatchContext),
+    403,
+    "ARCHIVE_OIDC_EXECUTION_MISMATCH",
+  );
+  const outOfGrantRequest = { ...request, capture_id: sha256(Buffer.from("out-of-grant")) };
+  outOfGrantRequest.binding_id = outOfGrantRequest.capture_id;
+  await expectArchiveHttpRejection(
+    await dispatchArchiveRequest(token, outOfGrantRequest, archiveDispatchContext),
+    403,
+    "ARCHIVE_HTTP_GRANT_MISSING_OR_EXPIRED",
+  );
+  const generationMismatchContext = {
+    ...archiveHandlerContext,
+    bucket: {
+      get: async (key) => {
+        const object = await runtime.bucket.get(key);
+        if (!object) return object;
+        return {
+          version: `${object.version}-unexpected-generation`,
+          size: object.size,
+          customMetadata: object.customMetadata,
+          arrayBuffer: async () => object.arrayBuffer(),
+        };
+      },
+    },
+  };
+  await expectArchiveHttpRejection(
+    await dispatchArchiveRequest(token, request, generationMismatchContext),
+    502,
+    "ARCHIVE_HTTP_READBACK_MISMATCH",
+  );
+  const tamperedStorageContext = {
+    ...archiveHandlerContext,
+    bucket: {
+      get: async (key) => {
+        const object = await runtime.bucket.get(key);
+        if (!object) return object;
+        const alteredPresentation = Buffer.from(originalPresentation);
+        alteredPresentation[0] ^= 0x01;
+        const tamperedGzip = gzipSync(alteredPresentation, { level: 9 });
+        const customMetadata = {
+          ...object.customMetadata,
+          fusou_storage_byte_length: String(tamperedGzip.byteLength),
+          fusou_storage_sha256: sha256(tamperedGzip),
+        };
+        return {
+          version: object.version,
+          size: tamperedGzip.byteLength,
+          customMetadata,
+          arrayBuffer: async () => tamperedGzip.buffer.slice(
+            tamperedGzip.byteOffset,
+            tamperedGzip.byteOffset + tamperedGzip.byteLength,
+          ),
+        };
+      },
+    },
+  };
+  await expectArchiveHttpRejection(
+    await dispatchArchiveRequest(token, request, tamperedStorageContext),
+    502,
+    "ARCHIVE_HTTP_READBACK_MISMATCH",
+  );
+
+  const presentationPath = join(run, "archive-readback-presentation.bin");
+  await writePrivateFile(presentationPath, artifacts.presentation);
+  let wasmBytes;
+  try {
+    wasmBytes = await readFile(join(workerRoot, "src/wasm/fusou_tlsn_verifier_bg.wasm"));
+    initVerifierWasm({ module: new WebAssembly.Module(wasmBytes) });
+  } catch (error) {
+    throw new Error(`archive Result verifier WASM initialization failed (${error instanceof Error ? error.message : `${typeof error} thrown`})`);
+  }
+  let independent;
+  try {
+    independent = await runIndependentRequireInfoCli(
+      presentationPath,
+      run,
+      resultVerificationConfig,
+      session,
+      identity,
+      trust,
+    );
+  } catch (error) {
+    throw new Error(`archive independent CLI failed (${error instanceof Error ? error.message : `${typeof error} thrown`})`);
+  }
+  const resultEnvelope = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(artifacts.result));
+  const signedResult = resultEnvelope.result;
+  const recoveredUnsignedResult = JSON.parse(independent.unsignedResultCanonicalJson);
+  const expectedUnsignedResult = { ...signedResult };
+  const recoveredUnsignedResultWithoutSignature = { ...recoveredUnsignedResult };
+  delete expectedUnsignedResult.signature;
+  delete recoveredUnsignedResultWithoutSignature.signature;
+  try {
+    assert.deepStrictEqual(recoveredUnsignedResultWithoutSignature, expectedUnsignedResult);
+  } catch {
+    const expectedFields = Object.keys(expectedUnsignedResult).sort();
+    const recoveredFields = Object.keys(recoveredUnsignedResultWithoutSignature).sort();
+    const mismatchedFields = expectedFields.filter((field) =>
+      Object.hasOwn(recoveredUnsignedResultWithoutSignature, field) &&
+      JSON.stringify(recoveredUnsignedResultWithoutSignature[field]) !== JSON.stringify(expectedUnsignedResult[field])
+    );
+    throw new Error(`Presentation-derived Result fields differ from the signed archive (${JSON.stringify({
+      missing_fields: expectedFields.filter((field) => !Object.hasOwn(recoveredUnsignedResultWithoutSignature, field)),
+      extra_fields: recoveredFields.filter((field) => !Object.hasOwn(expectedUnsignedResult, field)),
+      mismatched_fields: mismatchedFields,
+    })})`);
+  }
+  const resultRangeDisclosure = resultRangeDisclosureSummary(independent.unsignedResultCanonicalJson);
+  let reconstructedSignedResultJson;
+  try {
+    reconstructedSignedResultJson = attach_verifier_result_signature(
+      independent.unsignedResultCanonicalJson,
+      Buffer.from(signedResult.signature, "base64url"),
+    );
+  } catch {
+    throw new Error("Presentation-derived Result could not be signed with the archived signature");
+  }
+  if (!Buffer.from(reconstructedSignedResultJson).equals(Buffer.from(JSON.stringify(signedResult)))) {
+    throw new Error("Presentation-derived signed Result did not restore its exact canonical bytes");
+  }
+  const reconstructedEnvelopeBytes = Buffer.from(JSON.stringify({
+    ...resultEnvelope,
+    result: JSON.parse(reconstructedSignedResultJson),
+  }));
+  if (!reconstructedEnvelopeBytes.equals(Buffer.from(artifacts.result))) {
+    throw new Error("Presentation-derived signed Result did not restore the exact Result envelope bytes");
+  }
+  let restoredMemberId;
+  try {
+    restoredMemberId = verifyArchivedResult(
+      reconstructedEnvelopeBytes,
+      artifacts.presentation,
+      resultVerificationConfig,
+      session,
+      identity,
+      consumed.record,
+    );
+  } catch (error) {
+    throw new Error(`archive Result and consume receipt verification failed (${error instanceof Error ? error.message : `${typeof error} thrown`})`);
+  }
+  if (independent.memberId !== restoredMemberId) {
+    throw new Error("independent CLI member ID differs from the signed restored Result");
+  }
+  const presentationObject = await runtime.bucket.get(catalog.objects.presentation.object_key);
+  const resultObject = await runtime.bucket.get(catalog.objects.result.object_key);
+  const archiveFormat = archiveConfig.archive_format ?? "gzip";
+  const expectedStorageFormats = archiveFormat === "result-reference"
+    ? ["gzip-v1", "result-range-reference-gzip-v1"]
+    : archiveFormat === "gzip"
+      ? ["gzip-v1", "gzip-v1"]
+      : ["identity-v1", "identity-v1"];
+  if (
+    presentationObject?.customMetadata?.fusou_storage_format !== expectedStorageFormats[0] ||
+    resultObject?.customMetadata?.fusou_storage_format !== expectedStorageFormats[1]
+  ) {
+    throw new Error("local Production Queue archive storage formats differ from the selected test profile");
+  }
+  const observations = {
+    archive_readback: "PASS",
+    catalog_source: "Production Durable Object commitVerifiedResult",
+    archive_http_execution: "Miniflare Worker route with the actual DO/R2 bindings and normal OIDC verifier",
+    oidc: "RS256, pinned synthetic JWKS, normal verifier and claims checks",
+    synthetic_origin_trust_root: "explicit local-only harness seam",
+    presentation_sha256: sha256(artifacts.presentation),
+    presentation_bytes: artifacts.presentation.byteLength,
+    result_sha256: sha256(artifacts.result),
+    result_bytes: artifacts.result.byteLength,
+    catalog_sha256: sha256(Buffer.from(canonicalJson(catalog))),
+    result_signature: "VERIFIED",
+    consume_receipt: "VERIFIED",
+    independent_cli: "VERIFIED",
+    result_range_disclosure: resultRangeDisclosure,
+    result_restore_from_presentation: {
+      unsigned_fields_exact: true,
+      signed_result_bytes_exact: true,
+      result_envelope_bytes_exact: true,
+      signature_and_receipt_reverified: true,
+    },
+    session_binding: "VERIFIED",
+    archive_storage_format: archiveFormat,
+    result_reference_from_catalog_presentation: archiveFormat === "result-reference" ? "VERIFIED" : "NOT_SELECTED",
+    result_archive_http_ms: archiveHttpMetrics.result.duration_ms,
+    result_archive_http_response_bytes: archiveHttpMetrics.result.response_bytes,
+    result_reference_archive_gets: archiveFormat === "result-reference" ? 2 : 1,
+    oidc_negative_cases: 4,
+    archive_negative_cases: 3,
+  };
+  return observations;
+}
+
+async function performArchiveStorageComparison(run, runtime, sessionId) {
+  const normalArchiveReadback = await performArchiveReadback(run, runtime, sessionId);
+  const config = await readJson(join(run, "local-test-config.json"));
+  const archiveConfig = await readJson(join(run, "archive-readback-test-config.json"));
+  const identity = await requireIdentity(config);
+  const session = await requireSession(config, sessionId);
+  const { job, session: jobSession, trust } = await loadJobInputs(run);
+  if (
+    session.session_id !== archiveConfig.session_id ||
+    session.canonical_user_id !== identity.user_id ||
+    session.device_id !== identity.device_id ||
+    job.session_id !== session.session_id ||
+    archiveConfig.job_id !== job.job_id ||
+    sha256(Buffer.from(session.binding)) !== archiveConfig.binding_id
+  ) {
+    throw new Error("archive comparison inputs do not match the consumed test Session and Queue job");
+  }
+  const authority = runtime.namespace.getByName(archiveConfig.binding_id);
+  const consumedResponse = await authority.getConsumedVerificationResult({
+    session_id: session.session_id,
+    canonical_user_id: identity.user_id,
+    device_id: identity.device_id,
+    verification_job_id: archiveConfig.job_id,
+    now: Date.now(),
+  });
+  if (!consumedResponse?.ok || !consumedResponse.result?.archive_catalog) {
+    throw new Error("Production Durable Object has not committed the archive comparison capture");
+  }
+  const consumed = consumedResponse.result;
+  await assertConsumedArchiveCatalog(
+    consumed.archive_catalog,
+    consumed.record,
+    consumed.bytes,
+    consumed.verifier_execution_receipt_bytes,
+  );
+  const parsedMessage = verificationQueueMessageSchema.safeParse(
+    queueMessage(job, jobSession, trust, consumed.record),
+  );
+  if (!parsedMessage.success) {
+    throw new Error("consumed Production Queue record does not reconstruct a valid comparison message");
+  }
+  const comparisonMessage = {
+    ...parsedMessage.data,
+    verification_input_key: consumed.archive_catalog.objects.presentation.object_key,
+  };
+  const comparison = await runLocalArchiveStorageComparison({
+    sourceBucket: runtime.bucket,
+    identityBucket: runtime.identityArchiveBucket,
+    gzipBucket: runtime.gzipArchiveBucket,
+    canonicalResultBytes: consumed.bytes,
+    record: consumed.record,
+    message: comparisonMessage,
+    runtimeBundleBytes: runtime.runtimeBundleBytes,
+  });
+  const presentationHead = await runtime.bucket.head(consumed.archive_catalog.objects.presentation.object_key);
+  const resultHead = await runtime.bucket.head(consumed.record.result_object_key);
+  if (!presentationHead || !resultHead) {
+    throw new Error("actual Queue archive objects are missing from the source R2 bucket");
+  }
+  const resultReference = archiveConfig.archive_format === "result-reference"
+    ? {
+      format: "result-range-reference-gzip-v1",
+      objects: [
+        { role: "presentation", size_bytes: presentationHead.size },
+        { role: "result-reference", size_bytes: resultHead.size },
+      ],
+      object_count: 2,
+      total_bytes: presentationHead.size + resultHead.size,
+      result_archive_http_ms: normalArchiveReadback.result_archive_http_ms,
+      result_archive_http_response_bytes: normalArchiveReadback.result_archive_http_response_bytes,
+      additional_result_readback_gets: 1,
+      r2_gets_for_result_readback: 2,
+    }
+    : undefined;
+  return {
+    ...comparison,
+    ...(resultReference ? { result_reference: resultReference } : {}),
+    archive_http_later_readback_verified: normalArchiveReadback.archive_readback === "PASS",
+    compact_result_reference_candidate: await measureResultRangeReferenceCandidate({
+      run,
+      runtime,
+      config,
+      archiveConfig,
+      session,
+      identity,
+      trust,
+      record: consumed.record,
+      presentationObjectKey: consumed.archive_catalog.objects.presentation.object_key,
+      resultObjectKey: consumed.record.result_object_key,
+      canonicalResultBytes: consumed.bytes,
+      existingGzipBytes: comparison.gzip.total_bytes,
+    }),
+    comparison_storage: "isolated Miniflare R2 buckets; canonical inputs read from the consumed Production capture",
+  };
+}
+
+async function measureResultRangeReferenceCandidate({
+  run,
+  runtime,
+  config,
+  archiveConfig,
+  session,
+  identity,
+  trust,
+  record,
+  presentationObjectKey,
+  resultObjectKey,
+  canonicalResultBytes,
+  existingGzipBytes,
+}) {
+  const bucket = runtime.gzipArchiveBucket;
+  const rssBefore = process.memoryUsage().rss;
+  const candidatePrefix = `tlsn-result-range-reference/${archiveConfig.verification_attempt_id}/${randomUUID()}`;
+  const presentationKey = `${candidatePrefix}/presentation.bin`;
+  const resultReferenceKey = `${candidatePrefix}/result.reference`;
+  const presentationSource = await runtime.bucket.get(presentationObjectKey);
+  const resultSource = await runtime.bucket.get(resultObjectKey);
+  if (!presentationSource || !resultSource) {
+    throw new Error("consumed Production capture is missing a canonical archive object");
+  }
+  const [storedPresentation, storedResult] = await Promise.all([
+    presentationSource.arrayBuffer(),
+    resultSource.arrayBuffer(),
+  ]);
+  const { bytes: presentationBytes } = await decodeArchiveStorage(
+    new Uint8Array(storedPresentation),
+    presentationSource.customMetadata,
+  );
+  const { bytes: decodedResultBytes } = await decodeArchiveStorage(
+    new Uint8Array(storedResult),
+    resultSource.customMetadata,
+  );
+  const resultBytes = canonicalResultBytes instanceof Uint8Array
+    ? canonicalResultBytes
+    : decodedResultBytes;
+  if (
+    sha256(presentationBytes) !== record.presentation_id ||
+    sha256(resultBytes) !== record.result_sha256
+  ) {
+    throw new Error("compact Result candidate source differs from the consumed Production capture");
+  }
+
+  const candidateStartedAt = performance.now();
+  const referenceBuildStartedAt = performance.now();
+  const encodedReference = await encodeResultRangeReferenceStorage(resultBytes, record.presentation_id);
+  const reference = encodedReference.reference;
+  const referenceBytes = Buffer.from(encodedReference.reference_bytes);
+  const referenceEncodeAndGzipMs = performance.now() - referenceBuildStartedAt;
+
+  const presentationEncodeStartedAt = performance.now();
+  const encodedPresentation = await encodeArchiveStorage(presentationBytes, "gzip");
+  const presentationEncodeMs = performance.now() - presentationEncodeStartedAt;
+  const putStartedAt = performance.now();
+  await bucket.put(presentationKey, encodedPresentation.bytes, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: {
+      fusou_archive_candidate_format: "gzip-presentation-v1",
+      fusou_canonical_byte_length: String(presentationBytes.byteLength),
+      fusou_canonical_sha256: record.presentation_id,
+      ...encodedPresentation.metadata,
+    },
+  });
+  await bucket.put(resultReferenceKey, encodedReference.bytes, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: {
+      fusou_archive_candidate_format: "result-range-reference-v1",
+      fusou_canonical_result_byte_length: String(resultBytes.byteLength),
+      fusou_canonical_result_sha256: record.result_sha256,
+      fusou_presentation_sha256: record.presentation_id,
+      ...encodedReference.metadata,
+    },
+  });
+  const putMs = performance.now() - putStartedAt;
+
+  const readStartedAt = performance.now();
+  const [presentationObject, resultReferenceObject] = await Promise.all([
+    bucket.get(presentationKey),
+    bucket.get(resultReferenceKey),
+  ]);
+  if (!presentationObject || !resultReferenceObject) {
+    throw new Error("compact Result candidate R2 readback is missing an object");
+  }
+  const [presentationStoredBytes, resultReferenceStoredBytes] = await Promise.all([
+    presentationObject.arrayBuffer(),
+    resultReferenceObject.arrayBuffer(),
+  ]);
+  const presentationDecoded = await decodeArchiveStorage(
+    new Uint8Array(presentationStoredBytes),
+    presentationObject.customMetadata,
+  );
+  const referenceDecoded = await decodeArchiveStorage(
+    new Uint8Array(resultReferenceStoredBytes),
+    resultReferenceObject.customMetadata,
+  );
+  if (
+    presentationDecoded.format !== "gzip" ||
+    referenceDecoded.format !== "result-reference" ||
+    !Buffer.from(presentationDecoded.bytes).equals(Buffer.from(presentationBytes)) ||
+    presentationObject.customMetadata.fusou_canonical_sha256 !== record.presentation_id ||
+    resultReferenceObject.customMetadata.fusou_storage_format !== "result-range-reference-gzip-v1" ||
+    resultReferenceObject.customMetadata.fusou_archive_candidate_format !== "result-range-reference-v1" ||
+    resultReferenceObject.customMetadata.fusou_canonical_result_sha256 !== record.result_sha256 ||
+    resultReferenceObject.customMetadata.fusou_presentation_sha256 !== record.presentation_id
+  ) {
+    throw new Error("compact Result candidate R2 bytes or format metadata are inconsistent");
+  }
+  const readDecodeMs = performance.now() - readStartedAt;
+
+  const presentationPath = join(run, "archive-readback-presentation.bin");
+  await writePrivateFile(presentationPath, presentationDecoded.bytes);
+  const wasmBytes = await readFile(join(workerRoot, "src/wasm/fusou_tlsn_verifier_bg.wasm"));
+  initVerifierWasm({ module: new WebAssembly.Module(wasmBytes) });
+  const resultVerificationConfig = {
+    ...config,
+    verifier_key_id: archiveConfig.verifier_key_id,
+    notary_key_id: archiveConfig.notary_key_id,
+  };
+  const independentStartedAt = performance.now();
+  const independent = await runIndependentRequireInfoCli(
+    presentationPath,
+    run,
+    resultVerificationConfig,
+    session,
+    identity,
+    trust,
+  );
+  const independentVerifyMs = performance.now() - independentStartedAt;
+
+  const restoreStartedAt = performance.now();
+  const restoredResultBytes = await restoreArchivedResultRangeReference({
+    referenceBytes: referenceDecoded.bytes,
+    presentationBytes: presentationDecoded.bytes,
+    unsignedResultCanonicalJson: independent.unsignedResultCanonicalJson,
+    expectedPresentationSha256: record.presentation_id,
+    expectedResultSha256: record.result_sha256,
+    expectedResultByteLength: resultBytes.byteLength,
+    attachResultSignature: (unsignedJson, signatureBytes) =>
+      attach_verifier_result_signature(unsignedJson, signatureBytes),
+  });
+  const memberId = verifyArchivedResult(
+    restoredResultBytes,
+    presentationDecoded.bytes,
+    resultVerificationConfig,
+    session,
+    identity,
+    record,
+  );
+  if (
+    !Buffer.from(restoredResultBytes).equals(Buffer.from(resultBytes)) ||
+    memberId !== independent.memberId
+  ) {
+    throw new Error("compact Result candidate did not restore the exact signed Session Result");
+  }
+  const restoreVerifyMs = performance.now() - restoreStartedAt;
+
+  const differentSessionPresentationSha256 = sha256(
+    Buffer.from("different synthetic Session Presentation"),
+  );
+  await assert.rejects(restoreArchivedResultRangeReference({
+    referenceBytes: referenceDecoded.bytes,
+    presentationBytes: presentationDecoded.bytes,
+    unsignedResultCanonicalJson: independent.unsignedResultCanonicalJson,
+    expectedPresentationSha256: differentSessionPresentationSha256,
+    expectedResultSha256: record.result_sha256,
+    expectedResultByteLength: resultBytes.byteLength,
+    attachResultSignature: (unsignedJson, signatureBytes) =>
+      attach_verifier_result_signature(unsignedJson, signatureBytes),
+  }), /catalog-pinned evidence/);
+  const tamperedReference = JSON.parse(new TextDecoder().decode(referenceDecoded.bytes));
+  tamperedReference.envelope.result.signature =
+    `${tamperedReference.envelope.result.signature[0] === "A" ? "B" : "A"}${tamperedReference.envelope.result.signature.slice(1)}`;
+  await assert.rejects(restoreArchivedResultRangeReference({
+    referenceBytes: Buffer.from(JSON.stringify(tamperedReference)),
+    presentationBytes: presentationDecoded.bytes,
+    unsignedResultCanonicalJson: independent.unsignedResultCanonicalJson,
+    expectedPresentationSha256: record.presentation_id,
+    expectedResultSha256: record.result_sha256,
+    expectedResultByteLength: resultBytes.byteLength,
+    attachResultSignature: (unsignedJson, signatureBytes) =>
+      attach_verifier_result_signature(unsignedJson, signatureBytes),
+  }), /did not restore the exact signed Result bytes/);
+  const truncatedReference = new Uint8Array(resultReferenceStoredBytes).slice(0, -8);
+  await assert.rejects(
+    decodeArchiveStorage(truncatedReference, {
+      ...resultReferenceObject.customMetadata,
+      fusou_storage_byte_length: String(truncatedReference.byteLength),
+      fusou_storage_sha256: sha256(truncatedReference),
+    }),
+  );
+
+  const [presentationHead, resultReferenceHead] = await Promise.all([
+    bucket.head(presentationKey),
+    bucket.head(resultReferenceKey),
+  ]);
+  const objects = await bucket.list({ prefix: `${candidatePrefix}/`, limit: 10 });
+  if (!presentationHead || !resultReferenceHead || objects.objects.length !== 2) {
+    throw new Error("compact Result candidate physical R2 inventory is incomplete");
+  }
+  const totalBytes = presentationHead.size + resultReferenceHead.size;
+  const rssAfter = process.memoryUsage().rss;
+  return {
+    status: "LOCAL_R2_COMPARISON_COPY",
+    same_canonical_pair: true,
+    presentation_canonical_bytes: presentationBytes.byteLength,
+    result_canonical_bytes: resultBytes.byteLength,
+    result_reference_payload_bytes: referenceBytes.byteLength,
+    disclosed_range_bytes_replaced: reference.omitted_ranges.decoded_bytes,
+    disclosed_range_json_bytes_replaced: reference.omitted_ranges.json_bytes,
+    objects: [
+      { role: "presentation", size_bytes: presentationHead.size },
+      { role: "result-range-reference", size_bytes: resultReferenceHead.size },
+    ],
+    object_count: objects.objects.length,
+    total_bytes: totalBytes,
+    existing_gzip_total_bytes: existingGzipBytes,
+    saved_bytes_vs_gzip: existingGzipBytes - totalBytes,
+    reduction_percent_vs_gzip: Number((
+      (existingGzipBytes - totalBytes) / existingGzipBytes * 100
+    ).toFixed(2)),
+    r2_operations: { put: 2, get: 2, head: 2, list: 1 },
+    timings_ms: {
+      presentation_gzip: presentationEncodeMs,
+      result_reference_build_and_gzip: referenceEncodeAndGzipMs,
+      r2_put: putMs,
+      r2_get_and_decode: readDecodeMs,
+      independent_cli_verify: independentVerifyMs,
+      restore_signature_receipt_and_session: restoreVerifyMs,
+      total: performance.now() - candidateStartedAt,
+    },
+    admin_process_rss_sample_bytes: {
+      before: rssBefore,
+      after: rssAfter,
+      peak: "NOT_MEASURED",
+    },
+    restored_result: "EXACT_BYTES_SIGNATURE_CONSUME_RECEIPT_AND_SESSION_VERIFIED",
+    independent_cli: "VERIFIED",
+    different_session_presentation_digest_rejected: true,
+    changed_result_signature_rejected: true,
+    truncated_gzip_rejected: true,
+    normal_archive_http_support: "VERIFIED",
+  };
+}
+
 async function startAdminServer(run, runtime, token) {
   await writePrivateFile(join(run, "production-queue-admin-token"), `${token}\n`);
   const server = http.createServer((request, response) => {
@@ -1377,6 +2790,18 @@ async function startAdminServer(run, runtime, token) {
         response.end(JSON.stringify({ ...snapshot, queue_backlog_count: metrics.backlogCount }));
         return;
       }
+      if (request.method === "POST" && request.url === "/archive-readback") {
+        const result = await performArchiveReadback(run, runtime, body.session_id);
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(result));
+        return;
+      }
+      if (request.method === "POST" && request.url === "/archive-storage-comparison") {
+        const result = await performArchiveStorageComparison(run, runtime, body.session_id);
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(result));
+        return;
+      }
       if (request.method === "POST" && request.url === "/barrier/status") {
         const barrierResponse = await runtime.barrier.fetch(
           `https://queue-barrier.invalid/status?job_id=${encodeURIComponent(body.job_id)}`,
@@ -1396,12 +2821,17 @@ async function startAdminServer(run, runtime, token) {
       }
       response.writeHead(404).end();
     })().catch((error) => {
+      const message = error instanceof Error ? error.message : "unknown";
       console.error(JSON.stringify({
         event: "local-production-queue-admin-error",
-        error: error instanceof Error ? error.message : "unknown",
+        error: message,
       }));
-      if (!response.headersSent) response.writeHead(500);
-      response.end();
+      if (response.headersSent) {
+        response.end();
+        return;
+      }
+      response.writeHead(500, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ error: message }));
     });
   });
   await new Promise((resolveListen, reject) => {
@@ -1546,7 +2976,7 @@ async function serveWeb() {
 }
 
 async function requireIdentity(config) {
-  const identity = await readJson(config.identity_file);
+  const identity = await readJson(process.env.FUSOU_LOCAL_DEVICE_IDENTITY ?? config.identity_file);
   if (!identity?.access_token || !identity?.device_private_key_pkcs8) {
     throw new Error("a signed-in local Auth user and registered device are required");
   }
@@ -1560,12 +2990,192 @@ async function requireSession(config, sessionId) {
   return session;
 }
 
+async function prepareNotaryLoadSessions(primarySessionId) {
+  const run = runDirectory();
+  const config = await readJson(join(run, "local-test-config.json"));
+  const primarySession = await requireSession(config, primarySessionId);
+  const outputDirectory = dirname(presentationFilePath(run));
+  const poolDirectory = join(outputDirectory, "notary-load-sessions");
+  await mkdir(poolDirectory, { recursive: true, mode: 0o700 });
+  await chmod(poolDirectory, 0o700);
+  if ((await readdir(poolDirectory)).length !== 0) {
+    throw new Error("Notary load Session pool must be empty; use a fresh private output directory");
+  }
+
+  const workerEnvironment = parseEnvFile(await readFile(join(run, "worker.env"), "utf8"));
+  const privateKeyPkcs8 = workerEnvironment.TLSN_PRODUCTION_SESSION_AUTHORITY_SIGNING_PRIVATE_KEY_PKCS8;
+  if (typeof privateKeyPkcs8 !== "string" || !privateKeyPkcs8) {
+    throw new Error("local Session Authority signing key is unavailable");
+  }
+  const privateKey = createPrivateKey({
+    key: Buffer.from(privateKeyPkcs8, "base64url"),
+    format: "der",
+    type: "pkcs8",
+  });
+  const publicKeySpki = createPublicKey(privateKey)
+    .export({ format: "der", type: "spki" })
+    .toString("base64url");
+  if (publicKeySpki !== config.session_authority_public_key_spki) {
+    throw new Error("local Session Authority private key does not match the pinned public key");
+  }
+
+  const bindingPrefix = Buffer.from("FUSOU-ATTESTATION-BINDING-V1\0");
+  const commitmentPrefix = Buffer.from("FUSOU-SESSION-DEVICE-COMMITMENT-V1\0");
+  const deviceIdBytes = Buffer.from(primarySession.device_id, "utf8");
+  const deviceIdSha256 = createHash("sha256")
+    .update(Buffer.concat([commitmentPrefix, deviceIdBytes]))
+    .digest();
+  const sessionIds = new Set([primarySession.session_id]);
+  const deviceChallenges = new Set();
+  const now = Date.now();
+  for (let sequence = 2; sequence <= 10; sequence += 1) {
+    const sessionId = randomUUID();
+    const sessionBytes = Buffer.from(sessionId.replaceAll("-", ""), "hex");
+    const bindingNonce = randomBytes(32);
+    const binding = Buffer.concat([
+      bindingPrefix,
+      Buffer.from([0, sessionBytes.length]),
+      sessionBytes,
+      Buffer.from([0, bindingNonce.length]),
+      bindingNonce,
+    ]).toString("base64url");
+    const deviceChallenge = randomBytes(32);
+    const challengeEncoded = deviceChallenge.toString("base64url");
+    if (sessionIds.has(sessionId) || deviceChallenges.has(challengeEncoded)) {
+      throw new Error("generated duplicate Notary load Session or device challenge");
+    }
+    sessionIds.add(sessionId);
+    deviceChallenges.add(challengeEncoded);
+    const issuedAtMs = now + sequence;
+    const expiresAtMs = issuedAtMs + 30 * 60 * 1000;
+    const signingBytes = attestationSessionContextGrantSigningBytes({
+      signerKeyId: config.session_authority_key_id,
+      sessionId,
+      bindingValue: binding,
+      deviceIdSha256,
+      deviceChallenge,
+      issuedAtMs,
+      expiresAtMs,
+    });
+    const signature = sign(null, Buffer.from(signingBytes), privateKey);
+    const sessionContextGrant = Buffer.concat([Buffer.from(signingBytes), signature])
+      .toString("base64url");
+    await writeJsonPrivate(join(poolDirectory, `load-session-${String(sequence).padStart(2, "0")}.json`), {
+      schema_version: 1,
+      session_id: sessionId,
+      device_id: primarySession.device_id,
+      binding,
+      device_challenge: challengeEncoded,
+      session_context_grant: sessionContextGrant,
+      source: "worker-session-authority-signed-test-load-grant",
+      issued_at_ms: issuedAtMs,
+      expires_at_ms: expiresAtMs,
+    });
+  }
+  process.stdout.write(JSON.stringify({
+    primary_session_distinct: true,
+    load_grants_written: 9,
+    unique_session_ids: sessionIds.size === 10,
+    unique_device_challenges: deviceChallenges.size === 9,
+    session_authority_public_key_matches: true,
+    source: "worker-session-authority-signed-test-load-grant",
+  }) + "\n");
+}
+
+async function issueSession() {
+  const run = runDirectory();
+  const config = await readJson(join(run, "local-test-config.json"));
+  for (const endpoint of [config.web_url, config.worker_url]) {
+    const url = new URL(endpoint);
+    if (url.protocol !== "http:" || !["127.0.0.1", "localhost"].includes(url.hostname)) {
+      throw new Error("local Session issuance must use loopback WEB and Worker endpoints");
+    }
+  }
+  const identity = await requireIdentity(config);
+  const challengeUrl = new URL("/api/auth/anonymous-sync/v2/challenge", config.web_url);
+  challengeUrl.searchParams.set("device_id", identity.device_id);
+  const challengeResponse = await fetch(challengeUrl, { redirect: "manual" });
+  if (!challengeResponse.ok || challengeResponse.status >= 300) {
+    throw new Error(`local device challenge request returned HTTP ${challengeResponse.status}`);
+  }
+  const challenge = await challengeResponse.json();
+  const challengeExpiresAtMilliseconds =
+    typeof challenge?.expires_at === "number" && Number.isSafeInteger(challenge.expires_at)
+      ? challenge.expires_at * 1000
+      : Number.NaN;
+  if (
+    typeof challenge?.nonce !== "string" ||
+    !/^[a-f0-9]{64}$/.test(challenge.nonce) ||
+    !Number.isSafeInteger(challengeExpiresAtMilliseconds) ||
+    challengeExpiresAtMilliseconds <= Date.now()
+  ) {
+    throw new Error("local device challenge response is invalid or expired");
+  }
+  const privateKey = createPrivateKey({
+    key: Buffer.from(identity.device_private_key_pkcs8, "base64url"),
+    format: "der",
+    type: "pkcs8",
+  });
+  const response = await fetch(`${config.worker_url}/attestation/session`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${identity.access_token}`,
+      apikey: config.supabase_anon_key,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      device_id: identity.device_id,
+      nonce: challenge.nonce,
+      sig: sign(null, Buffer.from(challenge.nonce, "utf8"), privateKey).toString("base64"),
+    }),
+    redirect: "manual",
+  });
+  const session = await response.json();
+  const sessionExpiresAt = Date.parse(session?.expires_at);
+  const sessionChecks = {
+    session_id: typeof session?.session_id === "string" && /^[0-9a-f-]{36}$/i.test(session.session_id),
+    device_id_matches: session?.device_id === identity.device_id,
+    binding_challenge: typeof session?.challenge === "string",
+    binding: typeof session?.binding === "string",
+    device_challenge: typeof session?.device_challenge === "string",
+    expires_at: Number.isFinite(sessionExpiresAt) && sessionExpiresAt > Date.now(),
+    receipt: Boolean(session?.session_receipt),
+    context_grant: Boolean(session?.session_context_grant),
+  };
+  if (
+    response.status !== 201 ||
+    Object.values(sessionChecks).some((valid) => !valid)
+  ) {
+    const responseKeys = session && typeof session === "object" ? Object.keys(session) : [];
+    throw new Error(`Worker Session issuance failed validation: ${JSON.stringify({
+      status: response.status,
+      error: typeof session?.error === "string" ? session.error : undefined,
+      response_keys: responseKeys,
+      checks: sessionChecks,
+    })}`);
+  }
+  const sessionsDirectory = resolve(config.sessions_directory);
+  await mkdir(sessionsDirectory, { recursive: true, mode: 0o700 });
+  const sessionPath = join(sessionsDirectory, `${session.session_id}.json`);
+  await writeJsonPrivate(sessionPath, {
+    ...session,
+    canonical_user_id: identity.user_id,
+    device_auth_nonce: challenge.nonce,
+  });
+  process.stdout.write(JSON.stringify({
+    issued: true,
+    session_id: session.session_id,
+    expires_at: session.expires_at,
+    session_file: sessionPath,
+  }) + "\n");
+}
+
 async function submitPresentation(sessionId) {
   const run = runDirectory();
   const config = await readJson(join(run, "local-test-config.json"));
   const identity = await requireIdentity(config);
   const session = await requireSession(config, sessionId);
-  const presentationPath = join(run, "production-local-ca-presentation.bin");
+  const presentationPath = presentationFilePath(run);
   const presentation = await readFile(presentationPath);
   if (!presentation.length) throw new Error("Complete Presentation is empty");
   const challenge = Buffer.from(session.device_challenge, "base64url");
@@ -1637,8 +3247,18 @@ async function adminRequest(run, path, body) {
     body: JSON.stringify(body),
     redirect: "manual",
   });
-  const result = await response.json();
-  if (!response.ok) throw new Error(`local Production Queue admin returned HTTP ${response.status}`);
+  const responseBody = await response.text();
+  let result;
+  try {
+    result = JSON.parse(responseBody);
+  } catch {
+    throw new Error(`local Production Queue admin returned invalid JSON with HTTP ${response.status}`);
+  }
+  if (!response.ok) {
+    throw new Error(
+      `local Production Queue admin returned HTTP ${response.status}${typeof result?.error === "string" ? ` (${result.error})` : ""}`,
+    );
+  }
   return result;
 }
 
@@ -1692,10 +3312,10 @@ function comparableState(snapshot) {
   });
 }
 
-async function dispatchMessage(run, message) {
+async function dispatchMessage(run, message, allowedDispositions = ["ack"]) {
   const response = await adminRequest(run, "/dispatch", { message });
-  if (response.disposition !== "ack") {
-    throw new Error(`mismatched Queue delivery was not acknowledged: ${response.disposition}`);
+  if (!allowedDispositions.includes(response.disposition)) {
+    throw new Error(`Queue delivery returned unexpected disposition: ${response.disposition}`);
   }
   return response;
 }
@@ -1864,6 +3484,8 @@ async function status(jobId) {
   const deadline = Date.now() + 120_000;
   let response;
   let body;
+  let responseBytes;
+  let terminalOutcome;
   while (Date.now() < deadline) {
     response = await fetch(`${config.worker_url}/verify/tlsn/status`, {
       method: "POST",
@@ -1882,50 +3504,139 @@ async function status(jobId) {
       }),
       redirect: "manual",
     });
-    const bytes = Buffer.from(await response.arrayBuffer());
+    responseBytes = Buffer.from(await response.arrayBuffer());
     try {
-      body = JSON.parse(bytes.toString("utf8"));
+      body = JSON.parse(responseBytes.toString("utf8"));
     } catch {
       body = null;
     }
-    if (response.status === 200) break;
+    if (response.status === 200) {
+      if (body?.verified === false && body?.status === "not_verified") {
+        terminalOutcome = "not_verified";
+        break;
+      }
+      if (
+        body?.verified === true &&
+        typeof body?.result?.signature === "string" &&
+        typeof body?.result?.verified_member_id === "string"
+      ) {
+        terminalOutcome = "verified";
+        break;
+      }
+      throw new Error("status endpoint returned an unexpected terminal body");
+    }
     if (response.status !== 202) throw new Error(`status endpoint returned unexpected HTTP ${response.status}`);
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
   }
-  if (response?.status !== 200 || body?.verified !== false || body?.status !== "not_verified") {
-    throw new Error("Production Worker did not report the expected terminal unverified status");
+  if (response?.status !== 200 || !terminalOutcome) {
+    throw new Error("Production Worker did not report a terminal verification status");
   }
   const snapshot = await inspectFromAdmin(run, job);
-  const successArchives = snapshot.objects.filter((object) => {
-    const match = /^tlsn-verification\/([^/]+)\/(.+)$/.exec(object.key);
-    return match !== null && (match[1] !== job.job_id || match[2] === "result.json");
-  });
+  if (terminalOutcome === "not_verified") {
+    const successArchives = snapshot.objects.filter((object) => {
+      const match = /^tlsn-verification\/([^/]+)\/(.+)$/.exec(object.key);
+      return match !== null && (match[1] !== job.job_id || match[2] === "result.json");
+    });
+    if (snapshot.status !== "failed" || snapshot.result_sha256 !== null || successArchives.length > 0) {
+      throw new Error("Production verification failure created a Result or success archive");
+    }
+    await writeJsonPrivate(join(run, "production-queue-outcome.json"), {
+      job_id: jobId,
+      status_http_status: response.status,
+      verified: false,
+      status: "not_verified",
+      verification_failure_code: snapshot.verification_failure_code,
+      result_sha256: snapshot.result_sha256,
+      objects: snapshot.objects.map(({ key, size, sha256: digest }) => ({ key, size, sha256: digest })),
+    });
+    process.stdout.write(JSON.stringify({
+      status_http_status: response.status,
+      verified: false,
+      status: "not_verified",
+      verification_failure_code: snapshot.verification_failure_code,
+      result_committed: false,
+      success_archive_object_count: successArchives.length,
+      queue_backlog_count: snapshot.queue_backlog_count,
+      r2_objects: snapshot.objects,
+      session_matches: session.session_id === job.session_id,
+    }) + "\n");
+    return;
+  }
+  const resultSha256 = sha256(responseBytes);
   if (
-    snapshot.status !== "failed" ||
-    snapshot.result_sha256 !== null ||
-    successArchives.length > 0
+    snapshot.status !== "consumed" ||
+    snapshot.result_sha256 !== resultSha256 ||
+    !snapshot.result_object_key ||
+    snapshot.queue_backlog_count !== 0
   ) {
-    throw new Error("Production certificate rejection created a Result or success archive");
+    throw new Error("Production Worker result, DO status, or Queue completion did not agree");
   }
   await writeJsonPrivate(join(run, "production-queue-outcome.json"), {
     job_id: jobId,
     status_http_status: response.status,
-    verified: body.verified,
-    status: body.status,
-    verification_failure_code: snapshot.verification_failure_code,
-    result_sha256: snapshot.result_sha256,
+    verified: true,
+    status: "verified",
+    result_sha256: resultSha256,
+    result_bytes: responseBytes.byteLength,
+    result_object_key: snapshot.result_object_key,
     objects: snapshot.objects.map(({ key, size, sha256: digest }) => ({ key, size, sha256: digest })),
   });
   process.stdout.write(JSON.stringify({
     status_http_status: response.status,
-    verified: body.verified,
-    status: body.status,
-    verification_failure_code: snapshot.verification_failure_code,
-    result_committed: false,
-    success_archive_object_count: successArchives.length,
+    verified: true,
+    status: "verified",
+    result_committed: true,
+    result_sha256: resultSha256,
+    result_bytes: responseBytes.byteLength,
+    result_object_key: snapshot.result_object_key,
     queue_backlog_count: snapshot.queue_backlog_count,
     r2_objects: snapshot.objects,
     session_matches: session.session_id === job.session_id,
+  }) + "\n");
+}
+
+async function verifyQueueRedelivery(jobId) {
+  const run = runDirectory();
+  const { job, session, trust } = await loadJobInputs(run);
+  if (job.job_id !== jobId) throw new Error("job ID does not match the saved Queue job");
+  const before = await inspectFromAdmin(run, job);
+  if (
+    before.status !== "consumed" ||
+    !before.result_sha256 ||
+    !before.result_object_key ||
+    before.queue_backlog_count !== 0
+  ) {
+    throw new Error("Queue redelivery requires a terminal consumed job");
+  }
+  const validMessage = verificationQueueMessageSchema.safeParse(queueMessage(job, session, trust, before));
+  if (!validMessage.success) throw new Error("saved Queue job does not reconstruct a valid redelivery message");
+  const beforeArchive = await adminRequest(run, "/archive-readback", { session_id: session.session_id });
+  if (beforeArchive.archive_readback !== "PASS") throw new Error("pre-redelivery archive readback failed");
+  const delivery = await dispatchMessage(run, validMessage.data, ["ack", "confirm_result"]);
+  const after = await inspectFromAdmin(run, job);
+  if (comparableState(after) !== comparableState(before) || after.queue_backlog_count !== 0) {
+    throw new Error("Queue redelivery changed the consumed DO result or R2 objects");
+  }
+  const afterArchive = await adminRequest(run, "/archive-readback", { session_id: session.session_id });
+  if (
+    afterArchive.archive_readback !== "PASS" ||
+    afterArchive.catalog_sha256 !== beforeArchive.catalog_sha256 ||
+    afterArchive.presentation_sha256 !== beforeArchive.presentation_sha256 ||
+    afterArchive.result_sha256 !== beforeArchive.result_sha256
+  ) {
+    throw new Error("Queue redelivery changed the committed archive catalog or its canonical bytes");
+  }
+  process.stdout.write(JSON.stringify({
+    redelivery_disposition: delivery.disposition,
+    consumed_status_unchanged: true,
+    queue_backlog_count: after.queue_backlog_count,
+    r2_object_count_before: before.objects.length,
+    r2_object_count_after: after.objects.length,
+    catalog_sha256: afterArchive.catalog_sha256,
+    result_sha256: afterArchive.result_sha256,
+    result_signature: afterArchive.result_signature,
+    consume_receipt: afterArchive.consume_receipt,
+    independent_cli: afterArchive.independent_cli,
   }) + "\n");
 }
 
@@ -2009,16 +3720,46 @@ async function releaseBarrier(jobId) {
   process.stdout.write(JSON.stringify({ job_id: jobId, barrier_released: true }) + "\n");
 }
 
+async function archiveReadback(sessionId) {
+  const run = runDirectory();
+  const result = await adminRequest(run, "/archive-readback", { session_id: sessionId });
+  if (result.archive_readback !== "PASS" || result.independent_cli !== "VERIFIED") {
+    throw new Error("local Production Queue archive readback did not complete independent verification");
+  }
+  process.stdout.write(JSON.stringify(result) + "\n");
+}
+
+async function archiveStorageComparison(sessionId) {
+  const run = runDirectory();
+  const result = await adminRequest(run, "/archive-storage-comparison", { session_id: sessionId });
+  if (
+    result.same_canonical_pair !== true ||
+    result.archive_http_later_readback_verified !== true ||
+    !(result.gzip.total_bytes < result.identity.total_bytes) ||
+    (result.result_reference &&
+      !(result.result_reference.total_bytes < result.gzip.total_bytes))
+  ) {
+    throw new Error("same-evidence local R2 storage comparison did not verify both canonical forms");
+  }
+  process.stdout.write(JSON.stringify(result) + "\n");
+}
+
 const [command, firstArgument, secondArgument] = process.argv.slice(2);
 try {
   if (command === "configure") {
     await configure();
+  } else if (command === "configure-archive-readback" && firstArgument) {
+    await configureArchiveReadback(firstArgument, secondArgument);
   } else if (command === "build-notary") {
     await buildNotary();
+  } else if (command === "prepare-notary-load-sessions" && firstArgument) {
+    await prepareNotaryLoadSessions(firstArgument);
+  } else if (command === "issue-session") {
+    await issueSession();
   } else if (command === "prepare-fixture-credentials") {
     await prepareFixtureCredentials();
   } else if (command === "prepare-fixture") {
-    await prepareFixture();
+    await prepareFixture(firstArgument);
   } else if (command === "inspect-wasm") {
     await inspectPresentationWithProductionWasm();
   } else if (command === "diagnostic-tests") {
@@ -2037,12 +3778,18 @@ try {
     await runMismatches(firstArgument, secondArgument);
   } else if (command === "status" && firstArgument) {
     await status(firstArgument);
+  } else if (command === "redeliver" && firstArgument) {
+    await verifyQueueRedelivery(firstArgument);
   } else if (command === "verify-logs" && firstArgument) {
     await verifyLogs(firstArgument);
   } else if (command === "release" && firstArgument) {
     await releaseBarrier(firstArgument);
+  } else if (command === "archive-readback" && firstArgument) {
+    await archiveReadback(firstArgument);
+  } else if (command === "archive-storage-comparison" && firstArgument) {
+    await archiveStorageComparison(firstArgument);
   } else {
-    console.error("Usage: local-production-queue-test.mjs <prepare-fixture-credentials|configure|build-notary|prepare-fixture|inspect-wasm|diagnostic-tests|serve-web|serve|health|callback-probe|submit SESSION_ID|mismatches JOB_ID processing|mismatches JOB_ID lease|status JOB_ID|verify-logs JOB_ID|release JOB_ID>");
+    console.error("Usage: local-production-queue-test.mjs <prepare-fixture-credentials|configure|configure-archive-readback SESSION_ID [identity|gzip|result-reference]|build-notary|prepare-notary-load-sessions SESSION_ID|issue-session|prepare-fixture [SESSION_ID]|inspect-wasm|diagnostic-tests|serve-web|serve|health|callback-probe|submit SESSION_ID|mismatches JOB_ID processing|mismatches JOB_ID lease|status JOB_ID|redeliver JOB_ID|verify-logs JOB_ID|release JOB_ID|archive-readback SESSION_ID|archive-storage-comparison SESSION_ID>");
     process.exitCode = 2;
   }
 } catch (error) {

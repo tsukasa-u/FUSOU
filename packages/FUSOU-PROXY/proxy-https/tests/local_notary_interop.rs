@@ -17,7 +17,7 @@ use fusou_tlsn_verifier::{
     ParserLimits, RevealedRange, BINDING_PREFIX,
 };
 use proxy_https::{
-    exchange_lifecycle::{ExchangeLifecycle, ExchangePolicy, NotaryAttestationLimit},
+    exchange_lifecycle::{ExchangeLifecycle, ExchangePolicy, ExchangeStop, NotaryAttestationLimit},
     experimental_tlsn::{sha256, SerializedOriginRequest, TlsnOriginCapture, TlsnOriginTransport},
     notary_wire::{self, verifying_key_from_private_key},
     production_tlsn::{
@@ -47,7 +47,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc, OnceLock,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tlsn::{
     attestation::signing::VerifyingKey,
@@ -58,7 +58,7 @@ use tlsn::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::mpsc,
+    sync::{mpsc, oneshot},
     task::JoinHandle,
     time::{sleep, timeout},
 };
@@ -194,19 +194,45 @@ fn write_file(path: &Path, bytes: &[u8], private: bool) {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options
-        .open(path)
-        .expect("create test key/configuration file");
+    let mut file = options.open(path).unwrap_or_else(|error| {
+        panic!(
+            "create test key/configuration file {}: {error}",
+            path.display()
+        )
+    });
     file.write_all(bytes)
         .expect("write test key/configuration file");
     file.sync_all().expect("sync test key/configuration file");
+}
+
+fn replace_file(path: &Path, bytes: &[u8], private: bool) {
+    let temporary_path = path.with_extension(format!("tmp-{}", Uuid::new_v4().simple()));
+    write_file(&temporary_path, bytes, private);
+    if let Err(error) = fs::rename(&temporary_path, path) {
+        let _ = fs::remove_file(&temporary_path);
+        panic!("replace test measurement file {}: {error}", path.display());
+    }
 }
 
 struct NotaryProcess {
     child: Child,
     ready_file: PathBuf,
     endpoint: String,
+    stderr_reader: Option<std::thread::JoinHandle<io::Result<Vec<u8>>>>,
+    stderr_buffer: Vec<u8>,
+    scope_unit: Option<String>,
+}
+
+fn start_notary_stderr_reader(
     stderr: Option<ChildStderr>,
+) -> Option<std::thread::JoinHandle<io::Result<Vec<u8>>>> {
+    stderr.map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut buffer = Vec::new();
+            stderr.read_to_end(&mut buffer)?;
+            Ok(buffer)
+        })
+    })
 }
 
 impl NotaryProcess {
@@ -263,12 +289,14 @@ impl NotaryProcess {
         let mut child = command
             .spawn()
             .map_err(|error| format!("start separate local Notary process: {error}"))?;
-        let stderr = child.stderr.take();
+        let stderr_reader = start_notary_stderr_reader(child.stderr.take());
         let mut process = Self {
             child,
             ready_file,
             endpoint: String::new(),
-            stderr,
+            stderr_reader,
+            stderr_buffer: Vec::new(),
+            scope_unit: None,
         };
         for _ in 0..500 {
             if let Ok(value) = fs::read_to_string(&process.ready_file) {
@@ -294,14 +322,88 @@ impl NotaryProcess {
     }
 
     fn read_stderr(&mut self) -> Result<Vec<u8>, String> {
-        let Some(mut stderr) = self.stderr.take() else {
-            return Ok(Vec::new());
+        self.collect_stderr()?;
+        Ok(self.stderr_buffer.clone())
+    }
+
+    fn collect_stderr(&mut self) -> Result<(), String> {
+        let Some(reader) = self.stderr_reader.take() else {
+            return Ok(());
         };
-        let mut output = Vec::new();
-        stderr
-            .read_to_end(&mut output)
+        let bytes = reader
+            .join()
+            .map_err(|_| "local Notary stderr reader panicked")?
             .map_err(|error| format!("read Notary standard error: {error}"))?;
-        Ok(output)
+        self.stderr_buffer.extend(bytes);
+        Ok(())
+    }
+
+    fn cgroup_memory_metric(&self, metric: &str) -> Result<Option<u64>, String> {
+        let Some(unit) = &self.scope_unit else {
+            return Ok(None);
+        };
+        let output = Command::new("systemctl")
+            .args(["--user", "show", "--property=ControlGroup", "--value", unit])
+            .output()
+            .map_err(|error| format!("read local Notary cgroup path: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "read local Notary cgroup path returned {}",
+                output.status
+            ));
+        }
+        let control_group = String::from_utf8_lossy(&output.stdout);
+        let control_group = control_group.trim();
+        if control_group.is_empty() {
+            if metric != "memory.peak" {
+                return Ok(None);
+            }
+            let peak = Command::new("systemctl")
+                .args(["--user", "show", "--property=MemoryPeak", "--value", unit])
+                .output()
+                .map_err(|error| format!("read local Notary peak memory: {error}"))?;
+            if !peak.status.success() {
+                return Err(format!(
+                    "read local Notary peak memory returned {}",
+                    peak.status
+                ));
+            }
+            let value = String::from_utf8_lossy(&peak.stdout);
+            let value = value.trim();
+            if value.is_empty() || value == "[not set]" {
+                return Ok(None);
+            }
+            return value
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|error| format!("parse local Notary peak memory: {error}"));
+        }
+        let relative = control_group
+            .strip_prefix('/')
+            .ok_or("local Notary cgroup path is not absolute")?;
+        if relative.is_empty()
+            || relative
+                .split('/')
+                .any(|component| component.is_empty() || component == "." || component == "..")
+        {
+            return Err("local Notary cgroup path is invalid".to_owned());
+        }
+        let path = Path::new("/sys/fs/cgroup").join(relative).join(metric);
+        let value = fs::read_to_string(path)
+            .map_err(|error| format!("read local Notary cgroup {metric}: {error}"))?;
+        let value = value
+            .trim()
+            .parse::<u64>()
+            .map_err(|error| format!("parse local Notary cgroup {metric}: {error}"))?;
+        Ok(Some(value))
+    }
+
+    fn memory_current_bytes(&self) -> Option<u64> {
+        self.cgroup_memory_metric("memory.current").ok().flatten()
+    }
+
+    fn memory_peak_bytes(&self) -> Option<u64> {
+        self.cgroup_memory_metric("memory.peak").ok().flatten()
     }
 
     fn guard_notary_child(command: &mut Command) {
@@ -328,41 +430,75 @@ impl NotaryProcess {
     }
 
     fn stop(&mut self) -> Result<ExitStatus, String> {
-        if self
+        let is_running = self
             .child
             .try_wait()
             .map_err(|error| format!("inspect local Notary process: {error}"))?
-            .is_none()
-        {
-            #[cfg(unix)]
-            {
-                let result = unsafe {
-                    libc::kill(
-                        i32::try_from(self.child.id())
-                            .map_err(|_| "local Notary process ID is out of range")?,
-                        libc::SIGTERM,
-                    )
-                };
-                if result != 0 {
-                    return Err(format!(
-                        "send termination signal to local Notary process: {}",
-                        std::io::Error::last_os_error()
-                    ));
+            .is_none();
+        let scoped_memory = if self.scope_unit.is_some() {
+            Some((
+                self.cgroup_memory_metric("memory.peak")?,
+                self.cgroup_memory_metric("memory.current")?,
+            ))
+        } else {
+            None
+        };
+        if is_running {
+            if let Some(unit) = &self.scope_unit {
+                let result = Command::new("systemctl")
+                    .args(["--user", "stop", unit])
+                    .status()
+                    .map_err(|error| format!("stop local Notary cgroup: {error}"))?;
+                if !result.success() {
+                    return Err(format!("stop local Notary cgroup returned {result}"));
                 }
+            } else {
+                #[cfg(unix)]
+                {
+                    let result = unsafe {
+                        libc::kill(
+                            i32::try_from(self.child.id())
+                                .map_err(|_| "local Notary process ID is out of range")?,
+                            libc::SIGTERM,
+                        )
+                    };
+                    if result != 0 {
+                        return Err(format!(
+                            "send termination signal to local Notary process: {}",
+                            std::io::Error::last_os_error()
+                        ));
+                    }
+                }
+                #[cfg(not(unix))]
+                self.child
+                    .kill()
+                    .map_err(|error| format!("stop local Notary process: {error}"))?;
             }
-            #[cfg(not(unix))]
-            self.child
-                .kill()
-                .map_err(|error| format!("stop local Notary process: {error}"))?;
         }
         let status = self
             .child
             .wait()
             .map_err(|error| format!("wait for local Notary process: {error}"))?;
+        self.collect_stderr()?;
+        for line in String::from_utf8_lossy(&self.stderr_buffer).lines() {
+            if line.starts_with("MPC_PHASE,") || line.starts_with("MPC_ACTIVE,") {
+                eprintln!("{line}");
+            }
+        }
         match fs::remove_file(&self.ready_file) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("remove Notary readiness file: {error}")),
+        }
+        if let Some((peak, current)) = scoped_memory {
+            println!(
+                "NOTARY_CGROUP_MEMORY_PEAK_BYTES={}",
+                peak.map_or_else(|| "unavailable".to_owned(), |value| value.to_string())
+            );
+            println!(
+                "NOTARY_CGROUP_MEMORY_CURRENT_BEFORE_STOP_BYTES={}",
+                current.map_or_else(|| "unavailable".to_owned(), |value| value.to_string())
+            );
         }
         Ok(status)
     }
@@ -371,11 +507,24 @@ impl NotaryProcess {
 impl Drop for NotaryProcess {
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
+            if let Some(unit) = &self.scope_unit {
+                let _ = Command::new("systemctl")
+                    .args(["--user", "stop", unit])
+                    .status();
+            } else {
+                let _ = self.child.kill();
+            }
         }
         let _ = self.child.wait();
+        let _ = self.collect_stderr();
         let _ = fs::remove_file(&self.ready_file);
     }
+}
+
+enum OriginClose {
+    AfterResponse,
+    WhenRequested,
+    TestGate(oneshot::Sender<()>, oneshot::Receiver<()>),
 }
 
 struct LoopbackOrigin {
@@ -388,6 +537,19 @@ struct LoopbackOrigin {
 
 impl LoopbackOrigin {
     async fn start(credentials: &Credentials) -> Self {
+        Self::start_with_response(
+            credentials,
+            http_response(ORIGIN_RESPONSE_BODY),
+            OriginClose::AfterResponse,
+        )
+        .await
+    }
+
+    async fn start_with_response(
+        credentials: &Credentials,
+        response: Vec<u8>,
+        mut close: OriginClose,
+    ) -> Self {
         RUSTLS_PROVIDER.get_or_init(|| {
             let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         });
@@ -409,7 +571,6 @@ impl LoopbackOrigin {
         let (sender, requests) = mpsc::unbounded_channel();
         let request_count = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&request_count);
-        let response = http_response();
         let response_for_server = response.clone();
         let task = tokio::spawn(async move {
             loop {
@@ -430,9 +591,40 @@ impl LoopbackOrigin {
                     }
                     request.extend_from_slice(&buffer[..read]);
                     if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        let close_requested = request.split(|byte| *byte == b'\n').any(|line| {
+                            line.strip_suffix(b"\r")
+                                .unwrap_or(line)
+                                .eq_ignore_ascii_case(b"connection: close")
+                        });
                         count.fetch_add(1, Ordering::AcqRel);
                         let _ = sender.send(request);
-                        let _ = stream.write_all(&response_for_server).await;
+                        if stream.write_all(&response_for_server).await.is_err() {
+                            break;
+                        }
+                        if matches!(close, OriginClose::WhenRequested) && !close_requested {
+                            if stream.flush().await.is_ok() {
+                                // Model a persistent server that has finished the response.
+                                while matches!(stream.read(&mut buffer).await, Ok(1..)) {}
+                            }
+                            break;
+                        }
+                        if matches!(close, OriginClose::TestGate(..)) {
+                            let OriginClose::TestGate(response_written, allow_close) =
+                                std::mem::replace(&mut close, OriginClose::AfterResponse)
+                            else {
+                                unreachable!()
+                            };
+                            stream
+                                .flush()
+                                .await
+                                .expect("flush synthetic HTTPS response");
+                            response_written
+                                .send(())
+                                .expect("notify test of full response write");
+                            allow_close
+                                .await
+                                .expect("test releases the synthetic origin");
+                        }
                         let _ = stream.shutdown().await;
                         break;
                     }
@@ -477,13 +669,13 @@ impl LoopbackOrigin {
     }
 }
 
-fn http_response() -> Vec<u8> {
+fn http_response(body: &[u8]) -> Vec<u8> {
     let mut response = format!(
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        ORIGIN_RESPONSE_BODY.len()
+        body.len()
     )
     .into_bytes();
-    response.extend_from_slice(ORIGIN_RESPONSE_BODY);
+    response.extend_from_slice(body);
     response
 }
 
@@ -610,7 +802,9 @@ fn origin_config_for(
 }
 
 fn lifecycle() -> ExchangeLifecycle {
-    ExchangePolicy::from_millis(Some("60000"), Some("5000"))
+    let exchange_timeout =
+        std::env::var("FUSOU_TEST_TLSN_EXCHANGE_TIMEOUT_MS").unwrap_or_else(|_| "60000".to_owned());
+    ExchangePolicy::from_millis(Some(&exchange_timeout), Some("5000"))
         .expect("configure test exchange timeouts")
         .start()
         .expect("start test exchange lifecycle")
@@ -845,6 +1039,228 @@ fn assert_headerless_request(actual: &[u8], expected: &[u8]) {
         );
     }
     assert!(!actual.windows(1).any(|window| window == b"?"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deferred_response_waits_for_origin_close_after_complete_http_write() {
+    let _ = tracing_subscriber::fmt()
+        .pretty()
+        .with_file(false)
+        .with_line_number(false)
+        .with_target(true)
+        .compact()
+        .with_ansi(false)
+        .with_test_writer()
+        .with_max_level(tracing::Level::INFO)
+        .try_init();
+    let workspace = TestWorkspace::new();
+    let credentials = Credentials::new();
+    let files = NotaryFiles::initialize(&workspace, &credentials);
+    let mut notary =
+        NotaryProcess::spawn(&workspace, &files, "none").expect("start separate local Notary");
+
+    let mut immediate = LoopbackOrigin::start(&credentials).await;
+    let grant = fresh_grant(DEVICE_ID, 0x71);
+    let outcome = timeout(
+        Duration::from_secs(30),
+        run_once(
+            origin_config(immediate.address, &credentials.root_der),
+            &notary.endpoint,
+            request_for(&grant),
+            notary_verifying_key(),
+            DisclosureMode::Complete,
+            None,
+            Vec::new(),
+        ),
+    )
+    .await
+    .expect("immediate close completes within deadline")
+    .expect("read immediate close response");
+    assert_eq!(outcome.response, immediate.response);
+    verify_presentation(
+        &outcome
+            .presentation
+            .expect("prove immediate close response"),
+        &grant,
+        &immediate.next_request().await,
+        &credentials,
+        DisclosureMode::Complete,
+    );
+
+    let (written, observe_write) = oneshot::channel();
+    let (release, hold_close) = oneshot::channel();
+    let mut held = LoopbackOrigin::start_with_response(
+        &credentials,
+        http_response(ORIGIN_RESPONSE_BODY),
+        OriginClose::TestGate(written, hold_close),
+    )
+    .await;
+    let grant = fresh_grant(DEVICE_ID, 0x72);
+    let request = request_for(&grant);
+    let capture_id = *request.capture_identifier().expect("bound test request");
+    let request_digest = sha256(request.bytes());
+    let request_bytes = request.bytes().to_vec();
+    let (transport, handoff) = make_transport_with_scope(
+        origin_config(held.address, &credentials.root_der),
+        &notary.endpoint,
+        notary_verifying_key(),
+        DisclosureMode::Complete,
+        NOTARY_ID,
+        ENVIRONMENT,
+        None,
+        Vec::new(),
+    );
+    let mut exchange = Box::pin(transport.send_once_with_lifecycle(request, lifecycle()));
+    tokio::select! {
+        _ = &mut exchange => panic!("exchange ended before the origin wrote the response"),
+        written = timeout(Duration::from_secs(30), observe_write) => {
+            written.expect("origin wrote and flushed the response").expect("origin write signal");
+        }
+    }
+    assert!(
+        timeout(Duration::from_millis(500), &mut exchange)
+            .await
+            .is_err(),
+        "no HTTP response should be returned while the peer holds the TLS connection open"
+    );
+    release.send(()).expect("release origin close gate");
+    let capture = timeout(Duration::from_secs(30), exchange)
+        .await
+        .expect("response becomes readable after origin closes")
+        .expect("read delayed close response");
+    assert_eq!(
+        capture.exchange.response.raw_response_bytes.as_ref(),
+        outcome.response
+    );
+    capture
+        .proof
+        .run()
+        .await
+        .expect("prove delayed close response");
+    let presentation = handoff
+        .take_for_capture(&capture_id, &request_digest)
+        .expect("retrieve delayed close Presentation");
+    assert_headerless_request(&held.next_request().await, &request_bytes);
+    verify_presentation(
+        presentation.bytes(),
+        &grant,
+        &request_bytes,
+        &credentials,
+        DisclosureMode::Complete,
+    );
+    assert_eq!(immediate.request_count(), 1);
+    assert_eq!(held.request_count(), 1);
+    assert!(notary.stop().expect("stop separate Notary").success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upstream_connection_close_releases_large_response_and_preserves_complete_proof() {
+    let workspace = TestWorkspace::new();
+    let credentials = Credentials::new();
+    let files = NotaryFiles::initialize(&workspace, &credentials);
+    let mut notary =
+        NotaryProcess::spawn(&workspace, &files, "none").expect("start separate local Notary");
+    let large_body = format!(
+        r#"svdata={{"api_result":1,"api_data":{{"api_basic":{{"api_member_id":16189463}},"padding":"{}"}}}}"#,
+        "a".repeat(170 * 1024),
+    );
+    for (nonce, body, prove) in [
+        (0x73, large_body.as_bytes(), false),
+        (0x74, ORIGIN_RESPONSE_BODY, true),
+    ] {
+        let mut origin = LoopbackOrigin::start_with_response(
+            &credentials,
+            http_response(body),
+            OriginClose::WhenRequested,
+        )
+        .await;
+        let grant = fresh_grant(DEVICE_ID, nonce);
+        let request = request_for(&grant);
+        let capture_id = *request.capture_identifier().expect("bound test request");
+        let request_digest = sha256(request.bytes());
+        let request_bytes = request.bytes().to_vec();
+        let (transport, handoff) = make_transport(
+            origin_config(origin.address, &credentials.root_der),
+            &notary.endpoint,
+            notary_verifying_key(),
+            DisclosureMode::Complete,
+            None,
+            Vec::new(),
+        );
+
+        let lifecycle = lifecycle();
+        let started = Instant::now();
+        let capture = timeout(
+            Duration::from_secs(30),
+            transport.send_once_with_lifecycle(request, lifecycle.clone()),
+        )
+        .await
+        .expect("the persistent origin closes after receiving Connection: close")
+        .expect("read TLSN response after the origin closes");
+        eprintln!(
+            "UPSTREAM_CLOSE_RESPONSE headers_and_body_ms={} response_bytes={}",
+            started.elapsed().as_millis(),
+            origin.response.len()
+        );
+        let received_request = origin.next_request().await;
+        assert_headerless_request(&received_request, &request_bytes);
+        assert_eq!(
+            received_request
+                .split(|byte| *byte == b'\n')
+                .filter(|line| line.eq_ignore_ascii_case(b"connection: close\r"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            capture.exchange.response.raw_response_bytes.as_ref(),
+            origin.response
+        );
+        assert_eq!(capture.exchange.response.body.as_ref(), body);
+
+        if prove {
+            capture
+                .proof
+                .run()
+                .await
+                .expect("prove response after the wire exchange");
+            let presentation = handoff
+                .take_for_capture(&capture_id, &request_digest)
+                .expect("retrieve Presentation");
+            verify_presentation(
+                presentation.bytes(),
+                &grant,
+                &request_bytes,
+                &credentials,
+                DisclosureMode::Complete,
+            );
+            let authenticated =
+                verify_alpha15_presentation_with_trusted_notary_key_and_trust_anchor(
+                    presentation.bytes(),
+                    &credentials.root_der,
+                    &notary_key_bytes(),
+                )
+                .expect("independently verify signed Complete transcript");
+            assert_eq!(
+                authenticated.response_transcript_sha256(),
+                Some(&sha256(&origin.response))
+            );
+            assert_eq!(
+                reconstruct_ranges(
+                    &authenticated.revealed_response_ranges(),
+                    origin.response.len() as u64
+                ),
+                origin.response
+            );
+        } else {
+            // The production-size case measures response delivery. The small case
+            // covers the proof continuation without benchmarking debug-mode MPC.
+            lifecycle.stop(ExchangeStop::Cancelled);
+            drop(capture);
+        }
+        assert!(lifecycle.wait_for_cleanup().await);
+        origin.assert_request_count(1).await;
+    }
+    assert!(notary.stop().expect("stop separate Notary").success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

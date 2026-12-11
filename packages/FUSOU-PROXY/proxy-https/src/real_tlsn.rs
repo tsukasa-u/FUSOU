@@ -27,6 +27,7 @@ use fusou_tlsn_verifier::{
     parse_binding_value, plan_require_info_response_sparse_ranges,
     prover_transport::{
         parse_http_response_for_forwarding, ProverOwnedTlsTransport, ResponseFraming,
+        ResponseReadProgress,
     },
     session_context::{
         device_id_commitment, SessionContextGrant, SESSION_CONTEXT_GRANT_EXTENSION_ID,
@@ -39,10 +40,13 @@ use hyper::body::Bytes;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    future::IntoFuture,
+    future::{Future, IntoFuture},
     path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
 };
 use tlsn::{
     attestation::{
@@ -62,6 +66,7 @@ use tlsn::{
 use tlsn_formats::http::{DefaultHttpCommitter, HttpCommit, HttpTranscript};
 use tokio::net::TcpStream;
 use tokio_util::{compat::TokioAsyncReadCompatExt, task::AbortOnDropHandle};
+use tracing::Instrument;
 
 const MAX_SENT_DATA: usize = MAX_TLSN_SENT_DATA_BYTES;
 const ED25519_SPKI_PREFIX: &[u8; 12] = b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00";
@@ -1659,7 +1664,7 @@ impl crate::experimental_tlsn::AttestationBindingProvider for RemoteSessionBindi
                 .map_err(|_| BindingError::InvalidBinding)?;
             let parsed_binding = parse_binding_value(&authority.binding)
                 .map_err(|_| BindingError::InvalidBinding)?;
-            if parsed_binding.session_id != session_id {
+            if parsed_binding.session_id.as_bytes() != session_id.as_bytes() {
                 return Err(BindingError::InvalidBinding);
             }
             if authority.challenge != URL_SAFE_NO_PAD.encode(parsed_binding.binding_nonce) {
@@ -2063,6 +2068,58 @@ impl Alpha15OriginTransportFactory for RealAlpha15OriginTransportFactory {
     }
 }
 
+static NEXT_CAPTURE_EXCHANGE: AtomicU64 = AtomicU64::new(1);
+
+struct CaptureStageTrace {
+    exchange_sequence: u64,
+    stage: &'static str,
+    started: Instant,
+    finished: bool,
+}
+
+impl CaptureStageTrace {
+    fn emit(&self, outcome: &'static str) {
+        tracing::info!(
+            target: "fusou_tlsn_capture",
+            exchange_sequence = self.exchange_sequence,
+            capture_stage = self.stage,
+            capture_outcome = outcome,
+            elapsed_ms = duration_millis(self.started.elapsed()),
+            "TLSN capture stage"
+        );
+    }
+}
+
+impl Drop for CaptureStageTrace {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.emit("interrupted");
+        }
+    }
+}
+
+async fn trace_capture_stage<T, E>(
+    exchange_sequence: u64,
+    stage: &'static str,
+    operation: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
+    let mut trace = CaptureStageTrace {
+        exchange_sequence,
+        stage,
+        started: Instant::now(),
+        finished: false,
+    };
+    trace.emit("started");
+    let result = operation.await;
+    trace.emit(if result.is_ok() {
+        "completed"
+    } else {
+        "failed"
+    });
+    trace.finished = true;
+    result
+}
+
 async fn run_real_exchange(
     config: OriginTransportConfig,
     request: SerializedOriginRequest,
@@ -2077,7 +2134,8 @@ async fn run_real_exchange(
     test_extra_attestation_extensions: Vec<Extension>,
     lifecycle: ExchangeLifecycle,
 ) -> Result<TlsnOriginCapture, TlsnTransportError> {
-    let exchange_started = std::time::Instant::now();
+    let exchange_started = Instant::now();
+    let exchange_sequence = NEXT_CAPTURE_EXCHANGE.fetch_add(1, Ordering::Relaxed);
     let session_context_grant = request
         .session_context_grant()
         .cloned()
@@ -2095,16 +2153,24 @@ async fn run_real_exchange(
     let max_sent_data = max_sent_data_for_request(request.bytes())?;
 
     let notary_connect_started = std::time::Instant::now();
-    let mut notary_socket = TcpStream::connect(&notary_endpoint)
-        .await
-        .map_err(|_| TlsnTransportError::NotaryConnectionFailed)?;
+    let mut notary_socket = trace_capture_stage(
+        exchange_sequence,
+        "notary_tcp_connect",
+        TcpStream::connect(&notary_endpoint),
+    )
+    .await
+    .map_err(|_| TlsnTransportError::NotaryConnectionFailed)?;
     let notary_connect_elapsed = notary_connect_started.elapsed();
-    crate::notary_wire::client_admit(
-        &mut notary_socket,
-        session_context_grant.bytes(),
-        &notary_verifying_key,
-        &notary_id,
-        &environment,
+    trace_capture_stage(
+        exchange_sequence,
+        "notary_admission",
+        crate::notary_wire::client_admit(
+            &mut notary_socket,
+            session_context_grant.bytes(),
+            &notary_verifying_key,
+            &notary_id,
+            &environment,
+        ),
     )
     .await
     .map_err(|error| match error {
@@ -2115,10 +2181,13 @@ async fn run_real_exchange(
     })?;
 
     let origin_connect_started = std::time::Instant::now();
-    let origin_socket = match config.target().loopback_connect_address() {
-        Some(address) => TcpStream::connect(address).await,
-        None => TcpStream::connect((config.target().hostname(), config.target().port())).await,
-    }
+    let origin_socket = trace_capture_stage(exchange_sequence, "game_tcp_connect", async {
+        match config.target().loopback_connect_address() {
+            Some(address) => TcpStream::connect(address).await,
+            None => TcpStream::connect((config.target().hostname(), config.target().port())).await,
+        }
+    })
+    .await
     .map_err(|_| TlsnTransportError::OriginConnectionFailed)?;
     let origin_connect_elapsed = origin_connect_started.elapsed();
 
@@ -2135,15 +2204,18 @@ async fn run_real_exchange(
                 .build()
                 .map_err(|_| TlsnTransportError::OriginConnectionFailed)?,
         )
-        .map_err(|_| TlsnTransportError::OriginConnectionFailed)?
-        .commit(
-            MpcTlsConfig::builder()
-                .max_sent_data(max_sent_data)
-                .max_recv_data(MAX_TLSN_RECV_DATA_BYTES)
-                .build()
-                .map_err(|_| TlsnTransportError::OriginConnectionFailed)?,
-        )
-        .await
+        .map_err(|_| TlsnTransportError::OriginConnectionFailed)?;
+    let mpc_config = MpcTlsConfig::builder()
+        .max_sent_data(max_sent_data)
+        .max_recv_data(MAX_TLSN_RECV_DATA_BYTES)
+        .build()
+        .map_err(|_| TlsnTransportError::OriginConnectionFailed)?;
+    let prover = trace_capture_stage(
+        exchange_sequence,
+        "mpc_configuration",
+        prover.commit(mpc_config),
+    )
+    .await
         .map_err(|error| {
             tracing::warn!(
                 server_identity = config.target().server_identity(),
@@ -2173,41 +2245,68 @@ async fn run_real_exchange(
     tlsn::webpki::ServerCertVerifier::new(&root_store)
         .map_err(|_| TlsnTransportError::SystemTrustStoreUnavailable)?;
     let origin_handshake_started = std::time::Instant::now();
-    let (connection, prover) = prover
-        .connect(
-            TlsClientConfig::builder()
-                .server_name(ServerName::Dns(server_name))
-                .root_store(root_store)
-                .build()
-                .map_err(|_| TlsnTransportError::OriginConnectionFailed)?,
-            origin_socket.compat(),
-        )
-        .map_err(|_| {
-            tracing::warn!(
-                server_identity = config.target().server_identity(),
-                "TLSN Origin TLS certificate validation or handshake failed"
-            );
-            TlsnTransportError::TlsHandshakeFailed {
-                server_identity: config.target().server_identity().to_owned(),
-            }
+    let client_config = TlsClientConfig::builder()
+        .server_name(ServerName::Dns(server_name))
+        .root_store(root_store)
+        .build()
+        .map_err(|_| TlsnTransportError::OriginConnectionFailed)?;
+    let (connection, prover) =
+        trace_capture_stage(exchange_sequence, "prover_stream_setup", async {
+            prover.connect(client_config, origin_socket.compat())
+        })
+        .await
+        .map_err(|_| TlsnTransportError::TlsHandshakeFailed {
+            server_identity: config.target().server_identity().to_owned(),
         })?;
     let origin_handshake_elapsed = origin_handshake_started.elapsed();
-    let prover_task = spawn_exchange_task(prover.into_future(), &lifecycle);
+    tracing::info!(
+        target: "fusou_tlsn_capture",
+        exchange_sequence,
+        capture_stage = "game_tls_handshake",
+        capture_outcome = "started",
+        elapsed_ms = 0,
+        "TLSN capture stage"
+    );
+    let prover_span = tracing::info_span!("capture_exchange", exchange_sequence);
+    let prover_task = spawn_exchange_task(prover.into_future().instrument(prover_span), &lifecycle);
     let mut transport = ProverOwnedTlsTransport::new(connection);
-    let request_write_elapsed = transport
-        .send_headerless_require_info_with_timing(
+    let request_write_elapsed = trace_capture_stage(
+        exchange_sequence,
+        "request_buffer_write",
+        transport.send_headerless_require_info_with_timing(
             request.bytes(),
             config.target().server_identity(),
-        )
-        .await
-        .map_err(|_| TlsnTransportError::AmbiguousOriginSend)?;
+        ),
+    )
+    .await
+    .map_err(|_| TlsnTransportError::AmbiguousOriginSend)?;
     let response_read_started = std::time::Instant::now();
-    let raw_response = transport
-        .read_response_to_end()
-        .await
-        .map_err(|_| TlsnTransportError::ResponseReadFailed)?;
+    let raw_response = trace_capture_stage(
+        exchange_sequence,
+        "game_response_read",
+        transport.read_response_to_end_with_progress(|progress| {
+            let capture_stage = match progress {
+                ResponseReadProgress::FirstPlaintext => "http_first_plaintext",
+                ResponseReadProgress::HeadersComplete => "http_headers_complete",
+                ResponseReadProgress::BodyComplete => "http_body_complete",
+            };
+            tracing::info!(
+                target: "fusou_tlsn_capture",
+                exchange_sequence,
+                capture_stage,
+                capture_outcome = "completed",
+                elapsed_ms = duration_millis(response_read_started.elapsed()),
+                "TLSN capture stage"
+            );
+        }),
+    )
+    .await
+    .map_err(|_| TlsnTransportError::ResponseReadFailed)?;
     let response_read_elapsed = response_read_started.elapsed();
-    let response = parse_http_response(raw_response)?;
+    let response = trace_capture_stage(exchange_sequence, "game_response_parse", async {
+        parse_http_response(raw_response)
+    })
+    .await?;
     let sparse_ranges = if sparse {
         plan_require_info_response_sparse_ranges(
             &response.raw_response_bytes,
@@ -2230,6 +2329,7 @@ async fn run_real_exchange(
         request_write_ms = duration_millis(request_write_elapsed),
         response_read_ms = duration_millis(response_read_elapsed),
         exchange_to_response_ms = duration_millis(exchange_started.elapsed()),
+        exchange_sequence,
         "TLSN protocol exchange response received"
     );
     let server_identity = config.target().server_identity().to_owned();
@@ -2248,15 +2348,17 @@ async fn run_real_exchange(
     };
     let proof_lifecycle = lifecycle.clone();
     let proof_work = async move {
-        transport
-            .close()
+        trace_capture_stage(exchange_sequence, "prover_stream_close", transport.close())
             .await
             .map_err(|_| ProofContinuationError::ProverFinalization)?;
 
-        let mut prover = prover_task
-            .await
-            .map_err(|_| ProofContinuationError::ProverFinalization)?
-            .map_err(|_| ProofContinuationError::ProverFinalization)?;
+        let mut prover = trace_capture_stage(exchange_sequence, "prover_finalization", async {
+            prover_task
+                .await
+                .map_err(|_| ProofContinuationError::ProverFinalization)?
+                .map_err(|_| ProofContinuationError::ProverFinalization)
+        })
+        .await?;
         let transcript_commit = {
             let mut commit_builder = TranscriptCommitConfig::builder(prover.transcript());
             if sparse {
@@ -2270,11 +2372,40 @@ async fn run_real_exchange(
                         .map_err(|_| ProofContinuationError::TranscriptCommit)?;
                 }
             } else {
-                let transcript = HttpTranscript::parse(prover.transcript())
-                    .map_err(|_| ProofContinuationError::TranscriptCommit)?;
-                DefaultHttpCommitter::default()
-                    .commit_transcript(&mut commit_builder, &transcript)
-                    .map_err(|_| ProofContinuationError::TranscriptCommit)?;
+                #[cfg(feature = "local-test-notary-fault-injection")]
+                let test_chunked_require_info = std::env::var_os(
+                    "FUSOU_TEST_REQUIRE_INFO_CHUNKED_COMMIT",
+                )
+                .is_some()
+                    && request.bytes().starts_with(
+                        b"POST /kcsapi/api_get_member/require_info HTTP/1.1\r\n",
+                    );
+                #[cfg(not(feature = "local-test-notary-fault-injection"))]
+                let test_chunked_require_info = false;
+
+                if test_chunked_require_info {
+                    const CHUNK_BYTES: usize = 4096;
+                    let sent_len = prover.transcript().sent().len();
+                    let received_len = prover.transcript().received().len();
+                    for start in (0..sent_len).step_by(CHUNK_BYTES) {
+                        let end = start.saturating_add(CHUNK_BYTES).min(sent_len);
+                        commit_builder
+                            .commit_sent(start..end)
+                            .map_err(|_| ProofContinuationError::TranscriptCommit)?;
+                    }
+                    for start in (0..received_len).step_by(CHUNK_BYTES) {
+                        let end = start.saturating_add(CHUNK_BYTES).min(received_len);
+                        commit_builder
+                            .commit_recv(start..end)
+                            .map_err(|_| ProofContinuationError::TranscriptCommit)?;
+                    }
+                } else {
+                    let transcript = HttpTranscript::parse(prover.transcript())
+                        .map_err(|_| ProofContinuationError::TranscriptCommit)?;
+                    DefaultHttpCommitter::default()
+                        .commit_transcript(&mut commit_builder, &transcript)
+                        .map_err(|_| ProofContinuationError::TranscriptCommit)?;
+                }
             }
             commit_builder
                 .build()
@@ -2324,10 +2455,13 @@ async fn run_real_exchange(
             transcript_commitments,
             transcript_secrets,
             ..
-        } = prover
-            .prove(&prove_config)
-            .await
-            .map_err(|_| ProofContinuationError::Prove)?;
+        } = trace_capture_stage(
+            exchange_sequence,
+            "transcript_proof",
+            prover.prove(&prove_config),
+        )
+        .await
+        .map_err(|_| ProofContinuationError::Prove)?;
         tracing::info!(
             server_identity = server_identity.as_str(),
             elapsed_ms = duration_millis(prover_proof_started.elapsed()),
@@ -2358,29 +2492,34 @@ async fn run_real_exchange(
         let (attestation_request, secrets) = attestation_builder
             .build(&CryptoProvider::default())
             .map_err(|_| ProofContinuationError::AttestationRequest)?;
-        prover
-            .close()
+        trace_capture_stage(exchange_sequence, "prover_close", prover.close())
             .await
             .map_err(|_| ProofContinuationError::ProverFinalization)?;
 
         handle.close();
-        let mut notary_socket = driver_task
-            .await
-            .map_err(|_| ProofContinuationError::Notary)?
-            .map_err(|_| ProofContinuationError::Notary)?;
+        let mut notary_socket =
+            trace_capture_stage(exchange_sequence, "notary_driver_close", async {
+                driver_task
+                    .await
+                    .map_err(|_| ProofContinuationError::Notary)?
+                    .map_err(|_| ProofContinuationError::Notary)
+            })
+            .await?;
         let request_bytes =
             bincode::serialize(&attestation_request).map_err(|_| ProofContinuationError::Notary)?;
         let notary_started = std::time::Instant::now();
-        notary_socket
-            .write_all(&request_bytes)
-            .await
-            .map_err(|_| ProofContinuationError::Notary)?;
-        notary_socket
-            .close()
-            .await
-            .map_err(|_| ProofContinuationError::Notary)?;
-        let attestation_bytes =
-            read_notary_attestation(&mut notary_socket, attestation_limit).await?;
+        trace_capture_stage(exchange_sequence, "notary_attestation_send", async {
+            notary_socket.write_all(&request_bytes).await?;
+            notary_socket.close().await
+        })
+        .await
+        .map_err(|_| ProofContinuationError::Notary)?;
+        let attestation_bytes = trace_capture_stage(
+            exchange_sequence,
+            "notary_attestation_read",
+            read_notary_attestation(&mut notary_socket, attestation_limit),
+        )
+        .await?;
         let attestation: Attestation =
             bincode::deserialize(&attestation_bytes).map_err(|_| ProofContinuationError::Notary)?;
         if attestation.body.verifying_key() != &notary_verifying_key {

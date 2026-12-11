@@ -581,6 +581,71 @@ mod tests {
     }
 
     #[rstest]
+    fn selective_range_opening_can_leave_a_full_sha256_commitment_unopened() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        let provider = HashProvider::default();
+        let transcript = Transcript::new(b"request", b"prefix-secret-suffix");
+        let full_idx = RangeSet::from(0..transcript.received().len());
+        let revealed_idx = RangeSet::from(7..13);
+        let full_blinder: Blinder = rng.random();
+        let revealed_blinder: Blinder = rng.random();
+        let full_commitment = PlaintextHash {
+            direction: Direction::Received,
+            idx: full_idx.clone(),
+            hash: hash_plaintext(
+                provider.get(&HashAlgId::SHA256).unwrap(),
+                transcript.received(),
+                &full_blinder,
+            ),
+        };
+        let revealed_commitment = PlaintextHash {
+            direction: Direction::Received,
+            idx: revealed_idx.clone(),
+            hash: hash_plaintext(
+                provider.get(&HashAlgId::BLAKE3).unwrap(),
+                &transcript.received()[7..13],
+                &revealed_blinder,
+            ),
+        };
+        let secrets = vec![
+            TranscriptSecret::Hash(PlaintextHashSecret {
+                direction: Direction::Received,
+                idx: full_idx,
+                alg: HashAlgId::SHA256,
+                blinder: full_blinder,
+            }),
+            TranscriptSecret::Hash(PlaintextHashSecret {
+                direction: Direction::Received,
+                idx: revealed_idx,
+                alg: HashAlgId::BLAKE3,
+                blinder: revealed_blinder,
+            }),
+        ];
+
+        let mut builder = TranscriptProofBuilder::new(&transcript, &secrets);
+        builder
+            .commitment_kinds(&[TranscriptCommitmentKind::Hash {
+                alg: HashAlgId::BLAKE3,
+            }])
+            .reveal_recv(7..13)
+            .unwrap();
+        let proof = builder.build().unwrap();
+        let partial = proof
+            .verify_with_provider(
+                &provider,
+                &transcript.length(),
+                &[
+                    TranscriptCommitment::Hash(full_commitment),
+                    TranscriptCommitment::Hash(revealed_commitment),
+                ],
+            )
+            .unwrap();
+
+        assert!(!partial.is_complete());
+        assert_eq!(&partial.materialize_received()[7..13], b"secret");
+    }
+
+    #[rstest]
     #[case::sha256(HashAlgId::SHA256)]
     #[case::blake3(HashAlgId::BLAKE3)]
     #[case::keccak256(HashAlgId::KECCAK256)]

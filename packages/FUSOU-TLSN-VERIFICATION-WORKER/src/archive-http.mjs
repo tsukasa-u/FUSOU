@@ -1,11 +1,18 @@
 import { ArchiveCatalogError, createAuthorityCatalogReadback } from "./archive-catalog.mjs";
 import { createArchiveOidcVerifier } from "./archive-oidc.mjs";
 import { ArchiveReadbackError } from "./archive-readback.mjs";
+import { ArchiveResultReferenceError } from "./archive-result-reference.mjs";
 import { ARCHIVE_HTTP_PATH, ArchiveTransportError, archiveAuthorization, archivePolicyBytes, archiveTransportGrant,
   assertCatalogGrant, boundedBody, encodeArchiveBytes, parseArchiveJson, transportRequire, validateArchiveTransportSpec } from "./archive-http-contract.mjs";
 
 const verifyOidc = createArchiveOidcVerifier();
-export async function handleArchiveHttp(request, { policyRaw, policySha256, authority, bucket },
+export async function handleArchiveHttp(request, {
+  policyRaw,
+  policySha256,
+  authority,
+  bucket,
+  restoreResultReference,
+},
   { verifyToken = verifyOidc, now = () => Date.now() } = {}) {
   const headers = { "cache-control": "no-store", "content-type": "application/json", "x-content-type-options": "nosniff" };
   try {
@@ -24,12 +31,12 @@ export async function handleArchiveHttp(request, { policyRaw, policySha256, auth
       claims.run_attempt === String(grant.run_attempt), "ARCHIVE_OIDC_EXECUTION_MISMATCH", 403);
     transportRequire(typeof bucket?.get === "function", "ARCHIVE_HTTP_BINDING_NOT_REGISTERED", 503);
     const backend = await createAuthorityCatalogReadback({ authority, captureId: grant.capture_id, sourceSha: grant.source_sha,
-      lookup: grant.lookup, backendId: policy.endpoint, bucket: { get: async (key) => {
+      lookup: grant.lookup, backendId: policy.endpoint, restoreResultReference, bucket: { get: async (key) => {
         let object;
         try { object = await bucket.get(key); } catch { throw new ArchiveTransportError("ARCHIVE_HTTP_READBACK_UNAVAILABLE", 502); }
         transportRequire(object && Number.isSafeInteger(object.size) && object.size > 0 && object.size <= policy.max_object_bytes,
           "ARCHIVE_HTTP_OBJECT_MISSING_OR_TOO_LARGE", 502);
-        return { version: object.version, customMetadata: object.customMetadata, arrayBuffer: async () => {
+        return { version: object.version, size: object.size, customMetadata: object.customMetadata, arrayBuffer: async () => {
           try { return await object.arrayBuffer(); }
           catch { throw new ArchiveTransportError("ARCHIVE_HTTP_READBACK_UNAVAILABLE", 502); }
         } };
@@ -38,7 +45,8 @@ export async function handleArchiveHttp(request, { policyRaw, policySha256, auth
     let observed;
     try { observed = await backend.get({ role: input.role, object_key: backend.catalog.objects[input.role].object_key }); }
     catch (error) {
-      if (!(error instanceof ArchiveCatalogError || error instanceof ArchiveReadbackError || error instanceof ArchiveTransportError)) throw error;
+      if (!(error instanceof ArchiveCatalogError || error instanceof ArchiveReadbackError ||
+          error instanceof ArchiveResultReferenceError || error instanceof ArchiveTransportError)) throw error;
       throw new ArchiveTransportError("ARCHIVE_HTTP_READBACK_MISMATCH", 502);
     }
     return new Response(archivePolicyBytes({ schema_version: 1, scope: "fusou-archive-http-response-v1",

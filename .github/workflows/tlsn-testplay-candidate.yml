@@ -317,6 +317,9 @@ jobs:
           node --experimental-strip-types \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/generate-runtime-config-manifest-delegation-vectors.mjs \
             --check
+          node --experimental-strip-types --test \
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/archive-storage.test.mjs \
+            packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-archive-storage-comparison.test.mjs
           node --test \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/app-build-handoff-test.mjs \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/app-dotenvx-inputs-test.mjs \

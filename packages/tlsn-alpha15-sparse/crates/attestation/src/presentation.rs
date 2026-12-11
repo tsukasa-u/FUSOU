@@ -32,9 +32,9 @@ use tlsn_core::{
 };
 
 use crate::{
-    Attestation, AttestationError, AttestationProof, CryptoProvider, Extension,
     connection::{ServerIdentityProof, ServerIdentityProofError},
     signing::VerifyingKey,
+    Attestation, AttestationError, AttestationProof, CryptoProvider, Extension,
 };
 
 /// A verifiable presentation.
@@ -124,6 +124,15 @@ pub struct PresentationOutput {
     pub transcript: Option<PartialTranscript>,
     /// Extensions.
     pub extensions: Vec<Extension>,
+}
+
+impl PresentationOutput {
+    /// Returns the authenticated transcript commitments.
+    pub fn transcript_commitments(
+        &self,
+    ) -> impl Iterator<Item = &tlsn_core::transcript::TranscriptCommitment> {
+        self.attestation.body.transcript_commitments()
+    }
 }
 
 /// Builder for [`Presentation`].

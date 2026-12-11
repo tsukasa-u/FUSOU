@@ -195,7 +195,10 @@ impl TlsClient for MpcTlsClient {
     }
 
     fn server_close(&mut self) {
-        self.server_closed = true;
+        if !self.server_closed {
+            self.server_closed = true;
+            tracing::info!(target: "fusou_tlsn_capture", "TLSN origin TCP read reached EOF");
+        }
     }
 
     fn decrypt(&self) -> Arc<DecryptState> {
@@ -352,24 +355,24 @@ impl InnerState {
 
     #[instrument(parent = &self.span, level = "trace", skip_all, err)]
     async fn run(mut self: Box<Self>) -> Result<Box<Self>, TlsnError> {
-        let mut state = self
-            .tls
-            .process_new_packets()
-            .await
-            .map_err(|err| TlsnError::internal().with_source(err))?;
+        let mut previous = None;
         loop {
-            let new_state = self
-                .tls
-                .process_new_packets()
-                .await
-                .map_err(|err| TlsnError::internal().with_source(err))?;
+            let handshaking = self.tls.is_handshaking();
+            let state = self.tls.process_new_packets().await.map_err(|err| {
+                if handshaking {
+                    tracing::info!(target: "fusou_tlsn_capture", "TLSN MPC handshake failed");
+                }
+                TlsnError::internal().with_source(err)
+            })?;
+            if handshaking && !self.tls.is_handshaking() {
+                tracing::info!(target: "fusou_tlsn_capture", "TLSN MPC handshake completed");
+            }
 
-            if new_state.plaintext_bytes_to_read() == state.plaintext_bytes_to_read()
-                && new_state.tls_bytes_to_write() == state.tls_bytes_to_write()
-            {
+            let current = (state.plaintext_bytes_to_read(), state.tls_bytes_to_write());
+            if previous == Some(current) {
                 break;
             }
-            state = new_state;
+            previous = Some(current);
         }
 
         Ok(self)

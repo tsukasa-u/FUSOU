@@ -187,6 +187,14 @@ export type ConsumedVerificationResult = {
 type VerificationResultResponse =
   | { ok: true; result: ConsumedVerificationResult }
   | { ok: false; error: AuthorityErrorCode };
+type ConsumedArchiveCatalogLookup = {
+  record: BindingRecord;
+  archive_catalog: ConsumedArchiveCatalog;
+  verifier_execution_receipt_bytes?: Uint8Array;
+};
+type VerificationArchiveCatalogResponse =
+  | { ok: true; result: ConsumedArchiveCatalogLookup }
+  | { ok: false; error: AuthorityErrorCode };
 
 type TestResultFaultInput = VerificationResultLookupInput & {
   fault: "result_missing" | "result_corrupt";
@@ -195,6 +203,7 @@ type TestResultFaultInput = VerificationResultLookupInput & {
 type RpcAuthorityStub = {
   commitVerifiedResult(input: CommitVerifiedResultInput): Promise<AuthorityResponse>;
   getConsumedVerificationResult(input: VerificationResultLookupInput): Promise<VerificationResultResponse>;
+  getConsumedArchiveCatalog(input: VerificationResultLookupInput): Promise<VerificationArchiveCatalogResponse>;
   getConsumedVerificationResultForReplay(input: ConsumedVerificationReplayInput): Promise<VerificationResultResponse>;
   applyTestResultFault(input: TestResultFaultInput): Promise<AuthorityResponse>;
 };
@@ -441,6 +450,24 @@ export class DurableObjectBindingAuthority {
       throw new BindingAuthorityError("authority_unavailable");
     }
     if (!response.ok) throw new BindingAuthorityError(response.error);
+    return response.result;
+  }
+
+  async getConsumedArchiveCatalog(
+    bindingId: string,
+    input: VerificationResultLookupInput,
+  ): Promise<ConsumedArchiveCatalogLookup | null> {
+    let response: VerificationArchiveCatalogResponse;
+    try {
+      const stub = this.namespace.getByName(bindingId) as unknown as RpcAuthorityStub;
+      response = await stub.getConsumedArchiveCatalog(input);
+    } catch {
+      throw new BindingAuthorityError("authority_unavailable");
+    }
+    if (!response.ok) {
+      if (response.error === "verification_result_unavailable") return null;
+      throw new BindingAuthorityError(response.error);
+    }
     return response.result;
   }
 
@@ -1080,6 +1107,48 @@ export class TlsnBindingAuthorityDurableObject extends DurableObject {
     );
     return sha256 === resolvedCandidate.record.result_sha256
       ? { ok: true, result: resolvedCandidate }
+      : { ok: false, error: "verification_result_unavailable" };
+  }
+
+  async getConsumedArchiveCatalog(
+    input: VerificationResultLookupInput,
+  ): Promise<VerificationArchiveCatalogResponse> {
+    let candidate: ConsumedArchiveCatalogLookup | null = null;
+    await this.ctx.storage.transaction(async (transaction) => {
+      const record = await transaction.get<BindingRecord>("binding");
+      if (
+        !record ||
+        record.status !== "consumed" ||
+        record.session_id !== input.session_id ||
+        record.canonical_user_id !== input.canonical_user_id ||
+        record.device_id !== input.device_id ||
+        record.verification_job_id !== input.verification_job_id ||
+        (input.result_sha256 !== undefined && record.result_sha256 !== input.result_sha256) ||
+        (input.result_object_key !== undefined && record.result_object_key !== input.result_object_key) ||
+        !record.result_sha256
+      ) {
+        return;
+      }
+      const bytes = await transaction.get<Uint8Array>(VERIFICATION_RESULT_STORAGE_KEY);
+      const verifierExecutionReceiptBytes = await transaction.get<Uint8Array>(VERIFIER_EXECUTION_RECEIPT_STORAGE_KEY);
+      const archiveCatalog = await transaction.get<ConsumedArchiveCatalog>(ARCHIVE_CATALOG_STORAGE_KEY);
+      if (!(bytes instanceof Uint8Array) || !archiveCatalog) return;
+      await assertConsumedArchiveCatalog(
+        archiveCatalog,
+        record,
+        bytes,
+        verifierExecutionReceiptBytes,
+      );
+      candidate = {
+        record,
+        archive_catalog: archiveCatalog,
+        ...(verifierExecutionReceiptBytes instanceof Uint8Array
+          ? { verifier_execution_receipt_bytes: verifierExecutionReceiptBytes }
+          : {}),
+      };
+    });
+    return candidate
+      ? { ok: true, result: candidate }
       : { ok: false, error: "verification_result_unavailable" };
   }
 

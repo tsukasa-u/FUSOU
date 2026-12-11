@@ -1,16 +1,19 @@
 use crate::{
-    AuthenticatedByteSource, MAX_ATTESTATION_ID_BYTES, PROFILE_ID, ParsedBinding, ParserLimits,
-    REQUIRE_INFO_TARGET, RevealedRange, VerifierError, parse_require_info_request_source,
-    parse_require_info_request_sparse_source, parse_require_info_response_source,
-    parse_require_info_response_sparse_source, session_context::{
-        SessionContextError, VerifiedSessionContext, verify_authenticated_presentation_extensions,
-    }, sha256, validate_require_info_request_headerless_source,
+    parse_require_info_request_source, parse_require_info_request_sparse_source,
+    parse_require_info_response_source, parse_require_info_response_sparse_source,
+    parse_sortie_battleresult_response,
+    session_context::{
+        verify_authenticated_presentation_extensions, SessionContextError, VerifiedSessionContext,
+    },
+    sha256, validate_require_info_request_headerless_source,
     validate_require_info_request_headerless_sparse_source, validate_server_identity,
-    verify_transcript_digest,
+    validate_sortie_battleresult_request, verify_transcript_digest, AuthenticatedByteSource,
+    ParsedBinding, ParserLimits, RevealedRange, VerifierError, MAX_ATTESTATION_ID_BYTES,
+    PROFILE_ID, REQUIRE_INFO_TARGET, SORTIE_BATTLERESULT_TARGET,
 };
 use std::{io::Cursor, ops::Range};
 use thiserror::Error;
-use tlsn_attestation::{CryptoProvider, presentation::Presentation};
+use tlsn_attestation::{presentation::Presentation, CryptoProvider};
 
 pub const SELECTED_REVISION: &str = "refs/tags/v0.1.0-alpha.15";
 pub const SELECTED_COMMIT: &str = "47aee45b53e06648c1b2ad3689b367b8c923fdec";
@@ -90,6 +93,27 @@ impl RequireInfoDisclosureProfile {
         Ok(Self {
             server_identity: server_identity.to_owned(),
         })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExperimentalSortieBattleResultProfile {
+    server_identity: String,
+}
+
+impl ExperimentalSortieBattleResultProfile {
+    pub const ID: &'static str = "fusou-sortie-battleresult-complete-local-v1";
+    pub const TARGET: &'static str = SORTIE_BATTLERESULT_TARGET;
+
+    pub fn from_server_identity(server_identity: &str) -> Result<Self> {
+        validate_server_identity(server_identity)?;
+        Ok(Self {
+            server_identity: server_identity.to_owned(),
+        })
+    }
+
+    pub fn server_identity(&self) -> &str {
+        &self.server_identity
     }
 }
 
@@ -331,6 +355,57 @@ impl AuthenticatedRequireInfo {
         };
         result.validate().map_err(Alpha15AdapterError::Parser)?;
         Ok(result)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthenticatedSortieBattleResult {
+    profile_id: String,
+    api_win_rank: String,
+    server_identity: String,
+    attestation_id: [u8; MAX_ATTESTATION_ID_BYTES],
+    notary_key_sha256: [u8; 32],
+    request_transcript_sha256: [u8; 32],
+    response_transcript_sha256: [u8; 32],
+    request_transcript_size: u64,
+    response_transcript_size: u64,
+}
+
+impl AuthenticatedSortieBattleResult {
+    pub fn profile_id(&self) -> &str {
+        &self.profile_id
+    }
+
+    pub fn api_win_rank(&self) -> &str {
+        &self.api_win_rank
+    }
+
+    pub fn server_identity(&self) -> &str {
+        &self.server_identity
+    }
+
+    pub fn attestation_id(&self) -> &[u8; MAX_ATTESTATION_ID_BYTES] {
+        &self.attestation_id
+    }
+
+    pub fn notary_key_sha256(&self) -> &[u8; 32] {
+        &self.notary_key_sha256
+    }
+
+    pub fn request_transcript_sha256(&self) -> &[u8; 32] {
+        &self.request_transcript_sha256
+    }
+
+    pub fn response_transcript_sha256(&self) -> &[u8; 32] {
+        &self.response_transcript_sha256
+    }
+
+    pub const fn request_transcript_size(&self) -> u64 {
+        self.request_transcript_size
+    }
+
+    pub const fn response_transcript_size(&self) -> u64 {
+        self.response_transcript_size
     }
 }
 
@@ -638,6 +713,51 @@ impl AuthenticatedTranscript {
         })
     }
 
+    pub fn verify_experimental_sortie_battleresult_complete(
+        &self,
+        profile: &ExperimentalSortieBattleResultProfile,
+        limits: &ParserLimits,
+    ) -> Result<AuthenticatedSortieBattleResult> {
+        if self.server_identity != profile.server_identity {
+            return Err(Alpha15AdapterError::ServerIdentityNotAllowlisted);
+        }
+        let request_source = self.source(true)?;
+        let response_source = self.source(false)?;
+        if !source_covers_full_range(&request_source) || !source_covers_full_range(&response_source)
+        {
+            return Err(Alpha15AdapterError::DisclosureProfileViolation(
+                "local sortie battleresult profile requires complete request and response",
+            ));
+        }
+        let request = request_source.read(0..request_source.len())?;
+        validate_sortie_battleresult_request(&request, &self.server_identity, limits)
+            .map_err(Alpha15AdapterError::Parser)?;
+        let response = response_source.read(0..response_source.len())?;
+        let parsed = parse_sortie_battleresult_response(&response, limits)
+            .map_err(Alpha15AdapterError::Parser)?;
+        let request_transcript_sha256 =
+            self.sent_digest
+                .ok_or(Alpha15AdapterError::DisclosureProfileViolation(
+                    "complete request transcript digest is unavailable",
+                ))?;
+        let response_transcript_sha256 =
+            self.received_digest
+                .ok_or(Alpha15AdapterError::DisclosureProfileViolation(
+                    "complete response transcript digest is unavailable",
+                ))?;
+        Ok(AuthenticatedSortieBattleResult {
+            profile_id: ExperimentalSortieBattleResultProfile::ID.to_owned(),
+            api_win_rank: parsed.api_win_rank,
+            server_identity: self.server_identity.clone(),
+            attestation_id: self.attestation_id,
+            notary_key_sha256: self.notary_key_sha256,
+            request_transcript_sha256,
+            response_transcript_sha256,
+            request_transcript_size: request_source.len() as u64,
+            response_transcript_size: response_source.len() as u64,
+        })
+    }
+
     pub fn verify_require_info_with_session_extension(
         &self,
         profile: &SessionExtensionRequireInfoDisclosureProfile,
@@ -819,6 +939,17 @@ fn revealed_range_metadata(ranges: &[RevealedRange]) -> Result<Vec<Range<usize>>
         .collect()
 }
 
+fn source_covers_full_range(source: &AuthenticatedByteSource<'_>) -> bool {
+    let mut covered_until = 0;
+    for range in source.ranges() {
+        if range.start != covered_until {
+            return false;
+        }
+        covered_until = range.end;
+    }
+    covered_until == source.len()
+}
+
 pub fn verify_alpha15_presentation(presentation_bytes: &[u8]) -> Result<AuthenticatedTranscript> {
     verify_alpha15_presentation_with_provider(presentation_bytes, &CryptoProvider::default())
 }
@@ -903,6 +1034,63 @@ pub(crate) fn verify_alpha15_presentation_with_provider_and_notary_key(
         transcript,
         output.extensions,
     )
+}
+
+#[cfg(test)]
+mod experimental_sortie_battleresult_tests {
+    use super::*;
+
+    const HOST: &str = "game.example.test";
+
+    fn authenticated_transcript(sent_ranges: Vec<Range<usize>>) -> AuthenticatedTranscript {
+        let request =
+            b"POST /kcsapi/api_req_sortie/battleresult HTTP/1.1\r\nHost: game.example.test\r\nContent-Length: 0\r\n\r\n";
+        let body = b"svdata={\"api_result\":1,\"api_data\":{\"api_win_rank\":\"S\"}}";
+        let response = [
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(),
+            body,
+        ]
+        .concat();
+        AuthenticatedTranscript {
+            server_identity: HOST.to_owned(),
+            attestation_id: [1; MAX_ATTESTATION_ID_BYTES],
+            notary_key_sha256: [2; 32],
+            transcript: AuthenticatedTranscriptStorage::Owned {
+                sent: request.to_vec(),
+                received: response.clone(),
+            },
+            extensions: Vec::new(),
+            sent_digest: Some(sha256(request)),
+            sent_ranges,
+            received_digest: Some(sha256(&response)),
+            received_ranges: vec![0..response.len()],
+        }
+    }
+
+    #[test]
+    fn experimental_profile_extracts_only_from_complete_authenticated_transcripts() {
+        let request =
+            b"POST /kcsapi/api_req_sortie/battleresult HTTP/1.1\r\nHost: game.example.test\r\nContent-Length: 0\r\n\r\n";
+        let transcript = authenticated_transcript(vec![0..request.len()]);
+        let profile = ExperimentalSortieBattleResultProfile::from_server_identity(HOST).unwrap();
+        let result = transcript
+            .verify_experimental_sortie_battleresult_complete(&profile, &ParserLimits::default())
+            .unwrap();
+        assert_eq!(
+            result.profile_id(),
+            ExperimentalSortieBattleResultProfile::ID
+        );
+        assert_eq!(result.api_win_rank(), "S");
+
+        let partial = authenticated_transcript(vec![0..request.len() - 1]);
+        assert!(matches!(
+            partial.verify_experimental_sortie_battleresult_complete(
+                &profile,
+                &ParserLimits::default()
+            ),
+            Err(Alpha15AdapterError::DisclosureProfileViolation(_))
+        ));
+    }
 }
 
 #[cfg(test)]

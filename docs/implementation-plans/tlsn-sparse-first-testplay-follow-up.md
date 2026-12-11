@@ -1,0 +1,332 @@
+# 初回テストプレイ後のSparse実装と未完了要件
+
+## 2026-12-08 最適化結果と採用状態
+
+後続の同一合成入力比較で、意味検証とNotary-signed transcriptへの結合まで行った最良の
+ローカル候補はJoltです。MPC・証明・ローカルWorker応答の個別実測の和は約96.7秒、
+POST 93,662 B、R2 93,896 Bで、gzip Complete POST 38,514 Bより大きく容量目標に届きません。
+Groth16はPOST 1,956 B／R2 2,192 Bまで小型化しましたが、生成・変換が821.97秒です。
+UltraHonkは実サイズ・2方向のhash-only proof 14,656 Bを生成しました。
+生成99.276秒の報告を100.661秒で再現し、事前生成したVKを渡す試行は82.265秒でした。
+HTTP/JSON、Presentation結合、Worker/R2はこの測定範囲外で、製品への採用は未確定です。
+従って、容量38,514 B未満とMPC開始からWorker検証まで120秒以内を、同一保証で達成した方式はありません。
+
+以下の2026-12-07時点のRISC Zero選択・作業順は履歴です。RISC Zero、Jolt、Groth16、
+SP1、OpenVM、UltraHonkの詳細計測、失敗条件、再現コマンドは
+[最新のローカル測定記録](tlsn-sparse-proof-local-verification.md)を正とします。
+Complete v2／Sparse v3・APP・Production Workerの受理経路と正規設定は変更していません。
+
+2026-12-07 JST。確認対象は候補worktree `FUSOU-migration-a6b0f528-20261203`、branch
+`tlsn-first-testplay-migration-20261203`、HEAD `95a3c6a033f54d227aa2589649b719e829572c84` と
+作業時に存在した未コミットの実装・資料。Hosted #157はこのコミットに対する成功記録。
+
+## 案Bの試作結果 — 2026-12-07 JST
+
+合成HTTPSによる実MPC試験で、送受信wire全体を開示せず生成した署名済みTLSN Presentationに、
+小型入力の意味証明を結び付け、元wireとblinderを持たない別プロセスで照合した。
+同サイズの過去の実ゲームを再実行した結果ではなく、Session／Worker／R2／本番Notaryは試験範囲外。
+
+RISC Zero 3.1.0のCompositeとSuccinctは、小型入力でも現行JSONでの過去Complete送信量を超え、
+可逆圧縮したCompleteと比べても送信・保存量を削減できなかった。
+169,994 Bの実サイズ相当応答では、非開示の署名済みPresentationまで作成した。
+証明候補の採否は[ローカル実測と再実行手順](tlsn-sparse-proof-local-verification.md)に記録した。
+現時点は**意味証明の接続を実証、実用Sparse未達**。下の「次期Sparseの設計判断」は試作前の履歴。
+
+[追加測定](tlsn-sparse-proof-local-verification.md#実応答の構造とcpu負荷の追加測定)では、
+保存済み実応答のJSON検査だけで約800万cyclesを計測した。長い文字列が主な合成応答では
+約124万cyclesだった。実応答では少数の種類のキーが数千回反復しているため、
+次の比較ではこの構造を再現し、元bytesとの照合を維持する専用回路を試す。
+
+[辞書照合とSHA-256回路の試作](tlsn-sparse-proof-local-verification.md#反復キーの辞書照合と小型sha-256証明の試作)で、
+実構造に近い合成JSONの処理量を61.59%削減した。RISC Zeroの合成TLS文脈照合はexecutorで確認。
+UltraHonkではSHA単体64ブロックで14,656 Bのproofを生成・検証した。
+全サイズの生成可否を判定する次の比較はSHA-256単体2,673ブロック。
+
+[実サイズのSHA単体比較](tlsn-sparse-proof-local-verification.md#実サイズ2673ブロックのsha-256証明を比較)を完了した。
+SP1 CoreとCompressed、RISC Zero Compositeで同じ2,673ブロックの証明を生成・検証した。
+SP1 Compressedは生成120.36秒・1,272,641 Bで秘匿段が別に必要。RISC Zero Compositeも
+同じハッシュだけで268,382 Bだったため、現行APP／Workerの実装へ接続していない。
+
+## 実サイズの試作正例と運用上の残課題 — 2026-12-07 JST
+
+合成で実サイズ・実構造相当の意味証明まで生成できた。
+ローカルworkerd＋R2で検証済みのPOST本文は1,956 B、検証入力・試験用署名Resultは
+計2,192 B。CPUでは生成・変換の個別計測が合計821.97秒で、運用には生成方式の再評価が必要。
+今後の比較でも既存TLSNコミットメントへの結び付き、元本文の非開示、独立検証を維持する。
+本番Result v4へ進む際は、Session・端末proof・Notary受付・proof digestと固定検証器の
+profile IDを署名とアーカイブへ結び付け、実行基盤の拒否・再送・後片付けを含めて再計測する。
+[実測と未検証範囲](tlsn-sparse-proof-local-verification.md#実サイズの意味証明とローカルworker保存)
+
+JoltのローカルCPUは同じ意味の合成証明を56.17秒で生成・独立検証し、
+証明サイズは92,477 Bでした。gzip後の試験用POSTでも91,887 B。
+OpenVMのCPUは意味証明のApp STARKだけで191.88秒でした。
+現時点で、独立検証・小型化・過去のAPP試験の時間条件を同時に満たした方式はありません。
+[比較の詳細](tlsn-sparse-proof-local-verification.md#同じtlsコミットメントを維持するjoltのcpu比較)
+
+## Groth16形式の試作結果 — 2026-12-07 JST
+
+合成の実サイズSHA witnessで、最終receipt 641 B、seal 256 Bを生成して独立検証した。
+小型合成のTLSN意味証明は、同じseal形式で独立検証できた。Presentation・seal・
+公開member IDの試験用JSONは1,954 B、gzip後は1,333 B。製品wireの変更はない。
+実サイズSHAのローカルCPU経路だけで各段の実測合計134.10秒を要したため、
+採用前に実サイズ・実構造相当の意味証明の生成時間を短縮し、TLSNからResultまで
+一連で測る必要がある。Worker／Queue／DO／R2は未検証。
+[実測と残りの判定条件](tlsn-sparse-proof-local-verification.md#groth16での小型化とcpu時間の実測)
+
+## 次期Sparseの設計判断とローカル検証 — 2026-12-07 JST
+
+**状態: 設計完了・Sparse動作未達。** 採用する設計方針は案B、すなわちNotary署名済みの元transcript全体commitmentに拘束した意味証明である。既存TLSN range proofだけで作れる有効Sparse証明は確認できず、追加証明の生成・Worker受付・保存・独立検証は未実装である。Complete v2とSparse v3のwire/schema/signing domainは変更せず、新しい意味証明は別のSparse v4 profileとResult署名domainでのみ扱う。
+
+### 検証対象と開示契約
+
+| 対象 | 独立検証する事実 | 元wire／証明で必要な情報 | 開示せずに扱える範囲と信頼根拠 |
+|---|---|---|---|
+| 要求のrouteとpeer | `POST /kcsapi/api_get_member/require_info`、HTTP/1.1、HostがPresentationから得たDNS identityと一致すること。Productionではそのidentityを独立したInventory／Target Approvalと照合する。 | 案BではNotary署名済み`Sent`全体commitmentと長さを開示し、証明回路が元要求を検査する。Host/routeの結果は公開する。 | 現行Complete parserはstart line、Host一意性、bindingを検査する。bodyの業務意味は検査しない。要求のSession contextはGame Serverヘッダーに追加せず、TLSN PresentationのSession Authority署名grantとNotary acceptanceで結ぶ。既存header-bound形式は履歴資料専用。 |
+| 要求のframing | framing headerの一意性と曖昧さがないこと、Content-LengthとTLSN送信transcript長が一致し、bodyの欠損・余剰・後続バイトがないこと。v4は実測経路に合わせてContent-Lengthのみを受理し、Transfer-Encodingとの混在を拒否する。 | 元の全要求wireとNotary署名済み全体commitmentをZK witnessとして使う。Content-Length、header終端、body長はprivate bytesから再計算する。 | body値の意味は不要なら非開示にできる。ただし現行範囲開示のみでは、非開示header valueがCRLFや重複framing headerを含まないことを証明できない。Cookie等の値も開示せずに済ませるには回路内の構文検証が必要。 |
+| 応答のHTTP framing | 元statusが期待するHTTP/1.1 200、identity coding、曖昧なContent-Length／chunkedの混在なし。chunkedの場合は各長さ行、data、CRLF、終端chunk、TLSN受信transcript末尾が一致し、trailer・extension・余剰bytesがないこと。 | Notary署名済み`Received`全体commitment、TLSN transcript長、実元wire bytesを証明器へ渡し、chunk mapをprivate witnessから再構成する。部分開示の範囲とAPP申告offsetは信頼しない。 | 現行Verifierは元wire上のchunk map・範囲検査を行うが、JSON全体の根拠が欠けると拒否する。gzip等のcontent codingは対象外。 |
+| 応答の意味 | 正確な`svdata=` prefix、厳密JSON、重複するdecoded keyがないこと、`api_result`が一意なinteger `1`、`api_data.api_basic.api_member_id`が正しい階層の一意なcanonical positive integerであること。 | 元受信wire全体をparseし、全opaque値を含むJSON grammarと抽出値を回路で検証する。JSON escape後の同一key、欠落、型／階層、境界、後続データも回路で拒否する。 | 正しい結果IDだけを公開する。他のJSON値・POST body・credential-like header/body valueは開示しない。回路が証明できない条件は必ず拒否する。 |
+| 共通の信頼と保存 | Notary署名、Web PKI・観測DNS、Inventory／Target Approval、grant・acceptance、Session・device・binding、Presentation、Result、receiptの正確な結び付きを保つ。 | Notary署名済みPresentation bytesとそのexact SHA-256、attestation ID、方向・range・algorithm・全transcript lengthを保持する。ZK journalにはPresentation digest、attestation ID、署名済み全体commitment、抽出IDを含める。 | Workerと別環境CLIは各自PresentationとZK receiptを検証し、proof journalの全public inputを同じPresentationから得た値と比較してからResult署名を受理する。未開示wireの生SHA-256を独立に再計算できたとは主張せず、TLSNのblinder付きNotary-signed commitmentとして扱う。 |
+
+現在のComplete要求parserはroute、Host、bindingとHTTP framingを検証し、bodyを完全にframing decodeするが、bodyの業務意味は検証しない。62-byteの要求bodyを持つ939-byteの合成POSTを追加し、受理と切断拒否を確認した。値はテスト専用のform textとpaddingであり、実要求本文や認証情報をfixtureへ転記していない。
+
+案Aは採用しない。`require_info`のJSON一意性・階層・opaque value境界を現行parserで確実に証明するには、応答全体を開示する必要がある。全要求・応答を開示するなら合成した実サイズ相当入力で170,933 bytes（要求939、応答169,994）となり、要求のCookieやbody等にcredentialがある場合も秘匿できない。全応答開示時にはComplete parserとfull-range Sparse parserがともに`16189463`を返すが、これはSparseの短縮ではない。隠れ値を含む19範囲・311-byteの現行候補は意味検証で拒否されており、有効な部分開示のサイズとは数えない。
+
+### 案Bの最小設計と追加証明の選択
+
+TLSNは同じAttestationへ全体commitmentと選択範囲commitmentを載せられる。`TranscriptCommitConfig`はSHA-256を指定でき、hashは`H(message || blinder)`である。Attestation `Body::hash_fields`はすべてのtranscript commitmentsをrootへ含め、Presentationの標準transcript proofは開示rangeのcommitmentだけを開けばよい。新規core regressionでは、全受信transcriptのSHA-256 commitmentを未開示のまま、対象rangeのBLAKE3 commitmentだけを開いて検証する経路を1/1で確認した。これはTLSN coreのcommitment/opening確認であり、署名済みPresentation・ZK relation・Notary／Worker統合を証明した試験ではない。
+
+2026-12-07時点では`risc0-zkvm` 3.1.0 Composite receiptを最小prototype候補としていたが、
+これは後続の実測でsupersededとなった。実サイズSHA-only Compositeは268,382 B、
+semantic proofを含むGroth16は小型でもCPU個別計測の合計821.97秒で、目標を満たさない。
+現在はJoltのfull-semantic/Worker/R2試験を容量の基準、Groth16をproof-sizeの基準、
+UltraHonk nativeをhash-onlyの部分試作として保持する。いずれも両目標を同時に達成していない。
+次の方式はこの時点で固定しない。まず元wire bytesとblinderからHTTP framing・JSON grammar・
+対象IDまでを同じguest/circuitで検査し、公開入力をNotary署名済みPresentationから独立に
+抽出する別process verifierを通す。その上で圧縮Complete 38,514 B未満かつMPC開始から
+Worker検証まで120秒以内を同時に確認できなければ採用しない。
+
+最小のguest statementは次のとおり。
+
+1. witnessは元のsent/received HTTP wire bytesとTLSN commitment blinder。公開入力は固定domain/profile、Presentation SHA-256、Attestation ID、sent/received全体commitmentと方向・range・algorithm・長さ。
+2. guestはそれぞれ`H(exact_wire_bytes || blinder)`を計算し、TLSN SHA-256 commitment値と一致させる。Commitment metadataが同じNotary署名済みPresentationにあり、方向rangeが`0..transcript_length`であることはWorker/CLIがPresentationから抽出して確認する。
+3. guestは上記のHTTP・JSON契約を元wireから検査し、`member_id`をjournalへ出す。journalのPresentation digest・attestation ID・commitments・member IDがPresentationおよびResultの値と一つでも違えばWorker/CLIは拒否する。
+4. Image IDはproof receiptやAPPから採用せず、署名済みprofile/Runtime Configまたは独立してpinしたverifier registryから取得する。Result v4は専用profile/signing domain、exact Presentation digest、ZK receipt SHA-256、Image ID/profile digest、member ID、Session/device/binding、Notary/Inventory/Approval参照を署名する。既存Sparse v3のResult・signatureは変更しない。v4のBundleではZK receiptを必須の新roleとして追加し、現行19-role contractはそのまま残す。
+
+現行forkの`Body::transcript_commitments()`は`pub(crate)`のため、Verifierが署名済みPresentationから公開commitmentを安全に読むpublic read-only accessorが必要。これを追加するまではAPPが計算したcommitment/hash/IDをPresentationの根拠として受け付けない。proof witnessはAPP内の一時メモリに限り、Worker POST、候補、R2、通常ログへHTTP原本を保存しない。通常Sparse経路に全開示retryやgame POST再送を設けない。
+
+### 比較結果・測定の範囲
+
+| 測定 | 結果 | 範囲と制約 |
+|---|---:|---|
+| 合成要求 | 939 wire bytes、body 62 bytes | Complete parserの非空body正例・切断拒否。値は合成のみ。 |
+| 合成応答／案A full reveal | 169,994 wire bytes、18 chunks、1 full range、169,994 disclosed bytes | Complete parserとfull-range Sparse parserのIDは`16189463`で一致。応答削減0%。 |
+| 現行Sparse候補 | 19 ranges、311 bytes | JSON意味検証で拒否。Valid Presentation/Worker POST/Result/R2 bytesとは数えない。 |
+| 過去の実ゲーム Complete archive | Presentation 181,262 B、outer Result 230,371 B | 保全済み実ゲームrunのR2 readback。今回の合成入力ではなく、Sparse比較値でもない。 |
+| 過去のローカル Complete Notary試験 | 174,230-byte応答を2,370 msで取得、177,576-byte Presentationをその後約10.76 sで生成 | 小さい要求での別fixture。今回の169,994-byte/body付き入力とは同一条件でない。 |
+| ブラウザー相当応答 | 実ゲームCompleteの過去runで3,899 ms | 新規ブラウザー試験ではない。今回の合成fixtureでのbrowser timingは未計測。 |
+| Worker検証、Result、Sparse presentation、proof、R2、候補保存 | 未計測 | 意味証明と統合経路が未実装。RISC Zero proof size/timeは推定せず、次のprototypeで実測する。 |
+
+追加Rust回帰は[Verifier parser tests](../../packages/FUSOU-TLSN-VERIFIER/src/lib.rs)と[TLSN core proof tests](../../packages/tlsn-alpha15-sparse/crates/core/src/transcript/proof.rs)。既存fixture、chunk境界をまたぐJSON key/数値、Content-Length／chunked混在、truncation、overflow、trailing bytes、duplicate/escaped keys、欠落、型／階層不一致の回帰も同じVerifier suite内で通過した。
+
+したがって開示候補311 bytesを有効proofサイズとして報告せず、今回の入力でComplete対SparseのPresentation／POST／Result／保存量や3段階の時間比較を完了したとはしない。実測したのはparser出力とTLSN core selective-openingの性質までである。
+
+### 残る実装順序と受入条件
+
+1. **Full-semantic proof prototype:** forkのread-only commitment accessorを使い、exact TLSN `H(bytes || blinder)`とNotary署名済みfull sent/received commitmentを保つ。方式は固定せず、元wire bytesからHTTP framing・strict JSON・対象IDを同じguest/circuitで検査する。受入条件は同一Presentationの正常proofを別環境verifierで受理し、別Presentation・別Session・別commitment・改変wire・改変blinder・異なるIDを全て拒否すること。proof生成・VK setup・proof bytes・独立Worker/WASM検証を分けて計測し、圧縮Complete 38,514 B未満とMPC開始からWorker検証まで120秒以内を同一の統合runで達成しない限り採用しない。
+2. **意味回路:** Rust strict parserと同じ制限・JSON escape/重複key/型/階層/末尾条件をguest内で再現し、Content-Length requestと18-chunk identity responseを含む正負vectorsを共有する。受入条件は全開示Completeと同じIDを出し、未知構文・重複・欠落・境界変更・chunk数/長さ超過をfail-closedにすること。
+3. **v4 Worker/CLI/Result:** 新profile digestとResult v4 signing domain、proof artifact role、Worker POST validation、Result署名、別環境CLI検証を追加する。v2/v3との暗黙の互換・fallbackを禁止し、Resultとreceiptがexact Presentation、proof、grant/acceptance、Session/device/binding、Notary pin、Inventory/Approvalに結び付くこと。
+4. **APP/Proxy preflightと通常保存経路:** 署名済みローカル設定、APP startup/preflight、Manifest、Proxy producer、Worker reference、APP build handoff、Notary preflightを同じprofile digest/Image IDへ合わせる。APPはorigin POSTを一度だけ行い、失敗時のComplete自動切替・POST retry・生HTTP保存がないことを確認する。
+5. **Queue/DO/R2と候補の独立検証:** 通常相当の別process Notary、管理下HTTPS dummy、実WASM/Worker、local Queue/DO/R2で、PresentationとResultとproofのexact bytes/readback、候補保存、Auth削除前の独立資料採取、Auth cleanup後のreadback、別環境CLIの再検証まで一つのrunで確認する。CompleteとSparseで開示bytes/range数、Presentation、Worker POST、Result、R2 bytes、browser response、APP proof、Worker verifyを同条件測定し、大小を比較する。比較の採否閾値はproduction rollout前に承認し、現時点でStage A/B/CやProduction acceptanceを更新しない。
+
+今回本番配備、Runtime Config公開、Notary台帳操作、実ゲーム接続、端末`START`は行っていない。既存Complete証拠、正規設定、承認、保存済み候補は保持し、変更は未stageで引き渡す。
+
+## 実測と未実装の境界
+
+| 対象 | 判定 | 根拠 |
+|---|---|---|
+| 実ゲームのComplete capture | 実測PASS | run `9f1081a4-d279-4588-9145-b9d05b1b850c`。ブラウザー応答、origin送信1回、Complete Presentation、APPの署名済みResult受領を確認。 |
+| Complete候補の独立暗号検証とR2読戻し | 実測PASS | 同じホスト上でAPPとは別にビルドしたCLIで接続先、Web PKI、Notary署名、grant・acceptance、require_info、Result署名・bindingを検証。R2のPresentation 181,262 BとResult 230,371 Bが一致。 |
+| 実ゲームの完全な19-role Bundle | 未最終化 | 当該runはAuth/端末削除済み。元の認証ユーザー、有効端末、対応するHTTP 409観測が未取得。後から追加されたEND採取は合成回帰まで。 |
+| 実APPのSparse | 未接続 | APP起動・preflight・Runtime Configの署名契約と、Notary事前検査・Worker参照生成／build handoffがCompleteを前提とする。WorkerのSparse route、ProxyのSparse factory、Sparse Result v3とオフライン検証は別々に存在する。 |
+| 実ゲームのSparse framingと意味検証 | framingはローカル実装、意味検証はfail-closed。実ゲームは未検証 | 元wire上のchunk mapと範囲計画を実装し、同サイズの合成応答で回帰した。非開示JSON値が正常な値だと結び付ける暗号証明は現行TLSN範囲開示にないため、Sparse候補は拒否する。 |
+
+原本と同じ本文に計測用Content-Lengthを付けた場合、既存のRust範囲計画器は169,845 B中600 Bを12範囲で選んだ。
+600 Bは開示平文の合計で、Presentation・HTTP・R2の実サイズではない。元のTLS証明へのオフセット変換やSparse証明の
+生成には使っていない。参考として同じ既存Complete原本を可逆圧縮すると、R2の2本は411,633 Bから55,075 B、
+再構成したWorker POST本文は242,105 Bから33,722 Bになり、展開後にバイト一致した。圧縮の配備・保存形式変更は未実施。
+
+## 2026-12-07 ローカル実装結果：wire framingは検証、意味証明は拒否
+
+[Rust Verifier](../../packages/FUSOU-TLSN-VERIFIER/src/lib.rs) に、HTTP/1.1 chunked応答の元wire範囲計画と
+独立検証を追加した。論理body offsetから元のTLS wire offsetへのmapを作り、認証されたchunk長行・データ区切り・終端を
+検査する。`Content-Length`との曖昧な混在、欠損・切断・過剰データ、未対応framing、chunk数／長さ上限超過、
+chunk extension/trailerを拒否する。identity content codingのみが対象で、gzip等は未対応。キーや数値がchunk境界をまたぐ
+合成例と、変更・欠落・重複・型／階層不一致などの拒否回帰を追加した。
+[Proxyの既存Sparse capture path](../../packages/FUSOU-PROXY/proxy-https/src/real_tlsn.rs) は
+`response.raw_response_bytes`をplannerへ渡し、返ったwire rangesをtranscript commitとrevealの両方に使う。
+APP preflightは引き続きComplete-onlyで、このSparse producer pathは有効化していない。
+
+ただし、APPが選んだ開示範囲だけでは、非開示バイトが構文境界を変えないことや、隠れた区間がちょうど一つの正常なJSON値で
+あることを独立には証明できない。よってSparse parserはopaqueな未開示値・文字列内部を飛び越さず拒否し、
+finalizationもResult署名前に拒否する。既存のComplete v2とResultのwire/schema/signing fieldsは変更していない。
+一方、既存Sparse v3については未証明の隠れJSON値を含む候補を拒否するよう検証受理条件を意図的に厳格化した。
+これは成功条件の新解釈ではない。Sparse v4は追加しておらず、実APPのSparse有効化も保留する。
+
+追確認では、同じ実ゲームrunのexact Result digestと要求transcript digestに一致する要求を読み戻した。
+実ゲーム要求の本文は62 B（要求全体は939 B）。現行のheaderless Sparse要求検証は非空の本文を拒否するため、
+応答を安全に部分開示できても、この実ゲーム要求を処理できるSparse契約が別途必要。最初は認証済み要求の
+本文とContent-Lengthを現行Complete契約に基づいて検証する構成を検討し、不要な要求データを送る場合の
+プライバシー条件も評価する。テストに実データや資格情報を転記しない。
+
+実ゲーム本文を含めず、既存fixtureと同形の合成応答で169,994 wire bytes・18 chunksを再現した。範囲計画は19範囲・
+合計311 bytesを候補として報告したが、意味検証結果は **REJECTED**。311 bytesは範囲長の参考値にすぎず、
+有効なPresentation、Worker POST、Result、R2サイズではない。元の実ゲーム応答との一致値や同じアカウントIDの独立検証を
+達成したとは扱わない。
+
+この暗号的不足のため、Sparseの署名済み設定、APP/Proxy有効化、Worker受付、Queue/DO/R2、別プロセスNotary、
+HTTPS dummy、実WASM実行、Result/R2照合、応答・証明・Worker時間の比較は実施していない。
+Sparse失敗時の全開示送信やゲームPOST再送も追加していない。通常Sparse経路でraw接続記録を保存しないことの
+統合確認も未実施。APPはComplete-onlyのままで、正規設定・承認・保存済み候補は変更していない。
+
+### 再実行と確認結果
+
+worktree rootから次を実行する。
+
+```sh
+cargo +1.98.1 test --locked --offline --manifest-path packages/FUSOU-TLSN-VERIFIER/Cargo.toml --lib --bin verify_fusou_tlsn_evidence
+cargo +1.98.1 check --locked --offline --manifest-path packages/FUSOU-TLSN-VERIFIER/Cargo.toml --target wasm32-unknown-unknown --lib
+cargo test --locked --offline --manifest-path packages/FUSOU-APP/src-tauri/Cargo.toml --features tlsn-production tlsn_preflight --lib
+cargo +1.98.1 test --locked --offline --manifest-path packages/FUSOU-PROXY/proxy-https/Cargo.toml --features alpha15-tlsn --lib chunked_response_is_decoded_for_forwarding_and_kept_raw_for_evidence
+(
+  cd packages/FUSOU-TLSN-VERIFICATION-WORKER
+  node --experimental-strip-types --test \
+    scripts/production-result-contract.test.mjs \
+    scripts/production-evidence-contract.test.mjs \
+    scripts/queue-policy.test.mjs \
+    scripts/first-testplay-profile.test.mjs
+)
+```
+
+実行結果はVerifier lib 163/163、CLI 6/6、WASM target `cargo check` 成功、APP preflight 23 passed・1 ignored、
+Proxyのraw-wire回帰1/1、Workerの関連Node回帰24/24。WASM artifact build、Worker POST、Notary統合、
+Queue/DO/R2、性能計測は含まない。追加Rust回帰は候補workflowの既存
+`cargo test --lib --bin verify_fusou_tlsn_evidence` 選択の対象であり、workflow自体は変更していない。
+`rustfmt --check`は対象Rustファイル内の既存未整形箇所を報告したため全体整形せず、新規変更箇所のみ整形した。
+Stage A/B/CとProduction acceptanceはローカル結果で更新しない。
+
+- [現行readinessと実ゲーム・ローカルの観測](../../packages/FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md)
+- [当初の最小構造開示設計](../operations/trusted-battle-and-telemetry-ingestion.md#53-transcript-range-selection-最小構造開示--wire-representation-要件)
+- [固定の真正性・一回送信契約](../architecture/tlsn-data-authenticity-contract.md#scope-and-fixed-requirements)
+- [Completeを明示した履歴](../../packages/FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md#http-framing-and-evidence-bytes)
+
+## 実装順序と達成条件
+
+以下の元のframing実装順序のうち、chunked wire mapとfail-closed回帰は実装済み。上記の実測で現行TLSN range disclosureだけではJSON意味検証を閉じられないことが確認できたため、新規Sparse有効化の前提は案BとResult v4であり、Sparse v3を有効化する手順とは解釈しない。
+
+### 1. Sparseが保証する内容と入口を固定する
+
+対象は元のHTTP/1.1 `POST /kcsapi/api_get_member/require_info` と一つの200応答。
+Notary署名、実測したWeb PKI/DNS、Hostと承認ターゲット、grant/acceptance、Session・device・binding、
+`api_result=1` と `api_data.api_basic.api_member_id` の型・階層・一意性を再検証する。
+これらに必要な元のバイト範囲と、判定から独立して省略できる箇所を、リポジトリの契約とテストで明示する。
+既存Complete v2、既存Sparse v3の署名対象を確認し、新しい解釈を入れる場合は明示したprofile/契約と拒否規則で区別する。
+未開示全体の生SHA-256を独立で計算できた扱いにしない。Presentation exact digestとtrust・receiptのbindingは維持する。
+
+### 2. 元のchunked wireに対する範囲計画と検証を対にする
+
+[VerifierのHTTP/JSONパーサーと範囲計画器](../../packages/FUSOU-TLSN-VERIFIER/src/lib.rs)と
+[認証済みtranscript adapter](../../packages/FUSOU-TLSN-VERIFIER/src/tlsn_alpha15.rs)を起点にする。
+Content-Lengthとchunkedの各HTTP framingは署名された**元のバイト列**の上で判定する。chunkedでは
+長さ行・CRLF・終端の認証済みバイトを順に走査し、本文の論理位置から元のTLSバイト範囲への写像を作る。
+分割されたJSONトークンも写像で扱う。長さのオーバーフロー、個数・メモリ上限、欠損、二重framing、余剰バイトを拒否する。
+実測に合わせてidentity codingから実装する。gzip等のcontent codingは独立した設計と実測まで従来どおり拒否する。
+運用データは開示位置のローカル計測に限定し、テストには[既存のサニタイズ済み本文](../../packages/FUSOU-TLSN-VERIFIER/fixtures/require-info-response.http)
+と同形の合成チャンクを使う。
+
+### 3. 改変可能なAPPを想定して意味検証を閉じる
+
+従来のSparseJsonCursorには未開示位置を飛ばす場合があった。今回の実装では、根拠のない未開示値・文字列内部を拒否する。APPの範囲計画器も範囲申告も信頼しない。
+非開示区間を一値として扱える根拠を、独立検証器が元の認証済み構造または同じ証明に拘束された検証可能な証拠から得る。
+根拠を構成できない入力は拒否し、値や区切りの位置をAPPの申告で補わない。
+現行のTLSN範囲開示で保証を持てるframingは実装済み。隠れたJSON構造の意味検証には上記のNotary-signed commitment拘束ZK proofが必要と判明したため、proof prototypeを満たすまで本番のSparse経路は閉じたままにする。
+回帰では選択範囲を独立検証器への未信頼入力として扱い、二重キー、エスケープ、欠落、型・階層、範囲の順序・重複・境界、
+チャンク境界で分割されたトークン、不一致のSession・Result・receiptを検証する。
+元の `Content-Length` 版とchunked版で、同じ有効な対象値を得ることも確認する。
+
+### 4. 安全条件を通ったprofileだけをローカルで通す
+
+[Proxyの実TLSN経路](../../packages/FUSOU-PROXY/proxy-https/src/real_tlsn.rs) の範囲選択から
+[WorkerのSparse受付・署名・Queue](../../packages/FUSOU-TLSN-VERIFICATION-WORKER/src/index.ts)、
+[Result型](../../packages/FUSOU-TLSN-VERIFIER/src/sparse_result.rs) と
+[独立Evidence検証](../../packages/FUSOU-TLSN-VERIFIER/src/evidence_bundle.rs) まで通す。
+ローカル署名済み設定でmode、profile digest、Worker URL、Result型、rollout互換性を一致させる。
+APPの [startup](../../packages/FUSOU-APP/src-tauri/src/wrap_proxy.rs)、
+[preflight](../../packages/FUSOU-APP/src-tauri/src/tlsn_preflight.rs)、
+[Manifest検証](../../packages/FUSOU-APP/src-tauri/src/tlsn_runtime_config_manifest.rs) に加え、
+[Worker参照](../../packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/app-worker-deployment-reference.mjs)、
+[APP build handoff](../../packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/app-build-handoff.mjs)、
+[Notary preflight](../../packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/notary-operational-preflight.mjs)と
+[END後の資料採取](../../packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-independent-evidence.mjs)
+も照合する。Completeは現行運用・保存済み証拠用に残し、Sparse失敗による全開示やPOST再送を自動実行しない。
+新規Sparseでは [ランチャーのraw capture必須条件](../../packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-launch.mjs)
+と候補保存を分け、意図した合成診断を除き生の接続記録を保存する経路へ入らないことを確認する。
+
+### 5. 比較と運用開始条件
+
+別プロセスの通常相当Notary、同じサイズ・分割のHTTPSダミー、実WASM、ローカルQueue／R2／DO相当を使用する。
+同じfixtureでCompleteとSparseを比較し、APPからの送信が一回、Worker受領のexact Presentation、Result署名、
+R2読戻し、候補保存、Auth削除前の資料採取、別プロセスのオフライン意味検証を確認する。
+論理開示バイト、範囲数、各ファイルとPOST本文のバイト数、証明生成・Worker検証・応答返却の時間を同条件で分けて記録する。
+短い合成応答だけでサイズ・性能を判定しない。既存の [候補CI](../../.github/workflows/tlsn-testplay-candidate.yml)
+と同じ対象を確認し、不足する選択へ追加する。完了した工程と未実行工程は分けて記録する。
+本番の設定変更・配備・ゲーム通信は、このローカル実装検証とは別の運用判断。
+現時点でStage A/B/CとProduction acceptanceの状態は更新しない。
+
+## 2026-12-11 ローカル統合結果の追記
+
+Result参照保存は、合成169,994 B応答からの新しいComplete証拠で実DOの
+`commitVerifiedResult` catalog、RS256 OIDC、通常のArchive HTTP、
+R2読戻し、別プロセスの独立CLIまで通過した。R2総量は同一証拠で
+identity 406,354 B、gzip 71,348 B、Result参照 30,745 B。署名済みResult
+とconsume receiptをPresentationから完全復元し、Queue再配送でR2オブジェクト
+数は2件のまま維持した。
+
+4 MiB trimの長寿命Notaryは実サイズ10/10件、Prover/Notary各
+200,000,000 B以下で完走。WASMはcurrent-sourceのdirty-tree整合性と実統合を
+確認したが、clean commit bindingは未確認。`verify-logs` の合成WASM負例は
+実Queue配送1件・controlled dispatch 13件、`wasm_verification`で安全に失敗し、
+成功Resultを作らずに合格した。task-scoped Authユーザー3件と関連DB行は削除し、
+不在を再読込で確認した。
+
+測定表、制限、再実行手順は
+[ローカル検証計画](./tlsn-sparse-proof-local-verification.md)、
+[試作README](../../packages/FUSOU-TLSN-VERIFIER/experiments/sparse-proof-study/README.md)、
+[Readiness](../../packages/FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md) に追記した。
+すべてローカル合成試験であり、製品既定値、Sparse受理、Stage A/B/C、
+Production acceptanceは変更していない。
+
+## Sparse以外の要件監査
+
+調査根拠は上記worktree、[元のロードマップ](tlsn-data-authenticity-roadmap-2026-10-23.md)、
+[Phase 0のP0-01〜17](tlsnotary-game-identity-attestation-v1-implementation-plan.md#17-phase-0-ゲート)、
+[デバイス資料の来歴](../../packages/FUSOU-TLSN-VERIFIER/DEVICE-PROOF-MATERIAL-LINEAGE.md)、
+[Evidence運用契約](../../packages/FUSOU-TLSN-VERIFICATION-WORKER/docs/production-evidence-operator-runbook.md)、
+[Notary運用契約](../../packages/FUSOU-TLSN-VERIFICATION-WORKER/docs/notary-release-runbook.md)。
+過去文書の未設定記述は当時のスナップショットとして扱い、後続の実測を優先した。
+
+| 項目 | 照合結果と残る確認 |
+|---|---|
+| P0-15 生のゲームデータの非永続化・診断 | 現ランチャーは候補保存とは別に `proxy.capture_enabled = true` を要求。Proxyは対象を含む完了接続のraw request/responseをprivateファイルに保存できる。通常ENDでprofileを消す一方、障害保持時はrawまで残り得る。Sparseの送信だけに切り替えても残る経路なので、通常の証明用設定はrawを書かない、明示診断は別に管理することを試験する。診断で必要な情報はサイズ・段階・定型エラーへ絞る。 |
+| 19-role／Stage BとAuth cleanup | 実ゲームrunでは3資料未取得。11月26日はダミーoriginの実Linux APP・local Supabase／Queueで19-roleと独立offline verificationが成功。現行のEND採取は合成。新runでAuth `/user`、active device照合、同じproofのHTTP 409、cleanupの順と同じ版の実材料での最終化を測定する。 |
+| Queue実行receiptとアーカイブ | 実ゲームreceiptの署名とexact bytes、R2のPresentation／Resultを照合済み。正式な独立Queue trust policy、別環境の再検証、失効／異なる稼働版・キーの採否までを同じrunで通していない。rollout時は署名元・稼働版・検証時刻の記録で分ける。 |
+| Stage C、保管期限、障害時に残るデータ | R2の二原本は実測済み。whole-Bundleリモート配送・受領証・保持は現行契約で未実装。過去の読取では7日ルールは未完了multipartのみで成功物に期限なし。DOの別保管、失敗／孤立物、ローカルprofile及びBundleを含め保持・回収・復旧を別々に定義する。現在の保存物を一律削除する根拠にはしない。 |
+| P0-04/06/07/08/14 応答実態・配送・性能・頻度 | 実ゲームでは元のchunkedと一回の送信・応答・遅延proof・配送を確認。応答分布、ログイン等で自然に発生する率、大きな応答・失敗時を含む1,000組のbaseline／MPC比較、P95と失敗率は該当結果を確認できず。1試行の成功から全体の遅延・容量を確定しない。 |
+| P0-09 接続経路・Keep-Alive | 許可していない宛先の拒否や対象トンネルは個別観測あり。全デスクトップ・ブラウザー経路の継続保証とは別。ゲーム上流は対象要求の `Connection: close` で実測成功。上流持続のままの実サイズオンライン復号、同一上流を複数captureに使う運用は未確立。APP－ブラウザー側の接続とは別。 |
+| P0-01/02/10 プロトコルとリリースの根拠 | pinned alpha.15、IDの16-byte抽出とローカルRust/Node vectors、WASM source binding・候補CIは根拠あり。HEADのHosted #157は今回の未コミット差分や実配備を含まない。正確なforkの独立security/licenseレビュー、Claim形式の規範決定、profileの言語間一致の正式承認は確認できず。旧文書の32-byte案を現在のSDK実測に優先しない。 |
+| P0-03/16 時刻、ロールバック、鍵 | signed grant/acceptanceの時刻・有効窓と現行Freshness更新の記録あり。外部時刻の独立性や整合した旧状態への巻戻し検知、版をまたぐNotary台帳復旧、鍵の失効・切替演習の共通証拠は今回の成功runに含まれない。同一Linux・loopbackを継続し、既存台帳を使う。 |
+| P0-11/12/13/17 DBとデータ利用 | 専用Supabaseの実非匿名Auth・所有端末・proofとローカルmigrationの記録あり。実ゲームの証明からIdentity Claim、Dataset Token、テレメトリーへの運用cutoverは今回の試験範囲外。ソースに古い登録・pending・refreshの経路が残る。既存データのcutover、旧経路の扱い、業務DBのバックアップ・復旧や本番受け入れをこのcaptureで確定しない。 |
+| 初回Linuxと将来の拡張 | 同一Linux／単一Notaryは採用済みの試験範囲。Windows、macOS、モバイル、別ホストNotaryのpeer認証・暗号化は後続。FD ABI／privileged native provider／TPM等は既存判断で初回テストから切り離した。 |
+
+確認した回帰は、候補保存・独立資料採取・Replay collectorのNodeテスト31/31、skip 0。
+最初は実行環境が127.0.0.1のbindを拒否したため、同じ対象をローカル待受けが可能な実行で再確認した。
+照合範囲は実験用TLSNの設計・コード・CI・保存済み観測。実ゲーム再接続、公開サービスとR2設定の変更、パッケージビルド、Hosted CIは行っていない。

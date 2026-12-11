@@ -2,21 +2,21 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
     },
     task::{Context, Poll, Waker},
 };
 
 use futures::{AsyncRead, AsyncWrite};
-use mpz_common::{Executor, executor::SpawnFn, io::Io, mux::Mux};
+use mpz_common::{executor::SpawnFn, io::Io, mux::Mux, Executor};
 use tlsn_core::config::{prover::ProverConfig, verifier::VerifierConfig};
 use tlsn_mux::{Connection, Handle};
 
 use crate::{
+    prover::{state as prover_state, Prover},
+    verifier::{state as verifier_state, Verifier},
     Error, Result,
-    prover::{Prover, state as prover_state},
-    verifier::{Verifier, state as verifier_state},
 };
 
 /// A TLSNotary session over a communication channel.
@@ -50,6 +50,23 @@ where
         Self::with_worker_spawn(io, None)
     }
 
+    /// Creates a session with explicit mux receive limits.
+    ///
+    /// This is available only in the FUSOU large-mux build so local studies
+    /// can measure flow-control memory without changing the default profile.
+    #[cfg(feature = "fusou-large-mux")]
+    pub fn new_with_mux_limits(
+        io: Io,
+        max_connection_receive_window: usize,
+        max_num_streams: usize,
+    ) -> Self {
+        Self::with_worker_spawn_and_mux_limits(
+            io,
+            None,
+            Some((max_connection_receive_window, max_num_streams)),
+        )
+    }
+
     /// Creates a session with caller-owned worker scheduling.
     ///
     /// The callback must schedule each entry-point independently; running one
@@ -63,12 +80,31 @@ where
     }
 
     fn with_worker_spawn(io: Io, spawn: Option<SpawnFn>) -> Self {
+        Self::with_worker_spawn_and_mux_limits(io, spawn, None)
+    }
+
+    fn with_worker_spawn_and_mux_limits(
+        io: Io,
+        spawn: Option<SpawnFn>,
+        mux_limits: Option<(usize, usize)>,
+    ) -> Self {
         let mut mux_config = tlsn_mux::Config::default();
 
         #[cfg(feature = "fusou-large-mux")]
         {
-            mux_config.set_max_connection_receive_window(Some(2560 * 1024 * 1024));
-            mux_config.set_max_num_streams(10240);
+            let (receive_window, max_num_streams) =
+                mux_limits.unwrap_or((2560 * 1024 * 1024, 10240));
+            if max_num_streams <= 512 {
+                mux_config.set_max_num_streams(max_num_streams);
+                mux_config.set_max_connection_receive_window(Some(receive_window));
+            } else {
+                mux_config.set_max_connection_receive_window(Some(receive_window));
+                mux_config.set_max_num_streams(max_num_streams);
+            }
+        }
+        #[cfg(not(feature = "fusou-large-mux"))]
+        {
+            debug_assert!(mux_limits.is_none());
         }
         mux_config.set_keep_alive(true);
         mux_config.set_close_sync(true);

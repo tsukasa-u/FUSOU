@@ -16,7 +16,7 @@ use authenticity_core::ServerIdentity;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, io::Read, ops::Range};
+use std::{borrow::Cow, fmt::Write as _, io::Read, ops::Range};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -29,6 +29,7 @@ pub const ISSUER: &str = "fusou-tlsn-verifier";
 pub const PROOF_PURPOSE: &str = "GAME_ACCOUNT_IDENTITY_V1";
 pub const BINDING_HEADER: &str = "X-Attestation-Binding";
 pub const REQUIRE_INFO_TARGET: &str = "/kcsapi/api_get_member/require_info";
+pub const SORTIE_BATTLERESULT_TARGET: &str = "/kcsapi/api_req_sortie/battleresult";
 pub const BINDING_PREFIX: &[u8] = b"FUSOU-ATTESTATION-BINDING-V1\0";
 pub const SIGNING_DOMAIN: &[u8] = b"FUSOU-VERIFIER-RESULT-V2\0";
 
@@ -42,6 +43,7 @@ pub const MAX_JSON_DEPTH: usize = 64;
 pub const MAX_GAME_JSON_STRING_BYTES: usize = 1_048_576;
 pub const MAX_ATTESTATION_ID_BYTES: usize = 16;
 pub const MAX_AUTHENTICATED_RANGE_COUNT: usize = 4096;
+pub const MAX_HTTP_CHUNK_COUNT: usize = 4096;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum VerifierError {
@@ -151,6 +153,7 @@ pub struct RevealedRange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SparseResponseRangeKind {
     HttpHeaders,
+    HttpChunkFraming,
     SvdataPrefix,
     JsonStructure,
     RootKey,
@@ -165,6 +168,64 @@ pub struct SparseResponseRangeReport {
     pub start: usize,
     pub length: usize,
     pub kind: SparseResponseRangeKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HttpBodySegment {
+    logical: Range<usize>,
+    wire: Range<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HttpBodyMap {
+    logical_len: usize,
+    segments: Vec<HttpBodySegment>,
+    framing_ranges: Vec<Range<usize>>,
+}
+
+impl HttpBodyMap {
+    fn map_range(&self, logical: Range<usize>) -> Result<Vec<Range<usize>>> {
+        if logical.start > logical.end || logical.end > self.logical_len {
+            return Err(VerifierError::InvalidRange(
+                "logical HTTP body range is invalid",
+            ));
+        }
+        if logical.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut mapped = Vec::new();
+        let mut covered_until = logical.start;
+        for segment in &self.segments {
+            if segment.logical.end <= covered_until {
+                continue;
+            }
+            if segment.logical.start > covered_until {
+                return Err(VerifierError::InvalidHttp(
+                    "HTTP body map contains a logical gap",
+                ));
+            }
+            let end = segment.logical.end.min(logical.end);
+            let wire_start = segment
+                .wire
+                .start
+                .checked_add(covered_until - segment.logical.start)
+                .ok_or(VerifierError::InvalidHttp("HTTP body offset overflows"))?;
+            let wire_end = segment
+                .wire
+                .start
+                .checked_add(end - segment.logical.start)
+                .ok_or(VerifierError::InvalidHttp("HTTP body offset overflows"))?;
+            mapped.push(wire_start..wire_end);
+            covered_until = end;
+            if covered_until == logical.end {
+                return Ok(mapped);
+            }
+        }
+        Err(VerifierError::InvalidHttp(
+            "HTTP body map does not cover the logical range",
+        ))
+    }
 }
 
 /// A range-checked byte view used by the transcript parsers.
@@ -507,6 +568,11 @@ pub struct ParsedRequireInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedSortieBattleResult {
+    pub api_win_rank: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedBinding {
     pub session_id: Uuid,
     pub binding_nonce: [u8; 32],
@@ -708,42 +774,18 @@ fn parse_framed_body(headers: &[Header], body: &[u8], max_body: usize) -> Result
 }
 
 fn decode_chunked(body: &[u8], max_body: usize) -> Result<Vec<u8>> {
-    let mut cursor = 0;
-    let mut decoded = Vec::new();
-    loop {
-        let line_end = find_crlf(body, cursor).ok_or(VerifierError::InvalidHttp(
-            "chunk size is not CRLF terminated",
-        ))?;
-        let size_line = &body[cursor..line_end];
-        if size_line.is_empty()
-            || size_line.len() > 16
-            || !size_line.iter().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err(VerifierError::InvalidHttp("invalid chunk size"));
-        }
-        cursor = line_end + 2;
-        let size = parse_http_chunk_size(size_line)?;
-        if size == 0 {
-            if body.get(cursor..) != Some(b"\r\n") {
-                return Err(VerifierError::InvalidHttp("chunk trailers are not allowed"));
-            }
-            return Ok(decoded);
-        }
-        let end = cursor
-            .checked_add(size)
-            .and_then(|value| value.checked_add(2))
-            .ok_or(VerifierError::InvalidHttp("chunk body overflows"))?;
-        if end > body.len() || &body[cursor + size..end] != b"\r\n" {
-            return Err(VerifierError::InvalidHttp(
-                "chunk body is not CRLF terminated",
-            ));
-        }
-        if decoded.len().saturating_add(size) > max_body {
-            return Err(VerifierError::LimitExceeded("decompressed body bytes"));
-        }
-        decoded.extend_from_slice(&body[cursor..cursor + size]);
-        cursor = end;
+    let full_range = 0..body.len();
+    let full_ranges = [full_range];
+    let source = AuthenticatedByteSource::new(body, &full_ranges)?;
+    let map = parse_chunked_body_map(&source, 0, max_body)?;
+    let (decoded, disclosed_ranges) = pack_http_body(&source, &map)?;
+    let disclosed_len: usize = disclosed_ranges.iter().map(Range::len).sum();
+    if disclosed_len != map.logical_len || decoded.len() != map.logical_len {
+        return Err(VerifierError::InvalidRange(
+            "complete chunked body did not map to every logical byte",
+        ));
     }
+    Ok(decoded)
 }
 
 pub fn decode_chunked_http_body(body: &[u8], max_body: usize) -> Result<Vec<u8>> {
@@ -902,6 +944,214 @@ pub fn parse_require_info_response(raw: &[u8], limits: &ParserLimits) -> Result<
     extract_member_id(&body[7..], limits)
 }
 
+pub fn validate_sortie_battleresult_request(
+    raw: &[u8],
+    expected_server_identity: &str,
+    limits: &ParserLimits,
+) -> Result<()> {
+    validate_server_identity(expected_server_identity)?;
+    if raw.len() > limits.request_transcript_bytes {
+        return Err(VerifierError::LimitExceeded("request transcript bytes"));
+    }
+    let start_line = format!("POST {SORTIE_BATTLERESULT_TARGET} HTTP/1.1");
+    let (headers, body_start) = parse_message_head(raw, start_line.as_bytes(), limits)?;
+    let hosts = header_values(&headers, b"host");
+    if hosts.len() != 1 || hosts[0].value != expected_server_identity.as_bytes() {
+        return Err(VerifierError::InvalidHttp("Host does not match allowlist"));
+    }
+    if headers
+        .iter()
+        .any(|header| header.name == BINDING_HEADER.to_ascii_lowercase().as_bytes())
+    {
+        return Err(VerifierError::InvalidHttp(
+            "reserved FUSOU session-control header is forbidden",
+        ));
+    }
+    parse_framed_body(
+        &headers,
+        &raw[body_start..],
+        limits.request_transcript_bytes,
+    )?;
+    Ok(())
+}
+
+pub fn parse_sortie_battleresult_response(
+    raw: &[u8],
+    limits: &ParserLimits,
+) -> Result<ParsedSortieBattleResult> {
+    if raw.len() > limits.response_transcript_bytes {
+        return Err(VerifierError::LimitExceeded("response transcript bytes"));
+    }
+    let status_end =
+        find_crlf(raw, 0).ok_or(VerifierError::InvalidHttp("missing response status line"))?;
+    let status_line = &raw[..status_end];
+    if !status_line.starts_with(b"HTTP/1.1 200 ") {
+        return Err(VerifierError::InvalidHttp(
+            "response status is not successful",
+        ));
+    }
+    let (headers, body_start) = parse_message_head(raw, status_line, limits)?;
+    let framed = parse_framed_body(
+        &headers,
+        &raw[body_start..],
+        limits.response_transcript_bytes,
+    )?;
+    let body = decode_content_encoding(&headers, &framed, limits.decompressed_body_bytes)?;
+    if !body.starts_with(b"svdata=") {
+        return Err(VerifierError::InvalidHttp(
+            "body lacks exact svdata= prefix",
+        ));
+    }
+    extract_sortie_battleresult_rank(&body[7..], limits)
+}
+
+#[cfg(test)]
+mod sortie_battleresult_parser_tests {
+    use super::*;
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    const HOST: &str = "game.example.test";
+
+    fn response(body: &[u8], extra_headers: &[u8]) -> Vec<u8> {
+        let mut raw = format!(
+            "HTTP/1.1 200 synthetic\r\n{}Content-Length: {}\r\n\r\n",
+            String::from_utf8_lossy(extra_headers),
+            body.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(body);
+        raw
+    }
+
+    fn json_response(json: &str) -> Vec<u8> {
+        response(
+            format!("svdata={json}").as_bytes(),
+            b"Content-Type: application/json\r\n",
+        )
+    }
+
+    fn request(path: &str, host: &str, extra_headers: &str) -> Vec<u8> {
+        format!("POST {path} HTTP/1.1\r\nHost: {host}\r\n{extra_headers}Content-Length: 0\r\n\r\n")
+            .into_bytes()
+    }
+
+    #[test]
+    fn extracts_rank_from_success_response_and_accepts_gzip_content_coding() {
+        let limits = ParserLimits::default();
+        let parsed = parse_sortie_battleresult_response(
+            &json_response(
+                r#"{"api_data":{"opaque":{"flag":true},"api_win_rank":"S"},"api_result":1}"#,
+            ),
+            &limits,
+        )
+        .unwrap();
+        assert_eq!(parsed.api_win_rank, "S");
+
+        let body = b"svdata={\"api_result\":1,\"api_data\":{\"api_win_rank\":\"A\"}}";
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(body).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+            compressed.len()
+        )
+        .into_bytes();
+        raw.extend_from_slice(&compressed);
+        assert_eq!(
+            parse_sortie_battleresult_response(&raw, &limits)
+                .unwrap()
+                .api_win_rank,
+            "A"
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_rank_location_type_duplicate_or_escaped_target_keys() {
+        let limits = ParserLimits::default();
+        for json in [
+            r#"{"api_result":1,"api_data":{"api_basic":{"api_win_rank":"S"}}}"#,
+            r#"{"api_result":1,"api_data":{"api_win_rank":1}}"#,
+            r#"{"api_result":1,"api_data":{"api_win_rank":"S","api_win_rank":"A"}}"#,
+            r#"{"api_result":1,"api_data":{"api_win_rank":"S","api_win_\u0072ank":"A"}}"#,
+            r#"{"api_result":1,"api_data":{"api_win_\u0072ank":"S"}}"#,
+            r#"{"api_result":1,"api_data":{"api_win_rank":"S"},"api_result":1}"#,
+            r#"{"api_result":"1","api_data":{"api_win_rank":"S"}}"#,
+            r#"{"api_data":{"api_win_rank":"S"}}"#,
+            r#"{"api_result":1,"api_data":{"api_win_rank":"S"}} trailing"#,
+            r#"{"api_result":1,"api_data":{"opaque":{"x":1,"x":2},"api_win_rank":"S"}}"#,
+        ] {
+            assert!(
+                parse_sortie_battleresult_response(&json_response(json), &limits).is_err(),
+                "accepted invalid JSON: {json}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_bad_http_status_framing_and_session_control_headers() {
+        let limits = ParserLimits::default();
+        let mut truncated = json_response(r#"{"api_result":1,"api_data":{"api_win_rank":"S"}}"#);
+        truncated.pop();
+        assert!(parse_sortie_battleresult_response(&truncated, &limits).is_err());
+
+        let mut ambiguous = response(
+            b"svdata={\"api_result\":1,\"api_data\":{\"api_win_rank\":\"S\"}}",
+            b"Transfer-Encoding: chunked\r\n",
+        );
+        assert!(parse_sortie_battleresult_response(&ambiguous, &limits).is_err());
+        ambiguous.clear();
+        ambiguous.extend_from_slice(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nfoo\r\n0\r\n",
+        );
+        assert!(parse_sortie_battleresult_response(&ambiguous, &limits).is_err());
+
+        assert!(
+            parse_sortie_battleresult_response(
+                &b"HTTP/1.1 500 Error\r\nContent-Length: 0\r\n\r\n"[..],
+                &limits
+            )
+            .is_err()
+        );
+        assert!(
+            validate_sortie_battleresult_request(
+                &request(SORTIE_BATTLERESULT_TARGET, HOST, ""),
+                HOST,
+                &limits
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_sortie_battleresult_request(
+                &request("/kcsapi/api_get_member/require_info", HOST, ""),
+                HOST,
+                &limits
+            )
+            .is_err()
+        );
+        assert!(
+            validate_sortie_battleresult_request(
+                &request(
+                    SORTIE_BATTLERESULT_TARGET,
+                    HOST,
+                    "X-Attestation-Binding: value\r\n"
+                ),
+                HOST,
+                &limits
+            )
+            .is_err()
+        );
+        assert!(
+            validate_sortie_battleresult_request(
+                &request(SORTIE_BATTLERESULT_TARGET, "other.example.test", ""),
+                HOST,
+                &limits
+            )
+            .is_err()
+        );
+    }
+}
+
 pub fn parse_require_info_request_source(
     source: &AuthenticatedByteSource<'_>,
     expected_server_identity: &str,
@@ -1008,6 +1258,280 @@ fn sparse_body_range(
     Ok(body_start..body_end)
 }
 
+fn sparse_response_body_map(
+    headers: &[Header],
+    source: &AuthenticatedByteSource<'_>,
+    body_start: usize,
+    max_body: usize,
+) -> Result<HttpBodyMap> {
+    let content_lengths = header_values(headers, b"content-length");
+    let transfer_encodings = header_values(headers, b"transfer-encoding");
+    if content_lengths.len() > 1 || transfer_encodings.len() > 1 {
+        return Err(VerifierError::InvalidHttp("duplicate framing header"));
+    }
+    if !content_lengths.is_empty() && !transfer_encodings.is_empty() {
+        return Err(VerifierError::InvalidHttp(
+            "Content-Length and Transfer-Encoding are both present",
+        ));
+    }
+    if let Some(content_length) = content_lengths.first() {
+        let length = parse_http_content_length(&content_length.value)
+            .map_err(|_| VerifierError::InvalidHttp("invalid Content-Length"))?;
+        let length = usize::try_from(length)
+            .map_err(|_| VerifierError::InvalidHttp("Content-Length does not fit usize"))?;
+        if length > max_body {
+            return Err(VerifierError::LimitExceeded("decompressed body bytes"));
+        }
+        let body_end = body_start
+            .checked_add(length)
+            .ok_or(VerifierError::InvalidHttp(
+                "Content-Length overflows transcript",
+            ))?;
+        if body_end != source.len() {
+            return Err(VerifierError::InvalidHttp(
+                "Content-Length does not match transcript length",
+            ));
+        }
+        return Ok(HttpBodyMap {
+            logical_len: length,
+            segments: if length == 0 {
+                Vec::new()
+            } else {
+                vec![HttpBodySegment {
+                    logical: 0..length,
+                    wire: body_start..body_end,
+                }]
+            },
+            framing_ranges: Vec::new(),
+        });
+    }
+    let Some(transfer_encoding) = transfer_encodings.first() else {
+        return Err(VerifierError::InvalidHttp("missing body framing"));
+    };
+    if !ascii_case_insensitive_eq(&transfer_encoding.value, b"chunked") {
+        return Err(VerifierError::InvalidHttp("unsupported transfer coding"));
+    }
+    parse_chunked_body_map(source, body_start, max_body)
+}
+
+fn read_chunk_framing_byte(source: &AuthenticatedByteSource<'_>, position: usize) -> Result<u8> {
+    let end = position
+        .checked_add(1)
+        .ok_or(VerifierError::InvalidHttp("chunk framing offset overflows"))?;
+    if end > source.len() {
+        return Err(VerifierError::InvalidHttp("chunked body is truncated"));
+    }
+    source
+        .read(position..end)?
+        .first()
+        .copied()
+        .ok_or(VerifierError::InvalidHttp("chunked body is truncated"))
+}
+
+fn read_chunk_size_line(
+    source: &AuthenticatedByteSource<'_>,
+    cursor: &mut usize,
+) -> Result<(Vec<u8>, Range<usize>)> {
+    let start = *cursor;
+    let mut line = Vec::new();
+    loop {
+        let byte = read_chunk_framing_byte(source, *cursor)?;
+        *cursor = cursor
+            .checked_add(1)
+            .ok_or(VerifierError::InvalidHttp("chunk framing offset overflows"))?;
+        match byte {
+            b'\r' => {
+                let line_feed = read_chunk_framing_byte(source, *cursor)?;
+                *cursor = cursor
+                    .checked_add(1)
+                    .ok_or(VerifierError::InvalidHttp("chunk framing offset overflows"))?;
+                if line_feed != b'\n' {
+                    return Err(VerifierError::InvalidHttp(
+                        "chunk size line is not CRLF terminated",
+                    ));
+                }
+                return Ok((line, start..*cursor));
+            }
+            b'\n' => {
+                return Err(VerifierError::InvalidHttp(
+                    "chunk size line is not CRLF terminated",
+                ))
+            }
+            byte => {
+                line.push(byte);
+                if line.len() > 16 {
+                    return Err(VerifierError::InvalidHttp("invalid chunk size"));
+                }
+            }
+        }
+    }
+}
+
+fn parse_chunked_body_map(
+    source: &AuthenticatedByteSource<'_>,
+    body_start: usize,
+    max_body: usize,
+) -> Result<HttpBodyMap> {
+    if body_start > source.len() {
+        return Err(VerifierError::InvalidHttp(
+            "chunked body starts outside the transcript",
+        ));
+    }
+    let mut cursor = body_start;
+    let mut logical_len = 0_usize;
+    let mut segments = Vec::new();
+    let mut framing_ranges = Vec::new();
+
+    loop {
+        let (size_line, size_line_range) = read_chunk_size_line(source, &mut cursor)?;
+        framing_ranges.push(size_line_range);
+        let size = parse_http_chunk_size(&size_line)?;
+        if size == 0 {
+            let terminator_end = cursor
+                .checked_add(2)
+                .ok_or(VerifierError::InvalidHttp("chunk framing offset overflows"))?;
+            if terminator_end > source.len() {
+                return Err(VerifierError::InvalidHttp("chunked body is truncated"));
+            }
+            if source.read(cursor..terminator_end)? != b"\r\n" {
+                return Err(VerifierError::InvalidHttp("chunk trailers are not allowed"));
+            }
+            framing_ranges.push(cursor..terminator_end);
+            cursor = terminator_end;
+            if cursor != source.len() {
+                return Err(VerifierError::InvalidHttp(
+                    "trailing bytes after chunked body",
+                ));
+            }
+            break;
+        }
+
+        if segments.len() >= MAX_HTTP_CHUNK_COUNT {
+            return Err(VerifierError::LimitExceeded("HTTP chunk count"));
+        }
+        let next_logical_len = logical_len
+            .checked_add(size)
+            .ok_or(VerifierError::InvalidHttp("chunked body length overflows"))?;
+        if next_logical_len > max_body {
+            return Err(VerifierError::LimitExceeded("decompressed body bytes"));
+        }
+        let data_start = cursor;
+        let data_end = data_start
+            .checked_add(size)
+            .ok_or(VerifierError::InvalidHttp("chunk body overflows"))?;
+        let chunk_end = data_end
+            .checked_add(2)
+            .ok_or(VerifierError::InvalidHttp("chunk body overflows"))?;
+        if chunk_end > source.len() {
+            return Err(VerifierError::InvalidHttp("chunked body is truncated"));
+        }
+        if source.read(data_end..chunk_end)? != b"\r\n" {
+            return Err(VerifierError::InvalidHttp(
+                "chunk body is not CRLF terminated",
+            ));
+        }
+        segments.push(HttpBodySegment {
+            logical: logical_len..next_logical_len,
+            wire: data_start..data_end,
+        });
+        framing_ranges.push(data_end..chunk_end);
+        logical_len = next_logical_len;
+        cursor = chunk_end;
+    }
+
+    Ok(HttpBodyMap {
+        logical_len,
+        segments,
+        framing_ranges,
+    })
+}
+
+fn pack_http_body(
+    source: &AuthenticatedByteSource<'_>,
+    map: &HttpBodyMap,
+) -> Result<(Vec<u8>, Vec<Range<usize>>)> {
+    let authenticated_ranges = source.ranges();
+    let mut authenticated_index = 0;
+    let mut packed = Vec::new();
+    let mut logical_ranges = Vec::new();
+
+    for segment in &map.segments {
+        while authenticated_index < authenticated_ranges.len()
+            && authenticated_ranges[authenticated_index].end <= segment.wire.start
+        {
+            authenticated_index += 1;
+        }
+        let mut index = authenticated_index;
+        while index < authenticated_ranges.len()
+            && authenticated_ranges[index].start < segment.wire.end
+        {
+            let authenticated = &authenticated_ranges[index];
+            let start = authenticated.start.max(segment.wire.start);
+            let end = authenticated.end.min(segment.wire.end);
+            if start < end {
+                let logical_start = segment
+                    .logical
+                    .start
+                    .checked_add(start - segment.wire.start)
+                    .ok_or(VerifierError::InvalidRange(
+                        "logical HTTP body offset overflows",
+                    ))?;
+                let logical_end =
+                    logical_start
+                        .checked_add(end - start)
+                        .ok_or(VerifierError::InvalidRange(
+                            "logical HTTP body offset overflows",
+                        ))?;
+                packed.extend_from_slice(&source.read(start..end)?);
+                logical_ranges.push(logical_start..logical_end);
+                if logical_ranges.len() > MAX_AUTHENTICATED_RANGE_COUNT {
+                    return Err(VerifierError::LimitExceeded(
+                        "too many authenticated body ranges",
+                    ));
+                }
+            }
+            index += 1;
+        }
+        while authenticated_index < authenticated_ranges.len()
+            && authenticated_ranges[authenticated_index].end <= segment.wire.end
+        {
+            authenticated_index += 1;
+        }
+    }
+    validate_authenticated_ranges(map.logical_len, &logical_ranges)?;
+    Ok((packed, logical_ranges))
+}
+
+fn read_complete_http_body(
+    source: &AuthenticatedByteSource<'_>,
+    map: &HttpBodyMap,
+) -> Result<Vec<u8>> {
+    let (body, ranges) = pack_http_body(source, map)?;
+    let disclosed_len: usize = ranges.iter().map(Range::len).sum();
+    if disclosed_len != map.logical_len || body.len() != map.logical_len {
+        return Err(VerifierError::InvalidRange(
+            "HTTP body is not fully authenticated",
+        ));
+    }
+    Ok(body)
+}
+
+fn append_mapped_range_report(
+    report: &mut Vec<SparseResponseRangeReport>,
+    map: &HttpBodyMap,
+    logical: Range<usize>,
+    kind: SparseResponseRangeKind,
+) -> Result<()> {
+    for wire in map.map_range(logical)? {
+        report.push(SparseResponseRangeReport {
+            start: wire.start,
+            length: wire.len(),
+            kind,
+        });
+    }
+    Ok(())
+}
+
 pub fn parse_require_info_request_sparse_source(
     source: &AuthenticatedByteSource<'_>,
     expected_server_identity: &str,
@@ -1097,10 +1621,10 @@ pub fn parse_require_info_response_sparse_source(
         return Err(VerifierError::LimitExceeded("response transcript bytes"));
     }
     let (headers, body_start) = parse_sparse_message_head(source, b"HTTP/1.1 200 OK", limits)?;
-    let body_range = sparse_body_range(
+    let body_map = sparse_response_body_map(
         &headers,
+        source,
         body_start,
-        source.len(),
         limits.response_transcript_bytes,
     )?;
     let encodings = header_values(&headers, b"content-encoding");
@@ -1115,12 +1639,15 @@ pub fn parse_require_info_response_sparse_source(
             "compressed response bodies do not have independently authenticated JSON token ranges",
         ));
     }
-    if body_range.len() < 7 || source.read(body_range.start..body_range.start + 7)? != b"svdata=" {
+    let (body_bytes, body_ranges) = pack_http_body(source, &body_map)?;
+    let body_source =
+        AuthenticatedByteSource::from_packed(&body_bytes, body_map.logical_len, &body_ranges)?;
+    if body_map.logical_len < 7 || body_source.read(0..7)? != b"svdata=" {
         return Err(VerifierError::InvalidHttp(
             "body lacks exact svdata= prefix",
         ));
     }
-    extract_member_id_sparse(source, body_range.start + 7..body_range.end, limits)
+    extract_member_id_sparse(&body_source, 7..body_map.logical_len, limits)
 }
 
 pub fn plan_require_info_response_sparse_ranges(
@@ -1131,6 +1658,10 @@ pub fn plan_require_info_response_sparse_ranges(
     Ok(ranges)
 }
 
+/// Plans candidate byte ranges in the original HTTP wire transcript.
+///
+/// The returned ranges are not evidence that omitted JSON bytes form one
+/// value. Always run the independent sparse parser on the authenticated source.
 pub fn plan_require_info_response_sparse_range_report(
     raw: &[u8],
     limits: &ParserLimits,
@@ -1139,10 +1670,13 @@ pub fn plan_require_info_response_sparse_range_report(
         return Err(VerifierError::LimitExceeded("response transcript bytes"));
     }
     let (headers, body_start) = parse_message_head(raw, b"HTTP/1.1 200 OK", limits)?;
-    let body_range = sparse_body_range(
+    let full_range = 0..raw.len();
+    let full_ranges = [full_range];
+    let source = AuthenticatedByteSource::new(raw, &full_ranges)?;
+    let body_map = sparse_response_body_map(
         &headers,
+        &source,
         body_start,
-        raw.len(),
         limits.response_transcript_bytes,
     )?;
     let encodings = header_values(&headers, b"content-encoding");
@@ -1157,7 +1691,8 @@ pub fn plan_require_info_response_sparse_range_report(
             "compressed response bodies do not have independently authenticated JSON token ranges",
         ));
     }
-    if body_range.len() < 7 || &raw[body_range.start..body_range.start + 7] != b"svdata=" {
+    let body = read_complete_http_body(&source, &body_map)?;
+    if body_map.logical_len < 7 || &body[..7] != b"svdata=" {
         return Err(VerifierError::InvalidHttp(
             "body lacks exact svdata= prefix",
         ));
@@ -1168,15 +1703,30 @@ pub fn plan_require_info_response_sparse_range_report(
         length: body_start,
         kind: SparseResponseRangeKind::HttpHeaders,
     }];
-    report.push(SparseResponseRangeReport {
-        start: body_range.start,
-        length: 7,
-        kind: SparseResponseRangeKind::SvdataPrefix,
-    });
-    let mut collector =
-        SemanticJsonRangeCollector::new(raw, body_range.start + 7..body_range.end, limits);
+    for framing_range in &body_map.framing_ranges {
+        report.push(SparseResponseRangeReport {
+            start: framing_range.start,
+            length: framing_range.len(),
+            kind: SparseResponseRangeKind::HttpChunkFraming,
+        });
+    }
+    append_mapped_range_report(
+        &mut report,
+        &body_map,
+        0..7,
+        SparseResponseRangeKind::SvdataPrefix,
+    )?;
+    let mut collector = SemanticJsonRangeCollector::new(&body, 7..body_map.logical_len, limits);
     collector.collect()?;
-    report.extend(collector.report);
+    for entry in collector.report {
+        append_mapped_range_report(
+            &mut report,
+            &body_map,
+            entry.start..entry.start + entry.length,
+            entry.kind,
+        )?;
+    }
+    report.sort_by_key(|entry| entry.start);
     let ranges = merge_sparse_response_range_report(&report);
     validate_authenticated_ranges(raw.len(), &ranges)?;
     Ok((ranges, report))
@@ -1204,8 +1754,8 @@ fn append_merged_range(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
 }
 
 #[derive(Debug, Clone)]
-struct ParsedJsonString {
-    value: String,
+struct ParsedJsonString<'a> {
+    value: Cow<'a, str>,
     had_escape: bool,
 }
 
@@ -1263,7 +1813,7 @@ impl<'a> SemanticJsonRangeCollector<'a> {
         result
     }
 
-    fn parse_key(&mut self, kind: SparseResponseRangeKind) -> Result<ParsedJsonString> {
+    fn parse_key(&mut self, kind: SparseResponseRangeKind) -> Result<ParsedJsonString<'a>> {
         let start = self.cursor.position;
         let parsed = self.cursor.parse_string()?;
         self.claim(start..self.cursor.position, kind);
@@ -1300,7 +1850,7 @@ impl<'a> SemanticJsonRangeCollector<'a> {
 
     fn collect_root(&mut self) -> Result<()> {
         self.expect_byte(b'{')?;
-        let mut keys = Vec::new();
+        let mut keys: Vec<Cow<'a, str>> = Vec::new();
         let mut result_seen = false;
         let mut data_seen = false;
         self.skip_whitespace();
@@ -1311,7 +1861,10 @@ impl<'a> SemanticJsonRangeCollector<'a> {
         }
         loop {
             let key = self.parse_key(SparseResponseRangeKind::RootKey)?;
-            if keys.iter().any(|known: &String| known == &key.value) {
+            if keys
+                .iter()
+                .any(|known| known.as_ref() == key.value.as_ref())
+            {
                 return Err(VerifierError::InvalidJson("duplicate JSON object key"));
             }
             keys.push(key.value.clone());
@@ -1350,7 +1903,7 @@ impl<'a> SemanticJsonRangeCollector<'a> {
 
     fn collect_api_data(&mut self) -> Result<()> {
         self.expect_byte(b'{')?;
-        let mut keys = Vec::new();
+        let mut keys: Vec<Cow<'a, str>> = Vec::new();
         let mut basic_seen = false;
         self.skip_whitespace();
         if self.cursor.peek() == Some(b'}') {
@@ -1358,7 +1911,10 @@ impl<'a> SemanticJsonRangeCollector<'a> {
         }
         loop {
             let key = self.parse_key(SparseResponseRangeKind::ApiDataKey)?;
-            if keys.iter().any(|known: &String| known == &key.value) {
+            if keys
+                .iter()
+                .any(|known| known.as_ref() == key.value.as_ref())
+            {
                 return Err(VerifierError::InvalidJson("duplicate JSON object key"));
             }
             keys.push(key.value.clone());
@@ -1390,7 +1946,7 @@ impl<'a> SemanticJsonRangeCollector<'a> {
 
     fn collect_api_basic(&mut self) -> Result<()> {
         self.expect_byte(b'{')?;
-        let mut keys = Vec::new();
+        let mut keys: Vec<Cow<'a, str>> = Vec::new();
         let mut member_seen = false;
         self.skip_whitespace();
         if self.cursor.peek() == Some(b'}') {
@@ -1398,7 +1954,10 @@ impl<'a> SemanticJsonRangeCollector<'a> {
         }
         loop {
             let key = self.parse_key(SparseResponseRangeKind::ApiBasicKey)?;
-            if keys.iter().any(|known: &String| known == &key.value) {
+            if keys
+                .iter()
+                .any(|known| known.as_ref() == key.value.as_ref())
+            {
                 return Err(VerifierError::InvalidJson("duplicate JSON object key"));
             }
             keys.push(key.value.clone());
@@ -1466,67 +2025,149 @@ impl<'a> JsonCursor<'a> {
         }
     }
 
-    fn parse_string(&mut self) -> Result<ParsedJsonString> {
+    fn parse_string(&mut self) -> Result<ParsedJsonString<'a>> {
         self.expect_byte(b'"')?;
         let source_start = self.position;
-        let mut value = String::new();
+        let mut decoded: Option<String> = None;
+        let mut decoded_len = 0;
         let mut had_escape = false;
         loop {
-            let byte = self
-                .peek()
-                .ok_or(VerifierError::InvalidJson("unterminated JSON string"))?;
-            match byte {
-                b'"' => {
-                    self.position += 1;
-                    return Ok(ParsedJsonString { value, had_escape });
-                }
-                b'\\' => {
-                    had_escape = true;
-                    self.position += 1;
-                    self.parse_escape(&mut value)?;
-                }
-                byte if byte < 0x20 => {
-                    return Err(VerifierError::InvalidJson("control byte in JSON string"));
-                }
-                byte if byte < 0x80 => {
-                    value.push(byte as char);
-                    self.position += 1;
-                }
-                _ => {
-                    let character = std::str::from_utf8(&self.bytes[self.position..])
-                        .map_err(|_| VerifierError::InvalidJson("invalid UTF-8 string"))?
-                        .chars()
-                        .next()
-                        .ok_or(VerifierError::InvalidJson("invalid UTF-8 string"))?;
-                    value.push(character);
-                    self.position += character.len_utf8();
+            let segment_start = self.position;
+            while let Some(byte) = self.peek() {
+                match byte {
+                    b'"' | b'\\' => break,
+                    byte if byte < 0x20 => {
+                        return Err(VerifierError::InvalidJson("control byte in JSON string"));
+                    }
+                    _ => {
+                        self.position += 1;
+                        if self.position - source_start > self.limits.game_json_string_bytes {
+                            return Err(VerifierError::LimitExceeded("JSON string bytes"));
+                        }
+                    }
                 }
             }
-            if self.position - source_start > self.limits.game_json_string_bytes
-                || value.len() > self.limits.game_json_string_bytes
-            {
-                return Err(VerifierError::LimitExceeded("JSON string bytes"));
+            let segment = std::str::from_utf8(&self.bytes[segment_start..self.position])
+                .map_err(|_| VerifierError::InvalidJson("invalid UTF-8 string"))?;
+            if let Some(value) = decoded.as_mut() {
+                value.push_str(segment);
+                decoded_len = value.len();
+            } else {
+                decoded_len += segment.len();
+            }
+            match self.peek() {
+                Some(b'"') => {
+                    let source_len = self.position - source_start;
+                    if source_len > self.limits.game_json_string_bytes
+                        || decoded_len > self.limits.game_json_string_bytes
+                    {
+                        return Err(VerifierError::LimitExceeded("JSON string bytes"));
+                    }
+                    self.position += 1;
+                    let value = match decoded {
+                        Some(value) => Cow::Owned(value),
+                        None => Cow::Borrowed(segment),
+                    };
+                    return Ok(ParsedJsonString { value, had_escape });
+                }
+                Some(b'\\') => {
+                    if decoded.is_none() {
+                        let prefix = std::str::from_utf8(&self.bytes[source_start..self.position])
+                            .map_err(|_| VerifierError::InvalidJson("invalid UTF-8 string"))?;
+                        let mut value = String::with_capacity(prefix.len());
+                        value.push_str(prefix);
+                        decoded = Some(value);
+                    }
+                    self.position += 1;
+                    let character = self.parse_escape_character()?;
+                    decoded
+                        .as_mut()
+                        .expect("escaped strings have a decoded buffer")
+                        .push(character);
+                    decoded_len = decoded
+                        .as_ref()
+                        .expect("escaped strings have a decoded buffer")
+                        .len();
+                    had_escape = true;
+                    if self.position - source_start > self.limits.game_json_string_bytes
+                        || decoded_len > self.limits.game_json_string_bytes
+                    {
+                        return Err(VerifierError::LimitExceeded("JSON string bytes"));
+                    }
+                }
+                None => {
+                    return Err(VerifierError::InvalidJson("unterminated JSON string"));
+                }
+                _ => unreachable!("string scanner stops only at a quote or escape"),
             }
         }
     }
 
-    fn parse_escape(&mut self, value: &mut String) -> Result<()> {
+    fn skip_string(&mut self) -> Result<()> {
+        self.expect_byte(b'"')?;
+        let source_start = self.position;
+        let mut decoded_len = 0;
+        loop {
+            let segment_start = self.position;
+            while let Some(byte) = self.peek() {
+                match byte {
+                    b'"' | b'\\' => break,
+                    byte if byte < 0x20 => {
+                        return Err(VerifierError::InvalidJson("control byte in JSON string"));
+                    }
+                    _ => {
+                        self.position += 1;
+                        if self.position - source_start > self.limits.game_json_string_bytes {
+                            return Err(VerifierError::LimitExceeded("JSON string bytes"));
+                        }
+                    }
+                }
+            }
+            let segment = std::str::from_utf8(&self.bytes[segment_start..self.position])
+                .map_err(|_| VerifierError::InvalidJson("invalid UTF-8 string"))?;
+            decoded_len += segment.len();
+            match self.peek() {
+                Some(b'"') => {
+                    if self.position - source_start > self.limits.game_json_string_bytes
+                        || decoded_len > self.limits.game_json_string_bytes
+                    {
+                        return Err(VerifierError::LimitExceeded("JSON string bytes"));
+                    }
+                    self.position += 1;
+                    return Ok(());
+                }
+                Some(b'\\') => {
+                    self.position += 1;
+                    decoded_len += self.parse_escape_character()?.len_utf8();
+                    if self.position - source_start > self.limits.game_json_string_bytes
+                        || decoded_len > self.limits.game_json_string_bytes
+                    {
+                        return Err(VerifierError::LimitExceeded("JSON string bytes"));
+                    }
+                }
+                None => return Err(VerifierError::InvalidJson("unterminated JSON string")),
+                _ => unreachable!("string scanner stops only at a quote or escape"),
+            }
+        }
+    }
+
+    fn parse_escape_character(&mut self) -> Result<char> {
         let escape = self
             .peek()
             .ok_or(VerifierError::InvalidJson("truncated JSON escape"))?;
         self.position += 1;
         match escape {
-            b'"' => value.push('"'),
-            b'\\' => value.push('\\'),
-            b'/' => value.push('/'),
-            b'b' => value.push('\u{0008}'),
-            b'f' => value.push('\u{000c}'),
-            b'n' => value.push('\n'),
-            b'r' => value.push('\r'),
-            b't' => value.push('\t'),
+            b'"' => Ok('"'),
+            b'\\' => Ok('\\'),
+            b'/' => Ok('/'),
+            b'b' => Ok('\u{0008}'),
+            b'f' => Ok('\u{000c}'),
+            b'n' => Ok('\n'),
+            b'r' => Ok('\r'),
+            b't' => Ok('\t'),
             b'u' => {
                 let high = self.parse_hex_quad()?;
-                let character = if (0xD800..=0xDBFF).contains(&high) {
+                if (0xD800..=0xDBFF).contains(&high) {
                     if self.bytes.get(self.position..self.position + 2) != Some(b"\\u") {
                         return Err(VerifierError::InvalidJson(
                             "unpaired high surrogate in JSON string",
@@ -1542,20 +2183,18 @@ impl<'a> JsonCursor<'a> {
                     let scalar =
                         0x1_0000_u32 + (u32::from(high - 0xD800) << 10) + u32::from(low - 0xDC00);
                     char::from_u32(scalar)
-                        .ok_or(VerifierError::InvalidJson("invalid Unicode scalar"))?
+                        .ok_or(VerifierError::InvalidJson("invalid Unicode scalar"))
                 } else if (0xDC00..=0xDFFF).contains(&high) {
-                    return Err(VerifierError::InvalidJson(
+                    Err(VerifierError::InvalidJson(
                         "unpaired low surrogate in JSON string",
-                    ));
+                    ))
                 } else {
                     char::from_u32(high as u32)
-                        .ok_or(VerifierError::InvalidJson("invalid Unicode scalar"))?
-                };
-                value.push(character);
+                        .ok_or(VerifierError::InvalidJson("invalid Unicode scalar"))
+                }
             }
-            _ => return Err(VerifierError::InvalidJson("invalid JSON escape")),
+            _ => Err(VerifierError::InvalidJson("invalid JSON escape")),
         }
-        Ok(())
     }
 
     fn parse_hex_quad(&mut self) -> Result<u16> {
@@ -1632,10 +2271,7 @@ impl<'a> JsonCursor<'a> {
         }
         self.skip_whitespace();
         match self.peek() {
-            Some(b'"') => {
-                self.parse_string()?;
-                Ok(())
-            }
+            Some(b'"') => self.skip_string(),
             Some(b'{') => self.skip_object(depth + 1),
             Some(b'[') => self.skip_array(depth + 1),
             Some(b't') => self.parse_literal(b"true"),
@@ -1651,7 +2287,7 @@ impl<'a> JsonCursor<'a> {
 
     fn skip_object(&mut self, depth: usize) -> Result<()> {
         self.expect_byte(b'{')?;
-        let mut keys = std::collections::BTreeSet::new();
+        let mut keys: Vec<Cow<'a, str>> = Vec::new();
         self.skip_whitespace();
         if self.peek() == Some(b'}') {
             self.position += 1;
@@ -1659,9 +2295,13 @@ impl<'a> JsonCursor<'a> {
         }
         loop {
             let key = self.parse_string()?;
-            if !keys.insert(key.value) {
+            if keys
+                .iter()
+                .any(|known| known.as_ref() == key.value.as_ref())
+            {
                 return Err(VerifierError::InvalidJson("duplicate JSON object key"));
             }
+            keys.push(key.value);
             self.skip_whitespace();
             self.expect_byte(b':')?;
             self.skip_value(depth)?;
@@ -1705,13 +2345,13 @@ impl<'a> JsonCursor<'a> {
     }
 }
 
-fn target_key(key: &ParsedJsonString, expected: &str) -> Result<bool> {
-    if key.value == expected && key.had_escape {
+fn target_key(key: &ParsedJsonString<'_>, expected: &str) -> Result<bool> {
+    if key.value.as_ref() == expected && key.had_escape {
         return Err(VerifierError::InvalidJson(
             "target JSON key must not use an escape",
         ));
     }
-    Ok(key.value == expected)
+    Ok(key.value.as_ref() == expected)
 }
 
 fn extract_member_id(json: &[u8], limits: &ParserLimits) -> Result<ParsedRequireInfo> {
@@ -1720,7 +2360,7 @@ fn extract_member_id(json: &[u8], limits: &ParserLimits) -> Result<ParsedRequire
     }
     let mut cursor = JsonCursor::new(json, limits);
     cursor.expect_byte(b'{')?;
-    let mut keys = Vec::new();
+    let mut keys: Vec<Cow<'_, str>> = Vec::new();
     let mut result_seen = false;
     let mut member_id = None;
     let mut data_seen = false;
@@ -1732,7 +2372,10 @@ fn extract_member_id(json: &[u8], limits: &ParserLimits) -> Result<ParsedRequire
     }
     loop {
         let key = cursor.parse_string()?;
-        if keys.iter().any(|known: &String| known == &key.value) {
+        if keys
+            .iter()
+            .any(|known| known.as_ref() == key.value.as_ref())
+        {
             return Err(VerifierError::InvalidJson("duplicate JSON object key"));
         }
         keys.push(key.value.clone());
@@ -1835,6 +2478,13 @@ impl<'source, 'transcript> SparseJsonCursor<'source, 'transcript> {
             .copied())
     }
 
+    fn position_is_disclosed(&self) -> bool {
+        self.source
+            .ranges()
+            .iter()
+            .any(|range| range.start <= self.position && self.position < range.end)
+    }
+
     fn next(&mut self) -> Result<u8> {
         let byte = self
             .peek()?
@@ -1864,7 +2514,7 @@ impl<'source, 'transcript> SparseJsonCursor<'source, 'transcript> {
         Ok(())
     }
 
-    fn parse_string(&mut self) -> Result<ParsedJsonString> {
+    fn parse_string(&mut self) -> Result<ParsedJsonString<'static>> {
         self.expect_byte(b'"')?;
         let source_start = self.position;
         let mut value = String::new();
@@ -1872,7 +2522,12 @@ impl<'source, 'transcript> SparseJsonCursor<'source, 'transcript> {
         loop {
             let byte = self.next()?;
             match byte {
-                b'"' => return Ok(ParsedJsonString { value, had_escape }),
+                b'"' => {
+                    return Ok(ParsedJsonString {
+                        value: Cow::Owned(value),
+                        had_escape,
+                    })
+                }
                 b'\\' => {
                     had_escape = true;
                     self.parse_escape(&mut value)?;
@@ -2019,20 +2674,10 @@ impl<'source, 'transcript> SparseJsonCursor<'source, 'transcript> {
             return Err(VerifierError::LimitExceeded("JSON depth"));
         }
         self.skip_whitespace()?;
-        let disclosed = self
-            .source
-            .ranges()
-            .into_iter()
-            .any(|range| range.start <= self.position && self.position < range.end);
-        if !disclosed {
-            self.position = self
-                .source
-                .ranges()
-                .into_iter()
-                .find(|range| range.start > self.position)
-                .map(|range| range.start)
-                .unwrap_or(self.end);
-            return Ok(());
+        if !self.position_is_disclosed() {
+            return Err(VerifierError::SparseProfileUnsupported(
+                "TLSN range disclosures cannot prove an undisclosed JSON value",
+            ));
         }
         match self.peek()? {
             Some(b'"') => {
@@ -2055,21 +2700,10 @@ impl<'source, 'transcript> SparseJsonCursor<'source, 'transcript> {
     fn skip_opaque_string(&mut self) -> Result<()> {
         self.expect_byte(b'"')?;
         loop {
-            if self.position < self.end {
-                let disclosed = self
-                    .source
-                    .ranges()
-                    .into_iter()
-                    .any(|range| range.start <= self.position && self.position < range.end);
-                if !disclosed {
-                    self.position = self
-                        .source
-                        .ranges()
-                        .into_iter()
-                        .find(|range| range.start > self.position)
-                        .map(|range| range.start)
-                        .ok_or(VerifierError::InvalidJson("unexpected end of JSON"))?;
-                }
+            if !self.position_is_disclosed() {
+                return Err(VerifierError::SparseProfileUnsupported(
+                    "TLSN range disclosures cannot prove an undisclosed JSON string",
+                ));
             }
             match self.next()? {
                 b'"' => return Ok(()),
@@ -2101,7 +2735,7 @@ impl<'source, 'transcript> SparseJsonCursor<'source, 'transcript> {
 
     fn skip_object(&mut self, depth: usize) -> Result<()> {
         self.expect_byte(b'{')?;
-        let mut keys = Vec::new();
+        let mut keys: Vec<Cow<'static, str>> = Vec::new();
         self.skip_whitespace()?;
         if self.peek()? == Some(b'}') {
             self.position += 1;
@@ -2109,7 +2743,10 @@ impl<'source, 'transcript> SparseJsonCursor<'source, 'transcript> {
         }
         loop {
             let key = self.parse_string()?;
-            if keys.iter().any(|known: &String| known == &key.value) {
+            if keys
+                .iter()
+                .any(|known| known.as_ref() == key.value.as_ref())
+            {
                 return Err(VerifierError::InvalidJson("duplicate JSON object key"));
             }
             keys.push(key.value);
@@ -2162,7 +2799,7 @@ fn extract_member_id_sparse(
     limits: &ParserLimits,
 ) -> Result<ParsedRequireInfo> {
     let mut cursor = SparseJsonCursor::new(source, json_range, limits);
-    let mut keys = Vec::new();
+    let mut keys: Vec<Cow<'static, str>> = Vec::new();
     let mut result_seen = false;
     let mut member_id = None;
     let mut data_seen = false;
@@ -2175,7 +2812,10 @@ fn extract_member_id_sparse(
     }
     loop {
         let key = cursor.parse_string()?;
-        if keys.iter().any(|known: &String| known == &key.value) {
+        if keys
+            .iter()
+            .any(|known| known.as_ref() == key.value.as_ref())
+        {
             return Err(VerifierError::InvalidJson("duplicate JSON object key"));
         }
         keys.push(key.value.clone());
@@ -2228,7 +2868,7 @@ fn parse_api_data_sparse(
     limits: &ParserLimits,
 ) -> Result<()> {
     cursor.expect_byte(b'{')?;
-    let mut keys = Vec::new();
+    let mut keys: Vec<Cow<'static, str>> = Vec::new();
     let mut basic_seen = false;
     cursor.skip_whitespace()?;
     if cursor.peek()? == Some(b'}') {
@@ -2236,7 +2876,10 @@ fn parse_api_data_sparse(
     }
     loop {
         let key = cursor.parse_string()?;
-        if keys.iter().any(|known: &String| known == &key.value) {
+        if keys
+            .iter()
+            .any(|known| known.as_ref() == key.value.as_ref())
+        {
             return Err(VerifierError::InvalidJson("duplicate JSON object key"));
         }
         keys.push(key.value.clone());
@@ -2274,7 +2917,7 @@ fn parse_api_basic_sparse(
     _limits: &ParserLimits,
 ) -> Result<()> {
     cursor.expect_byte(b'{')?;
-    let mut keys = Vec::new();
+    let mut keys: Vec<Cow<'_, str>> = Vec::new();
     let mut member_seen = false;
     cursor.skip_whitespace()?;
     if cursor.peek()? == Some(b'}') {
@@ -2282,7 +2925,10 @@ fn parse_api_basic_sparse(
     }
     loop {
         let key = cursor.parse_string()?;
-        if keys.iter().any(|known: &String| known == &key.value) {
+        if keys
+            .iter()
+            .any(|known| known.as_ref() == key.value.as_ref())
+        {
             return Err(VerifierError::InvalidJson("duplicate JSON object key"));
         }
         keys.push(key.value.clone());
@@ -2334,7 +2980,7 @@ fn parse_api_data(
     limits: &ParserLimits,
 ) -> Result<()> {
     cursor.expect_byte(b'{')?;
-    let mut keys = Vec::new();
+    let mut keys: Vec<Cow<'_, str>> = Vec::new();
     let mut basic_seen = false;
     cursor.skip_whitespace();
     if cursor.peek() == Some(b'}') {
@@ -2342,7 +2988,10 @@ fn parse_api_data(
     }
     loop {
         let key = cursor.parse_string()?;
-        if keys.iter().any(|known: &String| known == &key.value) {
+        if keys
+            .iter()
+            .any(|known| known.as_ref() == key.value.as_ref())
+        {
             return Err(VerifierError::InvalidJson("duplicate JSON object key"));
         }
         keys.push(key.value.clone());
@@ -2380,7 +3029,7 @@ fn parse_api_basic(
     _limits: &ParserLimits,
 ) -> Result<()> {
     cursor.expect_byte(b'{')?;
-    let mut keys = Vec::new();
+    let mut keys: Vec<Cow<'_, str>> = Vec::new();
     let mut member_seen = false;
     cursor.skip_whitespace();
     if cursor.peek() == Some(b'}') {
@@ -2388,7 +3037,7 @@ fn parse_api_basic(
     }
     loop {
         let key = cursor.parse_string()?;
-        if keys.iter().any(|known: &String| known == &key.value) {
+        if keys.iter().any(|known| known.as_ref() == key.value.as_ref()) {
             return Err(VerifierError::InvalidJson("duplicate JSON object key"));
         }
         keys.push(key.value.clone());
@@ -2430,6 +3079,111 @@ fn parse_api_basic(
     }
     if !member_seen {
         return Err(VerifierError::InvalidJson("api_member_id is missing"));
+    }
+    Ok(())
+}
+
+fn extract_sortie_battleresult_rank(
+    json: &[u8],
+    limits: &ParserLimits,
+) -> Result<ParsedSortieBattleResult> {
+    if json.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Err(VerifierError::InvalidJson("JSON BOM is not allowed"));
+    }
+    let mut cursor = JsonCursor::new(json, limits);
+    cursor.expect_byte(b'{')?;
+    let mut keys = std::collections::BTreeSet::new();
+    let mut result_seen = false;
+    let mut data_seen = false;
+    let mut api_win_rank = None;
+    cursor.skip_whitespace();
+    if cursor.peek() == Some(b'}') {
+        return Err(VerifierError::InvalidJson(
+            "required JSON members are missing",
+        ));
+    }
+    loop {
+        let key = cursor.parse_string()?;
+        if !keys.insert(key.value.clone()) {
+            return Err(VerifierError::InvalidJson("duplicate JSON object key"));
+        }
+        cursor.skip_whitespace();
+        cursor.expect_byte(b':')?;
+        cursor.skip_whitespace();
+        if target_key(&key, "api_result")? {
+            if cursor.parse_number()? != b"1" {
+                return Err(VerifierError::InvalidJson("api_result is not number 1"));
+            }
+            result_seen = true;
+        } else if target_key(&key, "api_data")? {
+            parse_sortie_battleresult_api_data(&mut cursor, &mut api_win_rank)?;
+            data_seen = true;
+        } else {
+            cursor.skip_value(1)?;
+        }
+        cursor.skip_whitespace();
+        match cursor.peek() {
+            Some(b',') => {
+                cursor.position += 1;
+                cursor.skip_whitespace();
+            }
+            Some(b'}') => {
+                cursor.position += 1;
+                break;
+            }
+            _ => return Err(VerifierError::InvalidJson("invalid root object separator")),
+        }
+    }
+    if cursor.position != json.len() {
+        return Err(VerifierError::InvalidJson(
+            "trailing JSON bytes are not allowed",
+        ));
+    }
+    if !result_seen || !data_seen {
+        return Err(VerifierError::InvalidJson(
+            "required JSON members are missing",
+        ));
+    }
+    Ok(ParsedSortieBattleResult {
+        api_win_rank: api_win_rank.ok_or(VerifierError::InvalidJson("api_win_rank is missing"))?,
+    })
+}
+
+fn parse_sortie_battleresult_api_data(
+    cursor: &mut JsonCursor<'_>,
+    api_win_rank: &mut Option<String>,
+) -> Result<()> {
+    cursor.expect_byte(b'{')?;
+    let mut keys = std::collections::BTreeSet::new();
+    cursor.skip_whitespace();
+    if cursor.peek() == Some(b'}') {
+        return Err(VerifierError::InvalidJson("api_win_rank is missing"));
+    }
+    loop {
+        let key = cursor.parse_string()?;
+        if !keys.insert(key.value.clone()) {
+            return Err(VerifierError::InvalidJson("duplicate JSON object key"));
+        }
+        cursor.skip_whitespace();
+        cursor.expect_byte(b':')?;
+        cursor.skip_whitespace();
+        if target_key(&key, "api_win_rank")? {
+            *api_win_rank = Some(cursor.parse_string()?.value.into_owned());
+        } else {
+            cursor.skip_value(2)?;
+        }
+        cursor.skip_whitespace();
+        match cursor.peek() {
+            Some(b',') => {
+                cursor.position += 1;
+                cursor.skip_whitespace();
+            }
+            Some(b'}') => {
+                cursor.position += 1;
+                break;
+            }
+            _ => return Err(VerifierError::InvalidJson("invalid api_data separator")),
+        }
     }
     Ok(())
 }
@@ -2923,7 +3677,7 @@ fn parse_result_string(cursor: &mut JsonCursor<'_>) -> Result<String> {
             "Result strings must not use escapes",
         ));
     }
-    Ok(parsed.value)
+    Ok(parsed.value.into_owned())
 }
 
 fn parse_result_base64(cursor: &mut JsonCursor<'_>) -> Result<Vec<u8>> {
@@ -3027,15 +3781,57 @@ mod tests {
         ParserLimits::default()
     }
 
-    fn chunked_response(body: &[u8]) -> Vec<u8> {
-        let mut response = format!(
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Encoding: identity\r\n\r\n{:x}\r\n",
-            body.len()
-        )
-        .into_bytes();
-        response.extend_from_slice(body);
-        response.extend_from_slice(b"\r\n0\r\n\r\n");
+    fn chunked_response_from_parts(chunks: &[&[u8]]) -> Vec<u8> {
+        let mut response =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Encoding: identity\r\n\r\n"
+                .to_vec();
+        for chunk in chunks {
+            response.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+            response.extend_from_slice(chunk);
+            response.extend_from_slice(b"\r\n");
+        }
+        response.extend_from_slice(b"0\r\n\r\n");
         response
+    }
+
+    fn chunked_response(body: &[u8]) -> Vec<u8> {
+        chunked_response_from_parts(&[body])
+    }
+
+    fn synthetic_chunked_response_with_wire_len(
+        target_wire_len: usize,
+        chunk_count: usize,
+    ) -> Vec<u8> {
+        let header =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Encoding: identity\r\n\r\n";
+        let prefix = b"svdata={\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463},\"api_name\":\"";
+        let suffix = b"\"}}";
+        let mut padding_len = target_wire_len
+            .checked_sub(header.len() + chunk_count * 8 + 5 + prefix.len() + suffix.len())
+            .expect("target size must fit the synthetic response shape");
+
+        for _ in 0..8 {
+            let mut body = Vec::with_capacity(prefix.len() + padding_len + suffix.len());
+            body.extend_from_slice(prefix);
+            body.resize(body.len() + padding_len, b'x');
+            body.extend_from_slice(suffix);
+            let base_chunk_len = body.len() / chunk_count;
+            let remainder = body.len() % chunk_count;
+            let mut start = 0;
+            let mut chunks = Vec::with_capacity(chunk_count);
+            for index in 0..chunk_count {
+                let end = start + base_chunk_len + usize::from(index < remainder);
+                chunks.push(&body[start..end]);
+                start = end;
+            }
+            let response = chunked_response_from_parts(&chunks);
+            match response.len().cmp(&target_wire_len) {
+                std::cmp::Ordering::Equal => return response,
+                std::cmp::Ordering::Less => padding_len += target_wire_len - response.len(),
+                std::cmp::Ordering::Greater => padding_len -= response.len() - target_wire_len,
+            }
+        }
+        panic!("could not construct exact-size synthetic response");
     }
 
     fn content_length_response(body: &[u8]) -> Vec<u8> {
@@ -3043,6 +3839,24 @@ mod tests {
             format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
         response.extend_from_slice(body);
         response
+    }
+
+    #[test]
+    fn json_cursor_borrows_unescaped_strings_and_decodes_escaped_strings() {
+        let limits = default_limits();
+        let mut plain = JsonCursor::new(br#""api_data""#, &limits);
+        let parsed = plain.parse_string().unwrap();
+        match parsed.value {
+            Cow::Borrowed(value) => assert_eq!(value, "api_data"),
+            Cow::Owned(_) => panic!("unescaped strings should borrow the input bytes"),
+        }
+
+        let mut escaped = JsonCursor::new(br#""\u0061pi_data""#, &limits);
+        let parsed = escaped.parse_string().unwrap();
+        match parsed.value {
+            Cow::Owned(value) => assert_eq!(value, "api_data"),
+            Cow::Borrowed(_) => panic!("escaped strings must be decoded"),
+        }
     }
 
     #[test]
@@ -3319,6 +4133,36 @@ mod tests {
     }
 
     #[test]
+    fn complete_request_accepts_synthetic_nonempty_body_at_game_sized_wire_length() {
+        let value = binding();
+        let mut body = b"api_verno=1&x=".to_vec();
+        body.resize(62, b'x');
+        let mut request = format!(
+            "POST {REQUIRE_INFO_TARGET} HTTP/1.1\r\nHost: game.example.test\r\nX-Attestation-Binding: {value}\r\nContent-Length: 62\r\nContent-Type: application/x-www-form-urlencoded\r\nX-Synthetic-Padding: "
+        )
+        .into_bytes();
+        let padding_len = 939 - request.len() - b"\r\n\r\n".len() - body.len();
+        request.resize(request.len() + padding_len, b'x');
+        request.extend_from_slice(b"\r\n\r\n");
+        request.extend_from_slice(&body);
+        assert_eq!(request.len(), 939);
+
+        let parsed =
+            parse_require_info_request(&request, "game.example.test", &default_limits()).unwrap();
+        assert_eq!(parsed.binding.value, value);
+        assert!(request.ends_with(&body));
+
+        let mut truncated = request;
+        truncated.pop();
+        assert!(parse_require_info_request(
+            &truncated,
+            "game.example.test",
+            &default_limits()
+        )
+        .is_err());
+    }
+
+    #[test]
     fn rejects_request_binding_ows_and_duplicate_binding() {
         let value = binding();
         let request = format!(
@@ -3558,29 +4402,210 @@ mod tests {
     }
 
     #[test]
-    fn sparse_response_keeps_rejecting_chunked_without_an_authenticated_framing_scan() {
+    fn sparse_response_maps_chunked_wire_and_authenticates_all_framing() {
         let body =
             b"svdata={\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}";
         let response = chunked_response(body);
         let ranges = vec![0..response.len()];
         let source = AuthenticatedByteSource::new(&response, &ranges).unwrap();
+        assert_eq!(
+            parse_require_info_response_sparse_source(&source, &default_limits())
+                .unwrap()
+                .verified_member_id,
+            "16189463"
+        );
 
+        let (planned, report) =
+            plan_require_info_response_sparse_range_report(&response, &default_limits()).unwrap();
+        assert!(report
+            .iter()
+            .any(|entry| entry.kind == SparseResponseRangeKind::HttpChunkFraming));
+        let planned_source = AuthenticatedByteSource::new(&response, &planned).unwrap();
+        assert_eq!(
+            parse_require_info_response_sparse_source(&planned_source, &default_limits())
+                .unwrap()
+                .verified_member_id,
+            "16189463"
+        );
+
+        let body_start = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap()
+            + 4;
+        let omitted_size_byte = ranges_excluding_spans(&response, &[body_start..body_start + 1]);
+        let incomplete = AuthenticatedByteSource::new(&response, &omitted_size_byte).unwrap();
+        assert!(parse_require_info_response_sparse_source(&incomplete, &default_limits()).is_err());
+    }
+
+    #[test]
+    fn chunked_sparse_mapping_handles_tokens_split_across_chunks() {
+        let body = b"svdata={\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463},\"api_name\":\"synthetic\"}}";
+        let key_start = body
+            .windows(b"api_result".len())
+            .position(|window| window == b"api_result")
+            .unwrap();
+        let member_start = body
+            .windows(b"16189463".len())
+            .position(|window| window == b"16189463")
+            .unwrap();
+        let mut boundaries = vec![
+            key_start + 4,
+            key_start + b"api_result".len() - 3,
+            member_start + 3,
+        ];
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        let mut starts = vec![0];
+        starts.extend(boundaries);
+        starts.push(body.len());
+        let chunks: Vec<_> = starts
+            .windows(2)
+            .map(|pair| &body[pair[0]..pair[1]])
+            .collect();
+        let response = chunked_response_from_parts(&chunks);
+        let (headers, body_start) =
+            parse_message_head(&response, b"HTTP/1.1 200 OK", &default_limits()).unwrap();
+        let full_range = 0..response.len();
+        let full_ranges = [full_range];
+        let source = AuthenticatedByteSource::new(&response, &full_ranges).unwrap();
+        let body_map = sparse_response_body_map(
+            &headers,
+            &source,
+            body_start,
+            default_limits().response_transcript_bytes,
+        )
+        .unwrap();
+        let key_logical = key_start..key_start + b"api_result".len();
+        let member_logical = member_start..member_start + b"16189463".len();
+        assert_eq!(body_map.map_range(key_logical).unwrap().len(), 3);
+        assert_eq!(body_map.map_range(member_logical).unwrap().len(), 2);
+
+        assert_eq!(
+            parse_require_info_response_sparse_source(&source, &default_limits())
+                .unwrap()
+                .verified_member_id,
+            "16189463"
+        );
+        let planned =
+            plan_require_info_response_sparse_ranges(&response, &default_limits()).unwrap();
+        let planned_source = AuthenticatedByteSource::new(&response, &planned).unwrap();
         assert!(matches!(
-            parse_require_info_response_sparse_source(&source, &default_limits()),
-            Err(VerifierError::SparseProfileUnsupported(
-                "chunked transfer encoding requires an authenticated framing scan"
-            ))
-        ));
-        assert!(matches!(
-            plan_require_info_response_sparse_ranges(&response, &default_limits()),
-            Err(VerifierError::SparseProfileUnsupported(
-                "chunked transfer encoding requires an authenticated framing scan"
-            ))
+            parse_require_info_response_sparse_source(&planned_source, &default_limits()),
+            Err(VerifierError::SparseProfileUnsupported(_))
         ));
     }
 
     #[test]
-    fn semantic_sparse_ranges_exclude_unknown_values_but_verify_target_path() {
+    fn sparse_chunked_framing_rejects_ambiguity_truncation_overflow_and_excess() {
+        let body =
+            b"svdata={\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}";
+        let valid = chunked_response(body);
+        let mut with_content_length = valid.clone();
+        let header_end = with_content_length
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap();
+        with_content_length.splice(
+            header_end + 2..header_end + 2,
+            format!("Content-Length: {}\r\n", body.len()).bytes(),
+        );
+        let mut missing_framing = b"HTTP/1.1 200 OK\r\n\r\n".to_vec();
+        missing_framing.extend_from_slice(body);
+        let mut truncated = valid.clone();
+        truncated.truncate(truncated.len() - 2);
+        let mut trailing = valid.clone();
+        trailing.push(b'x');
+        let mut trailer = valid.clone();
+        trailer.truncate(trailer.len() - b"0\r\n\r\n".len());
+        trailer.extend_from_slice(b"0\r\nX-Trace: value\r\n\r\n");
+        let oversized = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1000001\r\n";
+
+        for malformed in [
+            with_content_length,
+            missing_framing,
+            truncated,
+            trailing,
+            trailer,
+            oversized.to_vec(),
+        ] {
+            assert!(
+                plan_require_info_response_sparse_ranges(&malformed, &default_limits()).is_err()
+            );
+        }
+
+        let mut too_many_chunks = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        for _ in 0..=MAX_HTTP_CHUNK_COUNT {
+            too_many_chunks.extend_from_slice(b"1\r\nx\r\n");
+        }
+        too_many_chunks.extend_from_slice(b"0\r\n\r\n");
+        assert!(matches!(
+            plan_require_info_response_sparse_ranges(&too_many_chunks, &default_limits()),
+            Err(VerifierError::LimitExceeded("HTTP chunk count"))
+        ));
+    }
+
+    #[test]
+    fn synthetic_game_sized_chunked_response_reports_candidate_disclosure_only() {
+        let response = synthetic_chunked_response_with_wire_len(169_994, 18);
+        assert_eq!(response.len(), 169_994);
+        let complete_id = parse_require_info_response(&response, &default_limits())
+            .unwrap()
+            .verified_member_id;
+        let (ranges, report) =
+            plan_require_info_response_sparse_range_report(&response, &default_limits()).unwrap();
+        let candidate_disclosed_bytes: usize = ranges.iter().map(Range::len).sum();
+        let body_start = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap()
+            + 4;
+        let (headers, _) =
+            parse_message_head(&response, b"HTTP/1.1 200 OK", &default_limits()).unwrap();
+        let full_range = 0..response.len();
+        let full_ranges = [full_range];
+        let source = AuthenticatedByteSource::new(&response, &full_ranges).unwrap();
+        let body_map = sparse_response_body_map(
+            &headers,
+            &source,
+            body_start,
+            default_limits().response_transcript_bytes,
+        )
+        .unwrap();
+        assert_eq!(body_map.segments.len(), 18);
+        assert_eq!(
+            report
+                .iter()
+                .filter(|entry| entry.kind == SparseResponseRangeKind::HttpChunkFraming)
+                .count(),
+            38
+        );
+        let complete_ranges = [0..response.len()];
+        let complete_source = AuthenticatedByteSource::new(&response, &complete_ranges).unwrap();
+        let full_sparse_id =
+            parse_require_info_response_sparse_source(&complete_source, &default_limits())
+                .unwrap()
+                .verified_member_id;
+        assert_eq!(complete_id, "16189463");
+        assert_eq!(full_sparse_id, complete_id);
+        assert!(candidate_disclosed_bytes < response.len());
+        let candidate_source = AuthenticatedByteSource::new(&response, &ranges).unwrap();
+        assert!(
+            parse_require_info_response_sparse_source(&candidate_source, &default_limits())
+                .is_err()
+        );
+        eprintln!(
+            "synthetic-only parser comparison: complete_wire_bytes={}, chunks={}, full_disclosure_bytes={}, full_disclosure_ranges=1, complete_and_full_sparse_id_match=true, candidate_disclosure_bytes={}, candidate_ranges={}, candidate_semantic_verification=REJECTED",
+            response.len(),
+            body_map.segments.len(),
+            response.len(),
+            candidate_disclosed_bytes,
+            ranges.len()
+        );
+    }
+
+    #[test]
+    fn candidate_sparse_ranges_reduce_disclosure_but_cannot_prove_hidden_values() {
         let padding = "x".repeat(16 * 1024);
         let body = format!(
             "svdata={{\"noise\":{{\"payload\":\"{padding}\"}},\"api_result\":1,\"api_data\":{{\"opaque\":[1,{{\"payload\":\"{padding}\"}}],\"api_basic\":{{\"other\":\"{padding}\",\"api_member_id\":16189463}}}},\"tail\":\"{padding}\"}}"
@@ -3593,12 +4618,14 @@ mod tests {
         assert!(disclosed_bytes < response.len() / 4);
 
         let source = AuthenticatedByteSource::new(&response, &ranges).unwrap();
-        let parsed = parse_require_info_response_sparse_source(&source, &default_limits()).unwrap();
-        assert_eq!(parsed.verified_member_id, "16189463");
+        assert!(matches!(
+            parse_require_info_response_sparse_source(&source, &default_limits()),
+            Err(VerifierError::SparseProfileUnsupported(_))
+        ));
     }
 
     #[test]
-    fn sparse_parser_does_not_read_opaque_value_interiors() {
+    fn sparse_parser_rejects_undisclosed_opaque_value_interiors() {
         let body = b"svdata={\"string\":\"hidden\",\"number\":12345,\"object\":{\"value\":7},\"array\":[1,2,3],\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}";
         let response = content_length_response(body);
         let ranges =
@@ -3617,8 +4644,10 @@ mod tests {
             mutated[start] = if mutated[start] == b'a' { b'b' } else { b'a' };
         }
         let source = AuthenticatedByteSource::new(&mutated, &ranges).unwrap();
-        let parsed = parse_require_info_response_sparse_source(&source, &default_limits()).unwrap();
-        assert_eq!(parsed.verified_member_id, "16189463");
+        assert!(matches!(
+            parse_require_info_response_sparse_source(&source, &default_limits()),
+            Err(VerifierError::SparseProfileUnsupported(_))
+        ));
     }
 
     #[test]
@@ -3661,6 +4690,32 @@ mod tests {
     }
 
     #[test]
+    fn sparse_parser_rejects_duplicate_escaped_missing_and_mistyped_semantics() {
+        for body in [
+            b"svdata={\"api\\u005fresult\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}".as_slice(),
+            b"svdata={\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member\\u005fid\":16189463}}}",
+            b"svdata={\"api_result\":1,\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}",
+            b"svdata={\"api_result\":1,\"api\\u005fresult\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}",
+            b"svdata={\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463,\"api_member_id\":16189463}}}",
+            b"svdata={\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":\"16189463\"}}}",
+            b"svdata={\"api_result\":\"1\",\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}",
+            b"svdata={\"api_result\":1,\"api_data\":[],\"api_basic\":{\"api_member_id\":16189463}}",
+            b"svdata={\"api_result\":1,\"api_data\":{\"api_member_id\":16189463}}",
+            b"svdata={\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_name\":\"x\"}}}",
+        ] {
+            let response = content_length_response(body);
+            let full_range = 0..response.len();
+            let full_ranges = [full_range];
+            let source = AuthenticatedByteSource::new(&response, &full_ranges).unwrap();
+            assert!(
+                parse_require_info_response_sparse_source(&source, &default_limits()).is_err(),
+                "invalid sparse semantics were accepted: {}",
+                std::str::from_utf8(body).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn sparse_parser_enforces_opaque_value_boundaries() {
         let body = b"svdata={\"opaque\":\"hidden\",\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}";
         let response = content_length_response(body);
@@ -3674,11 +4729,11 @@ mod tests {
             .position(|window| window == b"\"api_result\"")
             .unwrap();
         let cases = [
-            ("full opaque value", value_start..value_end, true),
+            ("full opaque value", value_start..value_end, false),
             (
                 "opaque string interior",
                 value_start + 1..value_end - 1,
-                true,
+                false,
             ),
             (
                 "opaque string closing quote",
@@ -3730,12 +4785,12 @@ mod tests {
 
             let full_ranges = ranges_excluding_spans(&response, &[value_start..value_end]);
             let full_source = AuthenticatedByteSource::new(&response, &full_ranges).unwrap();
-            assert_eq!(
-                parse_require_info_response_sparse_source(&full_source, &default_limits())
-                    .unwrap()
-                    .verified_member_id,
-                "16189463",
-                "{label}: full value"
+            assert!(
+                matches!(
+                    parse_require_info_response_sparse_source(&full_source, &default_limits()),
+                    Err(VerifierError::SparseProfileUnsupported(_))
+                ),
+                "{label}: hidden value"
             );
 
             let crossing_ranges = ranges_excluding_spans(&response, &[value_start..value_end + 1]);
@@ -3932,7 +4987,7 @@ mod tests {
     }
 
     #[test]
-    fn sparse_planner_report_matches_verifier_consumption() {
+    fn sparse_planner_report_is_candidate_only_and_all_parser_bytes_are_required() {
         let body = b"svdata={\"opaque\":{\"nested\":[123,\"hidden\"]},\"api_result\":1,\"api_data\":{\"api_basic\":{\"api_member_id\":16189463}}}";
         let response = content_length_response(body);
         let (ranges, report) =
@@ -3946,7 +5001,14 @@ mod tests {
             previous_end = entry.start + entry.length;
         }
 
-        let source = AuthenticatedByteSource::new(&response, &ranges).unwrap();
+        let candidate_source = AuthenticatedByteSource::new(&response, &ranges).unwrap();
+        assert!(matches!(
+            parse_require_info_response_sparse_source(&candidate_source, &default_limits()),
+            Err(VerifierError::SparseProfileUnsupported(_))
+        ));
+
+        let full_ranges = vec![0..response.len()];
+        let source = AuthenticatedByteSource::new(&response, &full_ranges).unwrap();
         assert_eq!(
             parse_require_info_response_sparse_source(&source, &default_limits())
                 .unwrap()

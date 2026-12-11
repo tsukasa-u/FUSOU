@@ -1,3 +1,5 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use mpc_tls::SessionKeys;
 use mpz_common::Context;
 use mpz_memory_core::binary::Binary;
@@ -29,8 +31,10 @@ pub(crate) async fn verify<T: Vm<Binary> + Send + Sync>(
     handshake: Option<(ServerName, HandshakeData)>,
     transcript: Option<PartialTranscript>,
 ) -> Result<VerifierOutput> {
+    measurement_marker("proof-verifier-start");
     let ciphertext_sent = collect_ciphertext(tls_transcript.sent());
     let ciphertext_recv = collect_ciphertext(tls_transcript.recv());
+    measurement_marker("ciphertext-collected");
 
     let transcript = if let Some((auth_sent, auth_recv)) = request.reveal() {
         let Some(transcript) = transcript else {
@@ -117,6 +121,7 @@ pub(crate) async fn verify<T: Vm<Binary> + Send + Sync>(
             .with_msg("verification failed during sent plaintext verification")
             .with_source(e)
     })?;
+    measurement_marker("sent-plaintext-setup-complete");
     let (recv_refs, recv_proof) = verify_plaintext(
         vm,
         keys.server_write_key,
@@ -136,6 +141,7 @@ pub(crate) async fn verify<T: Vm<Binary> + Send + Sync>(
             .with_msg("verification failed during received plaintext verification")
             .with_source(e)
     })?;
+    measurement_marker("received-plaintext-setup-complete");
 
     let transcript_refs = TranscriptRefs {
         sent: sent_refs,
@@ -143,51 +149,129 @@ pub(crate) async fn verify<T: Vm<Binary> + Send + Sync>(
     };
 
     let mut transcript_commitments = Vec::new();
-    let mut hash_commitments = None;
-    if let Some(commit_config) = request.transcript_commit()
-        && commit_config.has_hash()
-    {
-        hash_commitments = Some(
-            verify_hash(vm, &transcript_refs, commit_config.iter_hash().cloned()).map_err(|e| {
-                Error::internal()
-                    .with_msg("verification failed during hash commitment setup")
-                    .with_source(e)
-            })?,
-        );
-    }
+    if let Some(batch_size) = hash_commit_batch_size()? {
+        let hash_inputs = request
+            .transcript_commit()
+            .filter(|commit_config| commit_config.has_hash())
+            .map(|commit_config| commit_config.iter_hash().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
 
-    vm.execute_all(ctx).await.map_err(|e| {
-        Error::internal()
-            .with_msg("verification failed during zk execution")
-            .with_source(e)
-    })?;
+        vm.execute_all(ctx).await.map_err(|e| {
+            Error::internal()
+                .with_msg("verification failed during plaintext execution")
+                .with_source(e)
+        })?;
+
+        for (batch_index, batch) in hash_inputs.chunks(batch_size).enumerate() {
+            measurement_marker(&format!("hash-batch-{batch_index}-start"));
+            let hash_commitments = verify_hash(vm, &transcript_refs, batch.iter().cloned())
+                .map_err(|e| {
+                    Error::internal()
+                        .with_msg("verification failed during hash commitment setup")
+                        .with_source(e)
+                })?;
+            vm.execute_all(ctx).await.map_err(|e| {
+                Error::internal()
+                    .with_msg("verification failed during batched zk execution")
+                    .with_source(e)
+            })?;
+            for commitment in hash_commitments.try_recv().map_err(|e| {
+                Error::internal()
+                    .with_msg("verification failed during hash commitment finalization")
+                    .with_source(e)
+            })? {
+                transcript_commitments.push(TranscriptCommitment::Hash(commitment));
+            }
+            measurement_marker(&format!("hash-batch-{batch_index}-complete"));
+        }
+    } else {
+        let mut hash_commitments = None;
+        if let Some(commit_config) = request.transcript_commit()
+            && commit_config.has_hash()
+        {
+            hash_commitments = Some(
+                verify_hash(vm, &transcript_refs, commit_config.iter_hash().cloned()).map_err(
+                    |e| {
+                        Error::internal()
+                            .with_msg("verification failed during hash commitment setup")
+                            .with_source(e)
+                    },
+                )?,
+            );
+        }
+        measurement_marker("hash-commitment-setup-complete");
+
+        measurement_marker("zk-execution-start");
+        vm.execute_all(ctx).await.map_err(|e| {
+            Error::internal()
+                .with_msg("verification failed during zk execution")
+                .with_source(e)
+        })?;
+        measurement_marker("zk-execution-complete");
+
+        if let Some(hash_commitments) = hash_commitments {
+            for commitment in hash_commitments.try_recv().map_err(|e| {
+                Error::internal()
+                    .with_msg("verification failed during hash commitment finalization")
+                    .with_source(e)
+            })? {
+                transcript_commitments.push(TranscriptCommitment::Hash(commitment));
+            }
+        }
+    }
 
     sent_proof.verify().map_err(|e| {
         Error::internal()
             .with_msg("verification failed: sent plaintext proof invalid")
             .with_source(e)
     })?;
+    measurement_marker("sent-proof-verified");
     recv_proof.verify().map_err(|e| {
         Error::internal()
             .with_msg("verification failed: received plaintext proof invalid")
             .with_source(e)
     })?;
-
-    if let Some(hash_commitments) = hash_commitments {
-        for commitment in hash_commitments.try_recv().map_err(|e| {
-            Error::internal()
-                .with_msg("verification failed during hash commitment finalization")
-                .with_source(e)
-        })? {
-            transcript_commitments.push(TranscriptCommitment::Hash(commitment));
-        }
-    }
+    measurement_marker("received-proof-verified");
 
     Ok(VerifierOutput {
         server_name,
         transcript: request.reveal().is_some().then_some(transcript),
         transcript_commitments,
     })
+}
+
+fn measurement_marker(phase: &str) {
+    if std::env::var_os("FUSOU_MPC_MEMORY_MEASUREMENT").is_some()
+        && let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH)
+    {
+        eprintln!("MPC_PHASE,{},notary,{phase}", now.as_nanos());
+    }
+}
+
+fn hash_commit_batch_size() -> Result<Option<usize>> {
+    match std::env::var("FUSOU_MPC_HASH_COMMIT_BATCH_SIZE") {
+        Ok(value) => {
+            let batch_size = value.parse::<usize>().map_err(|error| {
+                Error::config()
+                    .with_msg("invalid FUSOU_MPC_HASH_COMMIT_BATCH_SIZE")
+                    .with_source(error)
+            })?;
+            if batch_size == 0 {
+                return Err(
+                    Error::config().with_msg("FUSOU_MPC_HASH_COMMIT_BATCH_SIZE must be positive")
+                );
+            }
+            measurement_marker(&format!("hash-commit-batch-size-{batch_size}"));
+            Ok(Some(batch_size))
+        }
+        Err(std::env::VarError::NotPresent) => {
+            measurement_marker("hash-commit-batching-disabled");
+            Ok(None)
+        }
+        Err(error) => Err(Error::config()
+            .with_msg("could not read FUSOU_MPC_HASH_COMMIT_BATCH_SIZE")
+            .with_source(error)),
+    }
 }
 
 fn collect_ciphertext<'a>(records: impl IntoIterator<Item = &'a Record>) -> Vec<u8> {

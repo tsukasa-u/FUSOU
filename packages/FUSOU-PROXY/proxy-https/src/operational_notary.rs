@@ -38,6 +38,15 @@ struct Config {
     ledger_directory: PathBuf,
     notary_signing_key_file: PathBuf,
     origin_trust_anchor_der: PathBuf,
+    #[serde(default)]
+    mux_limits: Option<NotaryMuxLimits>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotaryMuxLimits {
+    max_connection_receive_window_bytes: usize,
+    max_num_streams: usize,
 }
 
 pub enum Command {
@@ -80,6 +89,14 @@ pub async fn run(command: Command, path: &Path) -> Result<(), String> {
         return Err("invalid Session Authority Ed25519 SPKI pin".to_owned());
     }
     let listen = validate_loopback_endpoint(&config.listen, &public.endpoint)?;
+    if config.mux_limits.is_some_and(|limits| {
+        !notary_server::mux_limits_are_valid(
+            limits.max_connection_receive_window_bytes,
+            limits.max_num_streams,
+        )
+    }) {
+        return Err("invalid Notary mux receive limits".to_owned());
+    }
     let signing_key = read_regular(
         &config.notary_signing_key_file,
         32,
@@ -135,7 +152,7 @@ pub async fn run(command: Command, path: &Path) -> Result<(), String> {
     let listener = TcpListener::bind(listen)
         .await
         .map_err(|_| "could not bind configured Notary listener".to_owned())?;
-    notary_server::serve(
+    notary_server::serve_with_mux_limits(
         listener,
         notary,
         roots,
@@ -144,6 +161,12 @@ pub async fn run(command: Command, path: &Path) -> Result<(), String> {
         public.environment.clone(),
         listen.ip().is_loopback(),
         notary_server::ServerFault::None,
+        config.mux_limits.map(|limits| {
+            (
+                limits.max_connection_receive_window_bytes,
+                limits.max_num_streams,
+            )
+        }),
     )
     .await
 }

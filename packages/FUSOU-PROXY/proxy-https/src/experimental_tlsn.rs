@@ -1,6 +1,7 @@
 use crate::exchange_lifecycle::{ExchangeLifecycle, ExchangePolicy, ExchangeStop};
 use http::{
-    request, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Version,
+    header::CONNECTION, request, HeaderMap, HeaderName, HeaderValue, Method, Request, Response,
+    StatusCode, Version,
 };
 use hyper::body::Bytes;
 use sha2::{Digest, Sha256};
@@ -761,18 +762,19 @@ fn add_serialized_header_len(
 }
 
 fn serialized_request_len(
-    parts: &request::Parts,
+    method: &Method,
+    headers: &HeaderMap,
     target: &str,
     body_len: usize,
     generated_content_length: Option<&str>,
 ) -> Result<usize, SerializationError> {
     let mut length = 0;
-    add_serialized_len(&mut length, parts.method.as_str().len())?;
+    add_serialized_len(&mut length, method.as_str().len())?;
     add_serialized_len(&mut length, 1)?;
     add_serialized_len(&mut length, target.len())?;
     add_serialized_len(&mut length, b" HTTP/1.1\r\n".len())?;
 
-    for (name, value) in &parts.headers {
+    for (name, value) in headers {
         add_serialized_header_len(&mut length, name.as_str().len(), value.as_bytes().len())?;
     }
     if let Some(content_length) = generated_content_length {
@@ -785,6 +787,41 @@ fn serialized_request_len(
     add_serialized_len(&mut length, 2)?;
     add_serialized_len(&mut length, body_len)?;
     Ok(length)
+}
+
+// Connection options describe one hop. Required routing and framing fields cannot
+// be nominated for removal from a TLSN exchange.
+fn remove_connection_headers(headers: &mut HeaderMap) -> Result<(), SerializationError> {
+    let mut nominated = Vec::new();
+    for value in headers.get_all(CONNECTION) {
+        let value = value
+            .to_str()
+            .map_err(|_| SerializationError::InvalidHeaderValue)?;
+        for option in value
+            .split(',')
+            .map(|option| option.trim_matches([' ', '\t']))
+        {
+            if option.is_empty() {
+                continue;
+            }
+            let name = HeaderName::from_bytes(option.as_bytes())
+                .map_err(|_| SerializationError::InvalidHeaderValue)?;
+            if name == HOST_HEADER_NAME
+                || name == CONTENT_LENGTH_HEADER_NAME
+                || name == TRANSFER_ENCODING_HEADER_NAME
+            {
+                return Err(SerializationError::InvalidHeaderValue);
+            }
+            nominated.push(name);
+        }
+    }
+    for name in nominated {
+        headers.remove(name);
+    }
+    headers.remove(CONNECTION);
+    headers.remove("keep-alive");
+    headers.remove("proxy-connection");
+    Ok(())
 }
 
 pub trait OriginRequestSerializer: Send + Sync {
@@ -867,8 +904,13 @@ impl OriginRequestSerializer for Http1OriginRequestSerializer {
         let generated_content_length = content_length_values
             .is_empty()
             .then(|| body.len().to_string());
+        let mut origin_headers = parts.headers.clone();
+        remove_connection_headers(&mut origin_headers)?;
+        // Deferred MPC decryption releases the response after the upstream closes.
+        origin_headers.insert(CONNECTION, HeaderValue::from_static("close"));
         let serialized_len = serialized_request_len(
-            parts,
+            &parts.method,
+            &origin_headers,
             target,
             body.len(),
             generated_content_length.as_deref(),
@@ -879,7 +921,7 @@ impl OriginRequestSerializer for Http1OriginRequestSerializer {
         output.extend_from_slice(target.as_bytes());
         output.extend_from_slice(b" HTTP/1.1\r\n");
 
-        for (name, value) in &parts.headers {
+        for (name, value) in &origin_headers {
             append_header(&mut output, name, value)?;
         }
         if let Some(content_length) = generated_content_length {
@@ -2048,6 +2090,7 @@ impl ExperimentalTlsnForwarder {
         {
             return;
         }
+        tracing::info!(connection_id, "TLSN Worker verification started");
         let verification_started = std::time::Instant::now();
         let verification = match lifecycle.as_ref() {
             Some(lifecycle) => verifier.verify_with_lifecycle(
@@ -2132,6 +2175,7 @@ impl ExperimentalTlsnForwarder {
                 .pause_at(ForwarderPausePoint::BeforeResultBoundary)
                 .await;
         }
+        tracing::info!(connection_id, "TLSN Result delivery started");
         let result_started = std::time::Instant::now();
         let result = match lifecycle {
             Some(lifecycle) => result_boundary.accept_with_lifecycle(verified, lifecycle),
@@ -2432,6 +2476,11 @@ impl ExperimentalTlsnForwarder {
                     owner.finished = true;
                 }
                 capture_owner.finish(Some(next_state), cleanup_confirmed)?;
+                tracing::info!(
+                    connection_id,
+                    capture_execution_state = next_state.diagnostic_code(),
+                    "TLSN capture stopped before browser response"
+                );
                 if origin_outcome == OriginRequestOutcome::NotSent && fallback_allowed {
                     return Ok(None);
                 }
@@ -2577,7 +2626,8 @@ fn capture_status_without_active_capture(
     }
 }
 
-fn response_from_origin(response: TlsnOriginResponse) -> Result<Response<Bytes>, String> {
+fn response_from_origin(mut response: TlsnOriginResponse) -> Result<Response<Bytes>, String> {
+    remove_connection_headers(&mut response.headers).map_err(|error| error.to_string())?;
     let mut builder = Response::builder().status(response.status);
     for (name, value) in &response.headers {
         builder = builder.header(name, value);
@@ -3388,7 +3438,7 @@ mod tests {
         );
         assert_eq!(
             request_bytes.lock().unwrap().as_slice(),
-            [b"POST /kcsapi/api_get_member/require_info?x=1 HTTP/1.1\r\nhost: game.example.test\r\ncontent-length: 3\r\n\r\nabc".to_vec()]
+            [b"POST /kcsapi/api_get_member/require_info?x=1 HTTP/1.1\r\nhost: game.example.test\r\ncontent-length: 3\r\nconnection: close\r\n\r\nabc".to_vec()]
         );
         assert!(!request_bytes.lock().unwrap()[0]
             .windows(b"x-attestation-binding".len())
@@ -3727,6 +3777,72 @@ mod tests {
         assert!(!text.contains("opaque-binding-value"));
         assert!(text.starts_with("POST /kcsapi/api_get_member/require_info?x=1 HTTP/1.1\r\n"));
         assert!(text.ends_with("\r\n\r\nabc"));
+        assert_eq!(text.matches("connection: close\r\n").count(), 1);
+    }
+
+    #[test]
+    fn connection_close_is_scoped_to_the_upstream_tlsn_hop() {
+        let mut parts = request(None).into_parts().0;
+        for (name, value) in [
+            ("connection", "keep-alive, X-One-Hop"),
+            ("connection", "keep-alive"),
+            ("keep-alive", "timeout=30"),
+            ("proxy-connection", "keep-alive"),
+            ("x-one-hop", "upstream-only"),
+            ("cookie", "synthetic-cookie"),
+        ] {
+            parts.headers.append(
+                HeaderName::from_static(name),
+                HeaderValue::from_static(value),
+            );
+        }
+        let serialized = Http1OriginRequestSerializer
+            .serialize(&parts, Bytes::from_static(b"abc"), &binding())
+            .unwrap();
+        let text = std::str::from_utf8(serialized.bytes()).unwrap();
+        assert_eq!(text.matches("connection: close\r\n").count(), 1);
+        for header in ["keep-alive", "proxy-connection", "x-one-hop"] {
+            assert!(!text.contains(header));
+            assert!(parts.headers.contains_key(header));
+        }
+        assert!(text.contains("cookie: synthetic-cookie\r\n"));
+        assert!(text.ends_with("\r\n\r\nabc"));
+
+        let raw = Bytes::from_static(
+            b"HTTP/1.1 200 OK\r\nConnection: close, X-One-Hop\r\nContent-Length: 3\r\n\r\nabc",
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(CONNECTION, HeaderValue::from_static("close, X-One-Hop"));
+        headers.insert("x-one-hop", HeaderValue::from_static("upstream-only"));
+        headers.insert(CONTENT_LENGTH_HEADER_NAME, HeaderValue::from_static("3"));
+        let origin = TlsnOriginResponse::new(
+            StatusCode::OK,
+            headers,
+            Bytes::from_static(b"abc"),
+            raw.clone(),
+        );
+        let forwarded = response_from_origin(origin.clone()).unwrap();
+        assert!(!forwarded.headers().contains_key(CONNECTION));
+        assert!(!forwarded.headers().contains_key("x-one-hop"));
+        assert_eq!(forwarded.headers()[CONTENT_LENGTH_HEADER_NAME], "3");
+        assert_eq!(forwarded.body().as_ref(), b"abc");
+        assert_eq!(origin.raw_response_bytes, raw);
+    }
+
+    #[test]
+    fn serializer_rejects_connection_options_that_change_framing() {
+        let mut parts = request(None).into_parts().0;
+        for invalid in ["Host", "Content-Length", "Transfer-Encoding", "bad token"] {
+            parts
+                .headers
+                .insert(CONNECTION, HeaderValue::from_static(invalid));
+            assert_eq!(
+                Http1OriginRequestSerializer
+                    .serialize(&parts, Bytes::from_static(b"abc"), &binding())
+                    .unwrap_err(),
+                SerializationError::InvalidHeaderValue,
+            );
+        }
     }
 
     #[test]

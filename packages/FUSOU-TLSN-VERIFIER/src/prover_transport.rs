@@ -5,7 +5,7 @@ use crate::{
     validate_require_info_request_headerless, validate_server_identity, ParsedBinding,
     ParserLimits, VerifierError, MAX_HTTP_HEADER_BYTES, MAX_RESPONSE_TRANSCRIPT_BYTES,
 };
-use futures::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use thiserror::Error;
 use tlsn::prover::TlsConnection;
 
@@ -50,14 +50,17 @@ pub fn validate_actual_require_info_request(
     Ok(())
 }
 
-pub struct ProverOwnedTlsTransport {
-    connection: Option<TlsConnection>,
+pub struct ProverOwnedTlsTransport<T = TlsConnection> {
+    connection: Option<T>,
     request_sent: bool,
     response_read: bool,
 }
 
-impl ProverOwnedTlsTransport {
-    pub fn new(connection: TlsConnection) -> Self {
+impl<T> ProverOwnedTlsTransport<T>
+where
+    T: AsyncRead + AsyncWrite + Unpin,
+{
+    pub fn new(connection: T) -> Self {
         Self {
             connection: Some(connection),
             request_sent: false,
@@ -138,6 +141,13 @@ impl ProverOwnedTlsTransport {
     }
 
     pub async fn read_response_to_end(&mut self) -> Result<Vec<u8>> {
+        self.read_response_to_end_with_progress(|_| {}).await
+    }
+
+    pub async fn read_response_to_end_with_progress(
+        &mut self,
+        mut progress: impl FnMut(ResponseReadProgress),
+    ) -> Result<Vec<u8>> {
         if !self.request_sent {
             return Err(ProverTransportError::RequestNotSent);
         }
@@ -157,6 +167,9 @@ impl ProverOwnedTlsTransport {
             if count == 0 {
                 return Err(ProverTransportError::ResponseEofBeforeComplete);
             }
+            if response.is_empty() {
+                progress(ResponseReadProgress::FirstPlaintext);
+            }
             response.push(byte[0]);
             if response.len() > MAX_HTTP_HEADER_BYTES {
                 return Err(ProverTransportError::ResponseHeadersTooLarge);
@@ -165,6 +178,7 @@ impl ProverOwnedTlsTransport {
                 break response.len();
             }
         };
+        progress(ResponseReadProgress::HeadersComplete);
         match parse_response_framing(&response[..header_end])? {
             ResponseFraming::ContentLength(body_length) => {
                 let total_length = header_end
@@ -183,6 +197,7 @@ impl ProverOwnedTlsTransport {
                 read_chunked_body(connection, &mut response).await?;
             }
         }
+        progress(ResponseReadProgress::BodyComplete);
         Ok(response)
     }
 
@@ -193,6 +208,13 @@ impl ProverOwnedTlsTransport {
         connection.close().await?;
         Ok(())
     }
+}
+
+/// Milestones in reading the authenticated HTTP response. These carry no response bytes.
+pub enum ResponseReadProgress {
+    FirstPlaintext,
+    HeadersComplete,
+    BodyComplete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1189,7 +1211,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn transport_rejects_invalid_state_transitions_fail_closed() {
-        let mut transport = ProverOwnedTlsTransport {
+        let mut transport = ProverOwnedTlsTransport::<TlsConnection> {
             connection: None,
             request_sent: false,
             response_read: false,
@@ -1217,7 +1239,7 @@ pub(crate) mod tests {
             Err(ProverTransportError::ConnectionClosed)
         ));
 
-        let mut response_already_read = ProverOwnedTlsTransport {
+        let mut response_already_read = ProverOwnedTlsTransport::<TlsConnection> {
             connection: None,
             request_sent: true,
             response_read: true,

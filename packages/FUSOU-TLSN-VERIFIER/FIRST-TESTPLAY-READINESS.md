@@ -1,5 +1,1506 @@
 # First real APP TLSN testplay: current readiness boundary
 
+## 2026-12-11 Result-reference reader and verification closeout — current status
+
+The 169,994 B synthetic response passed the actual Worker `/verify/tlsn`
+Queue path, the Production Durable Object `commitVerifiedResult` catalog, the
+normal RS256 OIDC Archive HTTP route, R2 restoration, Result signature and
+consume-receipt checks, and separate-process `verify_tlsn_require_info`
+verification. The exact 177,139 B Presentation and 229,215 B signed Result
+were recovered; the independent CLI verified the Presentation returned by
+Archive HTTP.
+
+| Same evidence | Presentation | Result | Objects | Total R2 |
+|---|---:|---:|---:|---:|
+| Identity | 177,139 B | 229,215 B | 2 | 406,354 B |
+| Gzip | 29,345 B | 42,003 B | 2 | 71,348 B |
+| Result-reference | 29,345 B | 1,400 B | 2 | 30,745 B |
+
+Result-reference is 40,603 B (56.91%) below the same-evidence gzip baseline.
+The R2 values are object-body sizes; the reference format restores the exact
+signed Result from the catalog-pinned Presentation. Queue redelivery did not
+change the catalog or create another successful object.
+
+The 4 KiB BLAKE3 / batch-1 /
+`MALLOC_TRIM_THRESHOLD_=4194304` profile completed ten full-size synthetic
+Sessions on one long-lived Notary under one logical CPU, no swap, and
+200,000,000 B caps for both Prover and Notary: 10/10 independently verified.
+Peak memory was 165,416,960 B for Prover and 154,714,112 B for Notary; the
+exchange-time median was 17.523 s.
+
+`verify-logs` passed for a separate negative Queue job: the actual consumer
+rejected it during WASM verification and created no successful Result.
+Failure classification remains `unknown`. The prior current-source WASM
+passed local input/artifact consistency using wasm-pack 0.15.1,
+wasm-bindgen 0.2.128, wasm-opt 133, Rust 1.98.1, and Clang 18.1.3, but its
+source tree was dirty, so clean-commit binding was **not verified**. This is
+distinct from the older saved artifact's wasm-opt 117 and stale source
+fingerprints.
+
+| Requirement | Current result |
+|---|---|
+| Actual Queue/DO/OIDC Archive HTTP and independent CLI | **Met locally with synthetic data** |
+| Same-evidence physical R2 comparison | **Met: 406,354 B identity, 71,348 B gzip, 30,745 B Result-reference** |
+| Long-lived Notary under per-role 200,000,000 B caps | **Met: 10/10 Sessions** |
+| Queue negative and `verify-logs` | **Met; WASM-stage rejection, safe diagnostic `unknown`** |
+| Clean-commit WASM source binding | **Pending; prior result was local consistency only** |
+
+These are local synthetic results. Product Sparse remains disabled, APP
+remains Complete-only, and Complete v2 / Sparse v3, Stage A/B/C, Production
+acceptance, and production archive settings remain unchanged. See the
+[implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment rerun record](experiments/sparse-proof-study/README.md).
+
+## Historical 2026-12-10 DO/OIDC readback, Result compaction, and MPC latency — partial
+
+The actual local DO catalog plus normal RS256 OIDC Archive HTTP path passed
+for a small 3,483 B synthetic Presentation, including R2 readback, Result
+signature/consume-receipt checks, separate-process CLI verification, and
+idempotent Queue redelivery. A fresh 169,994 B proof attempt timed out with
+`TLSN proof deadline exceeded`; full-size DO/OIDC readback is therefore not
+passed.
+
+The existing full-size R2 pair measured 406,354 B identity and 71,364 B
+gzip. Its signed Result contains 169,994 B of response disclosure ranges.
+Removing the request/response range arrays leaves a 2,254 B compact JSON
+payload that encodes to 1,206 B with the existing gzip codec. Combined with
+the 29,346 B gzip Presentation, this estimates 30,552 B total (40,812 B,
+57.17% below existing gzip), but no compact object was written to R2 and
+full-size signature-preserving restoration was not verified. A full-size
+CLI replay failed with `Notary session context does not match the authorized
+device challenge`; its saved Session was expired. Keep the existing identity
+and gzip formats; do not treat this estimate as a storage saving.
+
+The previously verified 200 MB MPC profile remains 4 KiB BLAKE3 ranges,
+batch size 1, and study-only `MALLOC_TRIM_THRESHOLD_=0`: Prover peak
+153,862,144–158,650,368 B; Notary peak 148,430,848–150,376,448 B; mean
+Prover MPC-to-Presentation 21.726 s. The no-trim baseline averaged 16.783 s,
+so no speedup is established. The current separated-runner build failed on
+TLSN `TlsConnection`/`Extension` and `uuid::Uuid` type mismatches before a
+batch-size-2 candidate could be measured.
+
+| Requirement | Readiness |
+|---|---|
+| Actual DO/OIDC + full-size fresh Presentation + R2 + independent CLI | **Not met** |
+| Compact Result exact restoration and physical R2 comparison | **Not met; estimate only** |
+| Prover and Notary <= 200,000,000 B | **Previously met for synthetic batch-1 profile** |
+| MPC latency improvement under those caps | **Not measured** |
+
+These are local synthetic results. Product Sparse remains disabled, APP
+remains Complete-only, and Complete v2 / Sparse v3, Stage A/B/C, and
+Production acceptance are unchanged. See the [implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment rerun record](experiments/sparse-proof-study/README.md).
+
+## 2026-12-10 Canonical R2 archive compression — local-only
+
+The local test-role R2 archive now stores Presentation and signed Result
+objects as bounded gzip when the comparison harness explicitly requests it;
+the Worker default remains identity. The canonical catalog digest/length,
+Result signature, and consume receipt still cover the uncompressed bytes.
+R2 physical metadata is separate, and later Archive HTTP reads restore and
+return the canonical bytes. Legacy identity objects remain readable.
+
+For one fixed synthetic Session pair, real Miniflare R2 object sizes were:
+
+| Format | Presentation | Result | Objects / total |
+|---|---:|---:|---:|
+| Identity | 177,131 B | 229,132 B | 2 / 406,263 B |
+| Gzip | 29,354 B | 41,915 B | 2 / 71,269 B |
+
+The reduction was 334,994 B (82.46%). Both forms restored byte-for-byte to
+Presentation SHA-256
+`33807ecef1f207ff7657283b32c6554542bb00b44fe3b87cec92eda632534fcf` and
+Result SHA-256
+`893589b9628038f7728786a6d389c598e2a437b5f6dcdd8409414d3239c5691b`.
+Archive HTTP returned the restored bytes; Result signature, consume receipt,
+Session, and independent CLI verification passed for each format.
+A separately verified valid Session's Presentation and Result each failed
+when substituted into the current archive. Noncanonical decoded bytes and a
+mismatched Session lookup were rejected, and duplicate Queue redelivery did
+not add or change stored objects.
+
+Codec tests passed 5/5; the local R2/Archive HTTP comparison and Worker and
+coordinator typechecks passed. The measured R2 save plus immediate readback
+was 83.339 ms identity / 75.231 ms gzip; later Archive HTTP readback of both
+objects was 90.618 ms / 83.079 ms. These are local Miniflare/Node timings.
+Worker-isolate memory and hosted R2 behavior remain unmeasured. This is
+synthetic, test-only work: product Sparse remains disabled, APP remains
+Complete-only, and Complete v2 / Sparse v3, Stage A/B/C, and Production
+acceptance are unchanged. See the [implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment rerun record](experiments/sparse-proof-study/README.md).
+
+## 2026-12-10 Local Worker/R2 and persistent Notary follow-up — test-only
+
+The 169,994 B synthetic `require_info` flow now also passed the existing local
+Verification Worker/Queue/R2 path. The same 177,130 B Presentation was
+submitted as normal JSON/base64url and through a test-only gzip endpoint.
+Both submissions reached terminal verified status, passed Result signature
+and consume-receipt checks, and read back the exact Presentation bytes from
+R2 for independent CLI verification against the expected Session/member.
+Normal POST was 236,594 B; gzip POST was 42,672 B (81.96% smaller). R2 was
+two objects totaling 406,262 B in both cases; only request transport was
+compressed. Corrupt/truncated gzip returned 400, expansion over 12 MiB
+returned 413, and neither created a job. A corrupted Presentation failed
+without a successful Result/archive.
+
+One persistent Notary completed 10/10 sequential Sessions with independent
+verification in 184,781.8 ms total. With the Prover and Notary each capped at
+200,000,000 B, their peaks were 156,917,760 B and 150,237,184 B,
+respectively. Notary memory after each Session returned to sampled
+12.6–16.8 MB idle. A two-grant queued test also completed both Presentations
+through one Notary: the new single-permit MPC gate held observed concurrency
+to 1, with a 17,793 ms wait for the second slot and a Notary peak of
+148,357,120 B. The queued-pair run used a 400,000,000 B Prover diagnostic
+cap, so it does not demonstrate a 200 MB Prover aggregate cap with
+concurrent clients. An earlier ungated pair failed at `TLSN prove failed`;
+no reliable Notary peak was captured, so this is not classified as a
+confirmed Notary OOM.
+
+The gzip reduction is POST-only: local R2 still stores the raw Presentation
+and Result. Worker-isolate memory was not measured. These synthetic local
+checks do not validate hosted deployment, real game-server traffic, or
+production acceptance. Product Sparse remains disabled, APP remains
+Complete-only, and Complete v2 / Sparse v3, Stage A/B/C, and Production
+acceptance are unchanged. See the [implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment rerun record](experiments/sparse-proof-study/README.md) for
+measurements, setup, and commands.
+
+## 2026-12-10 Synthetic `require_info` Prover/Notary memory — local pass
+
+The separated local runner completed three 169,994 B synthetic
+`require_info` trials (169,500 B JSON, 18 HTTP chunks) with Prover and Notary
+each capped at an effective 199,999,488 B, one CPU (`CPUQuota=100%`,
+affinity CPU 0), and no swap in either role cgroup. With 4 KiB sequential
+BLAKE3 hash-commit batches and study-only glibc `MALLOC_TRIM_THRESHOLD_=0`,
+Prover cgroup peaks were 153,862,144–158,650,368 B and Notary peaks were
+148,430,848–150,376,448 B. All three generated a Presentation and passed
+separate-process CLI verification of the synthetic member ID and Session.
+
+Against three matched no-trim runs at 300 MB caps, mean Prover peak decreased
+33.53% (233,887,061 to 155,475,968 B) and mean Notary peak decreased 30.28%
+(214,463,829 to 149,528,576 B). The mean full-run bound, which includes
+positive independent verification and all negative cases, increased from
+26.964 s to 32.178 s; both are below 120 s. Each tuned trial rejected
+Presentation tampering, wrong Session/device/challenge values, duplicate
+target keys, truncation, and malformed chunk framing. The 8 KiB profile
+failed in hash batch 0 under the 200 MB caps and produced no Presentation.
+The result supports only this synthetic local TLSN flow; Worker/R2, APP,
+real game traffic, and production readiness remain untested. The trim setting
+is test-only and does not alter product defaults.
+
+Full per-run cgroup/RSS data, phase sampling, timeout diagnosis, failed
+candidate details, and reproducible commands are recorded in the
+[implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment README](experiments/sparse-proof-study/README.md).
+
+## 2026-12-10 Authenticated battle-rank Complete intake — local-only
+
+The test-only `fusou-sortie-battleresult-complete-local-v1` path independently
+verifies a complete TLSN Presentation, validates the synthetic
+`api_req_sortie/battleresult` request/response, extracts the unique string
+`api_win_rank`, and accepts only a matching submitted value. Four targeted
+Rust regressions passed. Three 169,994-byte synthetic-response runs passed
+local Worker verification, Result-signature verification, exact-byte R2
+readback, and separate-process re-verification. Five modified/mismatched
+inputs were rejected before archive writes; replay did not add R2 records.
+
+The full one-CPU command wall was 53.26–63.11 s (including negative cases and
+readback), TLSN commitment generation was 50.742–60.287 s, and Worker
+verify/archive was 28.10–33.34 ms. Worker POST bodies were 1,952–1,958 B;
+evidence, record, and signed Result totaled 3,131–3,137 B in local R2.
+Combined MPC cgroup peak was 10,449,297,408–10,489,229,312 B with no OOM.
+An isolated local Miniflare run peaked at 220,889,088 B; isolate memory was
+not measured.
+
+This is a Complete-disclosure synthetic experiment, not Sparse evidence or
+production acceptance. Its repeating ASCII padding makes gzip unusually
+effective, and its minimal JSON-equivalent baseline is only 2,646–2,714 B;
+the separate 38,514 B Complete reference is not the same fixture. No
+`require_info` account binding, game-session binding, real game traffic, APP
+or production Worker integration was tested. APP remains Complete-only;
+product Sparse, Complete v2 / Sparse v3, Stage A/B/C, and Production
+acceptance remain unchanged. Details and rerun commands are in the
+[local implementation record](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment README](experiments/sparse-proof-study/README.md).
+
+## 2026-12-10 Two-block RISC Zero state handoff — partial local experiment
+
+A test-only two-block guest and receipt aggregator are implemented, with
+incremental SHA-256 and HTTP framing state linked across raw-wire ranges.
+The first child proof for synthetic connection A (1,024 B response) was
+generated and separately verified; its 271,110 B receipt verified in 13 ms
+and was rejected under connection B's public context. Host tests passed
+5/5, and the block, aggregate, and monolithic control guests compiled.
+
+The resumed one-CPU run was still proving block 1 after at least 1,045.9 CPU
+seconds; observed cgroup peak was 9,633,746,944 B under a 10 GiB/no-swap cap.
+No block-1 receipt, final aggregate/compressed proof, connection-B proof,
+Worker POST, Result, or R2 write/readback exists. This does not establish
+independent verification of the full response or extracted value. The
+169,994 B / 120 s / 38,514 B objectives remain unmet. Do not scale this
+RISC Zero candidate or enable Sparse. APP remains Complete-only; Complete
+v2, Sparse v3, Stage A/B/C, and Production acceptance remain unchanged. See
+the [local implementation record](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [prototype results](experiments/sparse-proof-study/README.md).
+
+## 2026-12-10 Fixed-width raw-wire micro-spans — local experiment only
+
+The bounded token-span candidate now uses a profiled maximum span width and
+preserves circuit checks for authenticated framing, raw-wire positions,
+payload coverage, JSON state transitions, and target-key uniqueness. At
+2 / 4 KiB, parser-only gates were 1,470,919 / 2,954,247 and Nargo compile
+peaks were 2,644,275,200 / 5,103,661,056 B: 1.16% / 2.52% fewer gates and
+5.40% / 7.49% lower compile peaks than `split + packed`. Gate growth from
+2 to 4 KiB improved by only 3.83%.
+
+A signed 4 KiB proof was generated and separately verified (3,218,732 full
+circuit gates, 14,656 B proof, 92.67 s proof-command wall, 9,634,406,400 B
+cgroup peak). At 512 B, two signed connections with the same member ID were
+independently verified and cross-swapped proofs rejected in both directions;
+the profile passed eight positive and 18 negative cases. These are local
+proof results, not an MPC-to-Worker trial. The 512-span/9-byte profile cannot
+represent 169,994 B, and its packet-shaped bytes are not a Worker POST.
+No Worker/executor, signed Result, R2 write/readback, or full-size proof was
+performed.
+
+The 169,994 B / 120 s / 38,514 B objectives remain unmet. APP remains
+Complete-only, product Sparse remains disabled, and Complete v2 / Sparse v3,
+Stage A/B/C, and Production acceptance remain unchanged. The next candidate
+must eliminate the fixed span-capacity bottleneck before scaling. See the
+[implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment results](experiments/sparse-proof-study/README.md).
+
+## 2026-12-09 Hinted string-span parser — local experiment only
+
+The test-only hinted string-span parser was rejected after same-profile
+parser-only measurements: it added 9.57% gates at 2 KiB and 9.60% at 4 KiB
+versus `split + packed`, with higher compile peaks at both sizes. Signed
+synthetic 4 KiB parser diagnostics accepted a value string spanning chunk
+boundaries and rejected misaligned hints and existing JSON/framing negatives.
+No hinted full proof, independent verification, Worker/executor POST, Result,
+or R2 operation was performed. The 169,994 B / 120 s / 38,514 B objectives
+remain unmet.
+
+This experiment does not change readiness: APP remains Complete-only, product
+Sparse remains disabled, and Complete v2 / Sparse v3, Stage A/B/C, and
+Production acceptance remain unchanged. The maximum newly independently
+verified size is still the existing 4 KiB `split + packed` proof. See the
+[implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment results](experiments/sparse-proof-study/README.md).
+
+## 2026-12-09 Packed framing-split proof follow-up — local only
+
+The new packed framing-split profile passed full 4 KiB signed semantic proofs
+for two connections with the same member ID. Both fixed-key proofs were
+14,656 B, verified separately against their matching Presentation/context,
+and rejected cross-connection swaps in both directions. Proof-command wall
+was 93.44 / 91.96 s and cgroup peak was 9,701,384,192 /
+9,764,040,704 B. Full-circuit gates fell 5.41% from the packed-prefix
+baseline, but proof size stayed the same and this is not an MPC-to-Worker
+measurement.
+
+The test-only four-byte string-span parser did not improve the profile:
+2 KiB gates rose 5.11%, preparation peaked at 7,168,974,848 B, and the 4 KiB
+WASM compiler trapped without producing gates or a key. No Worker/executor,
+Result, R2, or 169,994-byte proof run was done. The experimental packet is
+not a Worker request format and was larger than the same small fixtures'
+Complete-shaped gzip bodies. The maximum newly independently verified size
+remains 4 KiB; the 120 s and 38,514 B goals are unmet.
+
+APP remains Complete-only, product Sparse remains disabled, and Complete v2
+/ Sparse v3, Stage A/B/C, and Production acceptance remain unchanged. See
+the [implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment results](experiments/sparse-proof-study/README.md).
+
+## 2026-12-09 Framing-split parser follow-up — local only
+
+The new in-circuit framing mask plus JSON pass reduced same-condition parser
+gates by 4.3% at 2/4 KiB; the dyadic boundaries did not change. Fixed-key
+2 KiB A/B proofs and one 4 KiB signed proof passed separate-process
+verification. The 2 KiB same-member A/B proof swaps were rejected both ways.
+The 4 KiB proof was 14,656 B and took 103.79 s wall with 10,963,734,528 B
+cgroup peak; this is proof-only, not MPC-to-Worker time. Its experimental
+packet was larger than the same fixture's Complete-shaped POST.
+
+The 9,216 B split parser compile was OOM-killed under the 12 GiB no-swap cap
+after 293.043 cgroup CPU seconds; no peak or gate measurement was retained.
+No 169,994 B proof, Worker POST, executor result, R2 record, or same-trial
+MPC-to-Worker measurement exists for this profile. It is not advanced to
+integration; the final timing/transfer targets remain unmet. APP remains
+Complete-only, product Sparse remains disabled, and Complete v2 / Sparse v3,
+Stage A/B/C, and Production acceptance remain unchanged. See the
+[implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+and [experiment results](experiments/sparse-proof-study/README.md).
+
+## 2026-12-09 Direct UltraHonk semantic proof follow-up — local only
+
+New fixed-key UltraHonk proofs from signed synthetic contexts passed separate
+verification at 2 KiB (A/B: 74.665/74.027 s, 14,656 B each) and 4 KiB
+(105.614 s, 14,656 B). The 4 KiB proof peaked at 12,288,221,184 B under a
+12 GiB cap. A/B contexts had the same member ID but different opaque values,
+key order, and chunk boundaries; cross-connection proof swaps were rejected.
+Four 4 KiB positive parser variants passed and 13 negative cases were
+rejected.
+
+This does not meet the full-size goal. The 4 KiB experimental packet was
+larger than same-fixture Complete gzip, the 9,216 B parser-only compile
+already peaked at 12,383,027,200 B, and no 169,994 B proof, Worker POST,
+R2 record, or same-trial MPC-to-Worker measurement was made. Do not equate
+the experiment packet with a production Worker request. The candidate is
+not advanced to Worker/R2 integration; a structural reduction is required
+before scaling. APP remains Complete-only, product Sparse disabled, and
+Complete v2 / Sparse v3, Stage A/B/C, and Production acceptance remain
+unchanged. See the [Noir study](experiments/sparse-proof-study/dictionary/README.md),
+[backend summary](experiments/sparse-proof-study/README.md), and
+[detailed measurements and rerun instructions](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md).
+
+## 2026-12-09 short-member parser proof-time follow-up — test-only
+
+On the same signed 169,994-byte synthetic response, the short-integer parser
+fast path reduced guest execution from 4,721,424 to 3,107,008 cycles and
+segments from six to four. This did not translate into a faster small
+Composite proof: the 1,024-byte fixture took 254.516 s baseline and 256.404 s
+patched, with equal 257,400-byte proofs. Both were independently verified
+against the signed public context, and changed context/journal/Image ID were
+rejected.
+
+The optimized full-size Composite prover was still CPU-bound when stopped
+after 1,078.769 s on one CPU. Its cgroup peak was 9,841,274,880 B (12 GiB
+limit, no swap, no OOM); it produced no receipt. Therefore this Image ID has
+no full-size independent proof verification, Worker POST, R2 result, or
+same-trial end-to-end measurement. The previously measured 1,956-byte
+Groth16 POST and 2,192-byte R2 record belong to a different Image ID.
+
+Direct Composite-to-Groth16 mode builds but was not executed because the
+exact pinned prover image was absent locally; no pull or external run was
+made. The direct SDK call does not remove its recursive conversion stages.
+No new Worker/R2 integration or product setting was attempted. APP remains
+Complete-only, product Sparse stays disabled, and Complete v2, Sparse v3,
+Stage A/B/C, and Production acceptance remain unchanged. See the
+[structured study](experiments/sparse-proof-study/structured/README.md),
+[Groth16 wrapping study](experiments/sparse-proof-study/groth16-wrap/README.md),
+[full experiment summary](experiments/sparse-proof-study/README.md), and
+[detailed measurements and rerun notes](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md).
+
+## 2026-12-09 String-first parser restructuring — rejected
+
+The 4 KiB parse-only `JSON_STATE_LAYOUT=string-first` candidate increased
+gates from 3,219,178 to 3,315,428 (+2.99%) and cgroup compile peak from
+5,888,114,688 B to 6,120,091,648 B (+3.94%); both remain at the same
+4,194,304 dyadic boundary. It compiled under a one-CPU, 12 GiB no-swap cap
+without OOM. Native Nargo solved 3/3 positive parser fixtures and rejected
+3/3 negatives, but this was not a TLS-bound proof. Do not scale it to 9 KiB
+or generate a fixed key.
+
+An existing separate RISC Zero small semantic proof used a 1,024-byte
+synthetic response and produced a 1,915-byte Groth16 receipt, independently
+verified in another process with changed public context rejected. This does
+not meet the full-size timing/transfer goal; the previously measured full-size
+semantic backend remains too slow. No new proof, Worker/R2 trial, or product
+configuration change was made. APP remains Complete-only and product Sparse
+remains disabled; Complete v2, Sparse v3, production settings, Stage A/B/C,
+and Production acceptance remain unchanged. See the
+[experiment README](experiments/sparse-proof-study/README.md) and
+[detailed results and rerun steps](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md).
+
+## 2026-12-09 Normalized parser scaling check — no new proof profile
+
+The 4 KiB parse-only circuit was remeasured with the 9 KiB profile's
+512-byte chunk ceiling and otherwise matching parser options. It used
+3,219,178 gates / 4,194,304 dyadic and 5,888,114,688 B cgroup peak;
+the 9,216-byte / 8,192-byte-body circuit used 7,315,818 / 8,388,608 gates
+and 12,383,027,200 B. Increasing response size 2.25x raised parser gates
+2.27x and compile memory 2.10x. The 9 KiB compile nearly filled the 12 GiB
+no-swap bound, so no 9 KiB full circuit/key/proof or Worker/R2 trial was
+attempted.
+
+The new word-unpacked byte-access diagnostic had the same 4 KiB gate count
+and a 3.21% higher cgroup peak than per-byte access; it is not selected for
+proof generation. Its native parser cases accepted 3/3 and rejected 3/3,
+but do not establish TLS commitment binding. The previously completed
+4 KiB packed-prefix proof remains a separate profile; no new
+MPC-to-Worker measurement was made. Existing full-size semantic Jolt evidence
+(349.526 s, 92,477 B, independent verification) remains above both final
+targets and was not rerun. Keep APP Complete-only and product Sparse
+disabled; Complete v2, Sparse v3, production settings, Stage A/B/C, and
+Production acceptance remain unchanged. See the [experiment README](experiments/sparse-proof-study/README.md)
+and [detailed measurements and rerun steps](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md).
+
+## 2026-12-09 8 KiB parser scale — local diagnostic only
+
+Packing the `svdata=` prefix reduced the 4 KiB parse-only circuit by 13.60%
+and the full circuit by 12.69%; the resulting 3,483,663-gate profile
+generated 14,656-byte proofs that passed separate-process verification for
+two synthetic TLS connections, with cross-connection swaps rejected.
+
+For the distinct 9,216-byte / 18-chunk profile, native Nargo accepted three
+parser-only synthetic fixtures (8,192-byte bodies with different key order
+and chunking, plus a 68-byte body under a 9,046-byte header) and rejected
+duplicate target keys, a changed `svdata=` prefix, and a malformed chunk
+terminator. The 9,216-byte parse-only circuit is 7,315,818 gates /
+8,388,608 dyadic; its compile peaked at 12,383,027,200 B under a 12 GiB
+no-swap limit. Noir WASM diagnostics trap, and the native witnesses do not
+check an authenticated TLS commitment or constitute proofs. No full 9 KiB
+proof, Worker/R2 integration, or 169,994-byte measurement was produced.
+
+The parser cost remains input-size dependent and nearly consumes the compile
+memory bound; this is not evidence that the full circuit scales to game-sized
+responses. The 169,994-byte 120-second and 38,514-byte POST targets remain
+unmet. Keep APP Complete-only and product Sparse disabled; Complete v2,
+Sparse v3, production settings, Stage A/B/C, and Production acceptance remain
+unchanged. See the [experiment README](experiments/sparse-proof-study/README.md)
+and [detailed results and rerun steps](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md).
+
+## 2026-12-09 Long-JSON 4 KiB proof and local Worker/R2 — test-only
+
+A separate fixed-key 4,096-byte Field-key profile accepts an open HTTP
+field-value header, 18 non-empty chunks of up to 256 B, and printable-ASCII
+JSON strings bounded by the authenticated response length. It does not fix
+undisclosed JSON values to a template; unrelated values can vary as printable
+strings or unsigned integers of at most eight digits. A 3,600-byte JSON body
+and contrasting 68-byte body both proved under the same key. The long-JSON
+circuit has 3,990,082 gates / 4,194,304 dyadic, 117,270 fewer gates than the
+previous 4-KiB profile. Native Nargo parse-only sizing was 3,725,597 gates,
+showing that parsing/framing remains the dominant cost. Its one-CPU native
+compile took 3:49.73 and peaked at 6,303,936 KiB process RSS (cgroup peak
+unavailable).
+The same-key positive cases accepted changed header values, shorter valid
+JSON, a long unrelated key/value, and a nine-property root object; duplicate
+target keys, wrong hierarchy/types, modified values, malformed chunk framing,
+and stale request/member commitments were rejected.
+
+A fresh synthetic 4-KiB MPC → proof → Worker trial reached first Worker
+success in 111,202 ms (proof process 108.06 s, maximum RSS 4,712,708 KiB).
+The completed proof scope did not retain a cgroup memory peak.
+Local Worker/executor/R2 accepted 2 jobs and rejected 13 fault cases; Result
+signatures, R2 exact-byte readback, separate-process verification,
+idempotency, and both directions of same-ID cross-connection proof swapping
+were checked. Executor cgroup peak was 46,940,160 B under the effective
+249,999,360-B cap. The executor received no original wire, blinder, or
+Presentation.
+
+At 4 KiB the Sparse POST was 17,089 / 17,090 B (gzip 12,358 / 12,360 B),
+while the paired Complete POST was 8,534 / 8,536 B (gzip 1,548 / 1,443 B).
+R2 input plus signed Result was 17,982 / 17,983 B per job. Thus this remains
+an integration proof, not a transfer-size saving. The 111,202-ms result is
+for 4 KiB only; the 169,994-byte 120-second and 38,514-byte Complete targets
+remain unmet/unverified. Hosted Workers, hosted Trigger.dev, and isolate
+memory remain unmeasured. Keep APP Complete-only and product Sparse disabled;
+Complete v2, Sparse v3, production settings, Stage A/B/C, and Production
+acceptance remain unchanged. See the [experiment README](experiments/sparse-proof-study/README.md)
+and [detailed results and rerun steps](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md).
+
+## 2026-12-09 Generic-header 4 KiB and multi-position request experiments — test-only
+
+A distinct Field-key `compact-flags` profile reduced the generic-header
+4,096-byte full circuit to 4,107,352 gates / 4,194,304 dyadic, below the
+previous 4,221,623-gate boundary. Independently signed long-header and
+long-JSON-body fixtures each produced a fixed-key 14,656-byte proof and
+passed separate-process verification. Proving took 79.28–80.62 s; cgroup
+peaks were 12.21–12.40 GB under a 12-GiB cap, with no OOM. The long-body
+semantic/framing rejection suite passed, and proof exchange between the two
+connections failed in both directions.
+
+A separate 512-byte profile permits only request ranges `[800,816)` and
+`[896,939)` to vary. Two fresh signed request variants proved and verified
+under both the 12-block-midstate key and the no-midstate key. The midstate
+profile measured 482,268 gates / 524,288 dyadic and 10.76–10.89 s prove time;
+without it the result was 529,623 / 1,048,576 and 16.51–16.53 s. All proofs
+were 14,656 B. Both range mutations with stale commitments, modified public
+inputs/proofs, and cross-connection proof swaps were rejected.
+
+These are local circuit and proof results only. The new 4-KiB and
+multi-position profiles are not wired into the Worker/executor/R2 path; their
+packet-shaped byte counts are not actual Worker POSTs. There is no same-run
+MPC-to-Worker measurement for these profiles, and the 169,994-byte
+120-second / 38,514-byte Complete targets remain unmet/unverified. Keep APP
+Complete-only and product Sparse disabled; Complete v2, Sparse v3, production
+settings, Stage A/B/C, and Production acceptance remain unchanged. See the
+[experiment README](experiments/sparse-proof-study/README.md) and
+[detailed measurements and rerun commands](../../docs/implementation-plans/tls-sparse-proof-local-verification.md).
+
+## 2026-12-08 Fixed-header and dynamic-request proofs; fresh local Worker run — test-only
+
+Two separate 4,096-byte Field-key profiles now produce independently verified
+14,656-byte proofs by fixing the synthetic response header: a 2,048-byte
+header profile uses 2,067,076 gates / 2,097,152 dyadic and proves in 39.84 s;
+a 3,840-byte header profile uses 271,933 / 524,288 and proves in 8.60 s.
+Both passed 12 semantic/framing rejection cases. These exact-header profiles
+are narrower than the generic response profile and do not establish arbitrary
+4 KiB or real-game support.
+
+A separate bounded dynamic-request experiment allowed only the last 43 bytes
+of a synthetic request to vary. Two independently signed suffix variants
+proved and verified with the same midstate key; cross-connection proof
+exchange was rejected in both directions. The no-midstate comparison used
+529,423 gates versus 474,175 with the first 14 request SHA-256 blocks
+precomputed, and took 16.16 s versus 10.49–10.55 s to prove. This is not
+arbitrary request support.
+
+A fresh 2 KiB MPC → proof → local Field Worker/executor/R2 trial reached the
+first successful Worker response in 68.653 s from before MPC. Worker POST was
+17,089 B (11,949 B gzip), larger than the paired 5,804 B Complete POST
+(1,519 B gzip); R2 input plus signed Result was 17,879 B for the fresh job.
+The executor fit a local 0.25-vCPU / 250,000,000-byte cap (44,015,616-byte
+cgroup peak, 104,226,816-byte process-tree peak RSS, no OOM). Result
+signature, exact-byte R2 readback, both directions of cross-connection
+rejection, and separate-process verification passed. This is a small local
+fixture, not the 169,994-byte target.
+
+The 120-second / 38,514-byte same-run targets remain **unmet/unverified at
+169,994 bytes**. Hosted Workers, hosted Trigger.dev, and isolate memory remain
+unmeasured. Keep APP Complete-only and product Sparse disabled; Complete v2,
+Sparse v3, production settings, Stage A/B/C, and Production acceptance are
+unchanged. See the [experiment reproduction and measurements](experiments/sparse-proof-study/README.md)
+and [detailed results](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-fixed-header-4-kib-proofs-dynamic-request-ab-and-fresh-worker-run).
+
+## 2026-12-08 Field-key/midstate proofs and local Trigger-micro path — test-only
+
+The new synthetic Field-key + request-midstate UltraHonk profile independently
+verified 4/4 proofs at 512, 2,048, and 2,304 response bytes. At 2,048 B it
+reduced full-circuit size from packed-key's 2,405,221 to 2,079,919 gates
+(dyadic 2,097,152); two distinct connections passed fixed-key verification,
+and cross-connection proof swaps were rejected. The 11-case negative suite
+passed at each size. The profile remains restricted to HTTP/1.1 identity,
+18 chunks, bounded printable-ASCII JSON without escapes or non-ASCII.
+
+The changed 4,096 B profile compiled to 4,221,623 gates, just above the
+4,194,304 boundary, so its dyadic size remains 8,388,608; no proof was
+generated. A byte-array response variant was worse at 4,096 B (4,224,614
+gates). Neither result establishes real-size feasibility.
+
+A separate local Worker/R2 run still uses the packed-key v2 profile, not the
+new Field-key profile. It accepted 2 candidates and rejected 10; each POST
+was 17,090 B and each R2 input-plus-Result item was 17,860 B. Result signatures,
+exact-byte readback, and separate-process verification passed. A local
+0.25-vCPU / 256-MiB Native executor measured 6.9–7.4 ms proof verification,
+100,896,768 B process-tree peak RSS, and zero OOMs. This is not a hosted
+Trigger.dev run. Direct Worker proof verification remains blocked by the
+measured 355,074,048 B UltraHonk WASM allocation versus the 128 MiB isolate
+limit.
+
+The 120-second same-run MPC-to-Worker target and 38,514 B full-size
+Complete comparison remain unmeasured/not achieved. APP remains Complete-only;
+product Sparse, Complete v2, Sparse v3, production settings, Stage A/B/C, and
+Production acceptance are unchanged. See the [detailed results, cost estimates,
+and reproduction commands](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md).
+
+## 2026-12-08 Optimized UltraHonk semantic profiles and local Worker/R2 — test-only
+
+The bounded semantic circuit now retains only the first 13 bytes of each JSON
+key, reducing full-circuit gates by 22.7% at 512 B and 24.4% at 2,048 B without
+changing either dyadic size. At 2,048 B, two distinct synthetic connections
+with the same member ID but different opaque values and key order produced
+14,656 B proofs in 82.84-83.46 s. Both passed separate fixed-key verification;
+proof exchange was rejected. Their cgroup CPU time was 82.826-83.301 s. The
+maximum proof cgroup peak was 8,954,929,152 B, compared with 11,002,597,376 B
+for the earlier 98.97 s run.
+The optimized 2 KiB positive witness, long unrelated-key variant, and all 11
+rejection cases passed.
+
+A dedicated local 512-byte Worker profile authenticated the synthetic Notary
+Presentation and rebuilt public inputs itself. It accepted the proof, signed
+a local Result, read the R2 input and Result back exactly, and passed
+separate-process verification. Ten malformed, modified, or cross-connection
+requests were rejected before archive creation. The actual request body was
+17,089 B; the per-candidate R2 packet plus Result was 17,431 B, excluding the
+71,303,296 B shared SRS. The paired small Complete body was 3,756 B raw /
+1,510 B gzip, so the Sparse body did not reduce bytes for this small fixture.
+The 4.50 s local harness used 4.36 cgroup CPU seconds, peaked at
+2,294,034,432 B, and had no OOM.
+
+The signed 2,304-byte intermediate profile also generated a 14,656 B proof
+in 88.76 s / 88.75 cgroup CPU seconds, independently verified in 60.17 ms,
+and passed the positive plus all 11 rejection witnesses. Its cgroup peak was
+9,516,548,096 B. A 4,096-byte compile reached 5,884,526 gates and peaked at
+11,326,803,968 B; key generation was interrupted before completion by the
+outer command limit. No 4 KiB proof exists, and the unchanged keygen/proof
+path should not be retried under the current 12 GiB limit.
+
+This is component evidence only: fixed response sizes and a restricted ASCII
+JSON/chunked profile, not general `require_info`; no 169,994-byte proof or
+same-run MPC-to-Worker timing; and no production Queue/DO/R2 acceptance.
+The 2 KiB packet format is not an existing Worker profile. Product Sparse
+remains disabled and APP remains Complete-only; Complete v2, Sparse v3,
+production settings, Stage A/B/C, and Production acceptance are unchanged.
+See the [detailed results and rerun commands](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-ultrahonk-key-buffer-optimization-and-local-workerr2-profile).
+
+### Packed-key follow-up and placement decision
+
+A distinct experimental packed-key profile reduced full-circuit gates by a
+further 16.1% at 512 B and 17.7% at 2,048 B, with no change to dyadic size.
+Three signed 2 KiB proof runs produced 14,656 B proofs in 61.805-66.678 s
+(62.254 s median) and independently verified; both cross-connection proof
+swaps were rejected. Peak cgroup memory was 7,417,339,904 B. All 11 negative cases
+and the long-key positive variant passed. The 17,086 B packet-shaped output
+is not a Worker POST and remains larger than the paired 5,805 B Complete
+body; no packed-key Worker/R2 or real-size proof exists.
+
+The existing local Worker proof profile measured 355,074,048 B of WASM memory
+with full SRS, exceeding Cloudflare's 128 MB isolate limit; omitting SRS
+failed initialization. Trigger.dev machine-equivalent local trials establish
+only that standalone NativeUnixSocket proof verification fits the three
+smallest presets. They do not establish hosted execution or external proof
+generation. The 2 KiB proof's 7.42 GB peak exceeds those machine sizes, and
+raw wire/blinders must remain local. Raspberry Pi and tunnel tests were not
+run. The [placement and proof results](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-ultrahonk-packed-key-v2-and-placement-feasibility)
+record the limits and cost estimates.
+
+This is still restricted synthetic component evidence: no 169,994-byte
+packed-key proof, same-run MPC-to-Worker result, POST below the comparable
+full-size Complete, or production R2 item was measured. Product Sparse stays
+disabled and APP remains Complete-only; Complete v2, Sparse v3, production
+settings, Stage A/B/C, and Production acceptance remain unchanged.
+
+## 2026-12-08 UltraHonk synthetic semantic circuit — small proofs verified, product not ready
+
+A restricted Noir circuit now proves the `api_result=1` and
+`api_data.api_basic.api_member_id` meaning against the same SHA-256
+direction-specific commitments that the TLSN Presentation authenticates.
+On the 512-byte synthetic response, three fixed-key proofs were independently
+verified; two same-ID connections rejected exchanged proofs, and a third
+valid eight-digit ID was accepted. The positive witness and all 11 rejection
+cases passed. The 512-byte trials took 24.12–24.45 s (24.36 s median), with a
+maximum 2,559,918,080 B cgroup peak. One 2,048-byte proof also passed a
+separate fixed-key verifier, but that profile has only one proof trial.
+
+The 512-byte custom Sparse packet measured 17,085 B raw / 11,552 B gzip versus
+3,756 B / 1,510 B for its paired full-disclosure Complete body. At 2,048 bytes,
+the custom packet was 17,086 B / 12,343 B versus 5,805 B / 1,476 B Complete.
+The 2 KiB proof took 98.97 s including witness generation, with 11,002,597,376 B
+cgroup peak; this is not an MPC-to-Worker result. These are experimental
+length-prefixed bodies, not actual Worker POSTs. The 2 KiB profile is only
+1.2% of the 169,994-byte target and no full-size result exists.
+
+No Worker acceptance, Result signature, Queue/DO/R2 persistence, exact-byte
+readback, or R2 item size was measured. The experimental packet is not
+compatible with the existing Noir-profile Worker. Product Sparse remains
+disabled and APP remains Complete-only; Complete v2, Sparse v3, production
+settings, Stage A/B/C, and Production acceptance are unchanged. See the
+[detailed results and reproduction commands](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md).
+
+## 2026-12-08 Jolt BLAKE3 component trial — rejected
+
+A 1-CPU fixed-setup proof was generated from a small synthetic BLAKE3-signed
+Presentation. The hash-only guest executed 62,835 trace rows (65,536 padded);
+proof generation took 21.620 s and produced a 78,560 B proof. A separate
+fixed-verifier process accepted it and rejected changed member ID and
+Presentation digest. This guest returns a constant member ID and does not
+prove HTTP framing or JSON semantics, so it is not a valid Sparse candidate.
+The proof alone exceeds the 38,514 B compressed-Complete comparison by
+40,046 B. No Worker/R2 or integrated measurement was made.
+
+The one-CPU full-size BLAKE3 MPC run stopped during commitment generation at
+240.31 s, with no Presentation, 4,943,448 KiB process peak, 5,054,472,192 B
+cgroup peak and no OOM. Do not retry it unchanged or sum it with the small
+proof run. The [detailed trial and rerun commands](experiments/sparse-proof-study/jolt-cpu/blake3/README.md)
+and [implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-jolt-blake3-small-fixed-setup-component-trial)
+record the limits and fixture digests.
+
+A separate trace-only check used the existing structured HTTP/JSON guest with
+the BLAKE3 commitment replacement on the same small synthetic response. It
+matched the extracted member ID at 147,136 executed / 262,144 padded rows,
+1.27 s wall time, 200,824 KiB process peak RSS, and 150,802,432 B cgroup peak.
+This is 2.34x the hash-only trace rows on this small fixture; the structured
+guest has no fixed setup or proof, so it is not evidence of full-size proving,
+POST size, or semantic proof acceptance. Its first compile failed because the
+generated no-std parser omitted `alloc::vec::Vec`; the import was added for the
+successful trace. See the [detailed measurement and rerun steps](experiments/sparse-proof-study/jolt-cpu/blake3/README.md).
+
+Product Sparse remains disabled. The best completed variable-input semantic
+candidate remains Jolt SHA-256, with 349.526 s proof generation, 92,477 B
+proof, and a separate Worker measurement of 93,664 B POST / 93,898 B R2 input
+plus signed Result. Those prior values are not measurements of the BLAKE3
+component. No 1-CPU MPC-to-Worker run, POST below 38,514 B, or 120 s integrated
+result has been demonstrated. APP remains Complete-only; Complete v2, Sparse
+v3, production settings, Stage A/B/C, and Production acceptance are unchanged.
+
+## 2026-12-08 Jolt batched JSON scan — rejected
+
+An optional batched-ASCII scanner passed the 8-case native parser suite and
+matched the expected output on the same synthetic 939 B POST /
+169,994 B, 18-chunk response. It increased executed rows from 8,801,956 to
+10,550,192 (+1,748,236, 19.86%); padded rows remained 16,777,216. Process
+peak RSS was 1,663,400 KiB, 273,528 KiB above the preceding preallocation
+trace. Per-run cgroup memory was unavailable. No proof, Worker POST or R2
+measurement was made. The patch is kept optional and is not the default
+parser; Sparse remains disabled.
+
+The [implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-jolt-batched-ascii-scanner-trace-trial) and [dictionary study](experiments/sparse-proof-study/dictionary/README.md) record the patch, commands, setup issue and result. The preceding section records the separate decoded-buffer preallocation trial.
+
+## 2026-12-08 Jolt trace preallocation trial — no boundary change
+
+The structured Jolt guest now preallocates its decoded chunk buffer, and trace
+mode verifies its serialized result against the expected tuple. On the same
+synthetic 939 B non-empty POST and 169,994 B/18-chunk response, output matched;
+executed rows changed from 8,801,956 to 8,801,092 (864 rows, 0.00982%), while
+both traces still padded to 16,777,216. The candidate remains 412,484 rows
+above the 8,388,608 target. Process peak RSS was 1,390,096 KiB baseline and
+1,389,872 KiB candidate; no per-run cgroup peak was available in the shared,
+unbounded VS Code scope.
+
+The parser regression suite passed 8/8, Jolt wire-contract tests passed 3/3,
+and a malformed terminal chunk was rejected. No new fixed setup, proof,
+Worker POST or R2 measurement was made; previous proof and storage measurements
+must not be attributed to this candidate. Do not enable Sparse or repeat this
+allocation-only proof attempt. The [implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-jolt-decoded-buffer-preallocation-trace-trial) and [Jolt workerd README](experiments/sparse-proof-study/jolt-cpu/workerd/README.md#2026-12-08-decoded-response-preallocation-trace-check) contain reproduction commands and detailed measurements.
+
+## 2026-12-08 1-CPU backend follow-up — both targets still unmet
+
+The fastest previously completed variable-fixture Jolt proof remains the
+fixed-setup result at 349.526 s and 92,477 B. A phase-instrumented repeat took
+354.205 s; building the prover with `target-cpu=native` and using the same
+witness/setup took 355.869 s with the same proof size. The native proof passed
+the separate fixed verifier in 149.854 ms, which rejected a changed ID and
+Presentation. Native code generation therefore did not improve proving time
+or proof capacity. This is a 1-logical-CPU cap, not a single-OS-thread result:
+the native prover observed one thread at start and two at completion.
+
+The existing Jolt Worker/R2 run for this fixture measured POST 93,664 B and
+R2 input plus signed Result 93,898 B, 55,150 B above the 38,514 B compressed
+Complete reference. The native-codegen proof itself was not sent through a new
+Worker/R2 run. Neither a full MPC-to-Worker run nor the 120-second target was
+achieved; do not sum separate MPC, proof and Worker trials as an integrated
+result.
+
+A one-CPU UltraHonk full-size SHA-only retry used the pinned 14,656-byte-proof
+circuit's fixed verification key, but did not produce a proof before its
+240-second timeout. Its cgroup peak was 16,504,963,072 B (about 15.37 GiB of
+16 GiB), with no OOM; no proof size, verifier result or Worker/R2 result exists
+for this retry. The circuit also lacks in-circuit canonical-padding and
+HTTP/JSON/member-ID semantics, so it would not be an acceptable candidate even
+if it completed. The native Unix-socket backend remained alive after Node's
+timeout and was explicitly terminated; future bounded runs must clean up the
+named systemd scope after timeout.
+
+Trial count for this follow-up: native-codegen Jolt proof 1/1 completed and
+passed its separate verifier; UltraHonk full-size proof 0/1 completed, with
+one timeout. No repeat was scheduled because neither run improved a candidate
+that meets both comparison targets.
+
+Current decision: retain Jolt as the best completed independently verified
+semantic path, but do not enable Sparse. It misses both the POST and time
+targets, and the UltraHonk attempt supplies no valid competing result. Details,
+commands and per-stage measurements are in the
+[1-CPU backend comparison](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-1-cpu-backend-comparison).
+
+## 最新の1-thread最適化結果 — 改善なし、目安未達
+
+2026-12-08の同一合成fixture（939 B request、169,994 B／18-chunk response、
+非空POST）で、Jolt guestの非対象JSON文字列scannerを変更し、変更guest用の固定setupを
+事前生成してから、同じprimary witnessで証明しました。CPU 0 affinity／100% CPU quota、
+`RAYON_NUM_THREADS=1`、16 GiB、swapなし、480秒timeoutです。これは厳密な単一OS threadではなく
+1 logical CPU上限です。
+
+| 測定 | 結果 |
+|---|---:|
+| setup生成 wall／CPU | 43.35秒／35.18秒 |
+| proof生成（prover計測）／command wall | 353.973秒／377.09秒 |
+| proof／trace | 92,477 B／16,777,216 steps |
+| peak RSS／cgroup peak | 2,489,240 KiB／2,890,657,792 B |
+| CPU user／system、OOM | 369.18秒／7.80秒、OOM 0 |
+| 独立検証 | 137.090 ms、ID／Presentation変更を拒否 |
+
+旧parser fixed-setupの349.526秒・同じ92,477 B・同じtraceより4.447秒（1.27%）遅く、
+proof容量とtraceは変化しませんでした。RSSも実質同じで、cgroup peakは増加しました。
+opaque-string scanはparser回帰用として残しますが、証明高速化案としては不採用です。
+変更guestのverifier SHA-256は`90ab2ac593a91052434940bcfe46b1b6ba748b30073edccbda9e6e619f23f339`。
+期待値SHA-256は`1b1090b9d37712d32fd97a381ecea9182647399664f1b4db9f64999cd17e3093`、
+Presentation SHA-256は`c46e32185e8ac6592b08a17922b947633d07b39ffc9fda4b161ad222dae7043e`。
+
+変更guest固定setupを使うMiniflare Worker／R2試験でも正例を受理し、6件の拒否を保存前に確認、
+Result署名とR2 exact-byte readbackを独立再検証しました。Worker POSTは93,664 B、
+R2 input＋Resultは93,898 Bで、同fixtureのgzip Complete POST 38,514 Bより55,150 B大きく、
+目標未達です。Worker応答中央値613.175 ms、process wall 5.41秒、peak RSS 231,568 KiB、
+cgroup peak 297,607,168 B、OOM 0でした。ここでは保存済みPresentationを使ったため、
+別runの1 logical CPU MPCはresponse到着645 ms、TLSN prove/commitment 77.240秒、wall 78.61秒、
+cgroup peak 10,556,633,088 Bでしたが、これらとproof／Workerの値は統合計測ではありません。
+異なるsetupの旧parser proofを負例に使ったrunなので、
+同一setup下の同ID・別接続拒否を証明したものではありません。
+
+追加のJolt試行では`max_trace_length`を4,194,304に制限しました。setupは38.83秒で生成されましたが、
+verifier SHA-256は16M版と同じでした。proofは240秒timeoutで未完了（proof fileなし、peak RSS
+2,365,616 KiB、cgroup peak 2,763,841,536 B、OOM 0）となり、性能改善の候補には数えません。
+
+したがって、最良の意味検証付きJolt候補は依然として容量・時間の両目安に未達です。
+同じproofサイズとtraceが維持されたことから、次はparserではなくSHA-256 commitment計算と
+Jolt traceの内訳を測り、hash pathの効率化または別backendの1-CPU proofを比較します。
+今回の条件・コマンド・工程別計測は[実装計画](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-jolt-1-logical-cpu-opaque-string-scan-比較)を参照。
+
+## 初回の1-thread最適化確認 — 未達
+
+合成939 B request・169,994 B／18-chunk responseの固定UltraHonk templateを
+`THREADS=1`／CPU 0で実行。proof生成297.862 s、14,656 BだったがNative、
+WASM、Workerの独立検証に失敗したため、proof／POST容量の有効値に数えない。
+WASM proverも23.72 sで`RuntimeError: unreachable`となった。固定templateをproof化する
+この方式は1-thread要件を満たさない。失敗proofの書込みを防ぐため、proverに生成後の
+固定VK self-verificationを追加した。
+
+Worker/R2の1-thread verifier componentは**別の有効な8-thread proof**を使用した単独試験で成功:
+POST 16,864 B、evidence R2 17,129 B、shared CRSを含む全R2 71,320,425 B、
+6件の保存前拒否、Result exact readbackと別process再検証。wall 4.48 s、
+cgroup peak 2,265,735,168 B、raw wire／blinder送信0 B。失敗した1-thread proofと
+結合したend-to-end値ではない。
+
+変数入力JSON parserは8/8 native regressionと実サイズ本文parseをpass。1桁・9桁・16桁ID、
+キー順変更、無関係な値長変更を受理し、型・階層・重複キー・escaped-equivalent duplicate・
+malformed raw UTF-8を拒否する。opaque string全体を蓄積しないparser候補も同じ8/8をpassした。
+この初回記録時点ではJolt proof時間は未測定だったが、現在は上の最新結果のとおり同一trace・容量で
+時間改善がなく、Worker／R2も変更guest setupで確認済み。
+
+9桁ID、root key順変更、反転batch順、96 B未知文字列を持つ新しい合成本文
+(169,618 B、9,533 B hints)から、非空POST 939 B・chunked応答169,994 B/18 chunksの
+署名済みPresentationを1 CPUで生成した。応答到着645 ms、TLSN prove/commitment77.240秒、
+command wall78.61秒、最大RSS10,300,576 KiB、cgroup peak10,556,633,088 B/16 GiB、
+OOMなし。署名・host・方向別全wire commitmentと長さの独立確認、既存parser 7/7、
+変形本文のexact parser harnessも成功。
+
+変形Presentationからの旧parser Jolt proofとwitnessなし別process検証は成功した。
+準備19.501秒＋proof 356.512秒、proof 92,477 B、trace 16,777,216、ピークRSS
+2,487,472 KiB/cgroup 2,588,884,992 B。別process verifyは135.211 ms・RSS18,376 KiBで、
+IDとPresentation改変を拒否した。120秒目安は大幅未達。候補Worker POSTは93,664 Bと算出できるが
+まだ送信しておらず、容量の実測値として扱わない。
+
+初回proof setupは`b5db6a...`で、その時点の既存Worker modulesの`6f9d28...`とは異なり、
+Worker/R2正例は未確認だった。上の最新記録では変更guest用のsetupでWorker/R2 readbackを確認した。
+1-thread MPC開始からWorker完了までの統合試験は引き続き未達／未測定。詳しくは
+[1-thread計測と可変JSONパーサー回帰](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#2026-12-08-1-thread計測と可変jsonパーサー回帰)。
+APPはComplete専用のまま、既存Complete v2／Sparse v3・Stage A/B/C・Production acceptanceは変更しない。
+
+## 新規試作 — UltraHonk固定VKの合成require_info profile（未完了）
+
+要求939 B・応答169,994 B／18 chunks・非空POSTの合成TLSN fixtureを使う固定テンプレート
+回路はNargo compileを通過しました。source内に元wire templateを定数化し、private inputを
+blinder 32 Bと8桁IDに絞った版は10,548,832 gatesです。11 GiB上限では固定VK生成がOOM-kill
+されましたが、15 GiB／8 threadsでVK 3,680 B（35.006秒）を生成し、SHA-256を固定pinしました。
+positive witnessと9種類の意味・framing改変拒否もpassしました。proof生成は8 threads／
+16 GiBで複数回完了し、別process検証とWASM backend検証も成功、改変入力・異なる接続の有効proofは
+拒否されました。さらに合成TLS identityとauth WASMをtiming外で固定し、fresh paired-stream MPCから
+Worker/R2・別process検証までを同じ計測runに統合しました。12-thread runは93.33秒、8-thread runは
+94.12秒。別の8-thread repeatはMPC `commit prep`待機から240秒timeoutとなり、同条件の完了率は未確定です。
+8-threadのcgroup peakは16,183,328,768 B、12-thread runは17,173,114,880 Bで16 GiB capに近いため、
+8 threadsを暫定候補とします。完了した2 runでPOST 16,864 B（圧縮Complete 38,514 B未満）、
+evidence R2 17,129 B、shared CRSを含む全R2 object 71,320,425 B、Result exact-readback、
+6件の保存前拒否、別process再検証を確認しました。完了runは120秒ローカル目安を満たしましたが、
+profileは一般JSON parserではなく合成template専用です。Sparse動作・製品受入・本番有効化は未達です。
+実測の詳細は[記録](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#ultrahonk固定vkの合成require_info-profile試作--2026-12-08)を参照してください。
+詳細と再実行条件は[実測記録](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#ultrahonk固定vkの合成require_info-profile試作--2026-12-08)を参照してください。
+
+## Sparseの追加調査 — 新規MPC・ローカルWorker・R2のJolt試験
+
+実サイズ相当の合成wireで、未開示の署名済みTLSN Presentationから期待値を組み立て、
+Jolt proofをローカルWorkerで検証しました。別接続の有効証明を含む6件を保存前に拒否し、
+正例のR2入力・試験用署名Resultを読み戻して独立に再検証しました。受信上限を256 KiBに
+固定したケースはMPC 20.34秒、CPU証明56.99秒、ローカルWorker応答約0.6秒。
+試験POSTは93,664 B、R2は2原本で計93,898 B。元wireやblinderの送信はありません。
+
+同一合成wireの全開示最小JSONは非圧縮229,733 B、gzip 38,514 B。今回のJoltの
+gzip比較値91,323 Bは全開示のgzipより大きく、上流もalphaです。現行APPの4 MiBの
+MPC上限、正式なSession／Queue／Result、実ゲーム、Hosted CIは今回の測定対象外です。
+実測の時間・秘匿性を本番Sparseの有効化に読み替えません。
+[測定条件・容量の内訳・次の採用条件](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#joltの新規mpc接続workerr2での再検証)
+
+HTTPヘッダー境界の回帰3件を修正し、新しい固定guestでも証明・Worker処理・R2読戻しを
+再確認しました。Keep-Aliveでは現行の遅延復号と終了通知の二つの停止点を再現しました。
+オンライン復号、終了通知の送信処理、ローカルのstream/window上限調整を組み合わせると、
+応答169,994 Bを受信後、要求の再送なしで証明用TLS接続を閉じられました。同じ署名から
+証明を作って再検証した実測の和は約96.7秒、POST 93,662 B、R2計93,896 Bです。
+既存Notary設定はこのオンライン条件を許可していません。試作差分は実験ディレクトリにあり、
+実APP・実ゲーム・本番に反映していません。
+
+## 新規比較 — 2026-12-08 UltraHonk full-size hash-only
+
+939 Bの要求と169,994 B／18 chunksの応答を長さだけ合わせて合成し、両方向の
+SHA-256圧縮ブロック計2,673個を証明しました。UltraHonk用の応答は長い合成文字列が中心で、
+JoltのHTTP／JSON意味検証に使った合成応答とは内容が異なります。Pinned Nargo 1.0.0-beta.20と
+Barretenberg 5.0.0-nightly.20260324 NativeUnixSocket・16 threadsでは、
+10,620,684 gates、proof 14,656 B、生成99.276秒、VK生成40.003秒、検証13.4 ms、
+最大RSS 4,918,016 KiBでした。8 threadsの生成は110.346秒で遅く、proofサイズは同じです。
+Nargo compileは0.66秒。proofは同一processで検証し、公開digest改変を拒否しました。
+
+これは署名済みPresentationとの結合、HTTP/JSON意味検証、別process／Worker、POST、Result、
+R2保存を含まないSHA-only試験です。14,656 Bを有効なSparse POSTや保存量として数えません。
+意味検証付きの現在の最良なend-to-end試作はJoltですが、POST 93,664 B／R2 93,898 Bで
+gzip Complete POST 38,514 Bに届きません。**容量・時間の両方を満たす同一保証の候補は未達**
+で、Complete v2／Sparse v3・APP／正式Worker受理経路・正規設定は変更していません。
+独立再測定は14,656 B・生成100.661秒。別の試作で事前生成したVKを
+circuitProveへ渡すと82.265秒となり、固定VKと期待digestを用いた別プロセス検証も成功。
+これは引き続き合成SHA-onlyです。署名結合・厳密なpadding・意味検証・Workerは未接続です。
+[各候補の条件と失敗記録](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+
+## Sparseの追加調査 — 実サイズの意味証明とローカルR2保存
+
+939 B／169,994 Bの合成MPC通信で、JSON構文と対象キーの一意性を検査する
+Groth16証明を生成し、元の署名済みPresentationと独立照合しました。
+専用ローカルworkerdの正例POSTは1,956 B、R2の検証入力と試験用署名Resultは計2,192 B。
+R2から両方を読み戻し、独立検証しました。改変等の6件は保存前に拒否しました。
+証明生成と変換はCPUで個別計測の合計821.97秒。実運用の速度、APPへの接続、
+Session／Queue／DO・正式Result・accepted Evidenceは未達です。
+[実測と再実行手順](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#実サイズの意味証明とローカルworker保存)
+
+JoltのローカルCPUは同じ意味の合成証明を56.17秒で生成・独立検証し、
+証明サイズは92,477 Bでした。gzip後の試験用POSTでも91,887 B。
+OpenVMのCPUは意味証明のApp STARKだけで191.88秒でした。
+現時点で、独立検証・小型化・過去のAPP試験の時間条件を同時に満たした方式はありません。
+[比較の詳細](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#同じtlsコミットメントを維持するjoltのcpu比較)
+
+## Sparseの追加調査 — Groth16の容量と生成時間
+
+実サイズの合成SHA-256証明はGroth16で641 Bになり、別プロセスと
+Node上のWASMで検証しました。固定した公開値から256 Bのsealだけでも検証可能でした。
+小型の署名済みTLSN意味証明の試験用JSONは1,954 B（gzipで1,333 B）。
+一方、実サイズSHAだけでもCPUの個別計測の合計は134.10秒です。
+実サイズの意味証明、実APP、Worker／R2、Resultは未達です。
+[測定条件と再実行手順](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#groth16での小型化とcpu時間の実測)
+
+## Sparseの追加調査 — 実サイズSHAのCPU比較
+
+同じ合成入力2,673ブロックで、SP1 Core・CompressedとRISC Zero Compositeの
+証明生成、別プロセス検証、公開digest改変拒否を確認しました。SP1 Coreは生成67.40秒・
+2,835,775 B、同Compressedは120.36秒・1,272,641 B。RISC Zero Compositeはコマンド全体67.30秒・
+268,382 Bでした。いずれもSHA処理だけで、実用Sparseの送信・保存量は未達です。
+SP1の秘匿段（Groth16／PLONK）は未計測です。
+[測定条件と再現手順](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#実サイズ2673ブロックのsha-256証明を比較)
+
+## Sparseの追加調査 — 辞書照合とSHA単体証明
+
+実応答に近い169,500 Bの合成JSONで、元のJSONパーサーに対する辞書版の処理量は
+10,185,799 cyclesから3,912,527 cyclesへ減りました。元bytesに合わないヒントと
+エスケープ後の重複キーを拒否しました。18チャンクの合成HTTPSでは、非開示の
+署名済みPresentationとの8項目の実行結果照合まで確認しました。receiptは未生成です。
+
+UltraHonkは64-block回路のWASM/native backend比較に加え、Nargo native compileで
+2,673-blockのSHA-only proofを生成しました。サイズは14,656 Bですが、生成99.276秒に加え、
+Presentation結合・HTTP/JSON意味検証・別環境検証は未実装です。実サイズSparse候補としては未達です。
+[実測と再現手順](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+
+## Sparseの追加調査 — 保存済み実応答の構造とCPU負荷
+
+保存済みCompleteをローカルで再照合しました。169,500 BのJSONには9,532キーと10,989数値が
+含まれ、最頻16種類がキーの総bytesの99.05%でした。実応答のJSON検査だけで約800万cycles。
+長い文字列を中心にした実サイズ相当fixtureの約6.5倍でした。元の本文はファイルやログに出していません。
+
+合成MPCからの署名を伴う同サイズwitnessに対する最適化済みCompositeも、330秒以内に
+receiptを生成できませんでした。次は実構造に近い合成入力と、反復キーを効率よく検査する
+専用回路を比較します。[追加実測と再現手順](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md#実応答の構造とcpu負荷の追加測定)
+
+## Sparseの意味証明のローカル試作 — 2026-12-07 JST
+
+実MPC試験の合成HTTPS応答で、非開示の署名済みTLSNコミットメントに意味証明を結び付け、
+小型入力で正常receiptを元wireを持たない別プロセスが検証しました。別接続の有効なPresentationへの
+差替え、journal／Image IDの改変も拒否しました。ProductionのSessionや正式Resultの実測は含みません。
+
+小型入力でも最小JSONはComposite **361,146 B**、Succinct **301,130 B**で、過去の実ゲームCompleteの
+**242,105 B**を超えました。圧縮したCompleteとの送信・保存比較も削減条件を満たしませんでした。
+この2方式は採用候補から外しました。実サイズ、WASM単体、制約と試作ソースは
+[Sparseの意味証明と容量の実測](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)に記録しました。
+実用Sparseは未達で、現行APP／Worker、Stage A/B/C、Production acceptanceの状態は変わりません。
+次節は試作前の記録です。
+
+## 次期Sparseの設計判断 — 設計完了・動作未達
+
+次期profileの採用方針は**案B: Notary署名済みの元transcript全体commitmentに拘束した意味証明**です。案Aの全開示では、要求939 bytesと応答169,994 bytesの合計170,933 bytesが開示され、応答削減はありません。Cookie/bodyなどにcredentialがある場合の秘匿もできません。合成の169,994-byte・18-chunk応答ではComplete parserとfull-range Sparse parserが同じ`16189463`を返しましたが、これは全応答開示でありSparseの容量削減ではありません。現行19-range・311-byteの部分開示候補は意味検証で拒否されています。
+
+| ローカル根拠 | 結果 |
+|---|---|
+| 939-byte合成POST・62-byteの非空body | Complete request parserが受理し、最終byte欠損を拒否。値は合成のみ。 |
+| 169,994-byte・18-chunk応答 | Complete/full-range Sparse parserが同じIDを返し、元wire全体が必要な案Aは応答169,994 bytes開示。19-range・311-byte候補は拒否。 |
+| TLSN全体commitmentと部分range opening | full-range SHA-256 commitmentを未開示のまま、選択rangeのBLAKE3 openingをcore test 1/1で確認。Notary署名済みPresentationへの追加、ZKとの関係、Worker検証は未確認。 |
+| 追加意味証明 | repo内に汎用application ZK prover/verifierなし。RISC Zero `risc0-zkvm` 3.1.0 Composite receiptを最小prototype候補としたが、依存追加・proof生成・proof size/time・Worker WASM検証は未実施。 |
+
+提案契約、要求／応答の検証表、Result v4とproof binding、旧v2/v3との互換境界、実装順序と受入条件は[次期Sparse設計記録](../../docs/implementation-plans/tlsn-sparse-first-testplay-follow-up.md)に記録しました。現行Complete v2とSparse v3は変更せず、APPは引き続きComplete-onlyです。証明の失敗による全開示fallback、Game Server POSTの再送、生HTTP保存を追加していません。
+
+今回の追加Rust回帰はVerifier library **164/164 passed**、独立CLI **6/6 passed**、TLSN coreのcommitment/opening test **1/1 passed**。関連Worker contract Node testsも**24/24 passed**。実際のSparse Presentation、Worker POST、署名済みResult、Queue/DO/R2、候補、END後資料、別環境CLIでのZK検証は生成・実行していません。Performanceの同条件比較も未完了です。過去の別条件Complete測定（実ゲームComplete browser応答3,899 ms、ローカルNotaryで174,230-byte応答を2,370 msで取得し177,576-byte Presentationをその後約10.76 sで生成）は参考値に限り、今回の合成入力の測定値として扱いません。Worker検証時間とRISC Zero proof size/timeは未計測です。
+
+この状態は**設計完了・Sparse動作未達**です。RISC Zero candidateから、同じ署名済みPresentation／Sessionの差替え拒否、意味回路、Result v4、APP→Worker→Queue/DO/R2→候補→Auth削除前資料→別環境独立検証の順に受入条件を満たすまでSparseを有効化しません。Stage A/B/C、Production acceptance、正規設定、保存済みComplete候補には変更を加えていません。
+
+## Complete実測とSparse実装・要件監査 — 2026-12-07 JST
+
+実ゲームのComplete Presentation・Resultは独立暗号検証とR2原本照合まで成功しました。
+同じrunの19-role Bundleは未最終化です。chunked wire framingのSparse計画・検証はローカル実装しましたが、
+非開示JSON値を意味的に証明できず候補をfail-closedで拒否します。実APPはComplete専用で、実ゲームSparseは未検証です。
+元の応答の169,994 Bに対し、計測用にContent-Lengthへ組み直して選ばれた600 Bは、開示平文の値です。
+実際のSparse証明のサイズや短縮時間は、同条件での比較が必要です。
+
+[実装手順・達成条件と、Sparse以外の未完了要件の照合](../../docs/implementation-plans/tlsn-sparse-first-testplay-follow-up.md)
+に、元の証明バイト、非開示区間の意味検証、APPから独立検証までの配線、生のHTTP保存、
+Auth削除前の独立資料、性能、保管・配送、環境と承認の範囲を記録しました。
+
+## ローカル Sparse framing 回帰 — 意味証明は未達
+
+実ゲーム本文・認証情報を使わず、fixtureと同形の合成HTTP/1.1 chunked応答で元wire byte範囲の計画・検証を追加しました。
+169,994 wire bytes・18 chunksの合成応答に対する候補は19範囲・311 bytesでしたが、これは範囲長だけの参考値で、
+意味検証は **REJECTED**。Presentation、Worker POST、Result、R2サイズの測定値ではありません。
+chunked framingの長さ、区切り、終端とwire/body offset mapは検査し、chunk境界をまたぐキー・数値、曖昧なHTTP framing、
+欠落・余剰・上限超過、およびJSONの重複キー・escape・欠落・型／階層・境界不一致の拒否を回帰に含めました。
+Proxyの既存Sparse capture pathはこのplannerを元の`raw_response_bytes`に適用し、返されたwire範囲をtranscript commit/revealへ渡します。
+APP preflightはComplete-onlyのため、このproducer pathは実行経路として有効化していません。
+
+現行TLSN範囲開示は、同じ認証済み応答に含まれる非開示バイトがちょうど一つの正常なJSON値であり、
+対象キーの一意性を保つことを証明しません。APPの範囲申告を根拠にできないため、未開示opaque値を飛び越す入力は
+VerifierとResult finalizationで拒否します。これを満たすには、同じTLS transcript commitmentに拘束されたJSON構文・
+一意性の暗号証明（例: ZK/circuit等）、または該当構造の追加開示が必要です。
+
+Complete v2のwire/schema/signing fieldsは不変です。Sparse v3はwire/schema/signing fieldsを変えず、
+未証明の隠れJSON値を拒否するよう検証受理条件を厳格化しました。Sparse v4は作成・有効化していません。
+これは既存の隠れ値を含むSparse候補を新しいVerifierが受理しないという制限であり、旧候補を有効とみなす根拠にはしません。
+
+関連確認: Verifier lib 163/163、独立CLI 6/6、`wasm32-unknown-unknown` の`cargo check`成功、APP preflight
+23 passed・1 ignored、Proxy raw-wire回帰1/1、Worker契約Node回帰24/24。APP起動・署名済みSparse設定・Manifest、
+Worker Sparse POST、Queue/DO/R2、別プロセスNotary、HTTPS dummy、WASM実行、候補保存・END後資料、
+応答／証明／Worker時間・Presentation/Result/R2サイズのComplete対Sparse比較は未実施です。
+Sparse経路のraw接続記録非保存も統合確認していません。APPはComplete-onlyのままで、正規設定、承認、保存済み候補、
+本番状態には触れていません。Stage A/B/CとProduction acceptanceは変更していません。
+`rustfmt --check`の不一致は既存Rust箇所に限られ、新規変更箇所は整形済みです。
+
+## END後の独立資料採取 — synthetic regression only
+
+通常launcherの終了順序を、APP停止・PAC復元確認、candidate保存とreadback、Authが有効な間の
+独立資料採取とreadback、Auth/device/mapping cleanup、profile削除前後のローカルreadbackにしました。
+Complete候補ごとに、Auth `/user` が返すユーザー、ユーザーBearerでRLS readした端末ID・Ed25519公開鍵、
+既存の `collectReplayObservation()` が返す当該proofのHTTP 409 observationを独立照合します。
+この資料は `evidence/<runId>/independent/<presentationId>/` にmode `0700` directoryと`0600` filesで保存され、
+run・Session・binding・Presentation digestへ結び付けます。candidate manifestは変更しません。
+
+候補がない場合はAuth・DB・Replay照会をせずcleanupに進みます。独立資料の採取または保存が失敗しても、
+PAC復元済みなら試験Auth cleanupは続けますが、profileと元候補を保持します。Replay要求前のone-shot markerが
+ある状態でtimeout等になった場合、同じproofへの照会は再送しません。`--resume-evidence` はcleanup receipt、
+PAC state、保存済みsidecarをローカルで再照合するだけで、AuthやReplay endpointへの再照会はしません。
+
+候補workflowと同じlauncher・refresh・candidate evidence・independent evidence・profile・egress・Auth test selectorを
+実行し、**115/115成功、失敗0、skip 0**でした。合成fixtureで3資料の保存とcleanup後readback、候補なし／不完全候補、
+captureの分離、ユーザー・端末・Session・proof不一致の409、timeout後の再送拒否、保存失敗、同じrunの保存再照合を
+確認しました。Auth・DB・Replay endpointへの本番接続、実APP、ゲーム通信、Runtime Config公開、Hosted CIは
+この回帰では実施していません。
+
+2026-12-07に保存したrun `9f1081a4-d279-4588-9145-b9d05b1b850c` の候補は保全済みですが、
+当時の試験Auth・端末は削除済みで、独立資料3点は未取得です。この実装で当該runのAuthを復元したり、
+以前の資料を新規取得したりしていません。次の実APP runで初めて3資料のlive readを測定し、
+保存資料の独立暗号検証・Bundle最終化はその後の別段階です。
+
+## 保存済み実ゲーム候補の独立暗号検証とR2原本の照合 — 2026-12-07 JST
+
+run `9f1081a4-d279-4588-9145-b9d05b1b850c` の保全済み候補1件・23ファイルを、APPと別のプロセスで検証しました。
+独立Rust検証器をコミット `95a3c6a033f54d227aa2589649b719e829572c84` からRust 1.98.1、`--locked --offline` で
+ビルドしました。実行先は同じホスト上の隔離ソースです。APPが保存した候補のbytesを変更していません。
+
+- 保存済み公開ルート・登録表・承認済み配置記録を使い、epoch 46の署名済みRuntime Configを当時の記録時刻で検証しました。
+  当時公開されたWorker参照と4資料は保存済みbytesに一致し、Notary公開設定の独立照合も成功しました。
+- Notary署名・標準Web PKIと承認済みanchor、証明から取得した接続先のInventory／Target Approval所属、Completeの
+  `require_info` の意味、署名済みSession grantとNotary acceptanceを確認しました。要求939 bytes・応答169,994 bytesの
+  検証済みtranscriptから署名対象Resultを再構成し、全フィールド・範囲・digestの一致とResult署名を独立検証しました。
+  異なるNotary pinと改変したResult署名は拒否しました。
+- Session receiptとconsume receiptを独立registryの鍵で検証しました。所持proofは候補記載の公開鍵に対する署名と
+  replay digestが一致しました。候補記載の公開鍵は、DB由来の同時点の権威資料とは区別します。
+- Queue実行receiptは対象Worker版の公開鍵と、検証済みRuntime Configの当時の有効期間を使い、既存CLIで
+  `SIGNATURE_AND_EXACT_BYTES_VERIFIED` でした。正式採用用の独立Queue trust policy承認は別途です。
+- Wranglerでreceiptが指す実配備版を読み取り、ソースSHA・署名鍵・`TLSN_PRESENTATIONS` のR2接続先を照合しました。
+  receipt署名を検証してから、本番コードで規定されたattemptのPresentationとResultを読み出しました。
+  R2の181,262-byte Presentationおよび230,371-byteの外側Resultは、保存済み `presentation.bin`／`result-exact.bin` と完全一致しました。
+
+実測は同じrunの `independent-verification.json` に記録しました。独立した認証ユーザーと当時有効だった端末の権威資料、
+元の端末proofに対応する認証済みHTTP 409の観測は未取得です。このrunの一時Auth・端末は後片付け済みで、
+元の認証状態を再発行・復元していません。元の観測が保管済みなら、その記録を使用します。
+19-role Bundleの最終化、別環境でのBundle再検証、全Bundleの配送と保持、Production acceptanceは未実施です。
+今回の暗号検証およびR2読戻しに、APPの起動やゲームへの再接続は使っていません。
+
+## 実ゲームのComplete captureと同一runの保存復旧 — 2026-12-07 JST
+
+run `9f1081a4-d279-4588-9145-b9d05b1b850c` はRuntime Config epoch 46、接続終了指定を含む実APP
+SHA-256 `a69d9874b6cc06e0933b475abe4be8d8a4ae1c2d80df3985f60e2e969d5e307a` で実施しました。
+最初の `require_info` がTLSN経路で完了し、Chromiumは開始3,899 msでHTTP 200と本文を受け取りました。
+送信記録は1件、`response_received` も1件です。上流接続終了、遅延復号、HTTP本文完了を診断で照合しました。
+00:18:32.887 JSTにComplete Presentationを生成、00:18:41.722 JSTにWorker ResultのAPP側検証を完了し、
+00:18:41.801 JSTにResultのローカル配送が完了しました。
+
+`END` はPAC復元とAuth／端末削除の後に、`tlsn-artifacts/results/` を候補フォルダーとして扱って停止しました。
+profileは保持されていました。配送されたResultと候補内の `result-exact.bin` はバイト単位で同一でした。
+保存処理を修正し、APPの命名規則・所有者権限・通常ファイル・候補Resultとの完全一致を検査したうえで、
+配送用コピーを重複として扱います。候補に対応しない配送、変更された配送、symlinkは拒否します。
+
+修正後に同じrunを `--resume-evidence` で再開し、候補1件・23ファイルを保存しました。
+profile削除前後の読み戻しは `TESTPLAY_EVIDENCE_READBACK_VERIFIED` で一致し、
+保存台帳SHA-256は `b7fd7b8b87e405b82e70ffe5b6e58bfaf76214b0031272c8eea5796e4df20175` です。
+`presentation.bin` は181,262 bytes、`result-exact.bin` は230,371 bytes、
+`verifier-execution-receipt.bin` は984 bytes。23ファイルの長さ・SHA-256・権限を再照合し、不足・未記載項目は0でした。
+隔離profileとactive-run記録は削除済みです。元の失敗時 `summary.json` は保持し、実行情報と復旧結果は同じ診断フォルダーに記録しました。
+保存状態は `PRESERVED_UNVERIFIED`、候補状態は `CAPTURED_PENDING_OFFLINE_VERIFICATION` です。
+独立したEvidence最終化とProduction acceptanceは未実施です。
+
+修正前の回帰で同じ保存エラーを再現し、修正後の候補CI相当のNode選択は106/106成功、skip 0でした。
+復旧は同じローカル資料だけを使用しました。再プレイ、APP再ビルド、再配備、Hosted CIは行っていません。
+
+## TLSN上流に応答後の接続終了を指定 — 2026-12-07 JST
+
+12月6日の実試行 `18e6afea-999c-457c-9c76-b5ccf4227618` はTLSハンドシェイク完了後、23:35:37.316 JSTに
+最初の暗号化応答が遅延復号へ入りました。origin TCPのEOF・復号開始・復号済みHTTPバイトは観測されず、
+ブラウザーが開始から8,007 msで最初の `require_info` を中断しました。次の独立した要求は通常ProxyでHTTP 200。
+PAC／Auth／profileの後片付けは確認済み、候補は0件でした。
+
+TLSNが選んだHTTP/1.1上流要求にだけ、送信bytesとdigestの確定前に `Connection: close` を設定します。
+ブラウザー側との接続制御ヘッダーをそのまま中継せず、証明に使う上流の要求・応答bytesを保持します。
+既存の送信回数制限を使い、送信済み要求の結果が不明でも同じPOSTを再送しません。Notaryの復号設定は従来どおりです。
+
+別プロセスのローカルNotaryと、要求の `Connection: close` に応じて接続を閉じるHTTPS originを使用しました。
+174,230-byteの合成応答はTLSN通信開始から5,351 msで読み終え、受信bytesを照合しました。APPのGUI・ブラウザー・
+実ゲームの開始からの計測は含みません。133-byteの別ケースでは5,132 msでHTTP応答を読み、Complete Presentationの
+要求・応答bytesの独立検証まで成功しました。originへのPOSTは各1回です。サーバーが接続を閉じるまで待つ既存回帰も維持しました。
+開発ビルドで174,230-byte応答の証明を続けた初回試験は、応答を5,012 msで取得できましたが、証明段階で60秒の試験期限に達しました。
+実起動と同じ120,000 msの交換期限を使った隔離 `--release --locked --offline` 再試験では、同じ174,230-byteの
+応答を2,370 msで読み終え、その約10.76秒後に177,576-byteのComplete Presentationを受け渡しました。
+Separate Notaryの署名・要求と応答のexact bytesを独立検証し、originのPOSTは1回でした。対象テスト1/1成功。
+この計測はローカルのTLSN通信と証明経路です。実ブラウザー、cloud WorkerのResult、実ゲームの証拠保存は未確認です。
+Notary統合11/11、TLSN関連単体33/33、Proxyの回帰42/42、署名済みResultの回帰13/13はいずれも失敗・skipなし。
+
+Rust/Cargo 1.98.1で `--release --locked --offline --features tlsn-production,custom-protocol` を使いAPPをビルドしました。
+Bootstrap pin・公開設定と成果物digestを照合し、正規のローカル `launch.json` のAPP参照を91,784,744 bytes、
+SHA-256 `a69d9874b6cc06e0933b475abe4be8d8a4ae1c2d80df3985f60e2e969d5e307a` へ更新しました。
+実ゲーム側が接続終了指定を処理して8秒以内に応答を返すか、実ゲームの候補とWorker Resultが残るかは未確認です。
+Hosted CI、commit、pushは未実施です。
+
+## 暗号化応答の到着・遅延復号・HTTP受信を分けて記録 — 2026-12-06 JST
+
+別プロセスNotaryを起動し、同じContent-Length付き133-byte応答を使ってloopback HTTPSを比較しました。
+応答後にすぐ接続を閉じた場合はHTTP読取りが完了し、応答を送信・flushした後に接続を保持した場合は
+500 ms待ってもAPP側へ応答が戻りませんでした。接続を閉じると遅延復号とHTTP読取りが進み、
+両試行で応答bytesが一致しました。originへの送信は各1回で、各Complete Presentationの独立検証に成功しました。
+これはローカルで確認した復号の接続終了依存です。前回の実ゲームで中断前にどの暗号化データが
+到着していたか、ゲーム側が接続を維持していたかは、既存の記録では確定できません。
+
+`capture-events.jsonl` と `summary.json` に、最初の暗号化済みアプリケーションデータ、origin側TCPのEOF、
+遅延復号の開始・終了、最初の復号済みHTTPバイト、ヘッダー末尾、本文完了を試行通番付きで記録します。
+APPと同じcompact書式の統合テスト実ログを収集処理へ渡し、両試行の段階が順番どおり、EOFが各1回記録されることを確認しました。
+暗号化データからEOFまでの計測値は即時終了で1 ms未満、保持で502 msでした。
+診断ファイルにはリクエストURL・クエリ・ヘッダー・本文・鍵・トークンを保存しません。
+Notary統合10/10、候補Node回帰101/101、失敗・skipなし。実ゲームの再アクセス、Hosted CIは未実施です。
+
+詳細診断版APPはRust 1.98.1で `--release --locked --offline --features tlsn-production,custom-protocol` を使ってビルドしました。
+既存APPとのBootstrap pin・公開設定・機能の一致を確認し、正規のローカル `launch.json` のAPP参照を
+照合済みの新バイナリ（91,762,872 bytes、SHA-256 `a2be529299c01ee7833806e21fe552510faf0bde6eba2b022ac03f9ebdbb5a8d`）へ更新しました。
+実GUIは起動していません。
+
+## 実ゲームでTLSハンドシェイク完了後にrequire_infoが中断 — 2026-12-06 JST
+
+run `d99b889b-a59b-4198-a956-103948c48e02` で修正後の保存処理が
+TLSハンドシェイク完了を記録しました。最初のPOSTは19:20:50.877 JST、
+ハンドシェイク完了は19:20:54.114 JST、Chromiumの `ERR_ABORTED` は19:20:58.877 JST。
+完了後も約4.764秒応答を待ち、8秒の時点で中断しました。ゲーム側TCP中継は
+上流から175,394 bytesを読み取りましたが、復号済みのHTTP応答完了は確認できません。
+次のPOSTは通常転送で200。PAC／Auth／隔離profileの後片付けは成功、候補0件です。
+
+次の切り分け候補は、MPC設定がアプリケーションデータの復号を遅延する一方、
+APPが応答全体を読み終えてから接続を閉じる経路です。既存のloopback Notary統合fixtureは
+応答後にorigin側から接続を閉じます。同じContent-Length付き応答を送って接続を閉じる場合と
+開いたままの場合を、ローカルのTLSN／Notaryで比較する必要があります。実ゲームで接続が
+開いたままだったことや、受信した暗号化bytesのHTTP上の内容は未確認です。
+
+## HTTP spanの末尾で欠落していたTLSハンドシェイク診断 — 2026-12-06 JST
+
+APPと同じcompact tracing formatterで、CONNECT／POSTのHTTP spanを含むログを生成し、
+元のランチャーへ渡しました。SDKのハンドシェイク完了行はHTTP spanの後に
+`exchange_sequence` を表示するため、旧処理が `version: HTTP/` 以降を除くと
+通番が消失し、そのイベントを保存できません。平坦なテスト行は保存できました。
+
+既知の完了／失敗イベントに限り、専用capture spanの末尾から数値通番を抽出してから
+安全な記録を作るよう修正しました。ネイティブログ3件中、修正前は2件、修正後は3件
+すべて保存され、合成トークンとURLは保存先にありません。候補ローカル回帰101/101、
+失敗・skip 0。修正はランチャー側で、APPの再ビルドは不要です。
+
+実試行 `bea814b7-a07f-44fb-a363-f46b030260c0` では、APPが完了行を出していたかは、
+保存済みログだけでは確定できません。ブラウザーの8秒取消は独立に観測済みです。
+次の切り分けは修正後のハンドシェイク完了時刻と取消時刻を比較し、必要に応じて
+管理下のTLSN／HTTPS試験で最初の復号済み応答バイト、HTTPヘッダー末尾、本文完了を
+個別に観測することです。
+
+## Chromiumが8秒で最初のrequire_infoを取り消した実測 — 2026-12-06 JST
+
+run `bea814b7-a07f-44fb-a363-f46b030260c0` の保存済み診断を確認しました。
+18:55:55.837 JSTに開始した最初の `require_info` は、18:56:03.837 JSTにChromiumが
+`ERR_ABORTED`、`cancelled=true`、8,000 msと記録しました。同時刻にブラウザー中継と
+APP Proxy橋渡しがクライアント側EOFを観測し、APPの応答読取りが中断しました。
+ゲーム側トンネルはその数ms後、ホスト側もその後にクライアント側EOFを観測しました。
+取消を指示したブラウザー内部・ページ側の処理と、ゲーム側の最初のPOST受領は未確認です。
+
+Notary接続、grant承認、ゲームTCP接続、MPC設定は完了。TLSハンドシェイク完了と
+TLSN応答の記録はありません。次のPOSTは通常転送で200。19:00:33.950 JSTにENDし、
+PAC復元・Auth削除・profile削除を確認しました。候補は0件です。
+
+この試行の要約に出た `lastCaptureState: ready` はブラウザー観測の状態が混入した表示です。
+既存の保存済み診断は保持し、次回からAPPのcaptureイベントだけがこの欄を更新するよう
+修正しました。focused診断回帰2/2を確認しました。
+
+## ブラウザーの取消とゲーム中継の終了診断 — 2026-12-06 JST
+
+隔離Chromiumの専用パイプから、ゲーム画面と `require_info` の要求開始・応答・取消・
+通信失敗をホスト側の診断へ記録します。ゲーム用中継4箇所で先に終了を観測した側、
+EOF／error／close、既知のエラーコードと通信量も残します。診断ファイルにURL、
+クエリ、ヘッダー、本文、Cookie、Chromium内部IDは保存しません。
+
+候補CI相当ローカル回帰は101/101。隔離実ChromiumのダミーHTTPS回帰は1/1。
+別オリジンのゲームフレームで、ブラウザーの取消 `ERR_ABORTED`、正常HTTP 200、
+相手側が無応答で閉じた `ERR_EMPTY_RESPONSE` を別々に記録できました。
+対象外フレームの無視とテスト用トークンの非保存も確認しました。実ゲームで約8秒の
+中断元を特定できるかは、次回の実試行で確認します。
+
+## 実ゲームの最初のcaptureは約8秒で中断 — 2026-12-06 JST
+
+run `0a09cf3e-f69d-4712-af49-8ecabea3f41d` のホスト側診断を読み戻しました。
+最初の `require_info` は18:34:59.933 JST。Notary TCP、署名済みgrant承認、ゲーム用
+TCP接続、MPC設定は完了しました。TLSハンドシェイク完了の記録はありません。
+ローカルの要求バッファ書込みは完了し、応答読取りは18:35:07.932 JSTに中断しました。
+最初のPOSTの7.999667秒後で、応答読取りの計測は6,136 msです。正確な送信結果は未確定です。
+
+18:35:08.933 JSTの2回目のPOSTは未完了captureとの競合で通常転送され、HTTP 200でした。
+利用者は最初のPOSTから199.904秒後にEND。Runtime Config経路の期限は18:41:19 JSTで、
+APPの交換上限は120秒です。したがって利用者のENDやこれらの期限による8秒での終了では
+ありません。先行要求を待つHTTP処理が落ちるとcaptureがキャンセルされる経路があり、
+クライアント側のタイムアウト／切断は有力な仮説です。切断元と原因の実測はありません。
+
+Auth削除、PAC復元、profile削除を確認しました。候補0件、Presentation／Result未確認。
+次の切り分けはブラウザー側の要求キャンセルとProxy側の接続終了を同じ時系列に記録し、
+ダミーHTTPSで応答前の切断時に既存のcaptureがどう終了するかを確認することです。
+
+## TLSN transportの段階別診断 — 2026-12-06 JST
+
+前回の実試行は約21秒でENDし、先行 `require_info` は送信意図だけ、後続POSTは通常転送で
+HTTP 200、候補0件でした。送信意図だけから実際の送信や失敗段階は確定できません。
+
+診断版APPはNotary接続／grant承認、ゲームTCP、MPC設定、実TLSハンドシェイク、
+ローカルの書込み、応答読取り、証明とNotary応答待ちを固定コードで出力します。
+ランチャーは通番、開始・終了・中断、経過時間、既知の失敗理由だけを残します。
+Runtime Configの期限による経路終了も別に記録します。
+
+ローカルAPPのbaseは `c25f1b71e830ab2fd27fcb07f67bff9c4e847dcf`、診断用ソースSHAは
+`0b40b73cdd859047e09f0dee109c109d939abadf` です。Rust/Cargo 1.98.1のreleaseビルドを完了し、旧採用APPと
+public configuration／compiled Bootstrapの一致を確認しました。バイナリSHA-256
+`2786ddd88bce397361b93b6e8fb3ccfbb5855e9864f54539e6643d2efc1df0ef`（91,773,944 bytes）を専用起動設定に読み戻し済みです。
+同じ起動コマンドで診断版を使います。ローカル回帰100/100、Proxyのalpha.15型検査も成功。
+実ゲームを使った診断とcapture成功は未確認です。
+
+## 候補0件でも残るcapture診断 — 2026-12-06 JST
+
+実試行では先行captureのローカル処理が終了しておらず、後続の `require_info` POSTは
+通常転送でHTTP 200を受けました。終了後の候補は0件で、先行captureの停止段階は
+その試行の保存済み資料から確認できませんでした。
+
+通常ランチャーは既存APPの既知ログと送信記録の集計をホストの
+`.tlsn-testplay/diagnostics/<runId>/` に保存します。隔離profileが削除されても、
+イベント、候補件数、PAC／Authの後片付け結果を参照できます。ローカル回帰100/100、
+失敗・skip 0。候補0件の終了とPAC復旧が必要な中断、トークン付きURLの保存除外を
+合成fixtureで確認しました。実ゲームでの診断の読戻しとcapture成功は未確認です。
+
+## 隔離ブラウザーの自動起動と2ホストの追加 — 2026-12-06 JST
+
+画面表示を再試行するため、`cdnjs.cloudflare.com:443` と
+`hermes-play.games.dmm.com:443` を既存HTTPSトンネルの個別許可に追加しました。
+選択したゲームサーバーは既存のAPP Proxy・Notary・TLSN経路を使います。
+
+画面の `Overall: ready` を確認して端末で `READY` と入力した後、明示 `START` で
+インストール済みChrome／Chromiumを検出し、隔離環境から艦これのページを開きます。
+ローカル回帰98/98、隔離した実ChromeとダミーHTTPSの回帰1/1、失敗・skipなし。
+ダミーの自動URL、追加2ホストの素材とAPI、APP Proxyのゲーム要求1件、対象外の拒否を
+確認しました。実ゲームの表示とPresentation／Resultは未確認です。
+
+## ゲーム画面の通常HTTPS転送用CA — 2026-12-06 JST
+
+実試行でChromiumからAPP Proxyにゲーム画面取得のGETが届き、APPからの転送が
+`client error (Connect)` で停止しました。実行中のAPP専用CA bundleに専用サービス用
+GlobalSign rootとAPPのプロキシCAがあり、Notary設定のdigestと一致する Amazon Root CA 1
+がないことをオフラインで確認しました。実接続のエラー詳細は記録されていません。
+
+ランチャーが承認済みゲーム接続先CAを新規APP専用bundleとローカルanchorに追加するよう
+変更しました。合成サーバーの証明書が専用サービスCAだけでは拒否され、変更後のbundleと
+UbuntuのCA再生成後のbundleでは名前検証込みで通過しました。pin不一致は拒否しました。
+候補ローカル回帰は98/98、失敗・skip 0。修正後の実ゲーム接続、Presentation、Resultは未確認です。
+
+## ゲーム対象へのCONNECT到達と隔離ChromiumのCA登録 — 2026-12-06 JST
+
+実試行のログで `w16s.kancolle-server.com:443` へのCONNECTがAPP Proxyへ到達しました。
+直後にChromiumの `net_error -202` とプロキシの `CertificateUnknown` が出ており、
+ゲームHTTPの送信前にブラウザー側の証明書検証で停止しました。
+
+隔離Chromiumの起動前に、その試行のAPPが生成した公開CAだけを独立したHOMEのNSS DBへ
+登録し、証明書bytesとSSL trustを読み戻すようにしました。Ubuntu公式 `libnss3-tools`
+から取得した `certutil` を専用設定の `tools` 下へ配置済みです。候補ローカル回帰は
+98/98、隔離された実ChromeとダミーHTTPSの回帰は1/1で、失敗・skip 0です。
+実ゲームでの再試行、Presentation、Resultは未確認です。通信許可リストは拡張していません。
+
+## ゲーム内フレームの接続先をAuto Listenに反映 — 2026-12-06 JST
+
+実試行のブラウザーはゲーム内フレームを `w16s.kancolle-server.com` に開こうと
+しました。サーバー番号16はcanonical APP設定、Origin Inventory、Target Approvalの
+443番承認に含まれます。今回の試行では接続先の明示指定がなく、隔離APPのAuto Listenは
+承認一覧の先頭にあたる `w01y.kancolle-server.com` を使っていました。
+
+前回の試行が終了してから正規の専用起動設定に `app.targetHostname` として
+`w16s.kancolle-server.com` を設定しました。生成プロファイルは選択先をAuto Listenの
+設定とプロファイルのdigestに反映します。承認資料に一致しない指定は起動前に拒否します。
+選択済みゲームサーバーは既存のAPP Proxy・Notary・TLSN経路を使います。
+候補workflow相当のローカル回帰は98/98、失敗・skip 0。設定変更後の実ゲーム画面、
+Presentation、Resultは未確認です。
+
+## 承認済みの艦これ共通素材経路 — 2026-12-06 JST
+
+明示承認を受け、`w00g.kancolle-server.com:443` を共通素材のHTTPSパススルーに追加しました。
+署名済みOrigin Inventory／Target Approvalと選択済みゲームサーバーへのTLSN経路は維持しています。
+実Chromeの隔離回帰で、ダミーの共通スタイルシートが読み込まれ、ページに適用されたことを確認
+しました。APP Proxyに届いたのは選択済みダミーゲーム対象の1接続だけです。
+関連ローカル回帰は96/96、実Chromeは1/1、いずれもskip 0。実サービスでの再試行は未確認です。
+
+## ゲームページの共通素材とDMM画像 — 2026-12-06 JST
+
+実試行のDevToolsでは、DMMの画像 `media.games.dmm.com`、艦これの共通スタイルシート
+`w00g.kancolle-server.com`、プリフライトの `hermes-play.games.dmm.com` が失敗していました。
+画像の接続先だけを既存の443番TLSパススルーに追加し、実Chromeによるダミー画像取得と
+選択済みゲーム対象が引き続きAPP Proxyを通ることを確認しました。候補workflow相当96/96、
+実Chrome 1/1、いずれもskip 0です。
+
+共通スタイルシートのホストは現行のOrigin Inventory、Target Approval、ゲームサーバー一覧の
+範囲外です。今回の承認範囲では通信許可を追加できず、ホスト単位のHTTPS追加の明示承認待ちです。
+`hermes-play.games.dmm.com` の役割とプレイへの必須性は未確認です。
+実環境での再試行とゲームcaptureは未確認です。
+
+## DMMフレーム用スクリプトのHTTPS経路 — 2026-12-06 JST
+
+実試行でログイン後のゲームページへ戻り、DevToolsで `osapi.dmm.com` の
+`rpc.js` に応答がないことを確認しました。このホストの443番を入口用TLSパススルーに追加しました。
+隔離した実Chromeの合成回帰で、ダミーのログイン後にスクリプトを取得・実行し、APP Proxyに
+届くのは選択済みのダミーゲーム接続1件だけであることを確認しました。候補workflow相当96/96、
+実Chrome 1/1、いずれもskip 0。実DMMでの再試行と実ゲームcaptureは未確認です。
+
+## DMMログイン先のHTTPS経路 — 2026-12-06 JST
+
+実試行のDevToolsでは `artemis.games.dmm.com` の再同意照会がHTTP 401を返し、
+遷移先 `accounts.dmm.com` のHTTPSは `ERR_TUNNEL_CONNECTION_FAILED` で停止しました。
+観測済みのログインホストの443番を、TLSを終端しない入口用経路に追加しました。
+実Chromeのダミー試験で、ゲーム入口からログイン画面への遷移、合成フォームのPOST、
+ログイン後のページに戻る動作を確認しました。APP Proxyへ届いたのは選択済みダミーゲーム対象の
+1接続だけです。候補workflow相当の回帰は96/96、実Chromeは1/1、いずれもskip 0。
+実DMMでのログインと実ゲームcaptureは未確認です。
+
+## DMMゲーム画面を初期化するHTTPS経路 — 2026-12-06 JST
+
+実試行のChrome DevToolsで、`play.games.dmm.com` のゲームページから発生した初期化要求が
+`artemis.games.dmm.com` 宛てで失敗していました。このホストの443番を入口用の
+TLSパススルーに追加しました。ゲームサーバー向けのTLSN経路は引き続き別です。
+実Chromeの隔離回帰で、ダミーの初期化先にOPTIONSとGETが順に届き、APP Proxyを通った
+のは選択済みゲーム対象の1接続だけであることを確認しました。実Chromeは1/1、候補workflow
+と同じ関連回帰は96/96、skip 0。実サービスでの再試行は未確認です。
+
+## 専用Signerのgeneration 5有効化 — 2026-12-06 JST
+
+承認後、専用SignerにRelease／Freshnessのgeneration 5委任を設定したversion
+`0e05eec2-10d0-4367-81c6-9789005505fd` を作成しました。旧稼働版との比較で、実行モジュール、
+動作設定、委任以外のbindingが一致しました。新しい委任2件のexact bytesを照合後、
+deployment `396fc39b-bb33-4285-ab05-8c296a3bfbd2` の100%稼働と同じ委任の読戻しを確認しました。
+
+正規のRuntime Config運用設定も3委任を同じgeneration 5に揃え、署名と有効期限を再検証しました。
+期限は12月7日04:52:22.720 JSTです。正規設定でepoch 27→28の `--check` は
+`CHECKED_NO_PUBLICATION`。epochの設置状態は27で、保留操作はありません。
+Manifestの公開は、次回の通常ランチャーに任せます。APP起動・ゲーム通信は未実施です。
+
+## 署名委任の期限切れ検出とgeneration 5の準備 — 2026-12-06 JST
+
+epoch 27の設置確認後にgeneration 4のManifest／Release／Freshness委任が失効し、通常起動が
+`delegation is not active at signer time` で停止しました。失効時刻は12月6日01:12:41.809 JSTです。
+対象ログで試験Auth・端末のcleanup成功、候補0件、その後の読み取りで保留公開操作とactive-runの
+不在を確認しました。
+
+デスクトップランチャーは既存の隔離・Notary検査を保ち、試験Auth作成の前に3委任の署名・期限を
+確認します。オフライン準備コマンドで、現行のBootstrap pinと同じ用途・鍵・構成のgeneration 5を
+作成し、3委任を既存検証器で再検証しました。候補の有効期限は12月7日04:52:22.720 JSTです。
+正規設定を切り替えず、候補を指す一時設定でepoch 27→28の `--check` を実行し、
+`CHECKED_NO_PUBLICATION` を確認しました。
+専用Signerの有効化と本番用起動設定への切替は、この準備の結果には含まれません。
+ゲーム通信、実APPの起動、Runtime Config公開は行っていません。
+関連ローカル回帰は直列の再実行で127/127成功、skip 0。先行の並列実行では既存の
+APPとprivate D-Busの終了テストが1件失敗しており、失敗した回を成功とは扱いません。
+
+## 隔離Chromeの入口HTTPS経路を分離 — 2026-12-05 JST
+
+直前の `ERR_TUNNEL_CONNECTION_FAILED` は、隔離Chromeの中継が選択済みゲーム対象へのCONNECT
+だけをAPP Proxyへ通し、入口用HTTPSを許可していなかったことが原因でした。中継を二つに分け、
+APPで選択・検証したゲーム対象だけは既存APP Proxy／Notary／TLSN側へ、根拠付きで固定登録した
+`www.dmm.com:443` と `play.games.dmm.com:443` だけはTLSを終端しない入口用HTTPSトンネルへ
+渡します。後者はAPP Proxy、TLSN capture、候補出力に入りません。通常HTTP、別ポート、他ホストは
+拒否し、拒否前のDNSや接続を行いません。`www.dmm.com` は既存入口設定、`play.games.dmm.com`
+は2026-12-05のChrome記録を根拠にしています。ログイン・リダイレクト・素材に必要な全ホストが
+この2件だけであることは未確認です。ワイルドカードやリダイレクト先の自動許可はありません。
+
+回帰では、START前のゲーム・入口の名前解決とHTTP要求が0件であることを確認し、START後に
+合成入口から許可済みの `play.games.dmm.com` へリダイレクトし、素材を読込み、未承認先への遷移を
+拒否しました。ページ発生の選択済みダミーゲーム対象要求はfake APP Proxyへ1件だけ届きました。
+実Chrome統合テストは使い捨てXvfbとnetwork namespaceを使い **1/1成功**。候補workflowと同じ
+launcher／refresh／evidence／profile／egress／Auth選択は **94/94成功、skip 0**、変更スクリプトの
+構文検査と対象 `git diff --check` も成功しました。
+
+初回の実Chrome再実行は、`DBUS_SESSION_BUS_ADDRESS` をChromeへ渡した状態で
+`Timed out waiting for isolated Chrome to finish the dummy page flow` となり、dummy originへの
+HTTP要求は0件でした（入口ホストのbroker側DNS記録はありました）。private D-Bus上でportal／
+secret-serviceの起動が観測されました。テストChromeへセッションbusを渡さないよう修正して再実行し、
+同じ隔離構成で1/1成功しました。これは本番ランチャーがAPP／Chrome環境から同変数を削除する既存動作
+とも一致します。
+
+この結果は合成環境での経路分離だけを示します。実DMM・実ゲーム、実APP／Notary、実Auth、
+Runtime Config公開、実ゲームcapture、署名済みResult、候補保存・読戻しは今回実施していません。
+実ホストの追加依存は承認根拠を確認して明示登録するまで利用できません。実環境テストの前には
+Manifest／Release／Freshness委任とWorker reference期限を再確認し、必要な更新は既存承認手順と
+通常ランチャーで行います。
+
+## DMMゲーム入口のトンネル拒否 — 2026-12-05 JST
+
+`ERR_TUNNEL_CONNECTION_FAILED` が報告された回ではepoch 23でAPP／Notary／Chromeが起動しており、
+隔離Chromeのセッション記録には `www.dmm.com` と `play.games.dmm.com` がありました。
+どちらも選択済みゲームサーバーと一致せず、現行のAPP Proxy中継は403で拒否します。
+確認時点で候補は0件です。ゲーム入口を手動で開くよう促していた案内を、ゲームサーバーに限定した
+試験であることが分かる記述へ修正しました。DMM側の到達性は測っておらず、今回の修正で接続先は
+追加していません。通常のゲーム起動を含む試験には、DMMの入口・認証・必要な素材ホストの通信経路が残っています。
+
+## Ctrl+C後の専用プロファイル復旧 — 2026-12-05 JST
+
+Ctrl+Cの後、run `eb0f27b6-a54f-4fdd-a171-5cae73db2afb` が `recovery_required` になり、
+次回起動は隔離事前検査で停止しました。APP／Notary、中継socket、Notary待受が残っていないことを
+確認しました。専用D-Busと元の隔離dconf設定で既存のPAC解除スクリプトを実行し、保存されていた
+mode・URL・設定の有無への復元と、通常ユーザーのPAC値が操作前後で一致することを確認しました。
+同じrunの試験Auth・device・mappingは既存CLIで削除後の読み戻しに成功しました。
+`--resume-evidence` の結果は `NO_CANDIDATE_ARTIFACTS`。専用プロファイルとactive-run記録は消失し、
+`--cleanup-isolation` で `NO_TESTPLAY_PROFILE`、`--check-host` で
+`TESTPLAY_HOST_ISOLATION_AVAILABLE` を確認しました。中断時にPAC復元が完了しなかった原因は
+未特定です。復旧作業ではAPP再起動やゲーム接続を行っていません。
+
+## 実Chrome起動、終了、承認対象の絞り込み — 2026-12-05 JST
+
+実行ログではRuntime Config epoch 21とFreshnessが検証され、`READY` → `START` → `BROWSER` が
+受理されました。ChromeのバックグラウンドHTTP／CONNECTがAPP Proxyまで届き、外向き接続は
+失敗またはクライアント側TLSで終了しました。ゲームURLへの遷移はこのログから確認できません。
+`END` 後は `TESTPLAY_AUTH_DEVICE_CLEANED`、`NO_CANDIDATE_ARTIFACTS` と、試験profile・
+active-run記録の消失を確認しました。D-Bus警告が残り、PACの値は別途読み戻していません。
+
+修正後のブラウザー中継は、選択・検証済み対象の443番ポートへのHTTPS `CONNECT` だけを
+APP Proxyへ渡します。回帰試験では対象外のHTTPとCONNECTに403を返し、APP Proxyへの
+接続が0であること、承認対象のTLS要求は1件だけ到達することを照合しました。候補workflowの
+関連選択は **93/93、skip 0**。独立したnetwork namespaceで実Chromeと合成証明書を使い、
+承認済みダミーHTTPSページを取得し、APP Proxy相当の受信が承認済みCONNECTだけと確認しました。
+修正後の実APPによるゲームcaptureと、候補保存・読戻しは未確認です。
+
+## デスクトップ起動とブラウザー隔離の修正 — 2026-12-05 JST
+
+候補SHA `95a3c6a033f54d227aa2589649b719e829572c84` にローカルのデスクトップ起動入口を
+重ねた実行ログでは、VS Code統合端末から隔離とAuthの事前検査、試験Auth準備、Runtime Config
+epoch 20の公開とFreshness検証、実APP／Notaryの起動が完了しました。`READY` と `START` が
+受理され、承認対象の名前解決を経て専用経路が開きました。`BROWSER` は隔離内で `nft` を
+見つけられず失敗し、Chromeもゲームページも開いていません。終了後に `TESTPLAY_AUTH_DEVICE_CLEANED` と
+`NO_CANDIDATE_ARTIFACTS` が出て、作業用profileとactive-run記録の消失を確認しました。
+D-Busの警告は残っており、この回のPAC mode／URLは別途読み戻していません。
+
+ブラウザーのネットワーク設定コマンドは固定の検索パスで `/usr/sbin` も使います。Chromeは
+隔離内で非rootに再マップし、ファイアウォールを設置済みのnetwork namespaceを共有します。
+実行APPと同じ検索パスで修正前の `ENOENT` を再現し、修正後は既存のkernel回帰と候補workflowの
+関連選択 **93/93、skip 0** が成功しました。実Chrome `158.0.8127.88` では、使い捨てのX11画面と
+ローカルのUnix proxyを使ってダミーページを表示しました。試験用の起動ラッパーからダミーURLを
+渡し、ネットワーク隔離下でChrome固有のサンドボックスを有効にした状態を確認しました。
+修正後の実APPとの一連の試験、実ゲームcapture、候補の実保存・読戻し、Hosted CIは未確認です。
+
 ## 一コマンドの実APP開始前試験を完了 — 2026-12-05 JST
 
 候補worktreeは `8b9b24a373dcad1210cacb6208e388d5ec65ded1` の未stage差分を含みます。
@@ -502,14 +2003,14 @@ The test-only Auth/device CLI is fixed to the dedicated project and original
 
 ```sh
 LAUNCH_JSON=/home/ogu-h/Documents/GitHub/FUSOU/.tlsn-testplay/launch.json
-node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --prepare --launch-config "$LAUNCH_JSON"
+node --experimental-strip-types packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --prepare --launch-config "$LAUNCH_JSON"
 ```
 
 Only if `--prepare` was interrupted or its result was uncertain, run
-`node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --resume --launch-config "$LAUNCH_JSON"`
+`node --experimental-strip-types packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --resume --launch-config "$LAUNCH_JSON"`
 to recover the recorded identity rather than creating another. After `END`
 and PAC readback, run
-`node packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --cleanup --launch-config "$LAUNCH_JSON"`.
+`node --experimental-strip-types packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.mjs --cleanup --launch-config "$LAUNCH_JSON"`.
 The CLI reads its server-only key through the managed Supabase CLI, verifies
 non-anonymous Auth ownership and the registered Ed25519 public key, and
 removes only the identity recorded for that run. Its lifecycle and mismatch
@@ -7824,3 +9325,103 @@ The HOME11 post-response stop remains **UNKNOWN**, and actual APP Result
 receipt and candidate save remain **NOT_CHECKED**. Hosted CI, formal
 execution receipt, and accepted Evidence remain **NOT_CHECKED**. Stage A/B/C
 and Production acceptance remain **BLOCKED**.
+
+## 2026-12-10 `require_info` Complete parser / Session-context optimization
+
+The Complete `require_info` parser now borrows unescaped UTF-8 strings and
+skips retaining opaque string values while still validating escapes, Unicode,
+object-key uniqueness, HTTP framing, and the complete JSON body. On the same
+169,994 B synthetic response (169,500 B JSON, 18 chunks), three 100-iteration
+runs reduced median parse time from 5.58 ms to 2.70 ms (51.6%) and process
+max-RSS median from 3,168 KiB to 3,112 KiB (1.8%). Seven focused Complete and
+Sparse regressions passed.
+
+A synthetic 1,024 B Session-bound Complete Presentation passed the separate
+`verify_tlsn_require_info` CLI. Mismatched Session Authority key ID, canonical
+device ID, and device challenge were each rejected; the CLI compares the
+verified grant's device commitment and challenge to caller-supplied values,
+matching the existing WASM path. The full-disclosure Presentation was 3,948 B;
+the one-CPU command wall was 1.59 s and process max RSS 386,204 KiB. This small, same-process
+Prover/Notary/origin run is not a full-size or role-separated memory result.
+Same-Presentation gzip roundtrip and truncated-stream rejection were checked
+only on this small artifact.
+
+Prior full-size cap measurements show 10,420,380 KiB process max RSS with a
+169,994 B receive cap versus 10,380,116 KiB with 256 KiB (0.39% lower); a
+4 MiB trial stopped at 90 s without a memory result. The memory difference
+does not justify receive-cap tuning; the APP's 4 MiB setting remains
+unchanged. A 512 B experimental cap against a 1,024 B response stalled for
+over 150 s and was stopped; no artifact was written, but fail-fast rejection
+was not established. No new 169,994 B Complete Worker/R2 run was performed.
+Worker isolate memory, same-run MPC-to-Worker wall, POST size, and per-item
+R2 size remain unmeasured; the 200 MB per-process, 100 MB Worker, 120 s, and
+38,514 B Complete-comparison goals remain unmet or unverified. Local
+`wasm-bindgen` CLI and `wasm-opt` were unavailable, so no Worker result is
+inferred from the CLI test.
+
+**STATUS:** parser CPU reduction is accepted as a local implementation
+optimization; no broad acceptance change is made. Complete v2, Sparse v3,
+APP Complete-only behavior, product Sparse disablement, Stage A/B/C, and
+Production acceptance remain unchanged. The [local plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+records the exact measurements and replay commands.
+
+## 2026-12-11 Result-reference reader and verification closeout
+
+**Normal Archive HTTP:** A fresh 169,994 B synthetic chunked response produced
+a 177,139 B Session-bound Complete Presentation. Existing `/verify/tlsn`
+returned 202/queued and the Queue consumer completed with terminal
+200/verified. The actual Production Durable Object
+`commitVerifiedResult` issued the catalog. The normal
+`/internal/tlsn/archive-readback/v1` Worker route passed pinned RS256 OIDC,
+read the actual local R2 objects, restored the signed Result from the
+catalog-pinned Presentation, and returned the Presentation to a separate
+`verify_tlsn_require_info` CLI. The exact 229,215 B Result, signature, consume
+receipt, Session binding, and CLI all verified.
+
+| Same capture and canonical bytes | Presentation | Result | Objects | Total R2 |
+|---|---:|---:|---:|---:|
+| Identity | 177,139 B | 229,215 B | 2 | 406,354 B |
+| Gzip | 29,345 B | 42,003 B | 2 | 71,348 B |
+| Queue Result-reference | 29,345 B | 1,400 B | 2 | 30,745 B |
+
+The reference format is 40,603 B / 56.91% below the same-evidence gzip
+baseline. Identity and gzip were measured in isolated same-capture R2
+comparison buckets; Result-reference was measured on the actual Queue R2
+capture. The Result Archive HTTP response was 308,332 B, with two R2 GETs;
+two successful reads took 83.46 ms and 61.20 ms. Queue redelivery left
+consumed state/catalog unchanged and R2 at two objects. Four OIDC negatives,
+three Archive HTTP negatives, different-Session Presentation, changed
+signature, and truncated gzip were rejected.
+
+**Persistent Notary:** The 4 KiB BLAKE3 / batch-1 / 4 MiB trim profile
+completed 10/10 full-size Sessions in one Notary process with one logical CPU,
+no swap, and 200,000,000 B caps for both roles. Total time was 176.454 s;
+exchange median 17.523 s (17.209–17.901 s). Prover peak was 165,416,960 B,
+Notary peak 154,714,112 B, and final Notary idle memory 20,631,552 B. All
+ten Session-specific Presentations passed independent CLI verification;
+there was no restart, timeout, or OOM.
+
+**WASM provenance:** The integration used current-source WASM digest
+`qPLUILBzXKcV9BWPXIvWtDpgxdCawGRrC7f-uGCmzC0`, locally consistent with
+wasm-pack 0.15.1, wasm-bindgen 0.2.128, wasm-opt 133, Rust 1.98.1, and Clang
+18.1.3. The source tree was dirty, so clean-commit binding is
+**UNVERIFIED**. The saved 806,556 B artifact matched its saved artifact
+digest, but strict source verification rejected stale/substituted inputs
+`verify_tlsn_require_info.rs` and `prover_transport.rs`; its saved wasm-opt
+117 is not candidate CI's 133. The original `src/wasm` directory was restored
+after testing.
+
+**`verify-logs` and cleanup:** A separate synthetic negative reached the
+actual Queue consumer: one delivery, 13 controlled dispatches, terminal
+`not_verified` at `wasm_verification`, and no success Result/archive; only
+the submitted Presentation remained. `verify-logs` passed with a safe
+fallback diagnostic `unknown`; no specific WASM error subcode is claimed.
+Three task-created synthetic Auth users were deleted. Auth Admin readback
+confirmed all absent, and their device, mapping, nonce, proof, and pending
+rows were zero.
+
+The focused Worker archive/reference and coordinator R2 comparison tests
+passed 8/8; both package type checks passed. The implementation plan contains
+the reproduction commands and detailed timings. Product storage defaults,
+existing archives, APP behavior, product Sparse enablement, Stage A/B/C, and
+Production acceptance remain unchanged.

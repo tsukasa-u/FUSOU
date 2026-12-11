@@ -574,7 +574,11 @@ pub(crate) fn sign_and_persist_attestation(
         .map_err(|_| "Notary acceptance state is poisoned".to_owned())?
         .take()
         .ok_or_else(|| "Notary grant was not durably claimed".to_owned())?;
-    attestation_builder.extension(acceptance.extension());
+    let accepted_extension = acceptance.extension();
+    attestation_builder.extension(Extension {
+        id: accepted_extension.id,
+        value: accepted_extension.value,
+    });
 
     let CertBinding::V1_2(binding) = tls_transcript.certificate_binding() else {
         return Err("unsupported TLS certificate binding version".to_owned());

@@ -59,6 +59,7 @@ pub struct MpcTlsLeader {
     notifier: BackendNotifier,
     /// Whether the record layer is decrypting application data.
     is_decrypting: bool,
+    application_record_received: bool,
 }
 
 impl MpcTlsLeader {
@@ -118,6 +119,7 @@ impl MpcTlsLeader {
             },
             notifier: BackendNotifier::new(),
             is_decrypting,
+            application_record_received: false,
         }
     }
 
@@ -302,7 +304,19 @@ impl MpcTlsLeader {
 
         debug!("committing to transcript");
 
-        let (sent_records, recv_records) = record_layer.commit(&mut ctx, vm.clone()).await?;
+        let deferred_response = self.application_record_received && !self.is_decrypting;
+        if deferred_response {
+            tracing::info!(target: "fusou_tlsn_capture", "TLSN deferred response decryption started");
+        }
+        let committed = record_layer.commit(&mut ctx, vm.clone()).await;
+        if deferred_response {
+            if committed.is_ok() {
+                tracing::info!(target: "fusou_tlsn_capture", "TLSN deferred response decryption completed");
+            } else {
+                tracing::info!(target: "fusou_tlsn_capture", "TLSN deferred response decryption failed");
+            }
+        }
+        let (sent_records, recv_records) = committed?;
 
         debug!("committed to transcript");
 
@@ -802,6 +816,15 @@ impl Backend for MpcTlsLeader {
             tag.clone(),
             mode,
         )?;
+
+        if typ == ContentType::ApplicationData && !self.application_record_received {
+            self.application_record_received = true;
+            if self.is_decrypting {
+                tracing::info!(target: "fusou_tlsn_capture", "TLSN first origin application record received online");
+            } else {
+                tracing::info!(target: "fusou_tlsn_capture", "TLSN first origin application record deferred");
+            }
+        }
 
         ctx.io_mut()
             .send(Message::Decrypt(Decrypt {

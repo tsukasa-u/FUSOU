@@ -52,11 +52,16 @@ export type QueuePreflightDisposition = "process" | "confirm_result" | "ack" | "
 export function queuePreflightDisposition(
   record: BindingRecord,
   messageAttempts: number,
+  now: number = Date.now(),
 ): QueuePreflightDisposition {
   if (record.status === "consumed") return "confirm_result";
   if (record.status === "failed" || record.status === "expired") return "ack";
   if (record.status === "processing") return "process";
-  if (record.status === "verifying") return messageAttempts > 1 ? "retry" : "ack";
+  if (record.status === "verifying") {
+    const leaseExpiresAt = Date.parse(record.verification_lease_expires_at ?? "");
+    if (Number.isFinite(leaseExpiresAt) && leaseExpiresAt <= now) return "process";
+    return messageAttempts > 1 ? "retry" : "ack";
+  }
   return "reject";
 }
 
@@ -65,11 +70,12 @@ export function queueMessagePreflightDisposition(
   record: BindingRecord,
   currentRuntimeTrustMatches: boolean,
   messageAttempts: number,
+  now: number = Date.now(),
 ): QueuePreflightDisposition {
   if (!currentRuntimeTrustMatches || !queueMessageMatchesBindingRecord(message, record)) {
     return "reject";
   }
-  return queuePreflightDisposition(record, messageAttempts);
+  return queuePreflightDisposition(record, messageAttempts, now);
 }
 
 export type QueuePostflightDisposition = "confirm_result" | "ack" | "retry";

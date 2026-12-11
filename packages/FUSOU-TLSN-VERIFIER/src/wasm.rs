@@ -6,7 +6,8 @@ use crate::{
     sparse_result::{parse_sparse_verifier_result, presentation_sha256, SparseVerifierResult},
     tlsn_alpha15::{
         verify_alpha15_presentation_with_provider_and_notary_key, AuthenticatedTranscript,
-        RequireInfoDisclosureProfile, SparseRequireInfoDisclosureProfile,
+        ExperimentalSortieBattleResultProfile, RequireInfoDisclosureProfile,
+        SparseRequireInfoDisclosureProfile,
     },
     ParserLimits, VerifierResult,
 };
@@ -399,6 +400,45 @@ pub fn inspect_synthetic_alpha15_presentation_with_root(
         trusted_notary_key,
         Some(trust_anchor_der),
     )
+}
+
+#[wasm_bindgen]
+pub fn verify_experimental_sortie_battleresult_complete_presentation_with_root(
+    presentation_bytes: &[u8],
+    expected_server_identity: &str,
+    trust_anchor_der: &[u8],
+    trusted_notary_key: &[u8],
+) -> Result<String, JsValue> {
+    if trusted_notary_key.is_empty() {
+        return Err(JsValue::from_str("trusted Notary key must not be empty"));
+    }
+    let profile =
+        ExperimentalSortieBattleResultProfile::from_server_identity(expected_server_identity)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let provider = create_crypto_provider(Some(trust_anchor_der))?;
+    let transcript = verify_alpha15_presentation_with_provider_and_notary_key(
+        presentation_bytes,
+        &provider,
+        Some(trusted_notary_key),
+    )
+    .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let authenticated = transcript
+        .verify_experimental_sortie_battleresult_complete(&profile, &ParserLimits::default())
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    serde_json::to_string(&serde_json::json!({
+        "verification": "EXPERIMENTAL_COMPLETE_SORTIE_BATTLERESULT",
+        "profile_id": authenticated.profile_id(),
+        "server_identity": authenticated.server_identity(),
+        "tlsn_attestation_id": URL_SAFE_NO_PAD.encode(authenticated.attestation_id()),
+        "notary_key_sha256": URL_SAFE_NO_PAD.encode(authenticated.notary_key_sha256()),
+        "presentation_sha256": URL_SAFE_NO_PAD.encode(presentation_sha256(presentation_bytes)),
+        "verified_api_win_rank": authenticated.api_win_rank(),
+        "request_transcript_size": authenticated.request_transcript_size().to_string(),
+        "request_transcript_sha256": URL_SAFE_NO_PAD.encode(authenticated.request_transcript_sha256()),
+        "response_transcript_size": authenticated.response_transcript_size().to_string(),
+        "response_transcript_sha256": URL_SAFE_NO_PAD.encode(authenticated.response_transcript_sha256()),
+    }))
+    .map_err(|error| JsValue::from_str(&error.to_string()))
 }
 
 #[wasm_bindgen]

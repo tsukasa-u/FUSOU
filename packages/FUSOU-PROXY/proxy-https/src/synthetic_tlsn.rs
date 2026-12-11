@@ -165,7 +165,6 @@ pub fn synthetic_test_request_with_grant(
         .version(Version::HTTP_11)
         .header("Host", server_identity)
         .header("Content-Length", "0")
-        .header("Connection", "close")
         .body(Bytes::new())
         .map_err(|error| format!("construct local test origin request: {error}"))?;
     let (parts, body) = request.into_parts();

@@ -19,7 +19,10 @@ use std::{
     path::PathBuf,
 };
 use std::{
-    sync::Arc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 #[cfg(feature = "local-test-notary")]
@@ -51,7 +54,9 @@ const MAX_NOTARY_SIGNING_KEY_BYTES: usize = 32;
 const MAX_ROOT_CERTIFICATE_BYTES: usize = 1024 * 1024;
 const MAX_ATTESTATION_REQUEST_BYTES: usize = MAX_FINALIZED_RESULT_BYTES;
 const CONNECTION_LIMIT: usize = 32;
+const MAX_CONCURRENT_MPC_SESSIONS: usize = 1;
 const UNSUPPORTED_MPC_CONFIG_MESSAGE: &str = "unsupported TLSN MPC configuration";
+static ACTIVE_NOTARY_MPC_SESSIONS: AtomicUsize = AtomicUsize::new(0);
 #[cfg(feature = "local-test-notary-fault-injection")]
 const FAULT_EXIT_CODE: i32 = 86;
 
@@ -74,8 +79,16 @@ pub struct LocalTestNotaryServerConfig {
     pub notary_signing_key_path: PathBuf,
     pub root_certificate_path: PathBuf,
     pub ready_file: Option<PathBuf>,
+    pub mux_limits: Option<LocalTestNotaryMuxLimits>,
     #[cfg(feature = "local-test-notary-fault-injection")]
     pub fault: LocalTestNotaryFault,
+}
+
+#[cfg(feature = "local-test-notary")]
+#[derive(Debug, Clone, Copy)]
+pub struct LocalTestNotaryMuxLimits {
+    pub max_connection_receive_window_bytes: usize,
+    pub max_num_streams: usize,
 }
 
 #[cfg(feature = "local-test-notary-fault-injection")]
@@ -95,10 +108,31 @@ pub(crate) enum ServerFault {
     Test(LocalTestNotaryFault),
 }
 
+pub(crate) fn mux_limits_are_valid(
+    max_connection_receive_window_bytes: usize,
+    max_num_streams: usize,
+) -> bool {
+    let Some(minimum_window) = max_num_streams.checked_mul(256 * 1024) else {
+        return false;
+    };
+    max_num_streams > 0
+        && max_num_streams <= 10_240
+        && max_connection_receive_window_bytes >= minimum_window
+        && max_connection_receive_window_bytes <= 2560 * 1024 * 1024
+}
+
 #[cfg(feature = "local-test-notary")]
 pub async fn run_local_test_notary(config: LocalTestNotaryServerConfig) -> Result<(), String> {
     if !config.listen.ip().is_loopback() {
         return Err("local test Notary must bind to a loopback address".to_owned());
+    }
+    if let Some(limits) = config.mux_limits {
+        if !mux_limits_are_valid(
+            limits.max_connection_receive_window_bytes,
+            limits.max_num_streams,
+        ) {
+            return Err("invalid local test Notary mux receive limits".to_owned());
+        }
     }
     if !is_valid_key_id(&config.session_authority_key_id) {
         return Err("invalid Session Authority key ID".to_owned());
@@ -150,7 +184,7 @@ pub async fn run_local_test_notary(config: LocalTestNotaryServerConfig) -> Resul
     if let Some(path) = &config.ready_file {
         write_ready_file(path, address)?;
     }
-    serve(
+    serve_with_mux_limits(
         listener,
         notary,
         root_store,
@@ -162,12 +196,18 @@ pub async fn run_local_test_notary(config: LocalTestNotaryServerConfig) -> Resul
         ServerFault::Test(config.fault),
         #[cfg(not(feature = "local-test-notary-fault-injection"))]
         ServerFault::None,
+        config.mux_limits.map(|limits| {
+            (
+                limits.max_connection_receive_window_bytes,
+                limits.max_num_streams,
+            )
+        }),
     )
     .await
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn serve(
+pub(crate) async fn serve_with_mux_limits(
     listener: TcpListener,
     notary: Arc<DurableNotary>,
     root_store: RootCertStore,
@@ -176,7 +216,13 @@ pub(crate) async fn serve(
     environment: String,
     loopback_only: bool,
     fault: ServerFault,
+    mux_limits: Option<(usize, usize)>,
 ) -> Result<(), String> {
+    if let Some((receive_window, max_num_streams)) = mux_limits {
+        if !mux_limits_are_valid(receive_window, max_num_streams) {
+            return Err("invalid Notary mux receive limits".to_owned());
+        }
+    }
     let signer = tlsn::attestation::signing::Secp256k1Signer::new(&signing_key)
         .map_err(|_| "invalid Notary signing key".to_owned())?;
     let root_store = Arc::new(root_store);
@@ -184,6 +230,7 @@ pub(crate) async fn serve(
     let signer = Arc::new(signer);
     let scope = Arc::new((notary_id, environment));
     let permits = Arc::new(Semaphore::new(CONNECTION_LIMIT));
+    let mpc_permits = Arc::new(Semaphore::new(MAX_CONCURRENT_MPC_SESSIONS));
     let mut connections = JoinSet::new();
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -226,6 +273,8 @@ pub(crate) async fn serve(
         let signing_key = std::sync::Arc::clone(&signing_key);
         let signer = std::sync::Arc::clone(&signer);
         let scope = Arc::clone(&scope);
+        let mpc_permits = Arc::clone(&mpc_permits);
+        let mux_limits = mux_limits;
         connections.spawn(async move {
             let _permit = permit;
             let result = tokio::time::timeout(
@@ -238,6 +287,8 @@ pub(crate) async fn serve(
                     signer,
                     scope,
                     fault,
+                    mux_limits,
+                    mpc_permits,
                 ),
             )
             .await;
@@ -260,6 +311,8 @@ async fn handle_connection(
     signer: std::sync::Arc<tlsn::attestation::signing::Secp256k1Signer>,
     scope: Arc<(String, String)>,
     fault: ServerFault,
+    mux_limits: Option<(usize, usize)>,
+    mpc_permits: Arc<Semaphore>,
 ) -> Result<(), String> {
     let request = notary_wire::read_request(&mut socket)
         .await
@@ -289,6 +342,12 @@ async fn handle_connection(
             let live_session = notary
                 .admit_grant(&request.grant, now_ms)
                 .map_err(|error| format!("reject Session Authority grant: {error}"))?;
+            measurement_marker("notary", "mpc-queue-start");
+            let _mpc_permit = mpc_permits
+                .acquire_owned()
+                .await
+                .map_err(|error| format!("acquire Notary MPC session permit: {error}"))?;
+            measurement_marker("notary", "mpc-queue-acquired");
             notary_wire::write_admission_ack(
                 &mut socket,
                 &request.nonce,
@@ -299,6 +358,7 @@ async fn handle_connection(
             )
             .await
             .map_err(|error| format!("send signed Notary admission: {error}"))?;
+            measurement_marker("notary", "admission-complete");
             #[cfg(feature = "local-test-notary-fault-injection")]
             if matches!(
                 fault,
@@ -306,7 +366,15 @@ async fn handle_connection(
             ) {
                 std::process::exit(FAULT_EXIT_CODE);
             }
-            run_tlsn_attestation(socket, live_session, root_store, signing_key, fault).await
+            run_tlsn_attestation(
+                socket,
+                live_session,
+                root_store,
+                signing_key,
+                fault,
+                mux_limits,
+            )
+            .await
         }
     }
 }
@@ -352,11 +420,20 @@ async fn run_tlsn_attestation(
     root_store: std::sync::Arc<RootCertStore>,
     signing_key: std::sync::Arc<Vec<u8>>,
     _fault: ServerFault,
+    mux_limits: Option<(usize, usize)>,
 ) -> Result<(), String> {
-    let session = Session::new(socket.compat());
+    let _active_mpc_session = ActiveNotaryMpcSession::new();
+    measurement_marker("notary", "tlsn-session-start");
+    let session = match mux_limits {
+        Some((receive_window, max_num_streams)) => {
+            Session::new_with_mux_limits(socket.compat(), receive_window, max_num_streams)
+        }
+        None => Session::new(socket.compat()),
+    };
     let (driver, mut handle) = session.split();
     let driver_task = AbortOnDropHandle::new(tokio::spawn(driver));
     let verifier_result = async {
+        measurement_marker("notary", "mpc-commit-start");
         let verifier = handle
             .new_verifier(
                 VerifierConfig::builder()
@@ -368,6 +445,7 @@ async fn run_tlsn_attestation(
             .commit()
             .await
             .map_err(|error| format!("start TLSN verifier commitment: {error}"))?;
+        measurement_marker("notary", "mpc-commit-complete");
         let VerifierCommitStart::Mpc(verifier) = verifier else {
             return Err("Notary accepts only the pinned TLSN MPC profile".to_owned());
         };
@@ -378,6 +456,7 @@ async fn run_tlsn_attestation(
                 .map_err(|error| format!("reject unsupported TLSN MPC configuration: {error}"))?;
             return Err(reason.to_owned());
         }
+        measurement_marker("notary", "mpc-run-start");
         let verifier = verifier
             .accept()
             .await
@@ -385,14 +464,21 @@ async fn run_tlsn_attestation(
             .run()
             .await
             .map_err(|error| format!("run TLSN MPC verifier: {error}"))?;
-        let verify = verifier
-            .verify()
+        measurement_marker("notary", "mpc-run-complete");
+        measurement_marker("notary", "proof-verification-start");
+        let verify = verifier.verify();
+        measurement_marker("notary", "proof-request-read-start");
+        let verify = verify
             .await
             .map_err(|error| format!("receive TLSN proving request: {error}"))?;
+        measurement_marker("notary", "proof-request-read-complete");
+        measurement_marker("notary", "proof-accept-start");
         let (output, verifier) = verify
             .accept()
             .await
             .map_err(|error| format!("verify TLSN transcript proof: {error}"))?;
+        measurement_marker("notary", "proof-accept-complete");
+        measurement_marker("notary", "proof-verification-complete");
         let tls_transcript = verifier.tls_transcript().clone();
         verifier
             .close()
@@ -411,6 +497,7 @@ async fn run_tlsn_attestation(
         .map_err(|error| format!("close TLSN session: {error}"))?;
     let (output, tls_transcript) = verifier_result?;
     let request_bytes = read_attestation_request(&mut socket).await?;
+    measurement_marker("notary", "attestation-request-read");
     let request: AttestationRequest = bincode::deserialize(&request_bytes)
         .map_err(|error| format!("decode TLSN AttestationRequest: {error}"))?;
     #[cfg(feature = "local-test-notary-fault-injection")]
@@ -433,6 +520,7 @@ async fn run_tlsn_attestation(
     };
     #[cfg(not(feature = "local-test-notary-fault-injection"))]
     let after_claim = || {};
+    measurement_marker("notary", "attestation-sign-start");
     let (_, exact_result) = sign_and_persist_attestation(
         request,
         &tls_transcript,
@@ -441,6 +529,7 @@ async fn run_tlsn_attestation(
         &signing_key,
         after_claim,
     )?;
+    measurement_marker("notary", "attestation-sign-complete");
     socket
         .write_all(&exact_result)
         .await
@@ -449,7 +538,42 @@ async fn run_tlsn_attestation(
         .close()
         .await
         .map_err(|error| format!("close exact signed Notary result: {error}"))?;
+    measurement_marker("notary", "attestation-result-written");
     Ok(())
+}
+
+fn measurement_marker(role: &str, phase: &str) {
+    if std::env::var_os("FUSOU_MPC_MEMORY_MEASUREMENT").is_some() {
+        if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
+            eprintln!("MPC_PHASE,{},{role},{phase}", now.as_nanos());
+        }
+    }
+}
+
+struct ActiveNotaryMpcSession;
+
+impl ActiveNotaryMpcSession {
+    fn new() -> Option<Self> {
+        if std::env::var_os("FUSOU_MPC_MEMORY_MEASUREMENT").is_none() {
+            return None;
+        }
+        let active = ACTIVE_NOTARY_MPC_SESSIONS.fetch_add(1, Ordering::AcqRel) + 1;
+        measurement_active_marker(active);
+        Some(Self)
+    }
+}
+
+impl Drop for ActiveNotaryMpcSession {
+    fn drop(&mut self) {
+        let active = ACTIVE_NOTARY_MPC_SESSIONS.fetch_sub(1, Ordering::AcqRel) - 1;
+        measurement_active_marker(active);
+    }
+}
+
+fn measurement_active_marker(active: usize) {
+    if let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) {
+        eprintln!("MPC_ACTIVE,{},{}", now.as_nanos(), active);
+    }
 }
 
 async fn read_attestation_request(
@@ -534,6 +658,15 @@ fn now_ms() -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notary_mux_limits_accept_the_low_memory_profile_and_reject_invalid_bounds() {
+        assert!(mux_limits_are_valid(128 * 1024 * 1024, 512));
+        assert!(!mux_limits_are_valid(128 * 1024 * 1024 - 1, 512));
+        assert!(!mux_limits_are_valid(0, 0));
+        assert!(!mux_limits_are_valid(usize::MAX, usize::MAX));
+        assert!(!mux_limits_are_valid(2560 * 1024 * 1024 + 1, 1));
+    }
 
     #[test]
     fn notary_mpc_config_accepts_proxy_defaults_at_exact_byte_limits() {
