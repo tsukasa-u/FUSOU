@@ -9,6 +9,103 @@ The MPC fixture uses an in-process synthetic signing endpoint and certificate
 authority. It runs the pinned MPC protocol over paired local streams. In this
 fixture the expected member ID and Notary signing seed are test constants.
 
+## 2026-12-12 Full-size Archive storage and transfer — local-only
+
+A 169,994 B synthetic, 18-chunk `require_info` response passed the actual
+Worker `/verify/tlsn` Queue path and the Production Durable Object's
+`commitVerifiedResult` catalog. The normal RS256 OIDC verifier authorized
+Archive readback from local R2. The exact 177,139 B Presentation and 229,222 B
+signed Result were restored; Result signature, consume receipt,
+Session/device/challenge binding, and a separate `verify_tlsn_require_info`
+CLI all passed. Their SHA-256/base64url digests were
+`SZXeXfok8f83R6g15MMOS2w7LbSs6f_tG8IfIxJZOt8` and
+`ULub2vzS0-KKlyyUONGdhn0NB6NWr-v9zNOLNKWb6_M`. The member ID was only
+compared internally and was not logged.
+
+The same canonical Presentation and Result bytes were used throughout:
+
+| R2 format | Presentation object | Result / reference object | Objects | Actual R2 total |
+|---|---:|---:|---:|---:|
+| Identity | 177,139 B | 229,222 B | 2 | 406,361 B |
+| Full Result gzip | 4,978 B | 2,541 B | 2 | 7,519 B |
+| Gzip Presentation + Result reference | 4,978 B | 1,411 B | 2 | 6,389 B |
+| Raw-deflate Presentation + Result reference | 4,960 B | 1,411 B | 2 | 6,371 B |
+
+The local raw-deflate Presentation saved 18 B (0.28%) against gzip with the
+same reference object. It adds no R2 object or GET and passed byte-exact
+restoration; keep it a local candidate because the saving is marginal and do
+not change the product default. The Result-reference reader performs two R2
+GETs (one additional GET compared with a full Result object). Against full
+Result gzip the selected pair saves 1,148 B (15.27%), primarily from replacing
+disclosures with the reference.
+
+Archive HTTP response-body measurements were:
+
+| Role | Identity body | Raw gzip HTTP body | Reduction | Readback identity / gzip |
+|---|---:|---:|---:|---:|
+| Presentation | 238,898 B | 6,941 B | 97.09% | 60.98 / 34.85 ms |
+| Result | 308,342 B | 4,981 B | 98.38% | 264.20 / 195.58 ms |
+
+The gzip entity body was received over raw loopback HTTP; its `Content-Length`
+matched the received body and decompression restored the exact canonical
+response. The identity request exercised the Miniflare Worker route. Because
+Miniflare's `dispatchFetch` transparently expands gzip, the encoded-body
+measurement used a loopback adapter around the same Archive handler with the
+actual local DO/R2 bindings and pinned OIDC verifier. These counts exclude
+TLS and packet framing; isolate memory was not observed. The isolated R2
+comparison's coordinator-process RSS samples were 402,321,408 B before and
+390,721,536 B after; peak RSS was not measured. Presentation gzip/raw-deflate
+encoding took 0.78/0.84 ms; Result-reference construction plus gzip took
+23.36 ms. Candidate R2 PUT and GET+decode took
+12.97/11.99 ms and 11.29/14.64 ms; independent CLI verification took about
+124 ms and Result signature/receipt/Session restoration about 28–29 ms.
+
+Four OIDC and three Archive HTTP negative cases passed; changed canonical
+digests, signature tampering, truncated gzip, and unacceptable encoding were
+rejected. Queue redelivery left the committed catalog and the two R2 objects
+unchanged. Focused archive tests passed 9/9 and Worker/coordinator typechecks
+passed.
+
+The same 4 KiB BLAKE3, batch-1, `MALLOC_TRIM_THRESHOLD_=4194304` profile
+completed ten Sessions on one long-lived Notary under one logical CPU, no
+swap, and 200,000,000 B caps per role: 10/10 independent verifications,
+Prover peak 165,416,960 B, Notary peak 154,714,112 B, exchange median
+17.523 s. The separate `verify-logs` negative was rejected at WASM
+verification with no success Result; safe diagnostic classification remains
+`unknown`.
+
+The queue run used WASM digest
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY` (801,966 B). A final clean
+candidate commit build and source-commit binding are pending; the prior
+dirty-tree consistency result is not claimed as clean binding. Candidate CI
+pins wasm-opt 133; the older saved artifact's wasm-opt 117 is a separate
+provenance.
+
+### Rerun
+
+Use the same private run directory, test identity, persistent Worker/DO
+state, and synthetic 169,994 B response from Session issuance through submit.
+After the Queue job is verified, run:
+
+```sh
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+  archive-readback "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+  archive-storage-comparison "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+  redeliver "$JOB_ID"
+node --test \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/archive-storage.test.mjs \
+  packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-archive-storage-comparison.test.mjs
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER typecheck
+pnpm --dir packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR typecheck
+```
+
+See the [current Readiness](../../FIRST-TESTPLAY-READINESS.md) and
+[implementation plan](../../../../docs/implementation-plans/tlsn-sparse-first-testplay-follow-up.md)
+for the acceptance boundary. All data here is synthetic and local; product
+archive defaults, Sparse acceptance, and Stage A/B/C were not changed.
+
 ## 2026-12-10 Battle-result Complete intake — local-only
 
 The separate `complete-battle-intake` profile verifies a complete TLSN

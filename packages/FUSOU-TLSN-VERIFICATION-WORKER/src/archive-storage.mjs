@@ -4,6 +4,7 @@ export const MAX_ARCHIVE_STORED_BYTES = 8 * 1024 * 1024;
 const STORAGE_FORMATS = new Map([
   ["identity-v1", "identity"],
   ["gzip-v1", "gzip"],
+  ["deflate-raw-v1", "deflate-raw"],
   ["result-range-reference-gzip-v1", "result-reference"],
 ]);
 const STORAGE_METADATA_KEYS = [
@@ -57,24 +58,24 @@ export async function encodeArchiveStorage(bytes, format = "identity") {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > MAX_ARCHIVE_CANONICAL_BYTES) {
     throw new ArchiveStorageError("canonical archive object is empty or too large");
   }
-  if (!["identity", "gzip"].includes(format)) {
+  if (!["identity", "gzip", "deflate-raw"].includes(format)) {
     throw new ArchiveStorageError("archive storage format is unsupported");
   }
 
   let storedBytes;
   try {
-    storedBytes = format === "gzip"
-      ? await readStreamWithLimit(
-        new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip")),
+    storedBytes = format === "identity"
+      ? bytes.slice()
+      : await readStreamWithLimit(
+        new Blob([bytes]).stream().pipeThrough(new CompressionStream(format)),
         MAX_ARCHIVE_STORED_BYTES,
-      )
-      : bytes.slice();
+      );
   } catch (error) {
     if (error instanceof ArchiveStorageError) throw error;
     throw new ArchiveStorageError("archive object compression failed", { cause: error });
   }
   const metadata = {
-    fusou_storage_format: format === "gzip" ? "gzip-v1" : "identity-v1",
+    fusou_storage_format: `${format}-v1`,
     fusou_storage_byte_length: String(storedBytes.byteLength),
     fusou_storage_sha256: await archiveStorageSha256(storedBytes),
   };
@@ -111,15 +112,17 @@ export async function decodeArchiveStorage(storedBytes, customMetadata, maxCanon
   }
 
   let canonicalBytes = storedBytes;
-  if (format === "gzip" || format === "result-reference") {
+  if (format === "gzip" || format === "deflate-raw" || format === "result-reference") {
     try {
       canonicalBytes = await readStreamWithLimit(
-        new Blob([storedBytes]).stream().pipeThrough(new DecompressionStream("gzip")),
+        new Blob([storedBytes]).stream().pipeThrough(
+          new DecompressionStream(format === "result-reference" ? "gzip" : format),
+        ),
         maxCanonicalBytes,
       );
     } catch (error) {
       if (error instanceof ArchiveStorageError) throw error;
-      throw new ArchiveStorageError("archive gzip data is invalid or truncated", { cause: error });
+      throw new ArchiveStorageError(`archive ${format} data is invalid or truncated`, { cause: error });
     }
   }
   if (canonicalBytes.byteLength === 0 || canonicalBytes.byteLength > maxCanonicalBytes) {

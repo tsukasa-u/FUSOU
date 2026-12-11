@@ -96,8 +96,8 @@ async function archiveCatalogFixture(storageFormat) {
   return { presentation, result, record, catalog, keys, objects };
 }
 
-test("identity and gzip archive objects read back as the catalog's canonical bytes", async () => {
-  for (const format of ["identity", "gzip"]) {
+test("identity, gzip, and raw-deflate archive objects read back as the catalog's canonical bytes", async () => {
+  for (const format of ["identity", "gzip", "deflate-raw"]) {
     const fixture = await archiveCatalogFixture(format);
     const bucket = fakeR2Bucket(fixture.objects);
     const authority = {
@@ -126,6 +126,20 @@ test("identity and gzip archive objects read back as the catalog's canonical byt
       assert.equal(object.sha256, role === "presentation" ? fixture.record.presentation_id : fixture.record.result_sha256);
     }
   }
+});
+
+test("raw-deflate saves physical bytes over gzip and restores the exact canonical object", async () => {
+  const canonical = new TextEncoder().encode(JSON.stringify({
+    api_result: 1,
+    api_data: { api_basic: { api_member_id: 731204 } },
+    repeated: "synthetic repeated payload ".repeat(1200),
+  }));
+  const gzip = await encodeArchiveStorage(canonical, "gzip");
+  const deflateRaw = await encodeArchiveStorage(canonical, "deflate-raw");
+
+  assert.equal(deflateRaw.metadata.fusou_storage_format, "deflate-raw-v1");
+  assert.ok(deflateRaw.bytes.byteLength < gzip.bytes.byteLength);
+  assert.deepEqual((await decodeArchiveStorage(deflateRaw.bytes, deflateRaw.metadata)).bytes, canonical);
 });
 
 function resultReferenceFixture() {
@@ -331,20 +345,22 @@ test("legacy unmarked identity archives remain readable", async () => {
 
 test("corruption, truncation, unknown formats, and expansion overflow are rejected", async () => {
   const canonical = new TextEncoder().encode("x".repeat(2048));
-  const encoded = await encodeArchiveStorage(canonical, "gzip");
-  const corrupted = encoded.bytes.slice();
-  corrupted[corrupted.length - 1] ^= 0x01;
-  await assert.rejects(decodeArchiveStorage(corrupted, encoded.metadata), ArchiveStorageError);
-  await assert.rejects(decodeArchiveStorage(encoded.bytes.slice(0, -4), encoded.metadata), ArchiveStorageError);
-  await assert.rejects(decodeArchiveStorage(encoded.bytes, {
-    ...encoded.metadata,
-    fusou_storage_format: "br-v1",
-  }), ArchiveStorageError);
-  await assert.rejects(decodeArchiveStorage(encoded.bytes, {
-    fusou_storage_format: "gzip-v1",
-    fusou_storage_byte_length: encoded.metadata.fusou_storage_byte_length,
-  }), ArchiveStorageError);
-  await assert.rejects(decodeArchiveStorage(encoded.bytes, encoded.metadata, 128), ArchiveStorageError);
+  for (const format of ["gzip", "deflate-raw"]) {
+    const encoded = await encodeArchiveStorage(canonical, format);
+    const corrupted = encoded.bytes.slice();
+    corrupted[corrupted.length - 1] ^= 0x01;
+    await assert.rejects(decodeArchiveStorage(corrupted, encoded.metadata), ArchiveStorageError);
+    await assert.rejects(decodeArchiveStorage(encoded.bytes.slice(0, -4), encoded.metadata), ArchiveStorageError);
+    await assert.rejects(decodeArchiveStorage(encoded.bytes, {
+      ...encoded.metadata,
+      fusou_storage_format: "br-v1",
+    }), ArchiveStorageError);
+    await assert.rejects(decodeArchiveStorage(encoded.bytes, {
+      fusou_storage_format: `${format}-v1`,
+      fusou_storage_byte_length: encoded.metadata.fusou_storage_byte_length,
+    }), ArchiveStorageError);
+    await assert.rejects(decodeArchiveStorage(encoded.bytes, encoded.metadata, 128), ArchiveStorageError);
+  }
 });
 
 test("validly decoded replacement bytes do not satisfy the canonical catalog digest", async () => {

@@ -6,6 +6,53 @@ import { ARCHIVE_HTTP_PATH, ArchiveTransportError, archiveAuthorization, archive
   assertCatalogGrant, boundedBody, encodeArchiveBytes, parseArchiveJson, transportRequire, validateArchiveTransportSpec } from "./archive-http-contract.mjs";
 
 const verifyOidc = createArchiveOidcVerifier();
+
+function archiveResponseEncoding(acceptEncoding) {
+  if (acceptEncoding === null) return "identity";
+  const qualities = new Map();
+  for (const item of acceptEncoding.split(",")) {
+    const [rawCoding, ...parameters] = item.trim().split(";");
+    const coding = rawCoding.toLowerCase();
+    if (!coding) continue;
+    let quality = 1;
+    let hasQuality = false;
+    for (const parameter of parameters) {
+      const trimmed = parameter.trim();
+      if (!/^q=/i.test(trimmed)) continue;
+      const value = trimmed.slice(2);
+      if (hasQuality || !/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(value)) {
+        quality = 0;
+        hasQuality = true;
+        break;
+      }
+      quality = Number(value);
+      hasQuality = true;
+    }
+    qualities.set(coding, qualities.has(coding) ? Math.min(qualities.get(coding), quality) : quality);
+  }
+  const wildcardQuality = qualities.get("*");
+  const gzipQuality = qualities.has("gzip") ? qualities.get("gzip") : wildcardQuality ?? 0;
+  const identityQuality = qualities.has("identity")
+    ? qualities.get("identity")
+    : wildcardQuality === 0 ? 0 : 1;
+  if (gzipQuality > 0) return "gzip";
+  if (identityQuality > 0) return "identity";
+  return "not-acceptable";
+}
+
+function archiveHttpResponse(request, body, headers) {
+  const encoding = archiveResponseEncoding(request.headers.get("accept-encoding"));
+  if (encoding === "not-acceptable") {
+    throw new ArchiveTransportError("ARCHIVE_HTTP_ACCEPT_ENCODING_NOT_SUPPORTED", 406);
+  }
+  if (encoding === "gzip") {
+    headers.set("content-encoding", "gzip");
+    const compressed = new Blob([body]).stream().pipeThrough(new CompressionStream("gzip"));
+    return new Response(compressed, { headers, encodeBody: "manual" });
+  }
+  return new Response(body, { headers });
+}
+
 export async function handleArchiveHttp(request, {
   policyRaw,
   policySha256,
@@ -14,7 +61,12 @@ export async function handleArchiveHttp(request, {
   restoreResultReference,
 },
   { verifyToken = verifyOidc, now = () => Date.now() } = {}) {
-  const headers = { "cache-control": "no-store", "content-type": "application/json", "x-content-type-options": "nosniff" };
+  const headers = new Headers({
+    "cache-control": "no-store",
+    "content-type": "application/json",
+    "vary": "Accept-Encoding",
+    "x-content-type-options": "nosniff",
+  });
   try {
     transportRequire(typeof policyRaw === "string" && policyRaw.length <= 128 * 1024, "ARCHIVE_HTTP_POLICY_NOT_REGISTERED", 503);
     const spec = { policy: parseArchiveJson(new TextEncoder().encode(policyRaw)), policy_sha256: policySha256 };
@@ -49,9 +101,9 @@ export async function handleArchiveHttp(request, {
           error instanceof ArchiveResultReferenceError || error instanceof ArchiveTransportError)) throw error;
       throw new ArchiveTransportError("ARCHIVE_HTTP_READBACK_MISMATCH", 502);
     }
-    return new Response(archivePolicyBytes({ schema_version: 1, scope: "fusou-archive-http-response-v1",
+    return archiveHttpResponse(request, archivePolicyBytes({ schema_version: 1, scope: "fusou-archive-http-response-v1",
       authorization: archiveAuthorization(policy, spec.policy_sha256, input), observed_at_ms: nowMs,
-      catalog: backend.catalog, bytes: encodeArchiveBytes(observed.bytes) }), { headers });
+      catalog: backend.catalog, bytes: encodeArchiveBytes(observed.bytes) }), headers);
   } catch (error) {
     if (error instanceof ArchiveCatalogError) return new Response(JSON.stringify({ error: "ARCHIVE_HTTP_CATALOG_UNAVAILABLE" }), { status: 404, headers });
     if (!(error instanceof ArchiveTransportError)) throw error;

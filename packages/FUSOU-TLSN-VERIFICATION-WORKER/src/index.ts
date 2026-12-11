@@ -743,7 +743,7 @@ export function benchmarkEnabled(env: Bindings): boolean {
 function localQueueArchiveFormat(
   env: Bindings,
   productionInventoryMode: boolean,
-): "identity" | "gzip" | "result-reference" {
+): "identity" | "gzip" | "result-reference" | "deflate-raw-result-reference" {
   const requested = env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT;
   if (requested === undefined) return "identity";
   if (
@@ -752,11 +752,11 @@ function localQueueArchiveFormat(
     env.TLSN_PRODUCTION_EXECUTION_MODE !== "queue" ||
     env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT !== "true" ||
     !productionInventoryMode ||
-    !["identity", "gzip", "result-reference"].includes(requested)
+    !["identity", "gzip", "result-reference", "deflate-raw-result-reference"].includes(requested)
   ) {
     throw new Error("local archive format override is restricted to the synthetic Production Queue test runtime");
   }
-  return requested as "identity" | "gzip" | "result-reference";
+  return requested as "identity" | "gzip" | "result-reference" | "deflate-raw-result-reference";
 }
 
 function benchmarkRegister(
@@ -3883,10 +3883,16 @@ async function completeVerification(
       job_id: callback.job_id, verification_attempt_id: verificationAttemptId, binding_id: callback.binding_id,
     } : undefined;
     const archiveFormat = localQueueArchiveFormat(c.env, config.productionInventoryMode);
-    const presentationArchiveFormat = archiveFormat === "result-reference" ? "gzip" : archiveFormat;
-    const resultArchiveOptions = archiveFormat === "result-reference"
+    const usesResultReference = archiveFormat === "result-reference" ||
+      archiveFormat === "deflate-raw-result-reference";
+    const presentationArchiveFormat = archiveFormat === "result-reference"
+      ? "gzip"
+      : archiveFormat === "deflate-raw-result-reference"
+        ? "deflate-raw"
+        : archiveFormat;
+    const resultArchiveOptions = usesResultReference
       ? {
-        format: archiveFormat,
+        format: "result-reference" as const,
         resultReference: {
           presentationBytes: storedPresentation,
           presentationSha256: storedPresentationId,
@@ -3895,7 +3901,7 @@ async function completeVerification(
             attach_verifier_result_signature(unsignedJson, signatureBytes),
         },
       }
-      : { format: archiveFormat };
+      : { format: archiveFormat as "identity" | "gzip" | "deflate-raw" };
     const archiveSnapshots: ArchiveObjectSnapshot[] = [];
     if (config.productionInventoryMode) {
       benchmarkR2Operation(c.env, callback.job_id, "presentation_archive_put");

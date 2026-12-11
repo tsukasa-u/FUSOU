@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import { gunzipSync } from "node:zlib";
 import { persistAndVerifyPresentationArchive, persistAndVerifyResultArchive } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/result_archive.ts";
 import { archiveObjectSnapshot, createConsumedArchiveCatalog } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/archive-catalog.mjs";
 import { handleArchiveHttp } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/archive-http.mjs";
@@ -102,6 +103,7 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
   const phaseTimings = [];
   const onTiming = (phase, durationMs) => phaseTimings.push({ phase, duration_ms: durationMs });
   const startedAt = performance.now();
+  const archiveHttpTransfer = {};
   const presentationSnapshot = await persistAndVerifyPresentationArchive(
     bucket,
     keys.presentation,
@@ -167,45 +169,63 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
   };
   const restored = {};
   const readbackTimings = {};
+  const gzipReadbackTimings = {};
   for (const role of ["presentation", "result"]) {
     const request = { ...policyContext.request, role };
-    const started = performance.now();
-    const response = await handleArchiveHttp(
-      new Request(comparisonEndpoint, {
-        method: "POST",
-        headers: { authorization: "Bearer local-archive-test-token", "content-type": "application/json" },
-        body: JSON.stringify(request),
-      }),
-      { policyRaw, policySha256, authority, bucket },
-      {
-        now: () => policyContext.nowMs,
-        verifyToken: async (token) => {
-          if (token !== "local-archive-test-token") throw new Error("local archive test token is invalid");
-          return claims;
-        },
-      },
-    );
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      throw new Error(`local Archive HTTP readback failed for ${role}: ${body?.error ?? response.status}`);
-    }
-    const rawResponse = new Uint8Array(await response.arrayBuffer());
-    const decoded = await verifyArchiveHttpResponse(rawResponse, {
-      spec: { policy: policyContext.policy, policy_sha256: policySha256 },
-      policy: policyContext.policy,
-      request,
-      nowMs: policyContext.nowMs,
-      expected: {
-        max_age_ms: 60_000,
-        objects: {
-          [role]: {
-            ...catalog.objects[role],
-            capture_id: archiveRecord.binding_id,
-            backend_id: comparisonEndpoint,
+    const responses = {};
+    for (const encoding of ["identity", "gzip"]) {
+      const started = performance.now();
+      const response = await handleArchiveHttp(
+        new Request(comparisonEndpoint, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer local-archive-test-token",
+            "content-type": "application/json",
+            ...(encoding === "gzip" ? { "accept-encoding": "gzip" } : {}),
+          },
+          body: JSON.stringify(request),
+        }),
+        { policyRaw, policySha256, authority, bucket },
+        {
+          now: () => policyContext.nowMs,
+          verifyToken: async (token) => {
+            if (token !== "local-archive-test-token") throw new Error("local archive test token is invalid");
+            return claims;
           },
         },
-      },
-    });
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(`local Archive HTTP readback failed for ${role}/${encoding}: ${body?.error ?? response.status}`);
+      }
+      if (
+        response.headers.get("cache-control") !== "no-store" ||
+        !response.headers.get("vary")?.toLowerCase().includes("accept-encoding") ||
+        (encoding === "gzip" && response.headers.get("content-encoding") !== "gzip") ||
+        (encoding === "identity" && response.headers.has("content-encoding"))
+      ) {
+        throw new Error(`local Archive HTTP ${role}/${encoding} response headers violate the negotiated encoding contract`);
+      }
+      const wireBytes = new Uint8Array(await response.arrayBuffer());
+      const rawResponse = encoding === "gzip"
+        ? new Uint8Array(gunzipSync(wireBytes, { maxOutputLength: 16 * 1024 * 1024 }))
+        : wireBytes;
+      const decoded = await verifyArchiveHttpResponse(rawResponse, {
+        spec: { policy: policyContext.policy, policy_sha256: policySha256 },
+        policy: policyContext.policy,
+        request,
+        nowMs: policyContext.nowMs,
+        expected: {
+          max_age_ms: 60_000,
+          objects: {
+            [role]: {
+              ...catalog.objects[role],
+              capture_id: archiveRecord.binding_id,
+              backend_id: comparisonEndpoint,
+            },
+          },
+        },
+      });
     const expectedBytes = role === "presentation" ? presentationBytes : resultBytes;
     if (
       decoded.bytes.byteLength !== expectedBytes.byteLength ||
@@ -214,11 +234,33 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
     ) {
       throw new Error(`local Archive HTTP ${role} bytes do not match the fixed canonical object`);
     }
+      responses[encoding] = {
+        canonical_response_bytes: rawResponse,
+        canonical_object_bytes: decoded.bytes,
+        wire_bytes: wireBytes.byteLength,
+        duration_ms: performance.now() - started,
+        sha256: decoded.sha256,
+      };
+    }
+    if (!Buffer.from(responses.identity.canonical_response_bytes)
+      .equals(Buffer.from(responses.gzip.canonical_response_bytes))) {
+      throw new Error(`local Archive HTTP ${role} gzip response does not restore the identity response bytes`);
+    }
     restored[role] = {
-      byte_length: decoded.bytes.byteLength,
-      sha256: decoded.sha256,
+      byte_length: responses.gzip.canonical_object_bytes.byteLength,
+      sha256: responses.gzip.sha256,
     };
-    readbackTimings[role] = performance.now() - started;
+    readbackTimings[role] = responses.identity.duration_ms;
+    gzipReadbackTimings[role] = responses.gzip.duration_ms;
+    archiveHttpTransfer[role] = {
+      canonical_response_bytes: responses.identity.canonical_response_bytes.byteLength,
+      identity_response_body_bytes: responses.identity.wire_bytes,
+      gzip_response_body_bytes: responses.gzip.wire_bytes,
+      gzip_reduction_percent: Number((
+        (responses.identity.wire_bytes - responses.gzip.wire_bytes) /
+        responses.identity.wire_bytes * 100
+      ).toFixed(2)),
+    };
   }
 
   const generationRequest = { ...policyContext.request, session_id: randomUUID(), role: "presentation" };
@@ -238,6 +280,29 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
   if (mismatchedSessionResponse.status !== 403 || mismatchBody?.error !== "ARCHIVE_HTTP_GRANT_MISSING_OR_EXPIRED") {
     throw new Error("Archive HTTP accepted a readback request for a different Session");
   }
+  const unacceptableEncodingResponse = await handleArchiveHttp(
+    new Request(comparisonEndpoint, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer local-archive-test-token",
+        "content-type": "application/json",
+        "accept-encoding": "gzip;q=0, identity;q=0",
+      },
+      body: JSON.stringify({ ...policyContext.request, role: "presentation" }),
+    }),
+    { policyRaw, policySha256, authority, bucket },
+    {
+      now: () => policyContext.nowMs,
+      verifyToken: async () => claims,
+    },
+  );
+  const unacceptableEncodingBody = await unacceptableEncodingResponse.json().catch(() => null);
+  if (
+    unacceptableEncodingResponse.status !== 406 ||
+    unacceptableEncodingBody?.error !== "ARCHIVE_HTTP_ACCEPT_ENCODING_NOT_SUPPORTED"
+  ) {
+    throw new Error("Archive HTTP ignored a request that rejects both supported response encodings");
+  }
 
   const totalBytes = objectRows.reduce((total, object) => total + object.size_bytes, 0);
   return {
@@ -248,10 +313,13 @@ async function archiveVariant({ format, bucket, record, context, keys, presentat
     save_and_immediate_readback_ms: saveAndVerifyMs,
     phase_timings: phaseTimings,
     archive_http_readback_ms: readbackTimings,
-    r2_operations: { put: 2, get: 4, head: 2, list: 1 },
+    r2_operations: { put: 2, get: 6, head: 2, list: 1 },
     restored,
     mismatched_session_rejected: true,
     source_sha: sourceSha,
+    archive_http_transfer: archiveHttpTransfer,
+    archive_http_readback_ms: readbackTimings,
+    archive_http_gzip_readback_ms: gzipReadbackTimings,
   };
 }
 
@@ -259,6 +327,7 @@ export async function runLocalArchiveStorageComparison({
   sourceBucket,
   identityBucket,
   gzipBucket,
+  deflateRawBucket,
   canonicalResultBytes,
   record,
   message,
@@ -363,13 +432,31 @@ export async function runLocalArchiveStorageComparison({
     policyContext,
     sourceSha,
   });
+  const deflateRaw = await archiveVariant({
+    format: "deflate-raw",
+    bucket: deflateRawBucket,
+    record,
+    context,
+    keys,
+    presentationBytes,
+    resultBytes,
+    policyContext,
+    sourceSha,
+  });
   if (
     identity.restored.presentation.sha256 !== gzip.restored.presentation.sha256 ||
     identity.restored.result.sha256 !== gzip.restored.result.sha256 ||
     identity.restored.presentation.byte_length !== gzip.restored.presentation.byte_length ||
-    identity.restored.result.byte_length !== gzip.restored.result.byte_length
+    identity.restored.result.byte_length !== gzip.restored.result.byte_length ||
+    gzip.restored.presentation.sha256 !== deflateRaw.restored.presentation.sha256 ||
+    gzip.restored.result.sha256 !== deflateRaw.restored.result.sha256 ||
+    gzip.restored.presentation.byte_length !== deflateRaw.restored.presentation.byte_length ||
+    gzip.restored.result.byte_length !== deflateRaw.restored.result.byte_length
   ) {
-    throw new Error("identity and gzip R2 archives restored different canonical evidence");
+    throw new Error("identity, gzip, and raw-deflate R2 archives restored different canonical evidence");
+  }
+  if (deflateRaw.total_bytes >= gzip.total_bytes) {
+    throw new Error("raw-deflate R2 storage did not reduce the same canonical pair below gzip");
   }
 
   if (!(await gzipBucket.head(keys.presentation))) {
@@ -453,6 +540,7 @@ export async function runLocalArchiveStorageComparison({
 
   const identityTotal = identity.total_bytes;
   const gzipTotal = gzip.total_bytes;
+  const deflateRawSavedBytes = gzip.total_bytes - deflateRaw.total_bytes;
   return {
     presentation: {
       canonical_bytes: presentationBytes.byteLength,
@@ -466,6 +554,9 @@ export async function runLocalArchiveStorageComparison({
     },
     identity,
     gzip,
+    deflate_raw: deflateRaw,
+    deflate_raw_saved_bytes_vs_gzip: deflateRawSavedBytes,
+    deflate_raw_reduction_percent_vs_gzip: Number((deflateRawSavedBytes / gzip.total_bytes * 100).toFixed(2)),
     total_saved_bytes: identityTotal - gzipTotal,
     reduction_percent: Number(((identityTotal - gzipTotal) / identityTotal * 100).toFixed(2)),
     same_canonical_pair: true,
@@ -474,5 +565,6 @@ export async function runLocalArchiveStorageComparison({
     other_session_presentation_rejected: otherSessionPresentationRejected,
     other_session_result_rejected: otherSessionResultRejected,
     mismatched_session_rejected: identity.mismatched_session_rejected && gzip.mismatched_session_rejected,
+    unacceptable_archive_encoding_rejected: true,
   };
 }

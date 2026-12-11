@@ -9,6 +9,6 @@ export function createR2ArchiveReadbackBackend(options: {
   backendId: string;
   resolveCapture(identity: ArchiveReadIdentity): Promise<string>;
 }): { get(input: { object_key: string }): Promise<ArchiveReadIdentity & {
-  backend_id: string; capture_id: string; sha256: string; storage_format: "identity" | "gzip" | "result-reference";
+  backend_id: string; capture_id: string; sha256: string; storage_format: "identity" | "gzip" | "deflate-raw" | "result-reference";
   bytes: Uint8Array; retention_status: "NOT_CHECKED";
 }> };

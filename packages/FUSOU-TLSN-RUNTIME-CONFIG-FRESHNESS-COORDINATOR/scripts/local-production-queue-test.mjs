@@ -18,7 +18,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { tlsnDeviceProofSigningBytes } from "../../FUSOU-TLSN-VERIFICATION-WORKER/src/device-proof-framing.ts";
@@ -602,8 +602,8 @@ async function configure() {
 }
 
 async function configureArchiveReadback(sessionId, archiveFormat = "gzip") {
-  if (!["identity", "gzip", "result-reference"].includes(archiveFormat)) {
-    throw new Error("local archive format must be identity, gzip, or result-reference");
+  if (!["identity", "gzip", "result-reference", "deflate-raw-result-reference"].includes(archiveFormat)) {
+    throw new Error("local archive format must be identity, gzip, result-reference, or deflate-raw-result-reference");
   }
   const run = runDirectory();
   const config = await readJson(join(run, "local-test-config.json"));
@@ -1593,6 +1593,7 @@ async function startRuntime(run, serviceCertificate) {
       TLSN_PRESENTATIONS: "fusou-tlsn-local-production-queue-r2",
       TLSN_LOCAL_ARCHIVE_IDENTITY_COMPARISON: "fusou-tlsn-local-production-queue-archive-identity",
       TLSN_LOCAL_ARCHIVE_GZIP_COMPARISON: "fusou-tlsn-local-production-queue-archive-gzip",
+      TLSN_LOCAL_ARCHIVE_DEFLATE_RAW_COMPARISON: "fusou-tlsn-local-production-queue-archive-deflate-raw",
     },
     queueProducers: { TLSN_VERIFICATION_QUEUE: queueName },
     queueConsumers: {
@@ -1659,6 +1660,10 @@ async function startRuntime(run, serviceCertificate) {
     "TLSN_LOCAL_ARCHIVE_GZIP_COMPARISON",
     workerName,
   );
+  const deflateRawArchiveBucket = await miniflare.getR2Bucket(
+    "TLSN_LOCAL_ARCHIVE_DEFLATE_RAW_COMPARISON",
+    workerName,
+  );
   return {
     config,
     trustSummary,
@@ -1668,6 +1673,7 @@ async function startRuntime(run, serviceCertificate) {
     bucket,
     identityArchiveBucket,
     gzipArchiveBucket,
+    deflateRawArchiveBucket,
     runtimeBundleBytes: Buffer.from(bundle.workerModules[0].contents, "utf8"),
     dispatcher: bindingsForAdmin.TLSN_LOCAL_PRODUCTION_QUEUE_DISPATCHER,
     barrier: queueBarrier,
@@ -1756,12 +1762,13 @@ function expectArchiveHttpRejection(response, status, code) {
   });
 }
 
-async function dispatchArchiveRequest(token, body, context) {
+async function dispatchArchiveRequest(token, body, context, acceptEncoding) {
   const init = {
     method: "POST",
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       "Content-Type": "application/json",
+      ...(acceptEncoding ? { "Accept-Encoding": acceptEncoding } : {}),
     },
     body: JSON.stringify(body),
   };
@@ -1783,6 +1790,96 @@ async function dispatchArchiveRequest(token, body, context) {
   }
   const request = new Request(context.endpoint, init);
   return handleArchiveHttp(request, context, { verifyToken: context.verifyToken });
+}
+
+async function dispatchRawArchiveHttpRequest(token, body, context, acceptEncoding) {
+  const endpoint = new URL(context.endpoint);
+  let handlerError;
+  const server = http.createServer((incoming, outgoing) => {
+    void (async () => {
+      if (incoming.method !== "POST" || incoming.url !== endpoint.pathname) {
+        outgoing.writeHead(404, { "content-length": "0", connection: "close" }).end();
+        return;
+      }
+      const requestHeaders = new Headers();
+      for (const name of ["authorization", "content-type", "accept-encoding"]) {
+        const value = incoming.headers[name];
+        if (typeof value === "string") requestHeaders.set(name, value);
+      }
+      const requestBody = await readRequestBody(incoming, 4096);
+      const handlerRequest = new Request(context.endpoint, {
+        method: "POST",
+        headers: requestHeaders,
+        body: requestBody,
+      });
+      const response = await handleArchiveHttp(handlerRequest, context, {
+        verifyToken: context.verifyToken,
+      });
+      const responseBody = Buffer.from(await response.arrayBuffer());
+      const responseHeaders = new Headers(response.headers);
+      responseHeaders.set("content-length", String(responseBody.byteLength));
+      responseHeaders.set("connection", "close");
+      outgoing.writeHead(response.status, Object.fromEntries(responseHeaders));
+      outgoing.end(responseBody);
+    })().catch((error) => {
+      handlerError = error;
+      if (!outgoing.headersSent) {
+        outgoing.writeHead(500, { "content-length": "0", connection: "close" });
+      }
+      outgoing.end();
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("local Archive HTTP loopback did not bind a TCP port");
+    }
+    const requestBody = Buffer.from(JSON.stringify(body));
+    const response = await new Promise((resolve, reject) => {
+      const request = http.request({
+        host: "127.0.0.1",
+        port: address.port,
+        path: endpoint.pathname,
+        method: "POST",
+        agent: false,
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          "Content-Type": "application/json",
+          ...(acceptEncoding ? { "Accept-Encoding": acceptEncoding } : {}),
+          "Content-Length": requestBody.byteLength,
+        },
+      }, (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        response.once("error", reject);
+        response.once("end", () => {
+          const headers = new Headers();
+          for (const [name, value] of Object.entries(response.headers)) {
+            if (typeof value === "string") headers.set(name, value);
+            else if (Array.isArray(value)) headers.set(name, value.join(", "));
+          }
+          resolve(new Response(Buffer.concat(chunks), {
+            status: response.statusCode ?? 500,
+            headers,
+          }));
+        });
+      });
+      request.once("error", reject);
+      request.end(requestBody);
+    });
+    if (handlerError) {
+      throw new Error(`local raw Archive HTTP handler failed (${handlerError instanceof Error ? handlerError.message : "unknown error"})`);
+    }
+    return response;
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  }
 }
 
 function resultRangeDisclosureSummary(canonicalResultJson) {
@@ -2102,6 +2199,12 @@ async function performArchiveReadback(run, runtime, sessionId) {
     endpoint: archiveConfig.endpoint,
     miniflare: runtime.miniflare,
   };
+  try {
+    const restoreWasmBytes = await readFile(join(workerRoot, "src/wasm/fusou_tlsn_verifier_bg.wasm"));
+    initVerifierWasm({ module: new WebAssembly.Module(restoreWasmBytes) });
+  } catch (error) {
+    throw new Error(`archive Result reference verifier WASM initialization failed (${error instanceof Error ? error.message : `${typeof error} thrown`})`);
+  }
   const archiveHandlerContext = {
     endpoint: archiveConfig.endpoint,
     policyRaw: new TextDecoder().decode(archivePolicyBytes(archiveConfig.policy)),
@@ -2116,6 +2219,35 @@ async function performArchiveReadback(run, runtime, sessionId) {
       },
     },
     bucket: runtime.bucket,
+    restoreResultReference: async (input) => {
+      if (
+        input.record.session_id !== session.session_id ||
+        input.record.canonical_user_id !== identity.user_id ||
+        input.record.device_id !== identity.device_id
+      ) {
+        throw new Error("archive Result reference belongs to a different consumed Session");
+      }
+      const restorePresentationPath = join(run, "archive-result-reference-presentation.bin");
+      await writePrivateFile(restorePresentationPath, input.presentationBytes);
+      const independent = await runIndependentRequireInfoCli(
+        restorePresentationPath,
+        run,
+        resultVerificationConfig,
+        session,
+        identity,
+        trust,
+      );
+      return await restoreArchivedResultRangeReference({
+        referenceBytes: input.referenceBytes,
+        presentationBytes: input.presentationBytes,
+        unsignedResultCanonicalJson: independent.unsignedResultCanonicalJson,
+        expectedPresentationSha256: input.presentationSha256,
+        expectedResultSha256: input.resultSha256,
+        expectedResultByteLength: input.resultByteLength,
+        attachResultSignature: (unsignedJson, signatureBytes) =>
+          attach_verifier_result_signature(unsignedJson, signatureBytes),
+      });
+    },
     verifyToken: createArchiveOidcVerifier({
       fetchKeys: async (url) => {
         const requestedUrl = url instanceof URL ? url.href : String(url);
@@ -2134,31 +2266,82 @@ async function performArchiveReadback(run, runtime, sessionId) {
   const originalPresentation = await readFile(presentationFilePath(run));
   for (const role of ["presentation", "result"]) {
     const request = archiveReadRequest(archiveContext, expected, role);
-    const requestStartedAt = performance.now();
-    const response = await dispatchArchiveRequest(token, request, archiveDispatchContext);
-    if (!response.ok) {
+    const identityStartedAt = performance.now();
+    const identityResponse = await dispatchArchiveRequest(token, request, archiveDispatchContext);
+    if (!identityResponse.ok) {
       let errorCode;
       try {
-        errorCode = (await response.json())?.error;
+        errorCode = (await identityResponse.json())?.error;
       } catch {
         errorCode = undefined;
       }
       throw new Error(
-        `authorized ${role} archive readback failed with status ${response.status}${typeof errorCode === "string" ? ` (${errorCode})` : ""}`,
+        `authorized ${role} identity archive readback failed with status ${identityResponse.status}${typeof errorCode === "string" ? ` (${errorCode})` : ""}`,
       );
     }
-    const raw = new Uint8Array(await response.arrayBuffer());
-    archiveHttpMetrics[role] = {
-      response_bytes: raw.byteLength,
-      duration_ms: performance.now() - requestStartedAt,
-    };
-    const restored = await verifyArchiveHttpResponse(raw, {
+    if (
+      identityResponse.headers.get("cache-control") !== "no-store" ||
+      !identityResponse.headers.get("vary")?.toLowerCase().includes("accept-encoding") ||
+      identityResponse.headers.has("content-encoding")
+    ) {
+      throw new Error(`authorized ${role} identity Archive HTTP headers violate the compatibility contract`);
+    }
+    const identityBody = new Uint8Array(await identityResponse.arrayBuffer());
+    const identityRestored = await verifyArchiveHttpResponse(identityBody, {
       spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
       policy: archiveConfig.policy,
       request,
       expected,
       nowMs: Date.now(),
     });
+    const gzipStartedAt = performance.now();
+    // Miniflare dispatchFetch transparently expands gzip; call the same handler with real R2/DO and pinned OIDC to preserve the encoded body.
+    const gzipResponse = await dispatchRawArchiveHttpRequest(
+      token,
+      request,
+      archiveHandlerContext,
+      "gzip",
+    );
+    if (!gzipResponse.ok) {
+      let errorCode;
+      try {
+        errorCode = (await gzipResponse.json())?.error;
+      } catch {
+        errorCode = undefined;
+      }
+      throw new Error(
+        `authorized ${role} gzip archive readback failed with status ${gzipResponse.status}${typeof errorCode === "string" ? ` (${errorCode})` : ""}`,
+      );
+    }
+    const gzipHeaders = {
+      cache_control: gzipResponse.headers.get("cache-control"),
+      vary: gzipResponse.headers.get("vary"),
+      content_encoding: gzipResponse.headers.get("content-encoding"),
+    };
+    if (
+      gzipHeaders.cache_control !== "no-store" ||
+      !gzipHeaders.vary?.toLowerCase().includes("accept-encoding") ||
+      gzipHeaders.content_encoding !== "gzip"
+    ) {
+      throw new Error(
+        `authorized ${role} gzip Archive HTTP headers violate the negotiated encoding contract: ${JSON.stringify(gzipHeaders)}`,
+      );
+    }
+    const gzipWireBody = new Uint8Array(await gzipResponse.arrayBuffer());
+    if (Number(gzipResponse.headers.get("content-length")) !== gzipWireBody.byteLength) {
+      throw new Error(`authorized ${role} gzip Archive HTTP body length differs from its transmitted Content-Length`);
+    }
+    const gzipBody = new Uint8Array(gunzipSync(gzipWireBody, { maxOutputLength: 16 * 1024 * 1024 }));
+    const restored = await verifyArchiveHttpResponse(gzipBody, {
+      spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
+      policy: archiveConfig.policy,
+      request,
+      expected,
+      nowMs: Date.now(),
+    });
+    if (!Buffer.from(identityRestored.bytes).equals(Buffer.from(restored.bytes))) {
+      throw new Error(`authorized ${role} gzip Archive HTTP changed the restored canonical object`);
+    }
     const authoritative = role === "presentation" ? originalPresentation : consumed.bytes;
     if (
       restored.bytes.byteLength !== catalog.objects[role].byte_length ||
@@ -2168,6 +2351,19 @@ async function performArchiveReadback(run, runtime, sessionId) {
       throw new Error(`R2 ${role} readback did not match the authoritative catalog bytes`);
     }
     artifacts[role] = restored.bytes;
+    const identityResponseBytes = identityBody.byteLength;
+    archiveHttpMetrics[role] = {
+      identity_response_body_bytes: identityResponseBytes,
+      gzip_response_body_bytes: gzipWireBody.byteLength,
+      gzip_content_length_bytes: Number(gzipResponse.headers.get("content-length")),
+      gzip_measurement: "raw-loopback-http-entity-body",
+      expanded_response_body_bytes: gzipBody.byteLength,
+      gzip_reduction_percent: Number((
+        (identityResponseBytes - gzipWireBody.byteLength) / identityResponseBytes * 100
+      ).toFixed(2)),
+      identity_duration_ms: performance.now() - identityStartedAt,
+      gzip_duration_ms: performance.now() - gzipStartedAt,
+    };
   }
 
   const request = archiveReadRequest(archiveContext, expected, "presentation");
@@ -2356,11 +2552,15 @@ async function performArchiveReadback(run, runtime, sessionId) {
   const presentationObject = await runtime.bucket.get(catalog.objects.presentation.object_key);
   const resultObject = await runtime.bucket.get(catalog.objects.result.object_key);
   const archiveFormat = archiveConfig.archive_format ?? "gzip";
+  const usesResultReference = archiveFormat === "result-reference" ||
+    archiveFormat === "deflate-raw-result-reference";
   const expectedStorageFormats = archiveFormat === "result-reference"
     ? ["gzip-v1", "result-range-reference-gzip-v1"]
-    : archiveFormat === "gzip"
-      ? ["gzip-v1", "gzip-v1"]
-      : ["identity-v1", "identity-v1"];
+    : archiveFormat === "deflate-raw-result-reference"
+      ? ["deflate-raw-v1", "result-range-reference-gzip-v1"]
+      : archiveFormat === "gzip"
+        ? ["gzip-v1", "gzip-v1"]
+        : ["identity-v1", "identity-v1"];
   if (
     presentationObject?.customMetadata?.fusou_storage_format !== expectedStorageFormats[0] ||
     resultObject?.customMetadata?.fusou_storage_format !== expectedStorageFormats[1]
@@ -2390,10 +2590,11 @@ async function performArchiveReadback(run, runtime, sessionId) {
     },
     session_binding: "VERIFIED",
     archive_storage_format: archiveFormat,
-    result_reference_from_catalog_presentation: archiveFormat === "result-reference" ? "VERIFIED" : "NOT_SELECTED",
-    result_archive_http_ms: archiveHttpMetrics.result.duration_ms,
-    result_archive_http_response_bytes: archiveHttpMetrics.result.response_bytes,
-    result_reference_archive_gets: archiveFormat === "result-reference" ? 2 : 1,
+    result_reference_from_catalog_presentation: usesResultReference ? "VERIFIED" : "NOT_SELECTED",
+    result_archive_http_ms: archiveHttpMetrics.result.gzip_duration_ms,
+    result_archive_http_response_bytes: archiveHttpMetrics.result.gzip_response_body_bytes,
+    archive_http_transfer: archiveHttpMetrics,
+    result_reference_archive_gets: usesResultReference ? 2 : 1,
     oidc_negative_cases: 4,
     archive_negative_cases: 3,
   };
@@ -2449,6 +2650,7 @@ async function performArchiveStorageComparison(run, runtime, sessionId) {
     sourceBucket: runtime.bucket,
     identityBucket: runtime.identityArchiveBucket,
     gzipBucket: runtime.gzipArchiveBucket,
+    deflateRawBucket: runtime.deflateRawArchiveBucket,
     canonicalResultBytes: consumed.bytes,
     record: consumed.record,
     message: comparisonMessage,
@@ -2459,9 +2661,11 @@ async function performArchiveStorageComparison(run, runtime, sessionId) {
   if (!presentationHead || !resultHead) {
     throw new Error("actual Queue archive objects are missing from the source R2 bucket");
   }
-  const resultReference = archiveConfig.archive_format === "result-reference"
+  const usesResultReference = archiveConfig.archive_format === "result-reference" ||
+    archiveConfig.archive_format === "deflate-raw-result-reference";
+  const resultReference = usesResultReference
     ? {
-      format: "result-range-reference-gzip-v1",
+      format: `${presentationHead.customMetadata?.fusou_storage_format}+${resultHead.customMetadata?.fusou_storage_format}`,
       objects: [
         { role: "presentation", size_bytes: presentationHead.size },
         { role: "result-reference", size_bytes: resultHead.size },
@@ -2511,6 +2715,7 @@ async function measureResultRangeReferenceCandidate({
   existingGzipBytes,
 }) {
   const bucket = runtime.gzipArchiveBucket;
+  const deflateRawBucket = runtime.deflateRawArchiveBucket;
   const rssBefore = process.memoryUsage().rss;
   const candidatePrefix = `tlsn-result-range-reference/${archiveConfig.verification_attempt_id}/${randomUUID()}`;
   const presentationKey = `${candidatePrefix}/presentation.bin`;
@@ -2690,16 +2895,150 @@ async function measureResultRangeReferenceCandidate({
     }),
   );
 
+  const deflateRawPrefix = `${candidatePrefix}/deflate-raw`;
+  const deflateRawPresentationKey = `${deflateRawPrefix}/presentation.bin`;
+  const deflateRawResultReferenceKey = `${deflateRawPrefix}/result.reference`;
+  const deflateRawPresentationEncodeStartedAt = performance.now();
+  const deflateRawPresentation = await encodeArchiveStorage(presentationBytes, "deflate-raw");
+  const deflateRawPresentationEncodeMs = performance.now() - deflateRawPresentationEncodeStartedAt;
+  const deflateRawPutStartedAt = performance.now();
+  await deflateRawBucket.put(deflateRawPresentationKey, deflateRawPresentation.bytes, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: {
+      fusou_archive_candidate_format: "deflate-raw-presentation-v1",
+      fusou_canonical_byte_length: String(presentationBytes.byteLength),
+      fusou_canonical_sha256: record.presentation_id,
+      ...deflateRawPresentation.metadata,
+    },
+  });
+  await deflateRawBucket.put(deflateRawResultReferenceKey, encodedReference.bytes, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: {
+      fusou_archive_candidate_format: "result-range-reference-v1",
+      fusou_canonical_result_byte_length: String(resultBytes.byteLength),
+      fusou_canonical_result_sha256: record.result_sha256,
+      fusou_presentation_sha256: record.presentation_id,
+      ...encodedReference.metadata,
+    },
+  });
+  const deflateRawPutMs = performance.now() - deflateRawPutStartedAt;
+  const deflateRawReadStartedAt = performance.now();
+  const [deflateRawPresentationObject, deflateRawResultReferenceObject] = await Promise.all([
+    deflateRawBucket.get(deflateRawPresentationKey),
+    deflateRawBucket.get(deflateRawResultReferenceKey),
+  ]);
+  if (!deflateRawPresentationObject || !deflateRawResultReferenceObject) {
+    throw new Error("raw-deflate Result-reference candidate R2 readback is missing an object");
+  }
+  const [deflateRawPresentationStoredBytes, deflateRawReferenceStoredBytes] = await Promise.all([
+    deflateRawPresentationObject.arrayBuffer(),
+    deflateRawResultReferenceObject.arrayBuffer(),
+  ]);
+  const deflateRawPresentationDecoded = await decodeArchiveStorage(
+    new Uint8Array(deflateRawPresentationStoredBytes),
+    deflateRawPresentationObject.customMetadata,
+  );
+  const deflateRawReferenceDecoded = await decodeArchiveStorage(
+    new Uint8Array(deflateRawReferenceStoredBytes),
+    deflateRawResultReferenceObject.customMetadata,
+  );
+  if (
+    deflateRawPresentationDecoded.format !== "deflate-raw" ||
+    deflateRawReferenceDecoded.format !== "result-reference" ||
+    !Buffer.from(deflateRawPresentationDecoded.bytes).equals(Buffer.from(presentationBytes)) ||
+    !Buffer.from(deflateRawReferenceDecoded.bytes).equals(Buffer.from(referenceBytes)) ||
+    deflateRawPresentationObject.customMetadata.fusou_canonical_sha256 !== record.presentation_id ||
+    deflateRawResultReferenceObject.customMetadata.fusou_canonical_result_sha256 !== record.result_sha256 ||
+    deflateRawResultReferenceObject.customMetadata.fusou_presentation_sha256 !== record.presentation_id
+  ) {
+    throw new Error("raw-deflate Result-reference candidate R2 bytes or metadata are inconsistent");
+  }
+  const deflateRawReadDecodeMs = performance.now() - deflateRawReadStartedAt;
+
+  const deflateRawPresentationPath = join(run, "archive-readback-presentation-deflate-raw.bin");
+  await writePrivateFile(deflateRawPresentationPath, deflateRawPresentationDecoded.bytes);
+  const deflateRawIndependentStartedAt = performance.now();
+  const deflateRawIndependent = await runIndependentRequireInfoCli(
+    deflateRawPresentationPath,
+    run,
+    resultVerificationConfig,
+    session,
+    identity,
+    trust,
+  );
+  const deflateRawIndependentVerifyMs = performance.now() - deflateRawIndependentStartedAt;
+  const deflateRawRestoreStartedAt = performance.now();
+  const deflateRawRestoredResultBytes = await restoreArchivedResultRangeReference({
+    referenceBytes: deflateRawReferenceDecoded.bytes,
+    presentationBytes: deflateRawPresentationDecoded.bytes,
+    unsignedResultCanonicalJson: deflateRawIndependent.unsignedResultCanonicalJson,
+    expectedPresentationSha256: record.presentation_id,
+    expectedResultSha256: record.result_sha256,
+    expectedResultByteLength: resultBytes.byteLength,
+    attachResultSignature: (unsignedJson, signatureBytes) =>
+      attach_verifier_result_signature(unsignedJson, signatureBytes),
+  });
+  const deflateRawMemberId = verifyArchivedResult(
+    deflateRawRestoredResultBytes,
+    deflateRawPresentationDecoded.bytes,
+    resultVerificationConfig,
+    session,
+    identity,
+    record,
+  );
+  if (
+    !Buffer.from(deflateRawRestoredResultBytes).equals(Buffer.from(resultBytes)) ||
+    deflateRawMemberId !== independent.memberId
+  ) {
+    throw new Error("raw-deflate Result-reference did not restore the exact signed Session Result");
+  }
+  const deflateRawRestoreVerifyMs = performance.now() - deflateRawRestoreStartedAt;
+
   const [presentationHead, resultReferenceHead] = await Promise.all([
     bucket.head(presentationKey),
     bucket.head(resultReferenceKey),
   ]);
   const objects = await bucket.list({ prefix: `${candidatePrefix}/`, limit: 10 });
-  if (!presentationHead || !resultReferenceHead || objects.objects.length !== 2) {
+  const [deflateRawPresentationHead, deflateRawResultReferenceHead] = await Promise.all([
+    deflateRawBucket.head(deflateRawPresentationKey),
+    deflateRawBucket.head(deflateRawResultReferenceKey),
+  ]);
+  const deflateRawObjects = await deflateRawBucket.list({ prefix: `${candidatePrefix}/`, limit: 10 });
+  if (
+    !presentationHead ||
+    !resultReferenceHead ||
+    objects.objects.length !== 2 ||
+    !deflateRawPresentationHead ||
+    !deflateRawResultReferenceHead ||
+    deflateRawObjects.objects.length !== 2
+  ) {
     throw new Error("compact Result candidate physical R2 inventory is incomplete");
   }
-  const totalBytes = presentationHead.size + resultReferenceHead.size;
+  const gzipReferenceTotalBytes = presentationHead.size + resultReferenceHead.size;
+  const deflateRawReferenceTotalBytes = deflateRawPresentationHead.size + deflateRawResultReferenceHead.size;
+  if (deflateRawReferenceTotalBytes >= gzipReferenceTotalBytes) {
+    throw new Error("raw-deflate Presentation plus Result-reference did not reduce R2 bytes below gzip");
+  }
   const rssAfter = process.memoryUsage().rss;
+  const gzipReference = {
+    objects: [
+      { role: "presentation", size_bytes: presentationHead.size },
+      { role: "result-range-reference", size_bytes: resultReferenceHead.size },
+    ],
+    object_count: objects.objects.length,
+    total_bytes: gzipReferenceTotalBytes,
+    r2_operations: { put: 2, get: 2, head: 2, list: 1 },
+  };
+  const deflateRawReference = {
+    objects: [
+      { role: "presentation", size_bytes: deflateRawPresentationHead.size },
+      { role: "result-range-reference", size_bytes: deflateRawResultReferenceHead.size },
+    ],
+    object_count: deflateRawObjects.objects.length,
+    total_bytes: deflateRawReferenceTotalBytes,
+    r2_operations: { put: 2, get: 2, head: 2, list: 1 },
+  };
+  const savedBytesVsGzipReference = gzipReferenceTotalBytes - deflateRawReferenceTotalBytes;
   return {
     status: "LOCAL_R2_COMPARISON_COPY",
     same_canonical_pair: true,
@@ -2708,25 +3047,28 @@ async function measureResultRangeReferenceCandidate({
     result_reference_payload_bytes: referenceBytes.byteLength,
     disclosed_range_bytes_replaced: reference.omitted_ranges.decoded_bytes,
     disclosed_range_json_bytes_replaced: reference.omitted_ranges.json_bytes,
-    objects: [
-      { role: "presentation", size_bytes: presentationHead.size },
-      { role: "result-range-reference", size_bytes: resultReferenceHead.size },
-    ],
-    object_count: objects.objects.length,
-    total_bytes: totalBytes,
-    existing_gzip_total_bytes: existingGzipBytes,
-    saved_bytes_vs_gzip: existingGzipBytes - totalBytes,
-    reduction_percent_vs_gzip: Number((
-      (existingGzipBytes - totalBytes) / existingGzipBytes * 100
-    ).toFixed(2)),
-    r2_operations: { put: 2, get: 2, head: 2, list: 1 },
+    gzip_reference: gzipReference,
+    deflate_raw_reference: deflateRawReference,
+    objects: deflateRawReference.objects,
+    object_count: deflateRawReference.object_count,
+    total_bytes: deflateRawReference.total_bytes,
+    existing_gzip_total_bytes: gzipReferenceTotalBytes,
+    saved_bytes_vs_gzip: savedBytesVsGzipReference,
+    reduction_percent_vs_gzip: Number((savedBytesVsGzipReference / gzipReferenceTotalBytes * 100).toFixed(2)),
+    previous_full_result_gzip_total_bytes: existingGzipBytes,
+    r2_operations: deflateRawReference.r2_operations,
     timings_ms: {
       presentation_gzip: presentationEncodeMs,
+      presentation_deflate_raw: deflateRawPresentationEncodeMs,
       result_reference_build_and_gzip: referenceEncodeAndGzipMs,
       r2_put: putMs,
       r2_get_and_decode: readDecodeMs,
       independent_cli_verify: independentVerifyMs,
       restore_signature_receipt_and_session: restoreVerifyMs,
+      deflate_raw_r2_put: deflateRawPutMs,
+      deflate_raw_r2_get_and_decode: deflateRawReadDecodeMs,
+      deflate_raw_independent_cli_verify: deflateRawIndependentVerifyMs,
+      deflate_raw_restore_signature_receipt_and_session: deflateRawRestoreVerifyMs,
       total: performance.now() - candidateStartedAt,
     },
     admin_process_rss_sample_bytes: {
@@ -3736,8 +4078,11 @@ async function archiveStorageComparison(sessionId) {
     result.same_canonical_pair !== true ||
     result.archive_http_later_readback_verified !== true ||
     !(result.gzip.total_bytes < result.identity.total_bytes) ||
+    !(result.deflate_raw.total_bytes < result.gzip.total_bytes) ||
     (result.result_reference &&
-      !(result.result_reference.total_bytes < result.gzip.total_bytes))
+      !(result.result_reference.total_bytes < result.gzip.total_bytes)) ||
+    !(result.compact_result_reference_candidate.deflate_raw_reference.total_bytes <
+      result.compact_result_reference_candidate.gzip_reference.total_bytes)
   ) {
     throw new Error("same-evidence local R2 storage comparison did not verify both canonical forms");
   }
@@ -3789,7 +4134,7 @@ try {
   } else if (command === "archive-storage-comparison" && firstArgument) {
     await archiveStorageComparison(firstArgument);
   } else {
-    console.error("Usage: local-production-queue-test.mjs <prepare-fixture-credentials|configure|configure-archive-readback SESSION_ID [identity|gzip|result-reference]|build-notary|prepare-notary-load-sessions SESSION_ID|issue-session|prepare-fixture [SESSION_ID]|inspect-wasm|diagnostic-tests|serve-web|serve|health|callback-probe|submit SESSION_ID|mismatches JOB_ID processing|mismatches JOB_ID lease|status JOB_ID|redeliver JOB_ID|verify-logs JOB_ID|release JOB_ID|archive-readback SESSION_ID|archive-storage-comparison SESSION_ID>");
+    console.error("Usage: local-production-queue-test.mjs <prepare-fixture-credentials|configure|configure-archive-readback SESSION_ID [identity|gzip|result-reference|deflate-raw-result-reference]|build-notary|prepare-notary-load-sessions SESSION_ID|issue-session|prepare-fixture [SESSION_ID]|inspect-wasm|diagnostic-tests|serve-web|serve|health|callback-probe|submit SESSION_ID|mismatches JOB_ID processing|mismatches JOB_ID lease|status JOB_ID|redeliver JOB_ID|verify-logs JOB_ID|release JOB_ID|archive-readback SESSION_ID|archive-storage-comparison SESSION_ID>");
     process.exitCode = 2;
   }
 } catch (error) {

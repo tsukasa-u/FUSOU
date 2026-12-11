@@ -1,55 +1,94 @@
 # First real APP TLSN testplay: current readiness boundary
 
-## 2026-12-11 Result-reference reader and verification closeout — current status
+## 2026-12-12 Archive transfer and storage closeout — current status
 
-The 169,994 B synthetic response passed the actual Worker `/verify/tlsn`
-Queue path, the Production Durable Object `commitVerifiedResult` catalog, the
-normal RS256 OIDC Archive HTTP route, R2 restoration, Result signature and
-consume-receipt checks, and separate-process `verify_tlsn_require_info`
-verification. The exact 177,139 B Presentation and 229,215 B signed Result
-were recovered; the independent CLI verified the Presentation returned by
-Archive HTTP.
+A 169,994 B synthetic chunked response (18 chunks) passed the Worker
+`/verify/tlsn` Queue path, the Production Durable Object
+`commitVerifiedResult` catalog, RS256 OIDC authorization, Archive readback,
+Result signature and consume-receipt checks, and separate-process
+`verify_tlsn_require_info` verification. R2 returned the exact 177,139 B
+Presentation (SHA-256/base64url
+`SZXeXfok8f83R6g15MMOS2w7LbSs6f_tG8IfIxJZOt8`) and 229,222 B signed Result
+(SHA-256/base64url `ULub2vzS0-KKlyyUONGdhn0NB6NWr-v9zNOLNKWb6_M`).
+The member ID was compared internally and was not logged.
 
-| Same evidence | Presentation | Result | Objects | Total R2 |
+| Same canonical evidence / storage format | Presentation object | Result or reference object | Objects | Total R2 |
 |---|---:|---:|---:|---:|
-| Identity | 177,139 B | 229,215 B | 2 | 406,354 B |
-| Gzip | 29,345 B | 42,003 B | 2 | 71,348 B |
-| Result-reference | 29,345 B | 1,400 B | 2 | 30,745 B |
+| Identity | 177,139 B | 229,222 B | 2 | 406,361 B |
+| Gzip full Result | 4,978 B | 2,541 B | 2 | 7,519 B |
+| Gzip Presentation + Result reference | 4,978 B | 1,411 B | 2 | 6,389 B |
+| Raw-deflate Presentation + Result reference (local candidate) | 4,960 B | 1,411 B | 2 | 6,371 B |
 
-Result-reference is 40,603 B (56.91%) below the same-evidence gzip baseline.
-The R2 values are object-body sizes; the reference format restores the exact
-signed Result from the catalog-pinned Presentation. Queue redelivery did not
-change the catalog or create another successful object.
+The local candidate saves 18 B (0.28%) over gzip Presentation plus the same
+Result reference, with no extra R2 object or readback GET. The selected
+Result-reference pair is 1,148 B (15.27%) below the full-Result gzip pair;
+that larger difference is primarily the reference format, not a Presentation
+codec gain. Both the exact Result bytes and its signature, consume receipt,
+Session/device/challenge binding, and independent CLI verification passed.
+Reading the Result reference requires two R2 GETs (one additional GET versus
+a full Result object).
+
+The Archive response body was also measured without client auto-decompression:
+the compressed entity traveled over a raw loopback HTTP socket and its
+`Content-Length` equaled the received body length. Presentation was
+238,898 B identity / 6,941 B gzip (97.09% smaller); Result was 308,342 B
+identity / 4,981 B gzip (98.38% smaller). Expanded gzip bodies verified
+against the same catalog and canonical objects. Identity requests used the
+actual Miniflare Worker route; Miniflare transparently expands gzip, so the
+encoded-body measurement uses the same Archive handler on the local loopback
+adapter with the real local DO/R2 bindings and pinned OIDC verifier. These
+are entity-body lengths, not TLS or packet overhead.
+
+Archive readback times were 60.98 ms / 34.85 ms for Presentation identity /
+gzip and 264.20 ms / 195.58 ms for Result identity / gzip. In the isolated
+R2 comparison, gzip Presentation encode took 0.78 ms and raw-deflate encode
+0.84 ms; Result-reference construction plus gzip took 23.36 ms. The candidate
+used 12.97 ms / 11.99 ms for PUT and
+11.29 ms / 14.64 ms for GET+decode (gzip / raw-deflate Presentation).
+Separate CLI verification took about 124 ms and signature/receipt/Session
+restoration about 28–29 ms. Coordinator-process RSS samples were
+402,321,408 B before and 390,721,536 B after; peak RSS and Worker isolate
+memory were not measured.
+
+Four OIDC and three Archive HTTP negative cases passed; changed catalog
+digests, signature tampering, truncated gzip, and unacceptable encodings were
+rejected. Queue redelivery was acknowledged without changing the catalog or
+R2 object count (2 before and after). Focused archive regressions passed 9/9,
+and Worker/coordinator type checks passed.
 
 The 4 KiB BLAKE3 / batch-1 /
 `MALLOC_TRIM_THRESHOLD_=4194304` profile completed ten full-size synthetic
 Sessions on one long-lived Notary under one logical CPU, no swap, and
 200,000,000 B caps for both Prover and Notary: 10/10 independently verified.
 Peak memory was 165,416,960 B for Prover and 154,714,112 B for Notary; the
-exchange-time median was 17.523 s.
+exchange-time median was 17.523 s. `verify-logs` passed for a separate
+negative Queue job with rejection during WASM verification and no successful
+Result; failure classification remains `unknown`.
 
-`verify-logs` passed for a separate negative Queue job: the actual consumer
-rejected it during WASM verification and created no successful Result.
-Failure classification remains `unknown`. The prior current-source WASM
-passed local input/artifact consistency using wasm-pack 0.15.1,
-wasm-bindgen 0.2.128, wasm-opt 133, Rust 1.98.1, and Clang 18.1.3, but its
-source tree was dirty, so clean-commit binding was **not verified**. This is
-distinct from the older saved artifact's wasm-opt 117 and stale source
-fingerprints.
+The Queue run used the local WASM digest
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY` (801,966 B). A final
+clean-commit build and source binding for the candidate implementation are
+**pending**; the earlier dirty-tree consistency check is not a substitute.
+The older saved artifact's wasm-opt 117 and candidate CI's wasm-opt 133
+remain distinct.
 
 | Requirement | Current result |
 |---|---|
-| Actual Queue/DO/OIDC Archive HTTP and independent CLI | **Met locally with synthetic data** |
-| Same-evidence physical R2 comparison | **Met: 406,354 B identity, 71,348 B gzip, 30,745 B Result-reference** |
+| Queue/DO/OIDC Archive readback and independent CLI | **Met locally with synthetic data** |
+| Same-evidence R2 comparison | **Met: 406,361 B identity; 7,519 B full gzip; 6,371 B Result-reference candidate** |
+| Archive HTTP gzip entity size | **Met: 6,941 B Presentation; 4,981 B Result; raw loopback Content-Length matched** |
 | Long-lived Notary under per-role 200,000,000 B caps | **Met: 10/10 Sessions** |
 | Queue negative and `verify-logs` | **Met; WASM-stage rejection, safe diagnostic `unknown`** |
-| Clean-commit WASM source binding | **Pending; prior result was local consistency only** |
+| Clean-commit WASM source binding | **Pending; final build remains to be run** |
 
 These are local synthetic results. Product Sparse remains disabled, APP
 remains Complete-only, and Complete v2 / Sparse v3, Stage A/B/C, Production
 acceptance, and production archive settings remain unchanged. See the
-[implementation plan](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md)
+[implementation plan](../../docs/implementation-plans/tlsn-sparse-first-testplay-follow-up.md),
+[detailed local verification record](../../docs/implementation-plans/tlsn-sparse-proof-local-verification.md),
 and [experiment rerun record](experiments/sparse-proof-study/README.md).
+
+## Historical 2026-12-11 Result-reference reader and verification closeout
 
 ## Historical 2026-12-10 DO/OIDC readback, Result compaction, and MPC latency — partial
 

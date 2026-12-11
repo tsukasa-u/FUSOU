@@ -1,5 +1,81 @@
 # 初回テストプレイ後のSparse実装と未完了要件
 
+## 2026-12-12 同一証拠のArchive保存・転送最適化
+
+169,994 B・18チャンクの合成 `require_info` から得た同一の
+177,139 B Presentation と229,222 B署名済みResultを固定し、実Queue、
+実DOの `commitVerifiedResult` catalog、RS256 OIDC、Archive readback、
+R2読戻し、別プロセスCLIまで検証した。PresentationとResultのSHA-256
+(base64url)はそれぞれ
+`SZXeXfok8f83R6g15MMOS2w7LbSs6f_tG8IfIxJZOt8` と
+`ULub2vzS0-KKlyyUONGdhn0NB6NWr-v9zNOLNKWb6_M`。生のmember IDは出力していない。
+
+| 同一証拠の保存形式 | Presentation | Result / reference | R2 object数 | R2合計 |
+|---|---:|---:|---:|---:|
+| identity | 177,139 B | 229,222 B | 2 | 406,361 B |
+| full Result gzip | 4,978 B | 2,541 B | 2 | 7,519 B |
+| gzip Presentation + Result reference | 4,978 B | 1,411 B | 2 | 6,389 B |
+| raw-deflate Presentation + Result reference | 4,960 B | 1,411 B | 2 | 6,371 B |
+
+Result referenceは同じcatalogが固定するPresentationから、元のResultを
+完全復元する。署名、consume receipt、Session/device/challenge結合、独立CLIを
+確認した。Result読戻しは2 GET（full Result objectより1 GET追加）。raw-deflate
+Presentationはgzipより18 B (0.28%)小さく、オブジェクト数・GET数を増やさない。
+この差は小さいためローカル候補としてのみ採用し、製品既定値は変えない。
+
+Archive HTTPの同じcanonical応答は、Presentation 238,898 B、
+Result 308,342 B (identity) から、それぞれ6,941 B、4,981 B (gzip)へ減った
+(97.09%、98.38%)。gzip bodyはraw loopback HTTP entityとして受信し、
+`Content-Length`と受信bytesが一致した。identityは実Miniflare Worker route、
+圧縮body計測は同じArchive handler・実local DO/R2 binding・通常OIDC verifierの
+loopback adapterを使う。したがってTLS/packet overheadやCloudflare isolate
+memoryの計測ではない。読戻し時間はPresentation 60.98/34.85 ms、
+Result 264.20/195.58 ms (identity/gzip)。R2比較のprocess RSS sampleは
+402,321,408 B before、390,721,536 B afterで、peakは未計測。Result-reference
+構築とgzipは23.36 ms。raw-deflate/gzip PresentationのR2 PUTは11.99/12.97 ms、
+GET+decodeは14.64/11.29 ms、独立CLIは約124 ms、署名・receipt・Session復元は約28–29 ms。
+
+Result-referenceのraw-deflate候補はgzip Presentation+referenceより18 B少ない
+一方、基準候補の再現は2回で一致した。Node processのbefore/after RSSは補助値で、
+Worker isolate peakではない。R2全量変換やproduction profileの変更は行わない。
+Queue再配送はackされ、catalogとR2 2 objectは不変。Focused archive testsは9/9、
+Worker/coordinator typecheckは成功した。
+
+4 KiB BLAKE3 / batch 1 / `MALLOC_TRIM_THRESHOLD_=4194304` の長寿命Notaryは、
+1論理CPU・swapなし・Prover/Notary各200,000,000 Bで10/10件成功した。
+peakはProver 165,416,960 B、Notary 154,714,112 B、交換時間中央値17.523 s。
+別Sessionの `verify-logs` 負例もWASM段階で拒否、成功Resultなし
+(`unknown` safe diagnostic)。
+
+当該Queue runのWASM digestは
+`nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY` (801,966 B)。
+これから実装候補commitをcleanにし、そのcommitからWASMをbuildして
+`source_commit_binding=VERIFIED` を確認する。dirty-treeでの旧整合性確認と、
+保存済み旧artifactのwasm-opt 117は、候補CIのwasm-opt 133と区別する。
+
+再実行はprivate synthetic run directoryと同じ永続DO/R2状態を使う:
+
+```sh
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+  archive-readback "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+  archive-storage-comparison "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+  redeliver "$JOB_ID"
+node --test \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/archive-storage.test.mjs \
+  packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-archive-storage-comparison.test.mjs
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER typecheck
+pnpm --dir packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR typecheck
+```
+
+ローカル合成試験だけを更新した。Complete v2 / Sparse v3、APPのComplete-only
+preflight、Production settings、Stage A/B/C、Production acceptanceは変更しない。
+追加の測定と最終provenanceは
+[Readiness](../../packages/FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md)と
+[experiment rerun record](../../packages/FUSOU-TLSN-VERIFIER/experiments/sparse-proof-study/README.md)
+に記録する。
+
 ## 2026-12-08 最適化結果と採用状態
 
 後続の同一合成入力比較で、意味検証とNotary-signed transcriptへの結合まで行った最良の

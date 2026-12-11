@@ -146,6 +146,7 @@ test("local archive comparison measures R2 bytes and verifies the later Archive 
     sourceBucket,
     identityBucket: memoryR2Bucket(),
     gzipBucket: memoryR2Bucket(),
+    deflateRawBucket: memoryR2Bucket(),
     record,
     message,
     alternatePair: { record: alternateRecord, message: alternateMessage },
@@ -158,11 +159,21 @@ test("local archive comparison measures R2 bytes and verifies the later Archive 
   assert.equal(comparison.other_session_presentation_rejected, true);
   assert.equal(comparison.other_session_result_rejected, true);
   assert.equal(comparison.mismatched_session_rejected, true);
+  assert.equal(comparison.unacceptable_archive_encoding_rejected, true);
   assert.equal(comparison.identity.object_count, 2);
   assert.equal(comparison.gzip.object_count, 2);
+  assert.equal(comparison.deflate_raw.object_count, 2);
   assert.equal(comparison.identity.r2_operations.put, 2);
-  assert.equal(comparison.gzip.r2_operations.get, 4);
+  assert.equal(comparison.gzip.r2_operations.get, 6);
   assert.ok(comparison.gzip.total_bytes < comparison.identity.total_bytes);
+  assert.ok(comparison.deflate_raw.total_bytes < comparison.gzip.total_bytes);
+  for (const role of ["presentation", "result"]) {
+    assert.ok(
+      comparison.gzip.archive_http_transfer[role].gzip_response_body_bytes <
+      comparison.gzip.archive_http_transfer[role].identity_response_body_bytes,
+    );
+    assert.ok(comparison.gzip.archive_http_transfer[role].gzip_reduction_percent > 0);
+  }
   assert.equal(
     comparison.identity.restored.presentation.sha256,
     comparison.gzip.restored.presentation.sha256,
