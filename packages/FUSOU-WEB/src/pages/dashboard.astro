@@ -8,14 +8,24 @@ import type { AuthResponse, User } from "@supabase/supabase-js";
 import { env as cfEnv } from "cloudflare:workers";
 
 const isStorybook = Astro.props["storybook"] === true;
-let accountUser: Pick<User, "app_metadata" | "user_metadata" | "email"> | null =
-  isStorybook
-    ? {
-        app_metadata: { provider: "google" },
-        user_metadata: { name: "Storybook User" },
-        email: "storybook@example.invalid",
-      }
-    : null;
+let accountUser: Pick<
+  User,
+  "app_metadata" | "user_metadata" | "email" | "is_anonymous"
+> | null = isStorybook
+  ? {
+      app_metadata: { provider: "google" },
+      user_metadata: { name: "Storybook User" },
+      email: "storybook@example.invalid",
+      is_anonymous: false,
+    }
+  : null;
+
+function isDeviceAuthUser(
+  user: Pick<User, "app_metadata" | "is_anonymous">,
+): boolean {
+  const provider = user.app_metadata?.provider?.trim().toLowerCase();
+  return Boolean(user.is_anonymous) || !provider || provider === "anonymous";
+}
 
 function providerInitial(provider?: string): string {
   return (provider?.trim()?.charAt(0) || "?").toUpperCase();
@@ -60,6 +70,8 @@ if (!isStorybook) {
 if (!accountUser) {
   return Astro.redirect("/auth/signin");
 }
+
+const isDeviceAuth = isDeviceAuthUser(accountUser);
 ---
 
 <Layout title="dashboard">
@@ -77,16 +89,60 @@ if (!accountUser) {
         <div class="rounded-lg bg-base-200/50 p-4">
           <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div class="flex items-center gap-4">
-              <span
-                class="grid size-10 place-items-center rounded-full bg-base-300 text-sm font-bold text-base-content"
-                title={accountUser.app_metadata.provider || "provider"}
-              >
-                {providerInitial(accountUser.app_metadata.provider)}
-              </span>
-              <div>
-                <div>{accountUser.user_metadata?.["name"] || "User"}</div>
-                <div class="text-xs font-semibold opacity-60">
-                  {accountUser.email}
+              {
+                isDeviceAuth ? (
+                  <span
+                    class="grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-secondary-content"
+                    title="デバイス認証（このブラウザのみ）"
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      class="size-5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="2" y="3" width="20" height="14" rx="2" />
+                      <path d="M8 21h8" />
+                      <path d="M12 17v4" />
+                    </svg>
+                  </span>
+                ) : (
+                  <span
+                    class="grid size-10 shrink-0 place-items-center rounded-full bg-base-300 text-sm font-bold text-base-content"
+                    title={accountUser.app_metadata.provider || "provider"}
+                  >
+                    {providerInitial(accountUser.app_metadata.provider)}
+                  </span>
+                )
+              }
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-semibold">
+                    {
+                      isDeviceAuth
+                        ? "デバイス認証"
+                        : accountUser.user_metadata?.["name"] || "User"
+                    }
+                  </span>
+                  <span
+                    class={`badge badge-xs whitespace-nowrap shrink-0 ${
+                      isDeviceAuth ? "badge-secondary" : "badge-ghost"
+                    }`}
+                  >
+                    {isDeviceAuth ? "このブラウザのみ" : accountUser.app_metadata.provider || "Account"}
+                  </span>
+                </div>
+                <div class="text-xs font-semibold opacity-60 mt-0.5">
+                  {
+                    isDeviceAuth
+                      ? "Google アカウント未連携・このブラウザのセッションに紐づけ中"
+                      : accountUser.email
+                  }
                 </div>
               </div>
             </div>

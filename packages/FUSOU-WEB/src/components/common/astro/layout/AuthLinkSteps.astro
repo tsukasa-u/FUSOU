@@ -18,102 +18,78 @@ const steps: Array<{
   description: string;
 }> = [
   { id: "1", title: "ゲーム識別子", description: "公開用 UUID に変換" },
-  { id: "2", title: "Google認証", description: "Webアカウントを認証" },
+  { id: "2", title: "連携方法を選択", description: "ブラウザ または Google" },
   { id: "3", title: "関連付け完了", description: "同期を利用可能" },
 ];
 
-function boxClass(status: StepStatus, id: StepId): string {
-  const stateClass = {
-    active: "border-primary bg-primary/10",
-    complete: "border-success bg-success/10",
-    pending: "border-transparent bg-base-200 opacity-50",
-    error: "border-error bg-error/10",
-  }[status];
+function stepItemClass(status: StepStatus, enabled: boolean): string {
+  const colorClass =
+    status === "active" || status === "complete"
+      ? "step-secondary"
+      : status === "error"
+        ? "step-error"
+        : "";
+  const stateClass =
+    status === "active"
+      ? "is-active"
+      : status === "error"
+        ? "is-error"
+        : "";
+  const interactClass = enabled ? "" : "is-disabled";
 
-  return `flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-${id}-box ${stateClass}`;
+  return ["step", colorClass, stateClass, interactClass]
+    .filter(Boolean)
+    .join(" ");
 }
 
-function circleClass(status: StepStatus, id: StepId): string {
-  const stateClass = {
-    active: "bg-primary text-primary-content",
-    complete: "bg-success text-success-content",
-    pending: "bg-base-300 text-base-content",
-    error: "bg-error text-error-content",
-  }[status];
-
-  return `flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-bold step-${id}-circle ${stateClass}`;
+function stepDataContent(status: StepStatus): string | undefined {
+  if (status === "complete") return "✓";
+  if (status === "error") return "✕";
+  return undefined;
 }
 
-function statusIconPath(status: StepStatus): string | null {
-  if (status === "complete") return "M5 13l4 4L19 7";
-  if (status === "error") return "M6 18L18 6M6 6l12 12";
-  return null;
+function titleClass(status: StepStatus): string {
+  if (status === "active") {
+    return "text-xs sm:text-sm leading-5 transition-colors text-base-content font-semibold";
+  }
+  if (status === "complete") {
+    return "text-xs sm:text-sm leading-5 transition-colors text-base-content/85 font-medium";
+  }
+  if (status === "error") {
+    return "text-xs sm:text-sm leading-5 transition-colors text-error font-semibold";
+  }
+  return "text-xs sm:text-sm leading-5 transition-colors text-base-content/55 font-normal";
 }
 ---
 
-<div class="rounded-lg border border-base-300 bg-base-100 p-6">
-  <div class="flex flex-col items-stretch justify-between gap-4 sm:flex-row sm:items-stretch sm:gap-2">
-    {steps.map((step, index) => {
+<div class="rounded-lg border border-base-300 bg-base-100 px-4 py-5 sm:px-6">
+  <ul class="steps steps-horizontal fusou-wizard-steps w-full">
+    {steps.map((step) => {
       const status = statuses[step.id] ?? "pending";
       const enabled = enabledSteps.includes(step.id);
 
       return (
-        <>
+        <li
+          class={stepItemClass(status, enabled)}
+          data-step-item={step.id}
+          data-content={stepDataContent(status)}
+          aria-current={status === "active" ? "step" : undefined}
+        >
           <button
             type="button"
-            class="step-indicator w-full min-w-0 sm:w-0 sm:flex-1"
+            class="step-indicator flex flex-col items-center text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary/50 rounded-md cursor-pointer disabled:cursor-default px-1"
             data-step={step.id}
             disabled={!enabled}
           >
-            <div class={boxClass(status, step.id)}>
-              <div class={circleClass(status, step.id)}>
-                {statusIconPath(status) ? (
-                  <svg
-                    class="h-5 w-5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="3"
-                      d={statusIconPath(status) ?? ""}
-                    ></path>
-                  </svg>
-                ) : (
-                  step.id
-                )}
-              </div>
-              <div class="min-w-0 flex-1 text-left">
-                <div class="text-sm font-semibold leading-5">{step.title}</div>
-                <div class="text-xs leading-4 opacity-70">{step.description}</div>
-              </div>
-            </div>
+            <span data-step-title class={titleClass(status)}>
+              {step.title}
+            </span>
+            <span class="hidden sm:block text-[11px] leading-4 text-base-content/60 mt-0.5">
+              {step.description}
+            </span>
           </button>
-
-          {index < steps.length - 1 && (
-            <div class="hidden shrink-0 self-center text-base-content/30 sm:block">
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                class="h-5 w-5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                aria-hidden="true"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M9 5l7 7-7 7"
-                ></path>
-              </svg>
-            </div>
-          )}
-        </>
+        </li>
       );
     })}
-  </div>
+  </ul>
 </div>
