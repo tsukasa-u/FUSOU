@@ -9,6 +9,7 @@ import {
   createConfigDisclosure,
   useUiConfig,
 } from "../../utility/ui_config.ts";
+import { t } from "../../utility/i18n";
 
 type QuestCompletionStatus = "claimable" | "completed";
 
@@ -182,7 +183,7 @@ export function QuestsComponent() {
   };
 
   const renderCategory = (
-    title: string,
+    title: () => string,
     items: () => QuestView[],
     visible: () => boolean,
     isOpen: () => boolean,
@@ -192,7 +193,7 @@ export function QuestsComponent() {
       <li class="w-150 max-w-full min-w-0">
         <details open={isOpen()} onToggle={onToggle} class="min-w-0 w-full">
           <summary class="text-xs font-semibold text-base-content/80">
-            {title} ({items().length})
+            {title()} ({items().length})
           </summary>
           <ul class="pl-0">
             <For
@@ -219,36 +220,36 @@ export function QuestsComponent() {
           onToggle={onToggleQuests}
           class="min-w-0 w-full"
         >
-          <summary>Quests</summary>
+          <summary>{t("quests.title")}</summary>
           <ul class="pl-0 max-w-[960px]">
             <Show
               when={hasData()}
-              fallback={<li class="text-xs py-2">Loading Quest Data ...</li>}
+              fallback={<li class="text-xs py-2">{t("common.loading")}</li>}
             >
               <MenuFilterBar
                 value={query()}
                 onInput={setQuery}
-                placeholder="Filter quests..."
+                placeholder={t("quests.search_placeholder")}
                 filteredCount={filteredTotalCount()}
                 totalCount={rawTotalCount()}
               />
 
               {renderCategory(
-                "Accepted",
+                () => t("quests.accepted"),
                 accepted,
                 () => uiConfig.quests.show_accepted,
                 isAcceptedOpen,
                 onToggleAccepted,
               )}
               {renderCategory(
-                "Available",
+                () => t("quests.available"),
                 available,
                 () => uiConfig.quests.show_available,
                 isAvailableOpen,
                 onToggleAvailable,
               )}
               {renderCategory(
-                "Completed",
+                () => t("quests.completed"),
                 completed,
                 () => uiConfig.quests.show_completed,
                 isCompletedOpen,

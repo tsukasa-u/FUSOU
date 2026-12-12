@@ -10,6 +10,7 @@ import {
   createConfigDisclosure,
   useUiConfig,
 } from "../../utility/ui_config.ts";
+import { getResolvedLocale, t } from "../../utility/i18n";
 
 function AirBaseSquadronDetails(props: {
   summary: JSX.Element;
@@ -45,19 +46,20 @@ export function AirBasesComponent() {
   });
 
   const getBaseActionLabel = (actionKind?: number): string => {
+    const isJa = getResolvedLocale() === "ja";
     switch (actionKind) {
       case 0:
-        return "Standby";
+        return isJa ? "待機" : "Standby";
       case 1:
-        return "Sortie";
+        return isJa ? "出撃" : "Sortie";
       case 2:
-        return "Defense";
+        return isJa ? "防空" : "Defense";
       case 3:
-        return "Evacuation";
+        return isJa ? "退避" : "Evacuation";
       case 4:
-        return "Rest";
+        return isJa ? "休息" : "Rest";
       default:
-        return "Unknown";
+        return isJa ? "不明" : "Unknown";
     }
   };
 
@@ -65,12 +67,12 @@ export function AirBasesComponent() {
     <>
       <li>
         <details open={isOpen()} onToggle={onToggle}>
-          <summary>Air Base</summary>
+          <summary>{t("airbase.title")}</summary>
           <ul class="pl-0">
             <For
               each={Object.entries(air_bases.bases)}
               fallback={
-                <div class="text-xs py-2">Loading Air Base Data ...</div>
+                <div class="text-xs py-2">{t("airbase.loading")}</div>
               }
             >
               {([base_id, base]) => (

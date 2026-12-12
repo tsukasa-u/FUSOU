@@ -20,7 +20,12 @@ export const SIMULATOR_NON_EDITABLE_STAT_KEYS = new Set([
 export function SimulatorBulkStatControl(props: {
   st: SimulatorStatDef;
   current: () => number;
-  getBounds: () => { lo: number; hi: number };
+  getBounds: () => {
+    lo: number;
+    hi: number;
+    minState?: "observed" | "provisional" | "uncollected";
+    maxProvisional?: boolean;
+  };
   overrideEnabled: () => boolean;
   onValueChange: (value: number) => void;
   onBump: (sign: 1 | -1) => void;
@@ -175,8 +180,36 @@ export function SimulatorBulkStatControl(props: {
                 }}
               />
               <div class="mt-0.5 flex items-center justify-between text-[9px] text-base-content/40 font-mono">
-                <span>min {minVal()}</span>
-                <span>
+                <span
+                  class={
+                    bounds().minState === "provisional"
+                      ? "underline decoration-dotted decoration-warning/80 underline-offset-2 text-warning cursor-help"
+                      : undefined
+                  }
+                  title={
+                    bounds().minState === "uncollected"
+                      ? "パラメータ推移の初期レベルデータが未収集のため下限値が未確定です（スライダー下限は暫定で0から操作可能）"
+                      : bounds().minState === "provisional"
+                        ? "外部データによる仮補完値です。FUSOU-APP の実測データが集まり次第自動で置き換わります"
+                        : undefined
+                  }
+                >
+                  {bounds().minState === "uncollected"
+                    ? "min 未収集"
+                    : `min ${minVal()}`}
+                </span>
+                <span
+                  class={
+                    bounds().maxProvisional
+                      ? "underline decoration-dotted decoration-warning/80 underline-offset-2 text-warning cursor-help"
+                      : undefined
+                  }
+                  title={
+                    bounds().maxProvisional
+                      ? "外部データによる仮補完値です。FUSOU-APP の実測データが集まり次第自動で置き換わります"
+                      : undefined
+                  }
+                >
                   {maxVal() === Infinity
                     ? "max 制限外"
                     : key === "tais"

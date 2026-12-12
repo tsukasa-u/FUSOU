@@ -173,23 +173,24 @@ export function WorkspacePanel(props: { onSelectEntry?: () => void }) {
               </div>
             }
           >
-            <div id="workspace-entry-list" role="list" class="fusou-card overflow-hidden divide-y divide-base-300/60">
-              <For each={ws().entries}>
-                {(entry: ViewerEntry) => {
-                  const isActive = () => ws().activeId === entry.id;
-                  const isDeck = entry.sourceType === "ownDeck";
-                  const hasSnap = hasSnapshotLink(entry);
-                  
-                  return (
-                    <div
-                      data-entry-id={entry.id}
-                      role="listitem"
-                      class={`px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
-                        isActive()
-                          ? "bg-primary/10 border-l-2 border-l-primary"
-                          : "hover:bg-base-200/40"
-                      }`}
-                    >
+            <div class="fusou-card overflow-hidden px-3 py-1">
+              <div id="workspace-entry-list" role="list" class="divide-y divide-base-300/60">
+                <For each={ws().entries}>
+                  {(entry: ViewerEntry) => {
+                    const isActive = () => ws().activeId === entry.id;
+                    const isDeck = entry.sourceType === "ownDeck";
+                    const hasSnap = hasSnapshotLink(entry);
+                    
+                    return (
+                      <div
+                        data-entry-id={entry.id}
+                        role="listitem"
+                        class={`px-2 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                          isActive()
+                            ? "bg-primary/10 border-l-2 border-l-primary rounded-r-md"
+                            : "hover:bg-base-200/40"
+                        }`}
+                      >
                       {/* 左側: 1行目（ワークスペース名・バッジ）＋ 2行目（メモ） */}
                       <div class="min-w-0 flex-1 space-y-0.5">
                         <div class="flex items-center flex-wrap gap-1.5 min-w-0">
@@ -269,7 +270,8 @@ export function WorkspacePanel(props: { onSelectEntry?: () => void }) {
                     </div>
                   );
                 }}
-              </For>
+                </For>
+              </div>
             </div>
           </Show>
         </div>

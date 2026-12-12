@@ -13,6 +13,7 @@ import {
   UserDeviceRevokeTargetRowSchema,
   UserDeviceWebRevokeTargetRowSchema,
   UserDeviceRefreshRowSchema,
+  LinkCodeClaimRequestSchema,
   PendingSyncCompleteRequestSchema,
   SupabaseAccessTokenUserSchema,
 } from "../schemas/anonymous-sync-v2";
@@ -890,6 +891,137 @@ app.post("/anonymous-sync/v2/pending/:token/complete", async (c) => {
     return c.json({ status: "completed", public_id: data.public_id });
   } catch (err) {
     console.error("[anonymous-sync-v2/pending/:token/complete] unexpected error:", err);
+    return c.json({ error: "Internal server error" }, 500);
+  }
+});
+
+// APP-initiated one-time link code creation (no browser polling required).
+app.post("/anonymous-sync/v2/link-code", async (c) => {
+  try {
+    const bodyResult = await readJsonBodyWithinLimit(c.req.raw);
+    if (bodyResult.kind === "too_large") return c.json({ error: "request_too_large" }, 413);
+    if (bodyResult.kind === "invalid_json") return c.json({ error: "invalid_json" }, 400);
+    const parsedBody = PendingSyncCompleteRequestSchema.safeParse(bodyResult.body);
+    if (!parsedBody.success) return c.json({ error: firstSchemaError(parsedBody.error) }, 400);
+
+    const base = resolveBaseConfig(c);
+    if (!base.ok) return c.json({ error: "Server configuration error" }, 500);
+    const supabaseAdmin = createClient(base.config.supabaseUrl, base.config.serviceRoleKey);
+    const rateOk = await consumeRateLimit({
+      supabaseAdmin,
+      keys: [`link-code-create:ip:${requestClientKey(c)}`],
+    });
+    if (!rateOk) return c.json({ error: "Too many requests" }, 429);
+
+    const datasetSecret = resolveDatasetTokenSecret(c);
+    if (!datasetSecret.ok) return c.json({ error: "Server configuration error" }, 500);
+    const tokenValidation = await validateDatasetTokenWithConstraints({
+      token: parsedBody.data.dataset_token,
+      secret: datasetSecret.secret,
+      revocation: {
+        supabaseUrl: base.config.supabaseUrl,
+        serviceRoleKey: base.config.serviceRoleKey,
+      },
+    });
+    if (!tokenValidation.ok || !tokenValidation.token) {
+      return c.json(
+        { error: tokenValidation.error ?? "Invalid or expired dataset_token" },
+        tokenValidation.status ?? 401,
+      );
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const expiresAt = new Date(now.getTime() + 5 * 60 * 1000).toISOString();
+    const linkCode = crypto.randomUUID();
+
+    const cleanupResult = await supabaseAdmin
+      .from("pending_member_syncs")
+      .delete()
+      .lt("expires_at", nowIso);
+    if (cleanupResult.error) {
+      console.warn("[anonymous-sync-v2/link-code] expired row cleanup failed", {
+        error: cleanupResult.error,
+      });
+    }
+
+    const { error } = await supabaseAdmin.from("pending_member_syncs").insert({
+      token: linkCode,
+      public_id: tokenValidation.token.dataset_id,
+      app_instance_id: parsedBody.data.app_instance_id,
+      synced_at: nowIso,
+      expires_at: expiresAt,
+    });
+    if (error) {
+      console.error("[anonymous-sync-v2/link-code] insert failed:", error);
+      return c.json({ error: "Database error" }, 500);
+    }
+
+    return c.json({
+      link_code: linkCode,
+      public_id: tokenValidation.token.dataset_id,
+      expires_at: expiresAt,
+    });
+  } catch (err) {
+    console.error("[anonymous-sync-v2/link-code] unexpected error:", err);
+    return c.json({ error: "Internal server error" }, 500);
+  }
+});
+
+// WEB claims an APP-issued one-time link code (single request, no polling).
+app.post("/anonymous-sync/v2/link-code/claim", async (c) => {
+  try {
+    const contentType = c.req.header("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("application/json")) {
+      return c.json({ error: "invalid_content_type" }, 415);
+    }
+    const bodyResult = await readJsonBodyWithinLimit(c.req.raw);
+    if (bodyResult.kind === "too_large") return c.json({ error: "request_too_large" }, 413);
+    if (bodyResult.kind === "invalid_json") return c.json({ error: "invalid_json" }, 400);
+    const parsedBody = LinkCodeClaimRequestSchema.safeParse(bodyResult.body);
+    if (!parsedBody.success) return c.json({ error: firstSchemaError(parsedBody.error) }, 400);
+
+    const token = normalizeUuidV4(parsedBody.data.link_code);
+    if (!token) return c.json({ error: "invalid_link_code" }, 400);
+
+    const base = resolveBaseConfig(c);
+    if (!base.ok) return c.json({ error: "Server configuration error" }, 500);
+    const supabaseAdmin = createClient(base.config.supabaseUrl, base.config.serviceRoleKey);
+    const rateOk = await consumeRateLimit({
+      supabaseAdmin,
+      keys: [`link-code-claim:ip:${requestClientKey(c)}`],
+    });
+    if (!rateOk) return c.json({ error: "Too many requests" }, 429);
+
+    const { data, error } = await supabaseAdmin
+      .from("pending_member_syncs")
+      .select("public_id, expires_at, synced_at")
+      .eq("token", token)
+      .maybeSingle();
+    if (error) return c.json({ error: "Database error" }, 500);
+    if (!data) return c.json({ error: "link_code_not_found_or_expired" }, 410);
+    if (new Date(data.expires_at).getTime() <= Date.now()) {
+      await supabaseAdmin.from("pending_member_syncs").delete().eq("token", token);
+      return c.json({ error: "link_code_expired" }, 410);
+    }
+    if (!data.public_id || !data.synced_at) {
+      return c.json({ error: "link_code_not_ready" }, 409);
+    }
+
+    setCookie(c, "sb-pending-sync-token", token, {
+      path: "/",
+      httpOnly: true,
+      secure: import.meta.env.PROD,
+      sameSite: "lax",
+      maxAge: 5 * 60,
+    });
+
+    return c.json({
+      status: "completed",
+      public_id: data.public_id,
+    });
+  } catch (err) {
+    console.error("[anonymous-sync-v2/link-code/claim] unexpected error:", err);
     return c.json({ error: "Internal server error" }, 500);
   }
 });

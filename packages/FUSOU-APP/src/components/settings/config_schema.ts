@@ -204,7 +204,7 @@ export const DEFAULT_SERVER_OPTIONS: readonly KcServerOption[] = [
 export const DATA_SENDER_SPECS: readonly DataSenderSpec[] = [
   {
     id: "quest_tree_sender",
-    label: "Quest Tree",
+    label: "Quest Tree (Experimental)",
     description: "Record quest unlock transitions and prerequisites.",
     enableKey: "app.quest_tree_sender.enable",
     localKey: "app.quest_tree_sender.allow_data_to_local",
@@ -242,6 +242,19 @@ export const PRIMARY_CONFIG_SECTIONS: readonly ConfigSectionSpec[] = [
     id: "general",
     title: "General & Appearance",
     fields: [
+      {
+        key: "app.language.locale",
+        label: "Display Language",
+        description:
+          "UI display language for FUSOU. Auto follows your operating system language.",
+        kind: "select",
+        requiresRestart: false,
+        options: [
+          { value: "auto", label: "Auto (Follow OS)" },
+          { value: "ja", label: "日本語 (Japanese)" },
+          { value: "en", label: "English" },
+        ],
+      },
       {
         key: "app.theme.theme",
         label: "Theme",
@@ -1142,23 +1155,25 @@ export const ADVANCED_CONFIG_SECTIONS: readonly ConfigSectionSpec[] = [
     fields: [
       {
         key: "app.database.integration_schedule_cron",
-        label: "Integration Schedule (Cron)",
+        label: "Local Compaction Schedule (Cron)",
         description:
-          '6-field cron expression ("sec min hour day month day_of_week"), e.g. "0 0 * * * *".',
+          '6-field cron expression ("sec min hour day month day_of_week") for compacting local Avro files, e.g. "0 0 * * * *".',
         kind: "text",
         requiresRestart: true,
         cron: true,
         placeholder: "0 0 * * * *",
+        dependsOn: { key: "app.database.allow_data_to_local", equals: true },
       },
       {
         key: "app.database.local.integration_batch_size",
         label: "Local Integration Batch Size",
         description:
-          "Number of records processed per local integration batch (1–10000).",
+          "Number of local Avro files merged per compaction batch (1–10000).",
         kind: "number",
         min: 1,
         max: 10000,
         requiresRestart: false,
+        dependsOn: { key: "app.database.allow_data_to_local", equals: true },
       },
       {
         key: "app.asset_sync.scan_interval_seconds",
@@ -1362,6 +1377,7 @@ export const ADVANCED_CONFIG_SECTIONS: readonly ConfigSectionSpec[] = [
 ];
 
 export const DEFAULT_CONFIG_VALUES: ConfigValuesMap = {
+  "app.language.locale": "auto",
   "app.theme.theme": "light",
   "app.font.font_family": "Noto Sans JP",
   "app.autostart.enable": false,

@@ -3,7 +3,7 @@ use std::{env, path::PathBuf};
 use std::{fs, sync::Mutex, time};
 
 use tauri::{
-    menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
+    menu::{CheckMenuItemBuilder, IconMenuItemBuilder, MenuBuilder, SubmenuBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager,
 };
@@ -19,9 +19,10 @@ use crate::{
             get_response_parse_bidirectional_channel,
             get_scheduler_integrate_bidirectional_channel,
         },
-        cli, logger,
+        cli, logger, tray_icons,
     },
     cmd::{native_cmd, tauri_cmd},
+    i18n::tr,
     integration::discord,
     notify, scheduler,
     storage::integrate,
@@ -134,94 +135,200 @@ fn configure_autostart(app: &tauri::App, autostart_allowed: bool) {
     }
 }
 
-fn setup_tray(
-    app: &tauri::App,
-    shutdown_tx: mpsc::Sender<ShutdownSignal>,
+const MAIN_TRAY_ID: &str = "fusou-main-tray";
+static WEB_LINK_IN_PROGRESS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+struct AtomicFlagResetGuard(&'static std::sync::atomic::AtomicBool);
+
+impl Drop for AtomicFlagResetGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+struct TrayMenuHandles {
+    restart: tauri::menu::IconMenuItem<tauri::Wry>,
+    quit: tauri::menu::IconMenuItem<tauri::Wry>,
+    launch_at_startup: Option<tauri::menu::CheckMenuItem<tauri::Wry>>,
+}
+
+fn build_tray_menu(
+    app: &tauri::AppHandle,
     autostart_allowed: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let danger_ope_sub_menu_title =
-        MenuItemBuilder::with_id("danger-title".to_string(), "Danger Zone")
-            .enabled(false)
-            .build(app)?;
-    let proxy_serve_shutdown =
-        MenuItemBuilder::with_id("proxy-serve-shutdown".to_string(), "Shutdown Proxy Server")
-            .build(app)?;
-    let pac_server_shutdown =
-        MenuItemBuilder::with_id("pac-serve-shutdown".to_string(), "Shutdown PAC Server")
-            .build(app)?;
-    let delete_registry =
-        MenuItemBuilder::with_id("delete-registry".to_string(), "Delete Registry").build(app)?;
+) -> Result<(tauri::menu::Menu<tauri::Wry>, TrayMenuHandles), Box<dyn std::error::Error>> {
+    let danger_ope_sub_menu_title = IconMenuItemBuilder::with_id(
+        "danger-title".to_string(),
+        tr("危険な操作", "Danger Zone"),
+    )
+    .icon(tray_icons::warning())
+    .enabled(false)
+    .build(app)?;
+    let proxy_serve_shutdown = IconMenuItemBuilder::with_id(
+        "proxy-serve-shutdown".to_string(),
+        tr("プロキシサーバーを停止", "Shutdown Proxy Server"),
+    )
+    .icon(tray_icons::stop())
+    .build(app)?;
+    let pac_server_shutdown = IconMenuItemBuilder::with_id(
+        "pac-serve-shutdown".to_string(),
+        tr("PACサーバーを停止", "Shutdown PAC Server"),
+    )
+    .icon(tray_icons::stop())
+    .build(app)?;
+    let delete_registry = IconMenuItemBuilder::with_id(
+        "delete-registry".to_string(),
+        tr("プロキシ設定を削除", "Delete Registry"),
+    )
+    .icon(tray_icons::trash())
+    .build(app)?;
 
     #[cfg(dev)]
-    let open_debug_window =
-        MenuItemBuilder::with_id("open-debug-window".to_string(), "Open Debug Window")
-            .build(app)?;
+    let open_debug_window = IconMenuItemBuilder::with_id(
+        "open-debug-window".to_string(),
+        tr("デバッグウィンドウを開く", "Open Debug Window"),
+    )
+    .icon(tray_icons::debug_bug())
+    .build(app)?;
 
-    let quit = MenuItemBuilder::with_id("quit".to_string(), "Quit").build(app)?;
-    let restart = MenuItemBuilder::with_id("restart".to_string(), "Restart").build(app)?;
-    let title = MenuItemBuilder::with_id("title".to_string(), "FUSOU")
-        .enabled(false)
+    let quit = IconMenuItemBuilder::with_id("quit".to_string(), tr("終了", "Quit"))
+        .icon(tray_icons::power())
         .build(app)?;
-    let external_open_close =
-        MenuItemBuilder::with_id("external-open/close".to_string(), "Open WebView").build(app)?;
-    let main_open_close =
-        MenuItemBuilder::with_id("main-open/close".to_string(), "Open Main Window").build(app)?;
-    // let visit_website = MenuItemBuilder::with_id("visit-website".to_string(), "Visit Website")
-    //     .build(app)?;
-    let open_launch_page =
-        MenuItemBuilder::with_id("open-launch-page".to_string(), "Open Launch Page").build(app)?;
-    let open_license =
-        MenuItemBuilder::with_id("open-license".to_string(), "License Information").build(app)?;
+    let restart = IconMenuItemBuilder::with_id("restart".to_string(), tr("再起動", "Restart"))
+        .icon(tray_icons::restart())
+        .build(app)?;
+    let mut title_builder =
+        IconMenuItemBuilder::with_id("title".to_string(), "FUSOU").enabled(false);
+    if let Some(app_icon) = app.default_window_icon() {
+        title_builder = title_builder.icon(app_icon.clone());
+    }
+    let title = title_builder.build(app)?;
+    let external_open_close = IconMenuItemBuilder::with_id(
+        "external-open/close".to_string(),
+        tr("ゲーム画面を開く", "Open WebView"),
+    )
+    .icon(tray_icons::game_monitor())
+    .build(app)?;
+    let main_open_close = IconMenuItemBuilder::with_id(
+        "main-open/close".to_string(),
+        tr("メインウィンドウを表示/非表示", "Open Main Window"),
+    )
+    .icon(tray_icons::window())
+    .build(app)?;
+    let open_launch_page = IconMenuItemBuilder::with_id(
+        "open-launch-page".to_string(),
+        tr("起動画面を開く", "Open Launch Page"),
+    )
+    .icon(tray_icons::launch())
+    .build(app)?;
+    let open_setup_wizard = IconMenuItemBuilder::with_id(
+        "open-setup-wizard".to_string(),
+        tr("セットアップウィザードを開く", "Open Setup Wizard"),
+    )
+    .icon(tray_icons::wizard())
+    .build(app)?;
+    let link_fusou_web = IconMenuItemBuilder::with_id(
+        "link-fusou-web".to_string(),
+        tr("FUSOU-WEB とアカウント連携", "Link FUSOU-WEB Account"),
+    )
+    .icon(tray_icons::link())
+    .build(app)?;
+    let open_license = IconMenuItemBuilder::with_id(
+        "open-license".to_string(),
+        tr("ライセンス情報", "License Information"),
+    )
+    .icon(tray_icons::info())
+    .build(app)?;
 
-    let open_configs =
-        MenuItemBuilder::with_id("open-configs".to_string(), "Open Configs").build(app)?;
+    let open_configs = IconMenuItemBuilder::with_id(
+        "open-configs".to_string(),
+        tr("設定ファイルを開く", "Open Configs"),
+    )
+    .icon(tray_icons::config_file())
+    .build(app)?;
 
-    let open_log_file =
-        MenuItemBuilder::with_id("open-log-file".to_string(), "Open log file").build(app)?;
+    let open_log_file = IconMenuItemBuilder::with_id(
+        "open-log-file".to_string(),
+        tr("ログファイルを開く", "Open log file"),
+    )
+    .icon(tray_icons::log_file())
+    .build(app)?;
 
-    let external_force_refresh = MenuItemBuilder::with_id(
+    let external_force_refresh = IconMenuItemBuilder::with_id(
         "external-force-refresh".to_string(),
-        "External WebView: Force Repaint",
+        tr("ゲーム画面: 強制再描画", "External WebView: Force Repaint"),
     )
+    .icon(tray_icons::refresh())
     .build(app)?;
 
-    let external_screenshot = MenuItemBuilder::with_id(
+    let external_screenshot = IconMenuItemBuilder::with_id(
         "external-screenshot".to_string(),
-        "External WebView: Screenshot",
+        tr("ゲーム画面: スクリーンショット", "External WebView: Screenshot"),
     )
+    .icon(tray_icons::camera())
     .build(app)?;
 
-    let sync_snapshot =
-        MenuItemBuilder::with_id("sync-snapshot".to_string(), "Sync snapshot").build(app)?;
+    let sync_snapshot = IconMenuItemBuilder::with_id(
+        "sync-snapshot".to_string(),
+        tr("スナップショット同期", "Sync snapshot"),
+    )
+    .icon(tray_icons::sync_cloud())
+    .build(app)?;
 
     let launch_at_startup = if autostart_allowed {
         let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
         Some(
-            CheckMenuItemBuilder::with_id("toggle-autostart".to_string(), "Launch at Startup")
-                .checked(autostart_enabled)
-                .build(app)?,
+            CheckMenuItemBuilder::with_id(
+                "toggle-autostart".to_string(),
+                tr("OS起動時に自動起動", "Launch at Startup"),
+            )
+            .checked(autostart_enabled)
+            .build(app)?,
         )
     } else {
         None
     };
 
-    let intergrate_file =
-        MenuItemBuilder::with_id("intergrate_file".to_string(), "Integrate Cloud File")
-            .build(app)?;
+    let integrate_local_files = if configs::get_user_configs_for_app()
+        .database
+        .get_allow_data_to_local()
+    {
+        Some(
+            IconMenuItemBuilder::with_id(
+                "integrate-local-files".to_string(),
+                tr("ローカルデータファイルを統合", "Compact Local Data Files"),
+            )
+            .icon(tray_icons::layers())
+            .build(app)?,
+        )
+    } else {
+        None
+    };
 
-    let check_update =
-        MenuItemBuilder::with_id("check-update".to_string(), "Check Update").build(app)?;
+    let check_update = IconMenuItemBuilder::with_id(
+        "check-update".to_string(),
+        tr("アップデートを確認", "Check Update"),
+    )
+    .icon(tray_icons::update())
+    .build(app)?;
 
-    let check_session_health =
-        MenuItemBuilder::with_id("check-session-health".to_string(), "Check Session Health")
-            .build(app)?;
+    let check_session_health = IconMenuItemBuilder::with_id(
+        "check-session-health".to_string(),
+        tr("認証セッションを確認", "Check Session Health"),
+    )
+    .icon(tray_icons::shield_check())
+    .build(app)?;
 
-    let force_local_sign_out =
-        MenuItemBuilder::with_id("force-local-sign-out".to_string(), "Force Local Sign Out")
-            .build(app)?;
+    let force_local_sign_out = IconMenuItemBuilder::with_id(
+        "force-local-sign-out".to_string(),
+        tr("ローカルセッションをクリア", "Force Local Sign Out"),
+    )
+    .icon(tray_icons::sign_out())
+    .build(app)?;
 
-    let danger_ope_sub_menu = SubmenuBuilder::new(app, "Danger Zone")
+    let danger_ope_sub_menu = SubmenuBuilder::new(app, tr("危険な操作", "Danger Zone"))
         .item(&danger_ope_sub_menu_title)
+        .separator()
         .item(&proxy_serve_shutdown)
         .item(&pac_server_shutdown)
         .item(&delete_registry);
@@ -231,23 +338,34 @@ fn setup_tray(
 
     let danger_ope_sub_menu = danger_ope_sub_menu.build()?;
 
-    let adavanced_title = MenuItemBuilder::with_id("advanced-title".to_string(), "Advanced")
-        .enabled(false)
-        .build(app)?;
+    let advanced_title = IconMenuItemBuilder::with_id(
+        "advanced-title".to_string(),
+        tr("高度な操作", "Advanced"),
+    )
+    .icon(tray_icons::sliders())
+    .enabled(false)
+    .build(app)?;
 
-    let mut advanced_sub_menu = SubmenuBuilder::new(app, "Advanced");
+    let mut advanced_sub_menu = SubmenuBuilder::new(app, tr("高度な操作", "Advanced"))
+        .item(&advanced_title)
+        .separator();
 
     if let Some(ref launch_at_startup) = launch_at_startup {
         advanced_sub_menu = advanced_sub_menu.item(launch_at_startup);
     }
 
-    let advanced_sub_menu = advanced_sub_menu
+    let mut advanced_sub_menu = advanced_sub_menu
         .item(&open_configs)
         .item(&open_log_file)
         .item(&external_force_refresh)
         .item(&external_screenshot)
-        .item(&sync_snapshot)
-        .item(&intergrate_file)
+        .item(&sync_snapshot);
+
+    if let Some(ref integrate_local_files) = integrate_local_files {
+        advanced_sub_menu = advanced_sub_menu.item(integrate_local_files);
+    }
+
+    let advanced_sub_menu = advanced_sub_menu
         .item(&check_update)
         .item(&check_session_health)
         .item(&force_local_sign_out);
@@ -260,10 +378,11 @@ fn setup_tray(
     let tray_menu = MenuBuilder::new(app)
         .item(&title)
         .separator()
-        // .item(&visit_website)
         .item(&main_open_close)
         .item(&external_open_close)
         .item(&open_launch_page)
+        .item(&open_setup_wizard)
+        .item(&link_fusou_web)
         .item(&open_license)
         .separator()
         .item(&advanced_sub_menu)
@@ -272,9 +391,48 @@ fn setup_tray(
         .item(&quit)
         .build()?;
 
-    app.manage(Mutex::new(main_open_close));
+    Ok((
+        tray_menu,
+        TrayMenuHandles {
+            restart,
+            quit,
+            launch_at_startup,
+        },
+    ))
+}
 
-    let _system_tray = TrayIconBuilder::new()
+pub fn refresh_tray_menu(app: &tauri::AppHandle) {
+    let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) else {
+        return;
+    };
+    let autostart_allowed = configs::get_user_configs_for_app()
+        .autostart
+        .get_enable_autostart();
+    match build_tray_menu(app, autostart_allowed) {
+        Ok((menu, handles)) => {
+            if let Err(err) = tray.set_menu(Some(menu)) {
+                tracing::warn!(error = %err, "Failed to update system tray menu");
+            } else if let Some(state) = app.try_state::<Mutex<TrayMenuHandles>>() {
+                *state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = handles;
+            }
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to rebuild system tray menu");
+        }
+    }
+}
+
+fn setup_tray(
+    app: &tauri::App,
+    shutdown_tx: mpsc::Sender<ShutdownSignal>,
+    autostart_allowed: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (tray_menu, tray_handles) = build_tray_menu(app.handle(), autostart_allowed)?;
+    app.manage(Mutex::new(tray_handles));
+
+    let _system_tray = TrayIconBuilder::with_id(MAIN_TRAY_ID)
         .menu(&tray_menu)
         .tooltip("FUSOU")
         // .icon(tauri::image::Image::new(
@@ -328,16 +486,22 @@ fn setup_tray(
                                 Ok(()) => {
                                     notify::show(
                                         &app_handle,
-                                        "Proxy Server",
-                                        "Proxy server shutdown requested.",
+                                        tr("プロキシサーバー", "Proxy Server"),
+                                        tr(
+                                            "プロキシサーバーの停止を要求しました。",
+                                            "Proxy server shutdown requested.",
+                                        ),
                                     );
                                 }
                                 Err(e) => {
                                     tracing::error!("Failed to shutdown proxy server: {:?}", e);
                                     notify::show(
                                         &app_handle,
-                                        "Proxy Server",
-                                        "Failed to shutdown proxy server.",
+                                        tr("プロキシサーバー", "Proxy Server"),
+                                        tr(
+                                            "プロキシサーバーの停止に失敗しました。",
+                                            "Failed to shutdown proxy server.",
+                                        ),
                                     );
                                 }
                             }
@@ -351,16 +515,22 @@ fn setup_tray(
                                 Ok(()) => {
                                     notify::show(
                                         &app_handle,
-                                        "PAC Server",
-                                        "PAC server shutdown requested.",
+                                        tr("PACサーバー", "PAC Server"),
+                                        tr(
+                                            "PACサーバーの停止を要求しました。",
+                                            "PAC server shutdown requested.",
+                                        ),
                                     );
                                 }
                                 Err(e) => {
                                     tracing::error!("Failed to shutdown PAC server: {:?}", e);
                                     notify::show(
                                         &app_handle,
-                                        "PAC Server",
-                                        "Failed to shutdown PAC server.",
+                                        tr("PACサーバー", "PAC Server"),
+                                        tr(
+                                            "PACサーバーの停止に失敗しました。",
+                                            "Failed to shutdown PAC server.",
+                                        ),
                                     );
                                 }
                             }
@@ -371,16 +541,24 @@ fn setup_tray(
                         native_cmd::remove_pac(&app_handle);
                         notify::show(
                             &app_handle,
-                            "Proxy Settings",
-                            "PAC settings removal command has been executed.",
+                            tr("プロキシ設定", "Proxy Settings"),
+                            tr(
+                                "PAC設定の削除コマンドを実行しました。",
+                                "PAC settings removal command has been executed.",
+                            ),
                         );
                     }
                     "restart" => {
                         crate::window::host::hide_all_windows_for_shutdown(tray.app_handle());
 
-                        let _ = restart.set_enabled(false);
-                        let _ = quit.set_enabled(false);
-                        let _ = adavanced_title.set_enabled(false);
+                        if let Some(state) = tray.app_handle().try_state::<Mutex<TrayMenuHandles>>()
+                        {
+                            let handles = state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let _ = handles.restart.set_enabled(false);
+                            let _ = handles.quit.set_enabled(false);
+                        }
 
                         native_cmd::remove_pac(tray.app_handle());
                         discord::close();
@@ -393,9 +571,13 @@ fn setup_tray(
                     "quit" => {
                         crate::window::host::hide_all_windows_for_shutdown(tray.app_handle());
 
-                        // let _ = main_open_close.set_enabled(false);
-                        let _ = quit.set_enabled(false);
-                        let _ = adavanced_title.set_enabled(false);
+                        if let Some(state) = tray.app_handle().try_state::<Mutex<TrayMenuHandles>>()
+                        {
+                            let handles = state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let _ = handles.quit.set_enabled(false);
+                        }
 
                         native_cmd::remove_pac(tray.app_handle());
 
@@ -407,6 +589,16 @@ fn setup_tray(
                         });
                     }
                     "toggle-autostart" => {
+                        let launch_at_startup = tray
+                            .app_handle()
+                            .try_state::<Mutex<TrayMenuHandles>>()
+                            .and_then(|state| {
+                                state
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .launch_at_startup
+                                    .clone()
+                            });
                         if let Some(launch_at_startup) = &launch_at_startup {
                             match launch_at_startup.is_checked() {
                                 Ok(true) => {
@@ -461,6 +653,68 @@ fn setup_tray(
                             (),
                         );
                     }
+                    "open-setup-wizard" => {
+                        crate::window::host::restore_and_focus_primary_window(tray.app_handle());
+                        let _ = tray.app_handle().emit_to(
+                            "main",
+                            crate::events::OPEN_SETUP_WIZARD,
+                            (),
+                        );
+                    }
+                    "link-fusou-web" => {
+                        if WEB_LINK_IN_PROGRESS
+                            .compare_exchange(
+                                false,
+                                true,
+                                std::sync::atomic::Ordering::SeqCst,
+                                std::sync::atomic::Ordering::SeqCst,
+                            )
+                            .is_err()
+                        {
+                            return;
+                        }
+                        let app_handle = tray.app_handle().clone();
+                        let auth_manager = Arc::clone(
+                            app_handle
+                                .state::<Arc<Mutex<AuthManager<FileStorage>>>>()
+                                .inner(),
+                        );
+                        tauri::async_runtime::spawn(async move {
+                            let in_progress_guard = AtomicFlagResetGuard(&WEB_LINK_IN_PROGRESS);
+                            let result = tauri_cmd::create_web_link_code_internal(
+                                &app_handle,
+                                &auth_manager,
+                            )
+                            .await;
+                            drop(in_progress_guard);
+                            match result {
+                                Ok(res) => {
+                                    if let Err(err) =
+                                        app_handle.opener().open_url(&res.signin_url, None::<&str>)
+                                    {
+                                        notify::show(
+                                            &app_handle,
+                                            tr("FUSOU-WEB 連携エラー", "FUSOU-WEB Link Error"),
+                                            &format!(
+                                                "{}{err}",
+                                                tr(
+                                                    "ブラウザを開けませんでした: ",
+                                                    "Failed to open browser: ",
+                                                )
+                                            ),
+                                        );
+                                    }
+                                }
+                                Err(err) => {
+                                    notify::show(
+                                        &app_handle,
+                                        tr("FUSOU-WEB 連携エラー", "FUSOU-WEB Link Error"),
+                                        &err,
+                                    );
+                                }
+                            }
+                        });
+                    }
                     "open-configs" => {
                         let config_path = get_ROAMING_DIR().join("user").join("configs.toml");
                         let path_str = config_path.to_string_lossy();
@@ -474,12 +728,25 @@ fn setup_tray(
                         let _ = tray.app_handle().opener().open_path(path_str, None::<&str>);
                     }
                     "external-force-refresh" => {
-                        external::force_refresh_focused_external_window(tray.app_handle());
-                        notify::show(
-                            tray.app_handle(),
-                            "External WebView",
-                            "Force repaint has been requested.",
-                        );
+                        if external::force_refresh_focused_external_window(tray.app_handle()) {
+                            notify::show(
+                                tray.app_handle(),
+                                tr("ゲーム画面", "External WebView"),
+                                tr(
+                                    "強制再描画を要求しました。",
+                                    "Force repaint has been requested.",
+                                ),
+                            );
+                        } else {
+                            notify::show(
+                                tray.app_handle(),
+                                tr("ゲーム画面", "External WebView"),
+                                tr(
+                                    "表示中のゲーム画面が見つかりませんでした。",
+                                    "No visible game window was found.",
+                                ),
+                            );
+                        }
                     }
                     "external-screenshot" => {
                         if external::capture_focused_external_window_screenshot(tray.app_handle())
@@ -487,8 +754,11 @@ fn setup_tray(
                         {
                             notify::show(
                                 tray.app_handle(),
-                                "External Screenshot",
-                                "Failed to capture screenshot. Check whether the external WebView is visible and the screenshot directory is writable.",
+                                tr("スクリーンショット", "External Screenshot"),
+                                tr(
+                                    "スクリーンショットの撮影に失敗しました。ゲーム画面が表示されているか、保存先フォルダに書き込み権限があるか確認してください。",
+                                    "Failed to capture screenshot. Check whether the external WebView is visible and the screenshot directory is writable.",
+                                ),
                             );
                         }
                     }
@@ -498,8 +768,11 @@ fn setup_tray(
                         if !configs::get_user_configs_for_app().auth.get_allow_auth() {
                             notify::show(
                                 app_handle,
-                                "Snapshot Sync Disabled",
-                                "Authentication & Cloud Sync is disabled in Settings (app.auth.allow_auth = false).",
+                                tr("スナップショット同期は無効です", "Snapshot Sync Disabled"),
+                                tr(
+                                    "設定で認証とクラウド同期が無効になっています (app.auth.allow_auth = false)。",
+                                    "Authentication & Cloud Sync is disabled in Settings (app.auth.allow_auth = false).",
+                                ),
                             );
                             return;
                         }
@@ -531,8 +804,11 @@ fn setup_tray(
                                 if !has_dataset_token {
                                     notify::show(
                                         &app_handle_clone,
-                                        "Snapshot Sync Skipped",
-                                        "Dataset token not available. Background anonymous sign-in did not succeed."
+                                        tr("スナップショット同期をスキップしました", "Snapshot Sync Skipped"),
+                                        tr(
+                                            "データセットトークンが利用できません。バックグラウンド匿名サインインに失敗しました。",
+                                            "Dataset token not available. Background anonymous sign-in did not succeed.",
+                                        ),
                                     );
                                     return;
                                 }
@@ -544,12 +820,34 @@ fn setup_tray(
                             }
                         });
                     }
-                    "intergrate_file" => {
+                    "integrate-local-files" => {
+                        if !configs::get_user_configs_for_app()
+                            .database
+                            .get_allow_data_to_local()
+                        {
+                            notify::show(
+                                tray.app_handle(),
+                                tr("ローカルデータ統合", "Local Data Compaction"),
+                                tr(
+                                    "ローカルデータ保存が無効のためスキップしました。",
+                                    "Skipped because local data storage is disabled.",
+                                ),
+                            );
+                            return;
+                        }
                         let pending_store =
                             Arc::clone(tray.app_handle().state::<Arc<PendingStore>>().inner());
                         let retry_service =
                             Arc::clone(tray.app_handle().state::<Arc<UploadRetryService>>().inner());
                         integrate::integrate_port_table(pending_store, retry_service);
+                        notify::show(
+                            tray.app_handle(),
+                            tr("ローカルデータ統合", "Local Data Compaction"),
+                            tr(
+                                "ローカルデータファイルの統合を開始しました。",
+                                "Started compacting local data files.",
+                            ),
+                        );
                     }
                     "check-update" => {
                         crate::window::host::show_primary_window(tray.app_handle());
@@ -564,8 +862,11 @@ fn setup_tray(
                             if !configs::get_user_configs_for_app().auth.get_allow_auth() {
                                 notify::show(
                                     &app_handle,
-                                    "Authentication Disabled",
-                                    "Authentication & Cloud Sync is disabled in Settings (app.auth.allow_auth = false)."
+                                    tr("認証は無効です", "Authentication Disabled"),
+                                    tr(
+                                        "設定で認証とクラウド同期が無効になっています (app.auth.allow_auth = false)。",
+                                        "Authentication & Cloud Sync is disabled in Settings (app.auth.allow_auth = false).",
+                                    ),
                                 );
                                 return;
                             }
@@ -579,16 +880,22 @@ fn setup_tray(
                             {
                                 notify::show(
                                     &app_handle,
-                                    "Session Check",
-                                    "Upload dataset token is valid."
+                                    tr("セッション確認", "Session Check"),
+                                    tr(
+                                        "アップロード用データセットトークンは有効です。",
+                                        "Upload dataset token is valid.",
+                                    ),
                                 );
                                 return;
                             }
 
                             notify::show(
                                 &app_handle,
-                                "Session Missing",
-                                "Attempting background anonymous authentication..."
+                                tr("セッション未取得", "Session Missing"),
+                                tr(
+                                    "バックグラウンドで匿名認証を試行しています...",
+                                    "Attempting background anonymous authentication...",
+                                ),
                             );
 
                             try_anonymous_auth(&app_handle).await;
@@ -602,14 +909,20 @@ fn setup_tray(
                             {
                                 notify::show(
                                     &app_handle,
-                                    "Session Recovered",
-                                    "Background anonymous authentication succeeded."
+                                    tr("セッション復旧", "Session Recovered"),
+                                    tr(
+                                        "バックグラウンド匿名認証に成功しました。",
+                                        "Background anonymous authentication succeeded.",
+                                    ),
                                 );
                             } else {
                                 notify::show(
                                     &app_handle,
-                                    "Session Unavailable",
-                                    "Background authentication failed or KanColle member ID is not loaded yet."
+                                    tr("セッション利用不可", "Session Unavailable"),
+                                    tr(
+                                        "バックグラウンド認証に失敗したか、艦これの提督IDがまだ読み込まれていません。",
+                                        "Background authentication failed or KanColle member ID is not loaded yet.",
+                                    ),
                                 );
                             }
                         });
@@ -626,20 +939,24 @@ fn setup_tray(
                                     crate::util::clear_auth_attempt_flag();
                                     notify::show(
                                         &app_handle,
-                                        "Local Sign Out",
-                                        "Local upload tokens cleared. Anonymous authentication will run automatically when needed."
-                                    );
-                                    let _ = app_handle.emit_to(
-                                        "main",
-                                        crate::events::SET_SUPABASE_TOKENS,
-                                        vec![String::new(), String::new()],
+                                        tr("ローカルセッションクリア", "Local Sign Out"),
+                                        tr(
+                                            "ローカルのアップロードトークンをクリアしました。必要に応じて匿名認証が自動実行されます。",
+                                            "Local upload tokens cleared. Anonymous authentication will run automatically when needed.",
+                                        ),
                                     );
                                 }
                                 Err(e) => {
                                     notify::show(
                                         &app_handle,
-                                        "Sign Out Error",
-                                        &format!("Failed to clear local tokens: {e}")
+                                        tr("サインアウトエラー", "Sign Out Error"),
+                                        &format!(
+                                            "{}{e}",
+                                            tr(
+                                                "ローカルトークンのクリアに失敗しました: ",
+                                                "Failed to clear local tokens: ",
+                                            )
+                                        ),
                                     );
                                 }
                             }
@@ -705,7 +1022,10 @@ fn notify_startup(app: &tauri::App) {
     crate::notify::show(
         app.handle(),
         "FUSOU",
-        "FUSOU is running in the background. Use the tray for controls.",
+        tr(
+            "FUSOU はバックグラウンドで実行中です。操作はシステムトレイから行えます。",
+            "FUSOU is running in the background. Use the tray for controls.",
+        ),
     );
 }
 
@@ -720,12 +1040,13 @@ pub fn setup_discord() {
     );
 }
 
-pub fn setup_configs() -> Result<(), Box<dyn std::error::Error>> {
+pub fn setup_configs() -> Result<bool, Box<dyn std::error::Error>> {
     let resources_config_path = get_DEFAULT_CONFIG_PATH();
     let roaming_config_path = get_ROAMING_DIR().join("user").join("configs.toml");
     tracing::info!("open configs: {:?}", roaming_config_path);
     tracing::info!("default configs: {:?}", resources_config_path);
-    if fs::metadata(&roaming_config_path).is_err() {
+    let existed_before_startup = fs::metadata(&roaming_config_path).is_ok();
+    if !existed_before_startup {
         if let Some(parent) = roaming_config_path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -733,7 +1054,7 @@ pub fn setup_configs() -> Result<(), Box<dyn std::error::Error>> {
     }
     let path_str = roaming_config_path.to_string_lossy();
     configs::set_user_config(&path_str)?;
-    Ok(())
+    Ok(existed_before_startup)
 }
 
 pub fn setup_init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -752,7 +1073,7 @@ pub fn setup_init(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(not(dev), check_release))]
     setup_updater(app);
     setup_deep_link(app)?;
-    setup_configs()?;
+    let _ = setup_configs()?;
     let autostart_allowed = configs::get_user_configs_for_app()
         .autostart
         .get_enable_autostart();

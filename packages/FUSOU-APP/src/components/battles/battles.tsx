@@ -57,6 +57,7 @@ import {
   createConfigDisclosure,
   useUiConfig,
 } from "../../utility/ui_config";
+import { t } from "../../utility/i18n";
 
 export function BattlesComponent() {
   const uiConfig = useUiConfig();
@@ -456,12 +457,12 @@ export function BattlesComponent() {
       <li>
         <details open={isOpen()} onToggle={onToggle}>
           <summary class="flex">
-            Battles
+            {t("battles.title")}
             <span class="flex-auto" />
           </summary>
           <Show
             when={show_cell()}
-            fallback={<div class="text-xs pl-4 py-1">No Cell Data ...</div>}
+            fallback={<div class="text-xs pl-4 py-1">{t("battles.loading")}</div>}
           >
             <ul class="pl-0">
               <div class="flex flex-row items-center pl-2">

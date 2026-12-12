@@ -18,6 +18,7 @@ import {
   useOptionalNavigate,
 } from "../utility/location";
 import { isTauri } from "../utility/tauri";
+import { t, type TranslationKey } from "../utility/i18n";
 import { SettingsComponent } from "../components/settings/settings.tsx";
 import { LogViewerComponent } from "../components/logger/log-viewer.tsx";
 import { PolicyPanelComponent } from "../components/policy/policy_panel.tsx";
@@ -35,14 +36,14 @@ export interface StartProps {
 
 type StartTabDefinition = {
   key: StartTabKey;
-  label: string;
+  labelKey: TranslationKey;
 };
 
 const START_TAB_DEFINITIONS: StartTabDefinition[] = [
-  { key: "start", label: "Start" },
-  { key: "settings", label: "Settings" },
-  { key: "logs", label: "Logs" },
-  { key: "policy", label: "Policy" },
+  { key: "start", labelKey: "tabs.start" },
+  { key: "settings", labelKey: "tabs.settings" },
+  { key: "logs", labelKey: "tabs.logs" },
+  { key: "policy", labelKey: "tabs.policy" },
 ];
 
 // Server list fallback defaults
@@ -81,8 +82,12 @@ export function StartPage(props: StartProps = {}) {
   const [openApp, setOpenApp] = createSignal<boolean>(true);
   const [openKancolle, setOpenKancolle] = createSignal<boolean>(true);
   const [server, setServer] = createSignal<number>(-1);
-  const [autoListenLabel, setAutoListenLabel] =
-    createSignal<string>("Auto Listen");
+  const [configuredServerName, setConfiguredServerName] =
+    createSignal<string>("");
+  const autoListenLabel = () =>
+    configuredServerName() !== ""
+      ? configuredServerName()
+      : t("start.auto_listen");
 
   const [pacServerHealth, setPacServerHealth] =
     createSignal<ServerHealthStatus>(-1);
@@ -128,10 +133,10 @@ export function StartPage(props: StartProps = {}) {
       invoke<string>("get_kc_server_name")
         .then((name) => {
           if (import.meta.env.DEV) console.log("name", name);
-          setAutoListenLabel(name !== "" ? name : "Auto Listen");
+          setConfiguredServerName(name);
         })
         .catch(() => {
-          setAutoListenLabel("Auto Listen");
+          setConfiguredServerName("");
         });
     }
   });
@@ -162,12 +167,12 @@ export function StartPage(props: StartProps = {}) {
 
   const mismatchDetail = createMemo(() => {
     if (proxyServerHealth() === 1 && pacServerHealth() === 0) {
-      return "Proxy server is running, but PAC server is stopped. Restart FUSOU from the System Tray.";
+      return t("start.mismatch_pac_stopped");
     }
     if (proxyServerHealth() === 0 && pacServerHealth() === 1) {
-      return "PAC server is running, but Proxy server is stopped. Restart FUSOU from the System Tray.";
+      return t("start.mismatch_proxy_stopped");
     }
-    return "Something went wrong. Restart FUSOU from the System Tray.";
+    return t("start.mismatch_generic");
   });
 
   const isStartDisabled = createMemo(() => {
@@ -218,7 +223,7 @@ export function StartPage(props: StartProps = {}) {
                 aria-selected={activeTab() === tab.key}
                 onClick={() => setActiveTab(tab.key)}
               >
-                {tab.label}
+                {t(tab.labelKey)}
               </button>
             )}
           </For>
@@ -230,46 +235,59 @@ export function StartPage(props: StartProps = {}) {
         <div class="block">
           <div class="bg-base-100 min-h-full">
           <div class="max-w-4xl mx-auto px-6 py-6 space-y-6">
-            <header class="space-y-1">
-              <h1 class="text-2xl font-bold tracking-tight">Launch Options</h1>
-              <p class="text-sm text-base-content/65">
-                Configure proxy routing, choose which windows to open, and
-                launch FUSOU.
-              </p>
+            <header class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div class="space-y-1">
+                <h1 class="text-2xl font-bold tracking-tight">
+                  {t("start.title")}
+                </h1>
+                <p class="text-sm text-base-content/65">
+                  {t("start.subtitle")}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-outline btn-sm shrink-0"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent("fusou-open-setup-wizard"));
+                }}
+              >
+                {t("start.wizard_button")}
+              </button>
             </header>
 
             {/* Proxy Server */}
             <section class="space-y-2.5" id="run-proxy-server-section">
               <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-                Proxy Server
+                {t("start.proxy_section")}
               </h2>
               <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
                 <div class="p-4 space-y-3">
                   <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div class="space-y-0.5 min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5">
-                        <h3 class="text-sm font-semibold">Run Proxy Server</h3>
+                        <h3 class="text-sm font-semibold">
+                          {t("start.run_proxy_title")}
+                        </h3>
                         <Show when={isProxyStackRunning()}>
                           <span class="badge badge-xs badge-success badge-outline">
-                            Already running
+                            {t("start.already_running")}
                           </span>
                         </Show>
                         <Show when={isStateMismatch()}>
                           <span class="badge badge-xs badge-error badge-outline">
-                            State mismatch
+                            {t("start.state_mismatch")}
                           </span>
                         </Show>
                       </div>
                       <p class="text-xs text-base-content/65">
-                        Run the local proxy server to observe response data from
-                        the KanColle server.
+                        {t("start.run_proxy_desc")}
                       </p>
                     </div>
                     <div class="flex items-center justify-end gap-3 shrink-0">
                       <label class="flex items-center gap-2 cursor-pointer text-xs">
                         <span class="text-base-content/75">
-                          <Show when={runProxyServer()} fallback="Off">
-                            On
+                          <Show when={runProxyServer()} fallback={t("common.off")}>
+                            {t("common.on")}
                           </Show>
                         </span>
                         <input
@@ -287,7 +305,7 @@ export function StartPage(props: StartProps = {}) {
 
                   <Show when={isStateMismatch()}>
                     <div class="space-y-2">
-                      <AlertMessage type="error" title="Proxy State Mismatch">
+                      <AlertMessage type="error" title={t("start.mismatch_title")}>
                         {mismatchDetail()}
                       </AlertMessage>
                       <div class="flex justify-end">
@@ -302,8 +320,8 @@ export function StartPage(props: StartProps = {}) {
                             <span class="loading loading-spinner loading-xs" />
                           </Show>
                           {isCheckingStatus()
-                            ? "Checking..."
-                            : "Recheck status"}
+                            ? t("common.checking")
+                            : t("start.recheck_status")}
                         </button>
                       </div>
                     </div>
@@ -316,11 +334,10 @@ export function StartPage(props: StartProps = {}) {
                       for="start-server-select"
                       class="text-sm font-semibold cursor-pointer"
                     >
-                      KanColle Server
+                      {t("start.kc_server_title")}
                     </label>
                     <p class="text-xs text-base-content/65">
-                      Select your server or keep Auto Listen to use the
-                      configured server automatically.
+                      {t("start.kc_server_desc")}
                     </p>
                   </div>
                   <select
@@ -347,21 +364,29 @@ export function StartPage(props: StartProps = {}) {
             {/* Application Windows */}
             <section class="space-y-2.5">
               <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-                Application Windows
+                {t("start.windows_section")}
               </h2>
               <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
                 <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div class="space-y-0.5 min-w-0">
-                    <h3 class="text-sm font-semibold">Open App</h3>
+                    <h3 class="text-sm font-semibold">
+                      {t("start.open_app_title")}
+                    </h3>
                     <p class="text-xs text-base-content/65">
-                      Open the internal FUSOU KanColle data viewer dashboard.
+                      {t("start.open_app_desc")}
                     </p>
                   </div>
                   <label class="flex items-center justify-end gap-2 cursor-pointer text-xs shrink-0">
                     <span class="text-base-content/75">
-                      <Show when={openApp() && runProxyServer()}>On</Show>
-                      <Show when={!openApp() && runProxyServer()}>Off</Show>
-                      <Show when={!runProxyServer()}>Disabled</Show>
+                      <Show when={openApp() && runProxyServer()}>
+                        {t("common.on")}
+                      </Show>
+                      <Show when={!openApp() && runProxyServer()}>
+                        {t("common.off")}
+                      </Show>
+                      <Show when={!runProxyServer()}>
+                        {t("common.disabled")}
+                      </Show>
                     </span>
                     <input
                       type="checkbox"
@@ -375,15 +400,17 @@ export function StartPage(props: StartProps = {}) {
 
                 <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div class="space-y-0.5 min-w-0">
-                    <h3 class="text-sm font-semibold">Open KanColle</h3>
+                    <h3 class="text-sm font-semibold">
+                      {t("start.open_kc_title")}
+                    </h3>
                     <p class="text-xs text-base-content/65">
-                      Open the KanColle game page in the built-in WebView.
+                      {t("start.open_kc_desc")}
                     </p>
                   </div>
                   <label class="flex items-center justify-end gap-2 cursor-pointer text-xs shrink-0">
                     <span class="text-base-content/75">
-                      <Show when={openKancolle()} fallback="Off">
-                        On
+                      <Show when={openKancolle()} fallback={t("common.off")}>
+                        {t("common.on")}
                       </Show>
                     </span>
                     <input
@@ -401,11 +428,10 @@ export function StartPage(props: StartProps = {}) {
             <section class="pt-2 space-y-3 text-center" id="start-button">
               <div class="space-y-1">
                 <h2 class="text-sm font-semibold text-base-content">
-                  Ready to Launch?
+                  {t("start.ready_title")}
                 </h2>
                 <p class="text-xs text-base-content/65">
-                  Review your proxy and window options above. Click Start to
-                  launch the selected services and windows.
+                  {t("start.ready_desc")}
                 </p>
               </div>
               <div class="flex justify-center">
@@ -423,12 +449,12 @@ export function StartPage(props: StartProps = {}) {
                           class="h-4 w-4 shrink-0"
                           aria-hidden="true"
                         />
-                        <span>Start</span>
+                        <span>{t("start.launch_button")}</span>
                       </>
                     }
                   >
                     <span class="loading loading-spinner loading-sm" />
-                    Launching...
+                    {t("start.launching")}
                   </Show>
                 </button>
               </div>

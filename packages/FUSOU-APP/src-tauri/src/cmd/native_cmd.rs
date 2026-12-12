@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::i18n::tr;
 use crate::notify;
 use crate::util::{get_CMD_DIR, get_ROAMING_DIR};
 
@@ -56,8 +57,11 @@ where
             tracing::warn!("add_pac failed: {err}");
             notify::show(
                 &app_handle,
-                "Proxy Setup Failed",
-                "Failed to apply PAC settings. Please retry and check your system proxy permissions.",
+                tr("プロキシ設定に失敗しました", "Proxy Setup Failed"),
+                tr(
+                    "PAC設定の適用に失敗しました。システムプロキシの権限を確認して再試行してください。",
+                    "Failed to apply PAC settings. Please retry and check your system proxy permissions.",
+                ),
             );
         }
     });
@@ -74,8 +78,11 @@ where
             tracing::warn!("remove_pac failed: {err}");
             notify::show(
                 &app_handle,
-                "Proxy Cleanup Failed",
-                "Failed to remove PAC settings. Please check your system proxy configuration.",
+                tr("プロキシ設定の解除に失敗しました", "Proxy Cleanup Failed"),
+                tr(
+                    "PAC設定の削除に失敗しました。システムプロキシ設定を確認してください。",
+                    "Failed to remove PAC settings. Please check your system proxy configuration.",
+                ),
             );
         }
     });
@@ -102,8 +109,11 @@ where
             tracing::warn!("add_store path resolution failed: {err}");
             notify::show(
                 app,
-                "Certificate Installation Failed",
-                "Certificate path configuration is invalid for current mode. Please check configs.toml.",
+                tr("証明書のインストールに失敗しました", "Certificate Installation Failed"),
+                tr(
+                    "現在のモードに対する証明書パス設定が無効です。configs.toml を確認してください。",
+                    "Certificate path configuration is invalid for current mode. Please check configs.toml.",
+                ),
             );
             return false;
         }
@@ -116,8 +126,11 @@ where
             tracing::warn!("add_store failed: {err}");
             notify::show(
                 app,
-                "Certificate Installation Failed",
-                "Failed to install the local CA certificate. Please retry and check your permissions.",
+                tr("証明書のインストールに失敗しました", "Certificate Installation Failed"),
+                tr(
+                    "ローカルCA証明書のインストールに失敗しました。権限を確認して再試行してください。",
+                    "Failed to install the local CA certificate. Please retry and check your permissions.",
+                ),
             );
             false
         }

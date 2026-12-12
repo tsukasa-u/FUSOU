@@ -113,7 +113,7 @@ export function SimulatorAirBaseCard(props: { index: number }): JSX.Element {
 
   return (
     <div class="border border-base-200 rounded-lg overflow-hidden">
-      <div class="px-3 py-1.5 bg-base-200/30 border-b border-base-200/50 flex items-center justify-between gap-2">
+      <div class="px-3 py-1.5 bg-base-200/35 flex items-center justify-between gap-2">
         <span class="text-xs font-bold text-base-content/40">
           第{props.index + 1}基地
         </span>
@@ -133,7 +133,7 @@ export function SimulatorAirBaseCard(props: { index: number }): JSX.Element {
             : ""}
         </span>
       </div>
-      <div class="divide-y divide-base-200/50">
+      <div class="px-2 divide-y divide-base-200/50">
         <Index each={AIRBASE_EQUIP_SLOT_INDEXES}>
           {(slotIdx) => {
             const i = slotIdx();

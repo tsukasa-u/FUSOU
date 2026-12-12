@@ -48,74 +48,114 @@ const returnTo = validateInternalReturnPath(
 
     <AuthPageSection
       title="連携ステップ"
-      description="ゲーム識別子の同期、Google 認証、関連付け完了の順に進みます。"
+      description="連携コードの確認、連携方法（ブラウザ限定／Google アカウント）の選択、関連付け完了の順に進みます。"
     >
       <AuthLinkSteps />
     </AuthPageSection>
 
       <!-- Step Content -->
       <div class="rounded-lg border border-base-300 bg-base-100 p-6">
-        <!-- Step 1: Sync game identifier -->
+        <!-- Step 1: Link game identifier via one-time code -->
         <div id="step-1-content" class="step-content">
-          <h2 class="text-xl font-bold mb-3">ゲーム識別子を同期</h2>
+          <h2 class="text-xl font-bold mb-3">ゲーム識別子を連携</h2>
           <p class="text-sm text-base-content/70 mb-4 leading-relaxed">
-            FUSOU-APP からゲームの `member_id` を受け取り、公開用のランダム UUID に置き換えて保存します。
+            FUSOU-APP のシステムトレイ <strong>「FUSOU-WEB とアカウント連携」</strong>、または設定画面の <strong>「FUSOU-WEB アカウント連携」</strong> から開くと自動で次のステップへ進みます。別のブラウザや端末から連携する場合は、アプリで発行した連携コードを下に貼り付けてください。
           </p>
 
           <AlertBox type="info" title="識別子の扱い" class="mb-4 text-sm">
-            これは Web アカウントと識別子を関連付ける処理であり、ゲームアカウントの厳密な本人確認を行うものではありません。
+            これは Web アカウントと公開用 UUID を関連付ける処理であり、ゲームアカウントの厳密な本人確認を行うものではありません。
           </AlertBox>
 
-          <button
-            id="sync_member_id_button"
-            class="btn btn-primary w-full mb-4"
-          >
-            <svg
-              class="w-5 h-5"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
+          <form id="link_code_form" class="space-y-3 mb-4">
+            <div class="space-y-1.5">
+              <label
+                for="link_code_input"
+                class="text-xs font-semibold text-base-content/80 block"
+              >
+                連携コード（有効期限 5 分）
+              </label>
+              <input
+                id="link_code_input"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx"
+                class="input input-bordered w-full font-mono text-sm"
+              />
+            </div>
+
+            <button
+              id="claim_link_code_button"
+              type="submit"
+              class="btn btn-primary w-full"
             >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              ></path>
-            </svg>
-            FUSOUアプリと同期
-          </button>
+              連携コードを確認して次へ
+            </button>
+          </form>
 
           <div id="sync_success" class="hidden mb-4">
-            <AlertBox type="success" title="同期しました" class="text-sm">
-              ゲーム識別子を同期しました。公開用 UUID として管理されます。
+            <AlertBox type="success" title="連携コードを確認しました" class="text-sm">
+              ゲーム識別子を確認しました。公開用 UUID として管理されます。
               <div id="member_id_display" class="mt-1 text-xs font-mono opacity-70"></div>
             </AlertBox>
           </div>
 
           <div id="sync_error" class="hidden mb-4">
-            <AlertBox type="error" title="同期に失敗しました" class="text-sm">
+            <AlertBox type="error" title="連携コードの確認に失敗しました" class="text-sm">
               <p>
-                FUSOUアプリが起動していることを確認し、「もう一度同期」ボタンを押してください。
+                FUSOU-APP の「設定」画面で新しい連携コードを発行し、もう一度お試しください。
               </p>
-              <p id="error_message" class="mt-2"></p>
+              <p id="error_message" class="mt-2 font-mono text-xs"></p>
             </AlertBox>
           </div>
         </div>
 
-        <!-- Step 2: Authenticate Web account -->
-        <div id="step-2-content" class="step-content hidden">
-          <h2 class="text-xl font-bold mb-3">Googleアカウント認証</h2>
-          <p class="text-sm text-base-content/70 mb-4">
-            Google アカウントで認証し、同期したゲーム識別子を Web アカウントに関連付けます。
-          </p>
+        <!-- Step 2: Choose linking method (Browser-only vs Google Account) -->
+        <div id="step-2-content" class="step-content hidden space-y-4">
+          <div>
+            <h2 class="text-xl font-bold mb-2">連携方法を選択</h2>
+            <p class="text-sm text-base-content/70">
+              このブラウザだけで使う場合は Google ログイン不要です。スマホや別 PC からも見たい場合は Google アカウントで連携してください。
+            </p>
+          </div>
 
-          <AlertBox type="info" title="Google認証について" class="mb-4 text-sm">
-            Google 認証は Web アカウントの認証に使用します。ゲームアカウントの本人確認を意味しません。
-          </AlertBox>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Option A: Browser / Device-bound linking (no Google login) -->
+            <div class="rounded-lg border border-primary/50 bg-primary/5 p-4 flex flex-col justify-between gap-4">
+              <div class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="text-base font-bold">このブラウザだけで連携</h3>
+                  <span class="badge badge-sm badge-primary whitespace-nowrap shrink-0">
+                    ログイン不要
+                  </span>
+                </div>
+                <p class="text-xs text-base-content/70 leading-relaxed">
+                  Google アカウントを使わず、このブラウザのセッションに直接紐づけます。Cookie を削除した場合や別端末から見る場合は、再度アプリから連携してください。
+                </p>
+              </div>
+              <button
+                id="link_device_only_button"
+                type="button"
+                class="btn btn-primary w-full"
+              >
+                このブラウザで連携を完了
+              </button>
+            </div>
 
-          <form action="/api/local_auth/signin" method="post" class="mb-4">
+            <!-- Option B: Google Account linking (multi-device) -->
+            <div class="rounded-lg border border-base-300 bg-base-100 p-4 flex flex-col justify-between gap-4">
+              <div class="space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="text-base font-bold">Google アカウントで連携</h3>
+                  <span class="badge badge-sm badge-ghost whitespace-nowrap shrink-0">
+                    複数端末対応
+                  </span>
+                </div>
+                <p class="text-xs text-base-content/70 leading-relaxed">
+                  Google アカウントに永続的に紐づけます。スマホや別 PC、Cookie 削除後も同じアカウントでログインすればデータを閲覧できます。
+                </p>
+              </div>
+              <form action="/api/local_auth/signin" method="post">
             <input
               type="hidden"
               name="app_origin"
@@ -127,7 +167,7 @@ const returnTo = validateInternalReturnPath(
               type="submit"
               name="provider"
               value="google"
-              class="btn btn-primary h-12 w-full flex items-center gap-2 font-semibold"
+              class="btn btn-outline w-full flex items-center justify-center gap-2 font-semibold"
             >
               <svg
                 aria-label="Google logo"
@@ -158,39 +198,46 @@ const returnTo = validateInternalReturnPath(
               <span>Googleで連携</span>
             </button>
           </form>
+            </div>
+          </div>
+
+          <div id="device_link_error" class="hidden">
+            <AlertBox type="error" title="ブラウザ連携に失敗しました" class="text-sm">
+              <p id="device_link_error_message" class="font-mono text-xs"></p>
+            </AlertBox>
+          </div>
 
           <button
             id="back_to_step_1"
+            type="button"
             class="btn btn-ghost w-full"
           >
             ← 前のステップへ戻る
           </button>
         </div>
 
-        <!-- Step 3: Association complete -->
+        <!-- Step 3: Association complete (browser-only device link) -->
         <div id="step-3-content" class="step-content hidden">
           <h2 class="text-xl font-bold mb-3">関連付けが完了しました</h2>
           <p class="text-sm text-base-content/70 mb-4">
-            ゲーム識別子と Web アカウントの関連付けが完了しました。複数の端末から同じ dataset を利用できます。
+            ゲーム識別子とこのブラウザの関連付けが完了しました。このまま FUSOU-WEB 上でデータを確認できます（別端末と共有したい場合は後から Google アカウント連携へ切り替えられます）。
           </p>
 
           <AlertBox type="info" title="本人確認について" class="mb-4 text-sm">
             この関連付けはゲームアカウントの厳密な本人確認ではありません。
           </AlertBox>
 
-          <button
-            onclick="window.location.href = '/dashboard'"
+          <a
+            href={returnTo || "/dashboard"}
             class="btn btn-primary w-full"
           >
-            → ダッシュボードへ進む
-          </button>
+            {returnTo && returnTo !== "/dashboard" ? "→ 元のページへ進む" : "→ ダッシュボードへ進む"}
+          </a>
         </div>
       </div>
   </AuthPageShell>
 
   <script>
-    import { syncPublicIdWithApp } from "@/lib/realtime-sync";
-
     // Type declaration for window.showStep
     declare global {
       interface Window {
@@ -199,7 +246,6 @@ const returnTo = validateInternalReturnPath(
     }
 
     const steps = ["1", "2", "3"];
-    let currentStep = "1";
 
     function maskPublicId(publicId: string) {
       if (!publicId || publicId.length < 8) return publicId;
@@ -207,100 +253,50 @@ const returnTo = validateInternalReturnPath(
     }
 
     function updateStepIndicators(step: string) {
-      const stepNum = parseInt(step);
+      const stepNum = parseInt(step, 10);
 
-      function createStatusIcon(pathData: string): SVGSVGElement {
-        const svgNs = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(svgNs, "svg");
-        svg.setAttribute("class", "w-5 h-5");
-        svg.setAttribute("fill", "none");
-        svg.setAttribute("stroke", "currentColor");
-        svg.setAttribute("viewBox", "0 0 24 24");
+      document
+        .querySelectorAll<HTMLLIElement>("[data-step-item]")
+        .forEach((item) => {
+          const itemId = item.getAttribute("data-step-item");
+          if (!itemId) return;
+          const itemNum = parseInt(itemId, 10);
 
-        const path = document.createElementNS(svgNs, "path");
-        path.setAttribute("stroke-linecap", "round");
-        path.setAttribute("stroke-linejoin", "round");
-        path.setAttribute("stroke-width", "3");
-        path.setAttribute("d", pathData);
-        svg.appendChild(path);
-        return svg;
-      }
+          const isComplete =
+            itemNum < stepNum || (stepNum === 3 && itemNum === 3);
+          const isActive = itemNum === stepNum && stepNum < 3;
 
-      function setElementContent(element: Element, content: string | Node) {
-        if (typeof content === "string") {
-          element.textContent = content;
-          return;
-        }
-        element.replaceChildren(content);
-      }
+          item.classList.toggle("step-secondary", isComplete || isActive);
+          item.classList.remove("step-error", "is-error");
+          item.classList.toggle("is-active", isActive);
+          item.classList.toggle("is-disabled", stepNum === 3 || itemNum >= stepNum);
 
-      // Update step 1
-      const step1Box = document.querySelector(".step-1-box");
-      const step1Circle = document.querySelector(".step-1-circle");
-      if (step1Box && step1Circle) {
-        if (stepNum === 1) {
-          step1Box.className =
-            "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-1-box border-primary bg-primary/10";
-          step1Circle.className =
-            "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-1-circle bg-primary text-primary-content";
-        } else if (stepNum > 1) {
-          step1Box.className =
-            "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-1-box border-success bg-success/10";
-          step1Circle.className =
-            "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-1-circle bg-success text-success-content";
-          setElementContent(step1Circle, createStatusIcon("M5 13l4 4L19 7"));
-        }
-      }
+          if (isComplete) {
+            item.setAttribute("data-content", "✓");
+          } else {
+            item.removeAttribute("data-content");
+          }
 
-      // Update step 2
-      const step2Box = document.querySelector(".step-2-box");
-      const step2Circle = document.querySelector(".step-2-circle");
-      if (step2Box && step2Circle) {
-        if (stepNum === 2) {
-          step2Box.className =
-            "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-2-box border-primary bg-primary/10";
-          step2Circle.className =
-            "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-2-circle bg-primary text-primary-content";
-        } else if (stepNum > 2) {
-          step2Box.className =
-            "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-2-box border-success bg-success/10";
-          step2Circle.className =
-            "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-2-circle bg-success text-success-content";
-          setElementContent(step2Circle, createStatusIcon("M5 13l4 4L19 7"));
-        } else {
-          step2Box.className =
-            "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-2-box border-transparent bg-base-200 opacity-50";
-          step2Circle.className =
-            "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-2-circle bg-base-300 text-base-content";
-          setElementContent(step2Circle, "2");
-        }
-      }
+          if (isActive) {
+            item.setAttribute("aria-current", "step");
+          } else {
+            item.removeAttribute("aria-current");
+          }
 
-      // Update step 3
-      const step3Box = document.querySelector(".step-3-box");
-      const step3Circle = document.querySelector(".step-3-circle");
-      if (step3Box && step3Circle) {
-        if (stepNum === 3) {
-          step3Box.className =
-            "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-3-box border-success bg-success/10";
-          step3Circle.className =
-            "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-3-circle bg-success text-success-content";
-          setElementContent(step3Circle, createStatusIcon("M5 13l4 4L19 7"));
-        } else {
-          step3Box.className =
-            "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-3-box border-transparent bg-base-200 opacity-50";
-          step3Circle.className =
-            "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-3-circle bg-base-300 text-base-content";
-          setElementContent(step3Circle, "3");
-        }
-      }
+          const titleEl = item.querySelector<HTMLElement>("[data-step-title]");
+          if (titleEl) {
+            titleEl.className = isActive
+              ? "text-xs sm:text-sm leading-5 transition-colors text-base-content font-semibold"
+              : isComplete
+                ? "text-xs sm:text-sm leading-5 transition-colors text-base-content/85 font-medium"
+                : "text-xs sm:text-sm leading-5 transition-colors text-base-content/55 font-normal";
+          }
+        });
     }
 
     // Make showStep globally accessible
     window.showStep = function (step) {
       if (steps.includes(step)) {
-        currentStep = step;
-
         // Hide all step contents
         document.querySelectorAll(".step-content").forEach((el) => {
           el.classList.add("hidden");
@@ -322,10 +318,8 @@ const returnTo = validateInternalReturnPath(
           const stepNum = parseInt(btnStep);
           const currentNum = parseInt(step);
 
-          if (stepNum < currentNum) {
+          if (currentNum < 3 && stepNum < currentNum) {
             btn.removeAttribute("disabled");
-          } else if (stepNum === currentNum) {
-            btn.setAttribute("disabled", "");
           } else {
             btn.setAttribute("disabled", "");
           }
@@ -335,14 +329,6 @@ const returnTo = validateInternalReturnPath(
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
     };
-
-    function nextStep() {
-      if (currentStep === "1") {
-        window.showStep("2");
-      } else if (currentStep === "2") {
-        window.showStep("3");
-      }
-    }
 
     const initialize = () => {
       function createButtonIcon(pathData: string): SVGSVGElement {
@@ -387,23 +373,19 @@ const returnTo = validateInternalReturnPath(
       function setButtonLoading(button: HTMLButtonElement) {
         button.replaceChildren(
           createLoadingSpinner(),
-          document.createTextNode(" Syncing..."),
+          document.createTextNode(" 確認中..."),
         );
       }
 
       function setButtonSuccess(button: HTMLButtonElement) {
         button.replaceChildren(
           createButtonIcon("M5 13l4 4L19 7"),
-          document.createTextNode(" Game Identifier Synced"),
+          document.createTextNode(" 連携コードを確認しました"),
         );
       }
 
-      function setButtonRetry(button: HTMLButtonElement) {
-        button.replaceChildren(
-          createButtonIcon("M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"),
-          document.createTextNode(" もう一度同期"),
-        );
-      }
+      let isClaiming = false;
+      let advanceToStep2Timer: ReturnType<typeof setTimeout> | null = null;
 
       // Step buttons - prevent default click on disabled items
       document.querySelectorAll(".step-indicator").forEach((btn) => {
@@ -412,83 +394,211 @@ const returnTo = validateInternalReturnPath(
           const isDisabled = btn.getAttribute("disabled") !== null;
 
           if (!isDisabled && step) {
+            if (step === "1") {
+              resetStep1Button();
+            }
             window.showStep(step);
           }
         });
       });
 
-      // Sync Member ID
-      const syncButton = document.getElementById(
-        "sync_member_id_button",
+      const linkCodeForm = document.getElementById(
+        "link_code_form",
+      ) as HTMLFormElement | null;
+      const linkCodeInput = document.getElementById(
+        "link_code_input",
+      ) as HTMLInputElement | null;
+      const claimButton = document.getElementById(
+        "claim_link_code_button",
       ) as HTMLButtonElement | null;
       const syncSuccess = document.getElementById("sync_success");
       const syncError = document.getElementById("sync_error");
       const errorMessage = document.getElementById("error_message");
 
-      if (syncButton) {
-        syncButton.addEventListener("click", async () => {
-          // Clear any previous loading state
-          syncButton.classList.remove("loading", "btn-success");
-          if (syncButton instanceof HTMLButtonElement) {
-            syncButton.disabled = true;
+      const originalNodes = claimButton ? cloneChildNodes(claimButton) : [];
+
+      async function claimLinkCode(rawCode: string, immediateAdvance: boolean) {
+        if (isClaiming) return;
+        const code = rawCode.trim();
+        if (!code) {
+          if (errorMessage) {
+            errorMessage.textContent = "連携コードを入力してください。";
           }
-          syncSuccess?.classList.add("hidden");
-          syncError?.classList.add("hidden");
+          syncError?.classList.remove("hidden");
+          return;
+        }
 
-          // Store original content
-          const originalNodes = cloneChildNodes(syncButton);
+        isClaiming = true;
+        if (advanceToStep2Timer !== null) {
+          clearTimeout(advanceToStep2Timer);
+          advanceToStep2Timer = null;
+        }
 
-          // Update button to show loading state
-          setButtonLoading(syncButton);
+        if (claimButton) {
+          claimButton.classList.remove("btn-success");
+          claimButton.disabled = true;
+          setButtonLoading(claimButton);
+        }
+        syncSuccess?.classList.add("hidden");
+        syncError?.classList.add("hidden");
 
-          try {
-            const result = await syncPublicIdWithApp(10000);
+        try {
+          const response = await fetch(
+            "/api/auth/anonymous-sync/v2/link-code/claim",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ link_code: code }),
+            },
+          );
+          const payload = (await response.json().catch(() => ({}))) as {
+            status?: string;
+            public_id?: string;
+            error?: string;
+          };
 
-            if (result.success && result.publicId) {
-              syncSuccess?.classList.remove("hidden");
-              syncButton.classList.remove("btn-primary");
-              syncButton.classList.add("btn-success");
-              setButtonSuccess(syncButton);
-              if (syncButton instanceof HTMLButtonElement) {
-                syncButton.disabled = true;
-              }
-
-              // Display the server-generated public ID.
-              const memberIdDisplay =
-                document.getElementById("member_id_display");
-              if (memberIdDisplay) {
-                memberIdDisplay.textContent =
-                  "Public ID: " + maskPublicId(result.publicId);
-              }
-
-              // Auto-advance to step 2 after 2 seconds
-              setTimeout(() => {
-                nextStep();
-              }, 2000);
-            } else {
-              const msg =
-                result.error || "Failed to sync with game. Please try again.";
-              if (errorMessage) errorMessage.textContent = msg;
-              if (syncError) syncError.classList.remove("hidden");
-
-              restoreButtonContent(syncButton, originalNodes);
-              syncButton.classList.add("btn-primary");
-              setButtonRetry(syncButton);
-              syncButton.disabled = false;
+          if (
+            response.ok &&
+            payload.status === "completed" &&
+            typeof payload.public_id === "string"
+          ) {
+            syncSuccess?.classList.remove("hidden");
+            if (claimButton) {
+              claimButton.classList.remove("btn-primary");
+              claimButton.classList.add("btn-success");
+              setButtonSuccess(claimButton);
+              claimButton.disabled = true;
             }
-          } catch (err) {
-            const msg =
+
+            const memberIdDisplay =
+              document.getElementById("member_id_display");
+            if (memberIdDisplay) {
+              memberIdDisplay.textContent =
+                "Public ID: " + maskPublicId(payload.public_id);
+            }
+
+            isClaiming = false;
+            if (immediateAdvance) {
+              window.showStep("2");
+            } else {
+              advanceToStep2Timer = setTimeout(() => {
+                advanceToStep2Timer = null;
+                window.showStep("2");
+              }, 600);
+            }
+            return;
+          }
+
+          const errMsg =
+            payload.error === "link_code_expired" ||
+            payload.error === "link_code_not_found_or_expired"
+              ? "連携コードの有効期限が切れているか、見つかりませんでした。"
+              : payload.error === "invalid_link_code"
+                ? "連携コードの形式が正しくありません。"
+                : payload.error || "連携コードの確認に失敗しました。";
+          if (errorMessage) errorMessage.textContent = errMsg;
+          syncError?.classList.remove("hidden");
+        } catch (err) {
+          if (errorMessage) {
+            errorMessage.textContent =
               err instanceof Error
                 ? err.message
-                : "An unexpected error occurred";
-            if (errorMessage) errorMessage.textContent = msg;
-            if (syncError) syncError.classList.remove("hidden");
-
-            restoreButtonContent(syncButton, originalNodes);
-            syncButton.classList.add("btn-primary");
-            setButtonRetry(syncButton);
-            syncButton.disabled = false;
+                : "通信エラーが発生しました。";
           }
+          syncError?.classList.remove("hidden");
+        }
+
+        isClaiming = false;
+        if (claimButton) {
+          restoreButtonContent(claimButton, originalNodes);
+          claimButton.classList.remove("btn-success");
+          claimButton.classList.add("btn-primary");
+          claimButton.disabled = false;
+        }
+      }
+
+      if (linkCodeForm) {
+        linkCodeForm.addEventListener("submit", (event) => {
+          event.preventDefault();
+          void claimLinkCode(linkCodeInput?.value ?? "", false);
+        });
+      }
+
+      // Browser-only linking (no Google login)
+      const linkDeviceButton = document.getElementById(
+        "link_device_only_button",
+      ) as HTMLButtonElement | null;
+      const deviceLinkError = document.getElementById("device_link_error");
+      const deviceLinkErrorMsg = document.getElementById(
+        "device_link_error_message",
+      );
+      const originalDeviceBtnNodes = linkDeviceButton
+        ? cloneChildNodes(linkDeviceButton)
+        : [];
+
+      if (linkDeviceButton) {
+        linkDeviceButton.addEventListener("click", async () => {
+          linkDeviceButton.disabled = true;
+          deviceLinkError?.classList.add("hidden");
+          linkDeviceButton.replaceChildren(
+            createLoadingSpinner(),
+            document.createTextNode(" 連携中..."),
+          );
+
+          try {
+            const res = await fetch("/api/local_auth/link-device", {
+              method: "POST",
+            });
+            const data = (await res.json().catch(() => ({}))) as {
+              ok?: boolean;
+              error?: string;
+            };
+            if (res.ok && data.ok) {
+              window.showStep("3");
+              return;
+            }
+            if (deviceLinkErrorMsg) {
+              deviceLinkErrorMsg.textContent =
+                data.error === "link_code_expired"
+                  ? "連携コードの有効期限が切れました。Step 1 に戻って再度発行してください。"
+                  : data.error || "ブラウザ連携に失敗しました。";
+            }
+            deviceLinkError?.classList.remove("hidden");
+          } catch (err) {
+            if (deviceLinkErrorMsg) {
+              deviceLinkErrorMsg.textContent =
+                err instanceof Error
+                  ? err.message
+                  : "通信エラーが発生しました。";
+            }
+            deviceLinkError?.classList.remove("hidden");
+          }
+
+          restoreButtonContent(linkDeviceButton, originalDeviceBtnNodes);
+          linkDeviceButton.disabled = false;
+        });
+      }
+
+      const resetStep1Button = () => {
+        if (advanceToStep2Timer !== null) {
+          clearTimeout(advanceToStep2Timer);
+          advanceToStep2Timer = null;
+        }
+        if (claimButton) {
+          restoreButtonContent(claimButton, originalNodes);
+          claimButton.classList.remove("btn-success");
+          claimButton.classList.add("btn-primary");
+          claimButton.disabled = false;
+        }
+        syncSuccess?.classList.add("hidden");
+        deviceLinkError?.classList.add("hidden");
+      };
+
+      if (linkCodeInput) {
+        linkCodeInput.addEventListener("input", () => {
+          if (isClaiming) return;
+          resetStep1Button();
+          syncError?.classList.add("hidden");
         });
       }
 
@@ -496,12 +606,28 @@ const returnTo = validateInternalReturnPath(
       const backToStep1 = document.getElementById("back_to_step_1");
       if (backToStep1) {
         backToStep1.addEventListener("click", () => {
+          resetStep1Button();
           window.showStep("1");
         });
       }
 
       // Initialize
       window.showStep("1");
+
+      // Auto-claim if launched from FUSOU-APP with ?link_code=...
+      const urlParams = new URLSearchParams(window.location.search);
+      const initialLinkCode = urlParams.get("link_code")?.trim();
+      if (initialLinkCode) {
+        if (linkCodeInput) {
+          linkCodeInput.value = initialLinkCode;
+        }
+        // Strip link_code from browser history immediately
+        urlParams.delete("link_code");
+        const nextQuery = urlParams.toString();
+        const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
+        window.history.replaceState({}, "", cleanUrl);
+        void claimLinkCode(initialLinkCode, true);
+      }
     };
 
     if (document.readyState === "loading") {

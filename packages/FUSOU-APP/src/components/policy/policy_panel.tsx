@@ -1,31 +1,17 @@
 import { For, Show } from "solid-js";
+import { t, type TranslationKey } from "../../utility/i18n";
 
 type PolicyPanelProps = {
   showBackLink?: boolean;
 };
 
-const POLICY_ITEMS = [
-  {
-    ja: "通信を観測専用で扱う設計です",
-    en: "Read-only observation of in-game traffic",
-  },
-  {
-    ja: "通信内容を改変しない設計です",
-    en: "No packet modification; pass-through only",
-  },
-  {
-    ja: "ゲームサーバーへ追加通信を行わない設計です",
-    en: "No extra requests sent to game servers",
-  },
-  {
-    ja: "チート・マクロ機能を含まない設計です",
-    en: "No cheat or macro automation functionality",
-  },
-  {
-    ja: "パケット改変・スプーフィングを行わない設計です",
-    en: "No packet spoofing or identity falsification",
-  },
-] as const;
+const POLICY_ITEM_KEYS: readonly TranslationKey[] = [
+  "policy.item_1",
+  "policy.item_2",
+  "policy.item_3",
+  "policy.item_4",
+  "policy.item_5",
+];
 
 export function PolicyPanelComponent(props: PolicyPanelProps) {
   return (
@@ -48,43 +34,37 @@ export function PolicyPanelComponent(props: PolicyPanelProps) {
                   d="M15 19l-7-7 7-7"
                 />
               </svg>
-              アプリに戻る
+              {t("policy.back_to_app")}
             </a>
           </div>
         </Show>
 
         <header class="space-y-1">
-          <h1 class="text-2xl font-bold tracking-tight">通信保全基準</h1>
-          <p class="text-sm text-base-content/65">
-            Communication Integrity Policy
-          </p>
+          <h1 class="text-2xl font-bold tracking-tight">{t("policy.title")}</h1>
+          <p class="text-sm text-base-content/65">{t("policy.subtitle")}</p>
         </header>
 
         {/* Design Principles */}
         <section class="space-y-2.5">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-            設計方針 · Design Principles
+            {t("policy.principles_heading")}
           </h2>
           <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
             <div class="p-4">
               <p class="text-sm text-base-content/75 leading-relaxed">
-                FUSOU APP はゲーム通信を観測して情報を表示するツールです。
-                以下は本ツールの設計方針であり、運用上の指針として公開しています。
+                {t("policy.intro")}
               </p>
             </div>
 
             <div class="p-4 space-y-2.5">
-              <For each={POLICY_ITEMS}>
-                {(item) => (
+              <For each={POLICY_ITEM_KEYS}>
+                {(itemKey) => (
                   <div class="flex items-start gap-3 p-3 bg-success/10 rounded-box border border-success/20">
                     <span class="text-success font-bold text-base mt-0.5 shrink-0">
                       ✓
                     </span>
                     <div class="min-w-0">
-                      <p class="text-sm font-medium">{item.ja}</p>
-                      <p class="text-xs text-base-content/60 mt-0.5">
-                        {item.en}
-                      </p>
+                      <p class="text-sm font-medium">{t(itemKey)}</p>
                     </div>
                   </div>
                 )}
@@ -96,11 +76,11 @@ export function PolicyPanelComponent(props: PolicyPanelProps) {
         {/* Contact */}
         <section class="space-y-2.5">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-            お問い合わせ · Contact
+            {t("policy.contact_heading")}
           </h2>
           <div class="bg-base-100 rounded-box border border-base-300 p-4 space-y-3">
             <p class="text-xs text-base-content/65 leading-relaxed">
-              バグ報告・機能要望・利用方針に関するお問い合わせは以下から受け付けています。
+              {t("policy.contact_desc")}
             </p>
             <div class="flex flex-wrap gap-2">
               <a
@@ -126,11 +106,11 @@ export function PolicyPanelComponent(props: PolicyPanelProps) {
         {/* Copyright */}
         <section class="space-y-2.5">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-            著作権について · Copyright
+            {t("policy.copyright_heading")}
           </h2>
           <div class="bg-base-100 rounded-box border border-base-300 p-4">
             <p class="text-xs text-base-content/65 leading-relaxed">
-              本ツールで使用する画像・データは著作権法第32条に基づき引用しています。著作権は各権利者に帰属します。
+              {t("policy.copyright_desc")}
             </p>
           </div>
         </section>

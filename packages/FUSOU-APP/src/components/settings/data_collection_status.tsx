@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { createSignal, For, Show, onMount } from "solid-js";
+import { t } from "../../utility/i18n";
 import { isTauri } from "../../utility/tauri";
 import {
   ActionSummaryGrid,
@@ -137,7 +138,9 @@ function SuppressionSection(props: SuppressionSectionProps) {
           <Show when={props.loading}>
             <span class="loading loading-spinner loading-xs" />
           </Show>
-          {props.loading ? "Refreshing..." : "Refresh Suppression"}
+          {props.loading
+            ? t("common.refreshing")
+            : t("uploads.refresh_suppression")}
         </button>
       </div>
 
@@ -563,27 +566,26 @@ export function DataCollectionStatusComponent() {
     <div class="bg-base-100 min-h-full">
       <div class="max-w-4xl mx-auto px-6 py-6 space-y-6">
         <header class="space-y-1">
-          <h1 class="text-2xl font-bold tracking-tight">Uploads</h1>
-          <p class="text-sm text-base-content/65">
-            Inspect pending upload retry queues and local deduplication
-            suppression keys.
-          </p>
+          <h1 class="text-2xl font-bold tracking-tight">
+            {t("uploads.title")}
+          </h1>
+          <p class="text-sm text-base-content/65">{t("uploads.subtitle")}</p>
         </header>
 
         {/* Pending Uploads */}
         <section class="space-y-2.5">
           <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
-            Pending Uploads
+            {t("uploads.pending_section")}
           </h2>
           <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
             <div class="p-4 space-y-3">
               <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div class="space-y-0.5 min-w-0">
-                  <h3 class="text-sm font-semibold">Pending Upload Retry</h3>
+                  <h3 class="text-sm font-semibold">
+                    {t("uploads.pending_title")}
+                  </h3>
                   <p class="text-xs text-base-content/65">
-                    Force retry pending uploads immediately without waiting for
-                    the next startup or retry interval. You can also retry or
-                    delete each pending item directly.
+                    {t("uploads.pending_desc")}
                   </p>
                 </div>
                 <div class="flex flex-col sm:flex-row md:flex-col lg:flex-row sm:items-center md:items-end lg:items-center gap-2 shrink-0">
@@ -603,18 +605,17 @@ export function DataCollectionStatusComponent() {
                       <span class="loading loading-spinner loading-xs" />
                     </Show>
                     {loadingPendingRetryStatus()
-                      ? "Refreshing..."
-                      : "Refresh Status"}
+                      ? t("common.refreshing")
+                      : t("uploads.refresh_status")}
                   </button>
                   <button
                     type="button"
                     class={`btn btn-primary enabled:border-primary-content ${SETTING_ROW_BUTTON_SIZE_CLASS}`}
                     onClick={() =>
                       requestConfirmAction({
-                        title: "Retry Pending Uploads",
-                        message:
-                          "Run retry for all pending uploads right now? This may trigger many network requests.",
-                        confirmLabel: "Run Retry",
+                        title: t("uploads.pending_title"),
+                        message: t("uploads.pending_desc"),
+                        confirmLabel: t("uploads.run_retry"),
                         confirmClass: "btn-primary",
                         action: handleRetryPendingUploadsNow,
                       })
@@ -629,8 +630,8 @@ export function DataCollectionStatusComponent() {
                       <span class="loading loading-spinner loading-xs" />
                     </Show>
                     {retryingPendingUploads()
-                      ? "Retrying..."
-                      : "Retry Pending Now"}
+                      ? t("uploads.retrying")
+                      : t("uploads.retry_now_btn")}
                   </button>
                 </div>
               </div>
@@ -965,7 +966,7 @@ export function DataCollectionStatusComponent() {
                       void copyPreviewContent();
                     }}
                   >
-                    {previewCopied() ? "Copied" : "Copy"}
+                    {previewCopied() ? t("common.copied") : t("common.copy")}
                   </button>
                 </Show>
                 <button
@@ -973,7 +974,7 @@ export function DataCollectionStatusComponent() {
                   class={`btn btn-primary ${CONFIRM_BUTTON_SIZE_CLASS}`}
                   onClick={closePreviewModal}
                 >
-                  Close
+                  {t("common.close")}
                 </button>
               </div>
             </div>
@@ -1001,7 +1002,7 @@ export function DataCollectionStatusComponent() {
                   onClick={closeConfirmModal}
                   disabled={confirmSubmitting() || hasRunningOperation()}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"

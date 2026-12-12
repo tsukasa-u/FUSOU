@@ -411,13 +411,24 @@ export function EquipSelectionModal() {
     closeModal();
   };
 
+  const currentEquip = createMemo(() => {
+    masterDataStatus();
+    equipModalTrigger();
+    const id = getEquipModalCurrentId();
+    return id != null ? getMasterSlotItem(id) ?? null : null;
+  });
+
   return (
     <SelectionModalShell
       id="equip-select-modal"
       dialogRef={(el) => {
         dialogRef = el;
       }}
-      boxClass="w-[min(96vw,64rem)] max-w-5xl"
+      boxClass={
+        currentEquip()
+          ? "w-[min(96vw,80rem)] max-w-7xl"
+          : "w-[min(96vw,64rem)] max-w-5xl"
+      }
       onClose={() => setHoveredEquipId(null)}
     >
         <div class="px-5 pt-4 pb-3 border-b border-base-200 shrink-0">
@@ -556,33 +567,50 @@ export function EquipSelectionModal() {
              </div>
           </div>
 
-          <div id="equip-modal-detail" class="w-64 xl:w-72 overflow-y-auto p-4 bg-base-200/30 border-l border-base-200 hidden md:block">
-            <Show when={hoveredEquipId()} fallback={<p class="text-sm text-base-content/30 text-center pt-10">装備にカーソルを合わせると<br />詳細が表示されます</p>}>
-              {(id) => <EquipDetail equip={getMasterSlotItem(id())!} />}
+          <div id="equip-modal-detail" class="w-64 xl:w-72 overflow-y-auto p-4 bg-base-200/30 border-l border-base-200 hidden md:block shrink-0">
+            <Show
+              when={hoveredEquipId() != null ? getMasterSlotItem(hoveredEquipId()!) : null}
+              fallback={<p class="text-sm text-base-content/30 text-center pt-10">装備にカーソルを合わせると<br />詳細が表示されます</p>}
+            >
+              {(equip) => <EquipDetail equip={equip()} />}
             </Show>
           </div>
+
+          <Show when={currentEquip()}>
+            {(cur) => (
+              <div
+                id="equip-modal-compare"
+                class="w-64 xl:w-76 overflow-y-auto p-4 bg-base-200/15 border-l border-base-200 hidden lg:block shrink-0"
+              >
+                <EquipComparisonPanel
+                  currentEquip={cur()}
+                  previewEquip={hoveredEquipId() != null ? getMasterSlotItem(hoveredEquipId()!) ?? null : null}
+                />
+              </div>
+            )}
+          </Show>
         </div>
     </SelectionModalShell>
   );
 }
 
 function EquipDetail(props: { equip: MstSlotItemData }) {
-  const statsDef = createMemo(() => {
+  const statsDef = createMemo<Array<{ label: string; value: number; isRange?: boolean }>>(() => {
     const e = props.equip;
-    const res: [string, number][] = [];
-    if (e.houg) res.push(["火力", e.houg]);
-    if (e.raig) res.push(["雷装", e.raig]);
-    if (e.tyku) res.push(["対空", e.tyku]);
-    if (e.tais) res.push(["対潜", e.tais]);
-    if (e.baku) res.push(["爆装", e.baku]);
-    if (e.saku) res.push(["索敵", e.saku]);
-    if (e.houm) res.push(["命中", e.houm]);
-    if (e.kaih ?? e.houk) res.push(["回避", e.kaih ?? e.houk ?? 0]);
-    if (e.souk) res.push(["装甲", e.souk]);
-    if (e.leng) res.push(["射程", e.leng]);
-    if (e.taibaku) res.push(["対爆", e.taibaku]);
-    if (e.geigeki) res.push(["迎撃", e.geigeki]);
-    return res;
+    return [
+      { label: "火力", value: e.houg ?? 0 },
+      { label: "雷装", value: e.raig ?? 0 },
+      { label: "対空", value: e.tyku ?? 0 },
+      { label: "爆装", value: e.baku ?? 0 },
+      { label: "対潜", value: e.tais ?? 0 },
+      { label: "索敵", value: e.saku ?? 0 },
+      { label: "命中", value: e.houm ?? 0 },
+      { label: "回避", value: e.kaih ?? e.houk ?? 0 },
+      { label: "装甲", value: e.souk ?? 0 },
+      { label: "射程", value: e.leng ?? 0, isRange: true },
+      { label: "対爆", value: e.taibaku ?? 0 },
+      { label: "迎撃", value: e.geigeki ?? 0 },
+    ];
   });
 
   const bonusInfo = createMemo(() => {
@@ -593,12 +621,20 @@ function EquipDetail(props: { equip: MstSlotItemData }) {
     const targetIdx = equipTarget.slotIdx;
     const shipData = getMasterShip(shipId);
 
+    const isSameAsCurrent = props.equip.id === getEquipModalCurrentId();
     const testEquipIds = [...targetSlot.equipIds];
+    const testEquipImp = [...targetSlot.equipImprovement];
     let testExSlotId = targetSlot.exSlotId;
-    if (targetIdx >= 0) testEquipIds[targetIdx] = props.equip.id;
-    else testExSlotId = props.equip.id;
+    let testExSlotImp = targetSlot.exSlotImprovement;
+    if (targetIdx >= 0) {
+      testEquipIds[targetIdx] = props.equip.id;
+      if (!isSameAsCurrent) testEquipImp[targetIdx] = 0;
+    } else {
+      testExSlotId = props.equip.id;
+      if (!isSameAsCurrent) testExSlotImp = 0;
+    }
 
-    const bonusWith = computeEquipBonuses(shipId, testEquipIds, testExSlotId, targetSlot.equipImprovement, targetSlot.exSlotImprovement);
+    const bonusWith = computeEquipBonuses(shipId, testEquipIds, testExSlotId, testEquipImp, testExSlotImp);
     
     const testEquipIdsWithout = [...targetSlot.equipIds];
     let testExSlotIdWithout = targetSlot.exSlotId;
@@ -616,34 +652,88 @@ function EquipDetail(props: { equip: MstSlotItemData }) {
     return { delta, shipName: shipData?.name };
   });
 
+  const [imgFailed, setImgFailed] = createSignal(false);
+  createEffect(() => {
+    props.equip.id;
+    setImgFailed(false);
+  });
+  const imgSrc = () => equipImageUrl(props.equip.id, { f: "auto" });
+
   return (
-    <>
-      <Show when={equipImageUrl(props.equip.id, { f: "auto" })}>
-        {(src) => (
-          <div class="w-full aspect-[1.6] bg-base-200 rounded-lg overflow-hidden mb-3 flex items-center justify-center">
-            <img src={src()} alt={props.equip.name} class="max-w-full max-h-full object-contain" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
-          </div>
-        )}
-      </Show>
-      <h4 class="font-bold text-base mb-1">{props.equip.name}</h4>
-      <span class="badge badge-sm badge-outline mb-4">{getEquipTypeName(props.equip.type?.[2] ?? 0)} #{props.equip.id}</span>
-      <div class="divide-y divide-base-200">
+    <div class="flex flex-col">
+      <div class="h-[224px] flex flex-col justify-between pb-3 shrink-0">
+        <div class="flex items-center justify-between gap-2">
+          <span class="badge badge-sm badge-primary badge-outline text-[11px] font-semibold">
+            選択中
+          </span>
+          <span class="text-[10px] font-mono text-base-content/50">#{props.equip.id}</span>
+        </div>
+        <div class="w-full h-28 bg-base-200/70 rounded-lg overflow-hidden flex items-center justify-center shrink-0">
+          <Show
+            when={imgSrc() && !imgFailed()}
+            fallback={
+              <span class="text-xs font-medium text-base-content/35 select-none">
+                No Image
+              </span>
+            }
+          >
+            <img
+              src={imgSrc()!}
+              alt={props.equip.name}
+              class="max-w-full max-h-full object-contain"
+              loading="lazy"
+              onError={() => setImgFailed(true)}
+            />
+          </Show>
+        </div>
+        <div class="min-h-[3.25rem] flex flex-col justify-end">
+          <h4 class="font-bold text-sm leading-snug line-clamp-2 mb-0.5" title={props.equip.name}>
+            {props.equip.name}
+          </h4>
+          <span class="text-[11px] text-base-content/55 truncate">
+            {getEquipTypeName(props.equip.type?.[2] ?? 0)}
+          </span>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-x-3 border-t border-base-200">
         <For each={statsDef()}>
-          {([label, value]) => (
-            <div class="flex justify-between py-1.5 text-sm">
-              <span class="text-base-content/50">{label}</span>
-              <span class={`font-mono font-medium ${label === '射程' ? 'text-base-content/80' : value > 0 ? 'text-success' : 'text-error'}`}>
-                {label === '射程' ? RANGE_NAMES[value] ?? String(value) : `${value > 0 ? "+" : ""}${value}`}
+          {(st) => (
+            <div class="flex items-center justify-between gap-1 py-1.5 text-xs border-b border-base-200 min-w-0">
+              <span class="text-base-content/50 shrink-0">{st.label}</span>
+              <span
+                class={`font-mono font-medium truncate ${
+                  st.value === 0
+                    ? "text-base-content/35 font-normal"
+                    : st.isRange
+                      ? "text-base-content/85"
+                      : st.value > 0
+                        ? "text-success"
+                        : "text-error"
+                }`}
+              >
+                {st.value === 0
+                  ? "-"
+                  : st.isRange
+                    ? (RANGE_NAMES[st.value] ?? String(st.value))
+                    : `${st.value > 0 ? "+" : ""}${st.value}`}
               </span>
             </div>
           )}
         </For>
-        <Show when={props.equip.distance != null && props.equip.distance > 0}>
-          <div class="flex justify-between py-1.5 text-sm">
-            <span class="text-base-content/50">行動半径</span>
-            <span class="font-mono font-medium">{props.equip.distance}</span>
-          </div>
-        </Show>
+        <div class="col-span-2 flex items-center justify-between gap-2 py-1.5 text-xs border-b border-base-200">
+          <span class="text-base-content/50 shrink-0">行動半径</span>
+          <span
+            class={`font-mono font-medium ${
+              props.equip.distance != null && props.equip.distance > 0
+                ? "text-base-content/85"
+                : "text-base-content/35 font-normal"
+            }`}
+          >
+            {props.equip.distance != null && props.equip.distance > 0
+              ? props.equip.distance
+              : "-"}
+          </span>
+        </div>
       </div>
 
       <Show when={bonusInfo() && Object.keys(bonusInfo()!.delta).length > 0 ? bonusInfo() : null}>
@@ -670,6 +760,258 @@ function EquipDetail(props: { equip: MstSlotItemData }) {
           )
         }}
       </Show>
-    </>
+    </div>
+  );
+}
+
+function EquipComparisonPanel(props: {
+  currentEquip: MstSlotItemData;
+  previewEquip: MstSlotItemData | null;
+}) {
+  const equipStatVal = (e: MstSlotItemData, key: string): number => {
+    switch (key) {
+      case "houg": return e.houg ?? 0;
+      case "raig": return e.raig ?? 0;
+      case "tyku": return e.tyku ?? 0;
+      case "tais": return e.tais ?? 0;
+      case "baku": return e.baku ?? 0;
+      case "saku": return e.saku ?? 0;
+      case "houm": return e.houm ?? 0;
+      case "kaih": return e.kaih ?? e.houk ?? 0;
+      case "souk": return e.souk ?? 0;
+      case "leng": return e.leng ?? 0;
+      case "taibaku": return e.taibaku ?? 0;
+      case "geigeki": return e.geigeki ?? 0;
+      case "distance": return e.distance ?? 0;
+      default: return 0;
+    }
+  };
+
+  const rawDiffRows = createMemo(() => {
+    const cur = props.currentEquip;
+    const next = props.previewEquip;
+    if (!next || next.id === cur.id) return [];
+
+    const fields: Array<[key: string, label: string, isRange?: boolean]> = [
+      ["houg", "火力"],
+      ["raig", "雷装"],
+      ["tyku", "対空"],
+      ["baku", "爆装"],
+      ["tais", "対潜"],
+      ["saku", "索敵"],
+      ["houm", "命中"],
+      ["kaih", "回避"],
+      ["souk", "装甲"],
+      ["leng", "射程", true],
+      ["taibaku", "対爆"],
+      ["geigeki", "迎撃"],
+    ];
+
+    return fields.map(([key, label, isRange]) => {
+      const a = equipStatVal(cur, key);
+      const b = equipStatVal(next, key);
+      return { key, label, cur: a, next: b, delta: b - a, isRange: Boolean(isRange) };
+    });
+  });
+
+  const distanceDiff = createMemo(() => {
+    const cur = props.currentEquip;
+    const next = props.previewEquip;
+    if (!next || next.id === cur.id) return null;
+    const a = cur.distance ?? 0;
+    const b = next.distance ?? 0;
+    return { cur: a, next: b, delta: b - a };
+  });
+
+  const synergyDiff = createMemo(() => {
+    const cur = props.currentEquip;
+    const next = props.previewEquip;
+    if (!next || next.id === cur.id) return null;
+    const equipTarget = getEquipModalTarget();
+    if (!getSlotItemEffects() || equipTarget.shipId == null || !equipTarget.slot) return null;
+
+    const shipId = equipTarget.shipId;
+    const targetSlot = equipTarget.slot;
+    const targetIdx = equipTarget.slotIdx;
+    const shipData = getMasterShip(shipId);
+
+    const equipIdsWithCur = [...targetSlot.equipIds];
+    let exWithCur = targetSlot.exSlotId;
+    if (targetIdx >= 0) equipIdsWithCur[targetIdx] = cur.id;
+    else exWithCur = cur.id;
+
+    const equipIdsWithNext = [...targetSlot.equipIds];
+    const equipImpWithNext = [...targetSlot.equipImprovement];
+    let exWithNext = targetSlot.exSlotId;
+    let exImpWithNext = targetSlot.exSlotImprovement;
+    if (targetIdx >= 0) {
+      equipIdsWithNext[targetIdx] = next.id;
+      equipImpWithNext[targetIdx] = 0;
+    } else {
+      exWithNext = next.id;
+      exImpWithNext = 0;
+    }
+
+    const bonusCur = computeEquipBonuses(
+      shipId,
+      equipIdsWithCur,
+      exWithCur,
+      targetSlot.equipImprovement,
+      targetSlot.exSlotImprovement,
+    );
+    const bonusNext = computeEquipBonuses(
+      shipId,
+      equipIdsWithNext,
+      exWithNext,
+      equipImpWithNext,
+      exImpWithNext,
+    );
+
+    const rows: Array<{ key: string; delta: number }> = [];
+    const keys = new Set([...Object.keys(bonusCur), ...Object.keys(bonusNext)]);
+    for (const k of keys) {
+      const d = (bonusNext[k] || 0) - (bonusCur[k] || 0);
+      if (d !== 0) rows.push({ key: k, delta: d });
+    }
+    return { rows, shipName: shipData?.name };
+  });
+
+  const [curImgFailed, setCurImgFailed] = createSignal(false);
+  createEffect(() => {
+    props.currentEquip.id;
+    setCurImgFailed(false);
+  });
+  const curImgSrc = () => equipImageUrl(props.currentEquip.id, { f: "auto" });
+
+  return (
+    <div class="flex flex-col">
+      <div class="h-[224px] flex flex-col justify-between pb-3 shrink-0">
+        <div class="flex items-center justify-between gap-2">
+          <span class="badge badge-sm badge-outline text-[11px] font-semibold">
+            現在装備中との差分
+          </span>
+          <span class="text-[10px] font-mono text-base-content/50">#{props.currentEquip.id}</span>
+        </div>
+        <div class="w-full h-28 bg-base-200/70 rounded-lg overflow-hidden flex items-center justify-center shrink-0">
+          <Show
+            when={curImgSrc() && !curImgFailed()}
+            fallback={
+              <span class="text-xs font-medium text-base-content/35 select-none">
+                No Image
+              </span>
+            }
+          >
+            <img
+              src={curImgSrc()!}
+              alt={props.currentEquip.name}
+              class="max-w-full max-h-full object-contain"
+              loading="lazy"
+              onError={() => setCurImgFailed(true)}
+            />
+          </Show>
+        </div>
+        <div class="min-h-[3.25rem] flex flex-col justify-end">
+          <div class="font-bold text-sm leading-snug line-clamp-2 mb-0.5" title={props.currentEquip.name}>
+            {props.currentEquip.name}
+          </div>
+          <span class="text-[11px] text-base-content/55 truncate">
+            {getEquipTypeName(props.currentEquip.type?.[2] ?? 0)}
+          </span>
+        </div>
+      </div>
+
+      <Show
+        when={props.previewEquip && props.previewEquip.id !== props.currentEquip.id}
+        fallback={
+          <div class="border-t border-base-200 py-8 text-xs text-base-content/45 text-center">
+            {props.previewEquip?.id === props.currentEquip.id
+              ? "現在装備中の装備です"
+              : "別の装備にカーソルを合わせると差分が表示されます"}
+          </div>
+        }
+      >
+        <div class="grid grid-cols-2 gap-x-3 border-t border-base-200">
+          <For each={rawDiffRows()}>
+            {(row) => (
+              <div class="flex items-center justify-between gap-1 py-1.5 text-xs border-b border-base-200 min-w-0">
+                <span class="text-base-content/55 shrink-0">{row.label}</span>
+                <span
+                  class={`font-mono font-semibold shrink-0 ${
+                    row.cur === 0 && row.next === 0
+                      ? "text-base-content/35 font-normal"
+                      : row.delta > 0
+                        ? "text-success"
+                        : row.delta < 0
+                          ? "text-error"
+                          : "text-base-content/40 font-normal"
+                  }`}
+                >
+                  {row.cur === 0 && row.next === 0
+                    ? "-"
+                    : row.isRange
+                      ? row.delta === 0
+                        ? "±0"
+                        : `${RANGE_NAMES[row.cur] ?? row.cur}→${RANGE_NAMES[row.next] ?? row.next}`
+                      : row.delta > 0
+                        ? `+${row.delta}`
+                        : row.delta < 0
+                          ? String(row.delta)
+                          : "±0"}
+                </span>
+              </div>
+            )}
+          </For>
+          <div class="col-span-2 flex items-center justify-between gap-2 py-1.5 text-xs border-b border-base-200">
+            <span class="text-base-content/55 shrink-0">行動半径</span>
+            <span
+              class={`font-mono font-semibold ${
+                !distanceDiff() || (distanceDiff()!.cur === 0 && distanceDiff()!.next === 0)
+                  ? "text-base-content/35 font-normal"
+                  : distanceDiff()!.delta > 0
+                    ? "text-success"
+                    : distanceDiff()!.delta < 0
+                      ? "text-error"
+                      : "text-base-content/40 font-normal"
+              }`}
+            >
+              {!distanceDiff() || (distanceDiff()!.cur === 0 && distanceDiff()!.next === 0)
+                ? "-"
+                : distanceDiff()!.delta > 0
+                  ? `+${distanceDiff()!.delta}`
+                  : distanceDiff()!.delta < 0
+                    ? String(distanceDiff()!.delta)
+                    : "±0"}
+            </span>
+          </div>
+        </div>
+
+        <Show when={synergyDiff() && synergyDiff()!.rows.length > 0 ? synergyDiff() : null}>
+          {(syn) => (
+            <div class="mt-4 pt-3 border-t border-base-200">
+              <div class="text-[11px] font-bold text-warning/85 mb-1.5 flex items-center gap-1">
+                <span class="text-warning">★</span>
+                <span>シナジー変化{syn().shipName ? ` (${syn().shipName})` : ""}</span>
+              </div>
+              <div class="divide-y divide-base-200/60">
+                <For each={syn().rows}>
+                  {(r) => (
+                    <div class="flex items-center justify-between py-1 text-xs">
+                      <span class="text-base-content/55">{STAT_JP[r.key] ?? r.key}</span>
+                      <span
+                        class={`font-mono font-semibold ${
+                          r.delta > 0 ? "text-success" : "text-error"
+                        }`}
+                      >
+                        {r.delta > 0 ? `+${r.delta}` : String(r.delta)}
+                      </span>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </div>
+          )}
+        </Show>
+      </Show>
+    </div>
   );
 }

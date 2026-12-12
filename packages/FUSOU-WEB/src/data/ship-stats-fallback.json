@@ -1,0 +1,6134 @@
+{
+  "description": "Provisional fallback stats (min/max for kaihi/taisen/sakuteki) keyed by master_id when neither master data nor ship-growth observations provide them. Automatically overridden once ship-growth observations are collected.",
+  "source": "https://github.com/TeamFleet/WhoCallsTheFleet-DB (db/ships.nedb)",
+  "ships": {
+    "1": {
+      "kaihi_min": 37,
+      "kaihi_max": 79,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "2": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "6": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "7": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "9": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "10": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "11": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "12": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "13": {
+      "kaihi_min": 41,
+      "kaihi_max": 89,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "14": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "15": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "16": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "17": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "18": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "19": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "20": {
+      "kaihi_min": 50,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "21": {
+      "kaihi_min": 37,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "22": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 40,
+      "taisen_max": 79,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "23": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 40,
+      "taisen_max": 79,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "24": {
+      "kaihi_min": 37,
+      "kaihi_max": 77,
+      "taisen_min": 19,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "25": {
+      "kaihi_min": 36,
+      "kaihi_max": 69,
+      "taisen_min": 19,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "26": {
+      "kaihi_min": 19,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 33
+    },
+    "27": {
+      "kaihi_min": 19,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 33
+    },
+    "28": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "29": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "30": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "31": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "32": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "33": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "34": {
+      "kaihi_min": 42,
+      "kaihi_max": 89,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "35": {
+      "kaihi_min": 42,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "36": {
+      "kaihi_min": 42,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "37": {
+      "kaihi_min": 42,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "38": {
+      "kaihi_min": 43,
+      "kaihi_max": 89,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "39": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "40": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "41": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "42": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "43": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "44": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "45": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "46": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "47": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "48": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "49": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "50": {
+      "kaihi_min": 50,
+      "kaihi_max": 99,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 7,
+      "sakuteki_max": 19
+    },
+    "51": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 19
+    },
+    "52": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 19
+    },
+    "53": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 20,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "54": {
+      "kaihi_min": 38,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "55": {
+      "kaihi_min": 38,
+      "kaihi_max": 69,
+      "taisen_min": 20,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "56": {
+      "kaihi_min": 38,
+      "kaihi_max": 69,
+      "taisen_min": 24,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "57": {
+      "kaihi_min": 37,
+      "kaihi_max": 77,
+      "taisen_min": 25,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "58": {
+      "kaihi_min": 37,
+      "kaihi_max": 77,
+      "taisen_min": 25,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "59": {
+      "kaihi_min": 33,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 39
+    },
+    "60": {
+      "kaihi_min": 33,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 39
+    },
+    "61": {
+      "kaihi_min": 33,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 11,
+      "sakuteki_max": 39
+    },
+    "62": {
+      "kaihi_min": 34,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 39
+    },
+    "63": {
+      "kaihi_min": 34,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 39
+    },
+    "64": {
+      "kaihi_min": 34,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 39
+    },
+    "65": {
+      "kaihi_min": 34,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 39
+    },
+    "66": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 39
+    },
+    "67": {
+      "kaihi_min": 35,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 39
+    },
+    "68": {
+      "kaihi_min": 35,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 39
+    },
+    "69": {
+      "kaihi_min": 35,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 39
+    },
+    "70": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 39
+    },
+    "71": {
+      "kaihi_min": 36,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 20,
+      "sakuteki_max": 59
+    },
+    "72": {
+      "kaihi_min": 36,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 20,
+      "sakuteki_max": 59
+    },
+    "73": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 59
+    },
+    "74": {
+      "kaihi_min": 28,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 34,
+      "sakuteki_max": 69
+    },
+    "75": {
+      "kaihi_min": 28,
+      "kaihi_max": 54,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 38,
+      "sakuteki_max": 59
+    },
+    "76": {
+      "kaihi_min": 27,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 34,
+      "sakuteki_max": 69
+    },
+    "77": {
+      "kaihi_min": 22,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 36
+    },
+    "78": {
+      "kaihi_min": 30,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 39
+    },
+    "79": {
+      "kaihi_min": 30,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 39
+    },
+    "80": {
+      "kaihi_min": 24,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 39
+    },
+    "81": {
+      "kaihi_min": 24,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 39
+    },
+    "82": {
+      "kaihi_min": 36,
+      "kaihi_max": 77,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 24,
+      "sakuteki_max": 60
+    },
+    "83": {
+      "kaihi_min": 28,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 44,
+      "sakuteki_max": 69
+    },
+    "84": {
+      "kaihi_min": 27,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 69
+    },
+    "85": {
+      "kaihi_min": 30,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 39
+    },
+    "86": {
+      "kaihi_min": 30,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 39
+    },
+    "87": {
+      "kaihi_min": 22,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 36
+    },
+    "88": {
+      "kaihi_min": 36,
+      "kaihi_max": 77,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 24,
+      "sakuteki_max": 60
+    },
+    "89": {
+      "kaihi_min": 24,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 32,
+      "sakuteki_max": 69
+    },
+    "90": {
+      "kaihi_min": 33,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 42,
+      "sakuteki_max": 69
+    },
+    "91": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 42,
+      "sakuteki_max": 69
+    },
+    "92": {
+      "kaihi_min": 28,
+      "kaihi_max": 54,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 38,
+      "sakuteki_max": 59
+    },
+    "93": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "94": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "95": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "96": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "97": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "98": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "99": {
+      "kaihi_min": 36,
+      "kaihi_max": 79,
+      "taisen_min": 19,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "100": {
+      "kaihi_min": 36,
+      "kaihi_max": 69,
+      "taisen_min": 19,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "101": {
+      "kaihi_min": 36,
+      "kaihi_max": 69,
+      "taisen_min": 19,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "102": {
+      "kaihi_min": 20,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 34,
+      "sakuteki_max": 69
+    },
+    "103": {
+      "kaihi_min": 20,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 34,
+      "sakuteki_max": 69
+    },
+    "104": {
+      "kaihi_min": 25,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 36,
+      "sakuteki_max": 69
+    },
+    "105": {
+      "kaihi_min": 25,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 36,
+      "sakuteki_max": 69
+    },
+    "106": {
+      "kaihi_min": 27,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 30,
+      "sakuteki_max": 69
+    },
+    "107": {
+      "kaihi_min": 27,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 30,
+      "sakuteki_max": 69
+    },
+    "108": {
+      "kaihi_min": 37,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 36,
+      "sakuteki_max": 69
+    },
+    "109": {
+      "kaihi_min": 37,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 36,
+      "sakuteki_max": 69
+    },
+    "110": {
+      "kaihi_min": 36,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 44,
+      "sakuteki_max": 69
+    },
+    "111": {
+      "kaihi_min": 39,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 44,
+      "sakuteki_max": 69
+    },
+    "112": {
+      "kaihi_min": 42,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 48,
+      "sakuteki_max": 89
+    },
+    "113": {
+      "kaihi_min": 38,
+      "kaihi_max": 69,
+      "taisen_min": 20,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "114": {
+      "kaihi_min": 39,
+      "kaihi_max": 69,
+      "taisen_min": 20,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "115": {
+      "kaihi_min": 42,
+      "kaihi_max": 69,
+      "taisen_min": 13,
+      "taisen_max": 39,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "116": {
+      "kaihi_min": 29,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 34,
+      "sakuteki_max": 69
+    },
+    "117": {
+      "kaihi_min": 29,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 35,
+      "sakuteki_max": 79
+    },
+    "118": {
+      "kaihi_min": 43,
+      "kaihi_max": 83,
+      "taisen_min": 27,
+      "taisen_max": 79,
+      "sakuteki_min": 9,
+      "sakuteki_max": 43
+    },
+    "119": {
+      "kaihi_min": 43,
+      "kaihi_max": 83,
+      "taisen_min": 27,
+      "taisen_max": 79,
+      "sakuteki_min": 9,
+      "sakuteki_max": 43
+    },
+    "120": {
+      "kaihi_min": 31,
+      "kaihi_max": 62,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 39
+    },
+    "121": {
+      "kaihi_min": 34,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 61
+    },
+    "122": {
+      "kaihi_min": 45,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "123": {
+      "kaihi_min": 33,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 11,
+      "sakuteki_max": 39
+    },
+    "124": {
+      "kaihi_min": 31,
+      "kaihi_max": 62,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 39
+    },
+    "125": {
+      "kaihi_min": 31,
+      "kaihi_max": 62,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 39
+    },
+    "126": {
+      "kaihi_min": 15,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 29
+    },
+    "127": {
+      "kaihi_min": 13,
+      "kaihi_max": 36,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 39
+    },
+    "128": {
+      "kaihi_min": 14,
+      "kaihi_max": 37,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 39
+    },
+    "129": {
+      "kaihi_min": 34,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 59
+    },
+    "130": {
+      "kaihi_min": 34,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 59
+    },
+    "131": {
+      "kaihi_min": 27,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 39
+    },
+    "132": {
+      "kaihi_min": 45,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "133": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 27,
+      "taisen_max": 52,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "134": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 27,
+      "taisen_max": 52,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "135": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 27,
+      "taisen_max": 52,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "136": {
+      "kaihi_min": 28,
+      "kaihi_max": 64,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 39
+    },
+    "137": {
+      "kaihi_min": 37,
+      "kaihi_max": 72,
+      "taisen_min": 25,
+      "taisen_max": 70,
+      "sakuteki_min": 12,
+      "sakuteki_max": 45
+    },
+    "138": {
+      "kaihi_min": 37,
+      "kaihi_max": 72,
+      "taisen_min": 25,
+      "taisen_max": 70,
+      "sakuteki_min": 12,
+      "sakuteki_max": 45
+    },
+    "139": {
+      "kaihi_min": 38,
+      "kaihi_max": 72,
+      "taisen_min": 25,
+      "taisen_max": 70,
+      "sakuteki_min": 13,
+      "sakuteki_max": 45
+    },
+    "140": {
+      "kaihi_min": 36,
+      "kaihi_max": 72,
+      "taisen_min": 27,
+      "taisen_max": 72,
+      "sakuteki_min": 12,
+      "sakuteki_max": 45
+    },
+    "141": {
+      "kaihi_min": 42,
+      "kaihi_max": 80,
+      "taisen_min": 54,
+      "taisen_max": 94,
+      "sakuteki_min": 15,
+      "sakuteki_max": 59
+    },
+    "142": {
+      "kaihi_min": 38,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 58
+    },
+    "143": {
+      "kaihi_min": 27,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 40
+    },
+    "144": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 28,
+      "taisen_max": 69,
+      "sakuteki_min": 12,
+      "sakuteki_max": 49
+    },
+    "145": {
+      "kaihi_min": 62,
+      "kaihi_max": 94,
+      "taisen_min": 31,
+      "taisen_max": 80,
+      "sakuteki_min": 9,
+      "sakuteki_max": 48
+    },
+    "146": {
+      "kaihi_min": 45,
+      "kaihi_max": 85,
+      "taisen_min": 32,
+      "taisen_max": 82,
+      "sakuteki_min": 13,
+      "sakuteki_max": 49
+    },
+    "147": {
+      "kaihi_min": 47,
+      "kaihi_max": 89,
+      "taisen_min": 30,
+      "taisen_max": 77,
+      "sakuteki_min": 10,
+      "sakuteki_max": 44
+    },
+    "148": {
+      "kaihi_min": 27,
+      "kaihi_max": 63,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 40
+    },
+    "149": {
+      "kaihi_min": 37,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 49
+    },
+    "150": {
+      "kaihi_min": 36,
+      "kaihi_max": 72,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 52
+    },
+    "151": {
+      "kaihi_min": 39,
+      "kaihi_max": 76,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 51
+    },
+    "152": {
+      "kaihi_min": 34,
+      "kaihi_max": 72,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 49
+    },
+    "153": {
+      "kaihi_min": 33,
+      "kaihi_max": 57,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 47,
+      "sakuteki_max": 74
+    },
+    "154": {
+      "kaihi_min": 24,
+      "kaihi_max": 49,
+      "taisen_min": 12,
+      "taisen_max": 42,
+      "sakuteki_min": 10,
+      "sakuteki_max": 38
+    },
+    "155": {
+      "kaihi_min": 13,
+      "kaihi_max": 35,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 45
+    },
+    "156": {
+      "kaihi_min": 34,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 50,
+      "sakuteki_max": 77
+    },
+    "157": {
+      "kaihi_min": 36,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 37,
+      "sakuteki_max": 79
+    },
+    "158": {
+      "kaihi_min": 43,
+      "kaihi_max": 84,
+      "taisen_min": 38,
+      "taisen_max": 74,
+      "sakuteki_min": 16,
+      "sakuteki_max": 55
+    },
+    "159": {
+      "kaihi_min": 41,
+      "kaihi_max": 80,
+      "taisen_min": 40,
+      "taisen_max": 80,
+      "sakuteki_min": 12,
+      "sakuteki_max": 54
+    },
+    "160": {
+      "kaihi_min": 42,
+      "kaihi_max": 82,
+      "taisen_min": 48,
+      "taisen_max": 86,
+      "sakuteki_min": 15,
+      "sakuteki_max": 54
+    },
+    "161": {
+      "kaihi_min": 15,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 3,
+      "sakuteki_max": 13
+    },
+    "162": {
+      "kaihi_min": 13,
+      "kaihi_max": 27,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 5,
+      "sakuteki_max": 15
+    },
+    "163": {
+      "kaihi_min": 9,
+      "kaihi_max": 19,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 1,
+      "sakuteki_max": 9
+    },
+    "164": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "165": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 16,
+      "taisen_max": 39,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "166": {
+      "kaihi_min": 17,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 59
+    },
+    "167": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 8,
+      "sakuteki_max": 19
+    },
+    "168": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 7,
+      "sakuteki_max": 19
+    },
+    "169": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 7,
+      "sakuteki_max": 19
+    },
+    "170": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 7,
+      "sakuteki_max": 19
+    },
+    "171": {
+      "kaihi_min": 33,
+      "kaihi_max": 63,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 42
+    },
+    "172": {
+      "kaihi_min": 38,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 52
+    },
+    "173": {
+      "kaihi_min": 39,
+      "kaihi_max": 72,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 19,
+      "sakuteki_max": 54
+    },
+    "174": {
+      "kaihi_min": 36,
+      "kaihi_max": 76,
+      "taisen_min": 32,
+      "taisen_max": 64,
+      "sakuteki_min": 6,
+      "sakuteki_max": 24
+    },
+    "175": {
+      "kaihi_min": 36,
+      "kaihi_max": 76,
+      "taisen_min": 32,
+      "taisen_max": 64,
+      "sakuteki_min": 6,
+      "sakuteki_max": 24
+    },
+    "176": {
+      "kaihi_min": 34,
+      "kaihi_max": 68,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 40
+    },
+    "177": {
+      "kaihi_min": 40,
+      "kaihi_max": 74,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 50
+    },
+    "178": {
+      "kaihi_min": 40,
+      "kaihi_max": 74,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 59
+    },
+    "179": {
+      "kaihi_min": 43,
+      "kaihi_max": 84,
+      "taisen_min": 37,
+      "taisen_max": 69,
+      "sakuteki_min": 9,
+      "sakuteki_max": 43
+    },
+    "180": {
+      "kaihi_min": 43,
+      "kaihi_max": 84,
+      "taisen_min": 37,
+      "taisen_max": 69,
+      "sakuteki_min": 9,
+      "sakuteki_max": 43
+    },
+    "181": {
+      "kaihi_min": 48,
+      "kaihi_max": 89,
+      "taisen_min": 26,
+      "taisen_max": 54,
+      "sakuteki_min": 8,
+      "sakuteki_max": 19
+    },
+    "182": {
+      "kaihi_min": 8,
+      "kaihi_max": 29,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 1,
+      "sakuteki_max": 5
+    },
+    "183": {
+      "kaihi_min": 35,
+      "kaihi_max": 70,
+      "taisen_min": 0,
+      "taisen_max": 39,
+      "sakuteki_min": 24,
+      "sakuteki_max": 80
+    },
+    "184": {
+      "kaihi_min": 24,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 24,
+      "sakuteki_max": 48
+    },
+    "185": {
+      "kaihi_min": 27,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 28,
+      "sakuteki_max": 64
+    },
+    "186": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 7,
+      "sakuteki_max": 19
+    },
+    "187": {
+      "kaihi_min": 10,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 2,
+      "sakuteki_max": 6
+    },
+    "188": {
+      "kaihi_min": 42,
+      "kaihi_max": 83,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 30,
+      "sakuteki_max": 93
+    },
+    "189": {
+      "kaihi_min": 42,
+      "kaihi_max": 80,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 30,
+      "sakuteki_max": 94
+    },
+    "190": {
+      "kaihi_min": 45,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "191": {
+      "kaihi_min": 12,
+      "kaihi_max": 36,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 39
+    },
+    "192": {
+      "kaihi_min": 44,
+      "kaihi_max": 83,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 20,
+      "sakuteki_max": 63
+    },
+    "193": {
+      "kaihi_min": 44,
+      "kaihi_max": 85,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 57
+    },
+    "194": {
+      "kaihi_min": 45,
+      "kaihi_max": 86,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 58
+    },
+    "195": {
+      "kaihi_min": 50,
+      "kaihi_max": 90,
+      "taisen_min": 25,
+      "taisen_max": 63,
+      "sakuteki_min": 13,
+      "sakuteki_max": 49
+    },
+    "196": {
+      "kaihi_min": 40,
+      "kaihi_max": 85,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 52,
+      "sakuteki_max": 89
+    },
+    "197": {
+      "kaihi_min": 36,
+      "kaihi_max": 74,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 55,
+      "sakuteki_max": 90
+    },
+    "198": {
+      "kaihi_min": 46,
+      "kaihi_max": 91,
+      "taisen_min": 33,
+      "taisen_max": 81,
+      "sakuteki_min": 11,
+      "sakuteki_max": 53
+    },
+    "199": {
+      "kaihi_min": 47,
+      "kaihi_max": 90,
+      "taisen_min": 26,
+      "taisen_max": 64,
+      "sakuteki_min": 12,
+      "sakuteki_max": 54
+    },
+    "200": {
+      "kaihi_min": 45,
+      "kaihi_max": 83,
+      "taisen_min": 48,
+      "taisen_max": 82,
+      "sakuteki_min": 16,
+      "sakuteki_max": 60
+    },
+    "201": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "202": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "203": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "204": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 42
+    },
+    "205": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "206": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "207": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "208": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "209": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 49
+    },
+    "210": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 49
+    },
+    "211": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 49
+    },
+    "212": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 49
+    },
+    "213": {
+      "kaihi_min": 42,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 69,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "214": {
+      "kaihi_min": 42,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 69,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "215": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "216": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "217": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "218": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "219": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 48,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "220": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 48,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "221": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "222": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "223": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "224": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 32,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "225": {
+      "kaihi_min": 47,
+      "kaihi_max": 89,
+      "taisen_min": 27,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "226": {
+      "kaihi_min": 47,
+      "kaihi_max": 89,
+      "taisen_min": 27,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "227": {
+      "kaihi_min": 47,
+      "kaihi_max": 89,
+      "taisen_min": 27,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "228": {
+      "kaihi_min": 67,
+      "kaihi_max": 99,
+      "taisen_min": 27,
+      "taisen_max": 60,
+      "sakuteki_min": 8,
+      "sakuteki_max": 41
+    },
+    "229": {
+      "kaihi_min": 55,
+      "kaihi_max": 99,
+      "taisen_min": 27,
+      "taisen_max": 59,
+      "sakuteki_min": 9,
+      "sakuteki_max": 39
+    },
+    "230": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "231": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "232": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "233": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "234": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "235": {
+      "kaihi_min": 45,
+      "kaihi_max": 91,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "236": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "237": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "238": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "239": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "240": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "241": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "242": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "243": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "244": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "245": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "246": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "247": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "248": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "249": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "250": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "251": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "252": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "253": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "254": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "255": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "256": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "257": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "258": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "259": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "260": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "261": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "262": {
+      "kaihi_min": 38,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 49
+    },
+    "263": {
+      "kaihi_min": 38,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 49
+    },
+    "264": {
+      "kaihi_min": 38,
+      "kaihi_max": 81,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 49
+    },
+    "265": {
+      "kaihi_min": 39,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 49
+    },
+    "266": {
+      "kaihi_min": 39,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 49
+    },
+    "267": {
+      "kaihi_min": 39,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 49
+    },
+    "268": {
+      "kaihi_min": 39,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 49
+    },
+    "269": {
+      "kaihi_min": 40,
+      "kaihi_max": 80,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 49
+    },
+    "270": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 49
+    },
+    "271": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 49
+    },
+    "272": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 49
+    },
+    "273": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 24,
+      "sakuteki_max": 79
+    },
+    "274": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 24,
+      "sakuteki_max": 79
+    },
+    "275": {
+      "kaihi_min": 24,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 49
+    },
+    "276": {
+      "kaihi_min": 24,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 49
+    },
+    "277": {
+      "kaihi_min": 28,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 50,
+      "sakuteki_max": 89
+    },
+    "278": {
+      "kaihi_min": 27,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 50,
+      "sakuteki_max": 89
+    },
+    "279": {
+      "kaihi_min": 33,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 46,
+      "sakuteki_max": 89
+    },
+    "280": {
+      "kaihi_min": 37,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 46,
+      "sakuteki_max": 89
+    },
+    "281": {
+      "kaihi_min": 27,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 35,
+      "sakuteki_max": 79
+    },
+    "282": {
+      "kaihi_min": 28,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 35,
+      "sakuteki_max": 79
+    },
+    "283": {
+      "kaihi_min": 28,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 79
+    },
+    "284": {
+      "kaihi_min": 28,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 79
+    },
+    "285": {
+      "kaihi_min": 24,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 35,
+      "sakuteki_max": 79
+    },
+    "286": {
+      "kaihi_min": 33,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 49
+    },
+    "287": {
+      "kaihi_min": 33,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 49
+    },
+    "288": {
+      "kaihi_min": 38,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 48,
+      "sakuteki_max": 89
+    },
+    "289": {
+      "kaihi_min": 42,
+      "kaihi_max": 79,
+      "taisen_min": 48,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "290": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 48,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "291": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 42,
+      "sakuteki_max": 79
+    },
+    "292": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 42,
+      "sakuteki_max": 79
+    },
+    "293": {
+      "kaihi_min": 42,
+      "kaihi_max": 69,
+      "taisen_min": 24,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 44
+    },
+    "294": {
+      "kaihi_min": 47,
+      "kaihi_max": 89,
+      "taisen_min": 27,
+      "taisen_max": 72,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "295": {
+      "kaihi_min": 38,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 49
+    },
+    "296": {
+      "kaihi_min": 38,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 42,
+      "sakuteki_max": 79
+    },
+    "297": {
+      "kaihi_min": 38,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 42,
+      "sakuteki_max": 79
+    },
+    "299": {
+      "kaihi_min": 17,
+      "kaihi_max": 43,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 11,
+      "sakuteki_max": 41
+    },
+    "300": {
+      "kaihi_min": 47,
+      "kaihi_max": 89,
+      "taisen_min": 27,
+      "taisen_max": 64,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "301": {
+      "kaihi_min": 47,
+      "kaihi_max": 89,
+      "taisen_min": 27,
+      "taisen_max": 64,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "302": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 29,
+      "taisen_max": 67,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "303": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 29,
+      "taisen_max": 67,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "304": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 29,
+      "taisen_max": 67,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "305": {
+      "kaihi_min": 42,
+      "kaihi_max": 80,
+      "taisen_min": 26,
+      "taisen_max": 82,
+      "sakuteki_min": 14,
+      "sakuteki_max": 59
+    },
+    "306": {
+      "kaihi_min": 42,
+      "kaihi_max": 80,
+      "taisen_min": 26,
+      "taisen_max": 82,
+      "sakuteki_min": 14,
+      "sakuteki_max": 59
+    },
+    "307": {
+      "kaihi_min": 43,
+      "kaihi_max": 84,
+      "taisen_min": 26,
+      "taisen_max": 82,
+      "sakuteki_min": 14,
+      "sakuteki_max": 59
+    },
+    "308": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 18,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "309": {
+      "kaihi_min": 40,
+      "kaihi_max": 89,
+      "taisen_min": 21,
+      "taisen_max": 65,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "310": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 36,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 42
+    },
+    "311": {
+      "kaihi_min": 41,
+      "kaihi_max": 79,
+      "taisen_min": 36,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 42
+    },
+    "312": {
+      "kaihi_min": 46,
+      "kaihi_max": 88,
+      "taisen_min": 27,
+      "taisen_max": 68,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "313": {
+      "kaihi_min": 46,
+      "kaihi_max": 88,
+      "taisen_min": 28,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "314": {
+      "kaihi_min": 41,
+      "kaihi_max": 81,
+      "taisen_min": 30,
+      "taisen_max": 85,
+      "sakuteki_min": 14,
+      "sakuteki_max": 59
+    },
+    "316": {
+      "kaihi_min": 50,
+      "kaihi_max": 94,
+      "taisen_min": 28,
+      "taisen_max": 59,
+      "sakuteki_min": 9,
+      "sakuteki_max": 39
+    },
+    "317": {
+      "kaihi_min": 46,
+      "kaihi_max": 88,
+      "taisen_min": 29,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "318": {
+      "kaihi_min": 30,
+      "kaihi_max": 62,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 30,
+      "sakuteki_max": 74
+    },
+    "319": {
+      "kaihi_min": 47,
+      "kaihi_max": 88,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 19,
+      "sakuteki_max": 61
+    },
+    "320": {
+      "kaihi_min": 47,
+      "kaihi_max": 88,
+      "taisen_min": 27,
+      "taisen_max": 68,
+      "sakuteki_min": 9,
+      "sakuteki_max": 49
+    },
+    "321": {
+      "kaihi_min": 40,
+      "kaihi_max": 78,
+      "taisen_min": 0,
+      "taisen_max": 39,
+      "sakuteki_min": 28,
+      "sakuteki_max": 84
+    },
+    "322": {
+      "kaihi_min": 46,
+      "kaihi_max": 88,
+      "taisen_min": 26,
+      "taisen_max": 64,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "323": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "324": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 29,
+      "taisen_max": 67,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "325": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 29,
+      "taisen_max": 67,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "326": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 30,
+      "taisen_max": 69,
+      "sakuteki_min": 10,
+      "sakuteki_max": 45
+    },
+    "327": {
+      "kaihi_min": 46,
+      "kaihi_max": 90,
+      "taisen_min": 24,
+      "taisen_max": 60,
+      "sakuteki_min": 8,
+      "sakuteki_max": 40
+    },
+    "328": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 27,
+      "taisen_max": 65,
+      "sakuteki_min": 8,
+      "sakuteki_max": 40
+    },
+    "329": {
+      "kaihi_min": 46,
+      "kaihi_max": 88,
+      "taisen_min": 28,
+      "taisen_max": 68,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "330": {
+      "kaihi_min": 48,
+      "kaihi_max": 88,
+      "taisen_min": 30,
+      "taisen_max": 72,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "331": {
+      "kaihi_min": 33,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 38,
+      "sakuteki_max": 74
+    },
+    "332": {
+      "kaihi_min": 34,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 36,
+      "sakuteki_max": 70
+    },
+    "334": {
+      "kaihi_min": 20,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 29
+    },
+    "343": {
+      "kaihi_min": 26,
+      "kaihi_max": 52,
+      "taisen_min": 22,
+      "taisen_max": 62,
+      "sakuteki_min": 12,
+      "sakuteki_max": 48
+    },
+    "344": {
+      "kaihi_min": 49,
+      "kaihi_max": 92,
+      "taisen_min": 35,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 43
+    },
+    "345": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 29,
+      "taisen_max": 67,
+      "sakuteki_min": 13,
+      "sakuteki_max": 54
+    },
+    "346": {
+      "kaihi_min": 48,
+      "kaihi_max": 87,
+      "taisen_min": 30,
+      "taisen_max": 72,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "347": {
+      "kaihi_min": 50,
+      "kaihi_max": 92,
+      "taisen_min": 40,
+      "taisen_max": 80,
+      "sakuteki_min": 10,
+      "sakuteki_max": 46
+    },
+    "348": {
+      "kaihi_min": 24,
+      "kaihi_max": 42,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 38,
+      "sakuteki_max": 94
+    },
+    "349": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 30,
+      "taisen_max": 69,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "350": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 27,
+      "taisen_max": 63,
+      "sakuteki_min": 8,
+      "sakuteki_max": 40
+    },
+    "351": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 40
+    },
+    "352": {
+      "kaihi_min": 10,
+      "kaihi_max": 33,
+      "taisen_min": 12,
+      "taisen_max": 36,
+      "sakuteki_min": 18,
+      "sakuteki_max": 59
+    },
+    "353": {
+      "kaihi_min": 29,
+      "kaihi_max": 69,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 46,
+      "sakuteki_max": 75
+    },
+    "354": {
+      "kaihi_min": 46,
+      "kaihi_max": 87,
+      "taisen_min": 30,
+      "taisen_max": 70,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "355": {
+      "kaihi_min": 46,
+      "kaihi_max": 87,
+      "taisen_min": 28,
+      "taisen_max": 68,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "356": {
+      "kaihi_min": 27,
+      "kaihi_max": 54,
+      "taisen_min": 24,
+      "taisen_max": 69,
+      "sakuteki_min": 10,
+      "sakuteki_max": 50
+    },
+    "357": {
+      "kaihi_min": 49,
+      "kaihi_max": 89,
+      "taisen_min": 30,
+      "taisen_max": 72,
+      "sakuteki_min": 10,
+      "sakuteki_max": 49
+    },
+    "358": {
+      "kaihi_min": 37,
+      "kaihi_max": 72,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 46
+    },
+    "359": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 32,
+      "taisen_max": 70,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "360": {
+      "kaihi_min": 36,
+      "kaihi_max": 70,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 30,
+      "sakuteki_max": 71
+    },
+    "361": {
+      "kaihi_min": 36,
+      "kaihi_max": 71,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 11,
+      "sakuteki_max": 47
+    },
+    "362": {
+      "kaihi_min": 46,
+      "kaihi_max": 87,
+      "taisen_min": 27,
+      "taisen_max": 67,
+      "sakuteki_min": 9,
+      "sakuteki_max": 40
+    },
+    "363": {
+      "kaihi_min": 55,
+      "kaihi_max": 90,
+      "taisen_min": 22,
+      "taisen_max": 75,
+      "sakuteki_min": 8,
+      "sakuteki_max": 46
+    },
+    "364": {
+      "kaihi_min": 28,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 20,
+      "sakuteki_max": 60
+    },
+    "365": {
+      "kaihi_min": 30,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 36,
+      "sakuteki_max": 72
+    },
+    "366": {
+      "kaihi_min": 41,
+      "kaihi_max": 89,
+      "taisen_min": 19,
+      "taisen_max": 61,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "367": {
+      "kaihi_min": 14,
+      "kaihi_max": 52,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 41
+    },
+    "368": {
+      "kaihi_min": 47,
+      "kaihi_max": 93,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 8,
+      "sakuteki_max": 43
+    },
+    "369": {
+      "kaihi_min": 44,
+      "kaihi_max": 88,
+      "taisen_min": 30,
+      "taisen_max": 73,
+      "sakuteki_min": 7,
+      "sakuteki_max": 42
+    },
+    "370": {
+      "kaihi_min": 50,
+      "kaihi_max": 88,
+      "taisen_min": 18,
+      "taisen_max": 68,
+      "sakuteki_min": 9,
+      "sakuteki_max": 47
+    },
+    "371": {
+      "kaihi_min": 49,
+      "kaihi_max": 87,
+      "taisen_min": 20,
+      "taisen_max": 70,
+      "sakuteki_min": 9,
+      "sakuteki_max": 47
+    },
+    "372": {
+      "kaihi_min": 25,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 34,
+      "sakuteki_max": 88
+    },
+    "373": {
+      "kaihi_min": 47,
+      "kaihi_max": 89,
+      "taisen_min": 28,
+      "taisen_max": 66,
+      "sakuteki_min": 12,
+      "sakuteki_max": 56
+    },
+    "374": {
+      "kaihi_min": 12,
+      "kaihi_max": 47,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 43
+    },
+    "375": {
+      "kaihi_min": 15,
+      "kaihi_max": 53,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 44
+    },
+    "376": {
+      "kaihi_min": 58,
+      "kaihi_max": 92,
+      "taisen_min": 35,
+      "taisen_max": 77,
+      "sakuteki_min": 5,
+      "sakuteki_max": 28
+    },
+    "377": {
+      "kaihi_min": 57,
+      "kaihi_max": 91,
+      "taisen_min": 34,
+      "taisen_max": 75,
+      "sakuteki_min": 6,
+      "sakuteki_max": 29
+    },
+    "378": {
+      "kaihi_min": 58,
+      "kaihi_max": 93,
+      "taisen_min": 34,
+      "taisen_max": 76,
+      "sakuteki_min": 5,
+      "sakuteki_max": 29
+    },
+    "379": {
+      "kaihi_min": 57,
+      "kaihi_max": 92,
+      "taisen_min": 36,
+      "taisen_max": 79,
+      "sakuteki_min": 6,
+      "sakuteki_max": 30
+    },
+    "380": {
+      "kaihi_min": 24,
+      "kaihi_max": 49,
+      "taisen_min": 65,
+      "taisen_max": 79,
+      "sakuteki_min": 33,
+      "sakuteki_max": 64
+    },
+    "381": {
+      "kaihi_min": 23,
+      "kaihi_max": 50,
+      "taisen_min": 66,
+      "taisen_max": 80,
+      "sakuteki_min": 29,
+      "sakuteki_max": 60
+    },
+    "382": {
+      "kaihi_min": 23,
+      "kaihi_max": 49,
+      "taisen_min": 64,
+      "taisen_max": 79,
+      "sakuteki_min": 31,
+      "sakuteki_max": 61
+    },
+    "383": {
+      "kaihi_min": 56,
+      "kaihi_max": 92,
+      "taisen_min": 37,
+      "taisen_max": 79,
+      "sakuteki_min": 5,
+      "sakuteki_max": 28
+    },
+    "384": {
+      "kaihi_min": 54,
+      "kaihi_max": 89,
+      "taisen_min": 36,
+      "taisen_max": 79,
+      "sakuteki_min": 5,
+      "sakuteki_max": 28
+    },
+    "385": {
+      "kaihi_min": 54,
+      "kaihi_max": 88,
+      "taisen_min": 37,
+      "taisen_max": 79,
+      "sakuteki_min": 6,
+      "sakuteki_max": 29
+    },
+    "386": {
+      "kaihi_min": 55,
+      "kaihi_max": 93,
+      "taisen_min": 36,
+      "taisen_max": 81,
+      "sakuteki_min": 5,
+      "sakuteki_max": 28
+    },
+    "387": {
+      "kaihi_min": 51,
+      "kaihi_max": 89,
+      "taisen_min": 21,
+      "taisen_max": 70,
+      "sakuteki_min": 8,
+      "sakuteki_max": 46
+    },
+    "390": {
+      "kaihi_min": 45,
+      "kaihi_max": 90,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 39
+    },
+    "391": {
+      "kaihi_min": 44,
+      "kaihi_max": 88,
+      "taisen_min": 24,
+      "taisen_max": 59,
+      "sakuteki_min": 7,
+      "sakuteki_max": 41
+    },
+    "392": {
+      "kaihi_min": 39,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 54
+    },
+    "393": {
+      "kaihi_min": 34,
+      "kaihi_max": 68,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 42,
+      "sakuteki_max": 84
+    },
+    "394": {
+      "kaihi_min": 49,
+      "kaihi_max": 90,
+      "taisen_min": 55,
+      "taisen_max": 92,
+      "sakuteki_min": 12,
+      "sakuteki_max": 52
+    },
+    "395": {
+      "kaihi_min": 50,
+      "kaihi_max": 94,
+      "taisen_min": 40,
+      "taisen_max": 73,
+      "sakuteki_min": 10,
+      "sakuteki_max": 48
+    },
+    "396": {
+      "kaihi_min": 20,
+      "kaihi_max": 46,
+      "taisen_min": 30,
+      "taisen_max": 68,
+      "sakuteki_min": 38,
+      "sakuteki_max": 68
+    },
+    "397": {
+      "kaihi_min": 44,
+      "kaihi_max": 68,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 52,
+      "sakuteki_max": 90
+    },
+    "398": {
+      "kaihi_min": 16,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 29
+    },
+    "399": {
+      "kaihi_min": 15,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 39
+    },
+    "400": {
+      "kaihi_min": 15,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 39
+    },
+    "401": {
+      "kaihi_min": 13,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 39
+    },
+    "402": {
+      "kaihi_min": 9,
+      "kaihi_max": 29,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 1,
+      "sakuteki_max": 19
+    },
+    "403": {
+      "kaihi_min": 12,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 45
+    },
+    "404": {
+      "kaihi_min": 32,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 72
+    },
+    "405": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "406": {
+      "kaihi_min": 35,
+      "kaihi_max": 72,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 48,
+      "sakuteki_max": 82
+    },
+    "407": {
+      "kaihi_min": 65,
+      "kaihi_max": 95,
+      "taisen_min": 32,
+      "taisen_max": 75,
+      "sakuteki_min": 11,
+      "sakuteki_max": 48
+    },
+    "408": {
+      "kaihi_min": 41,
+      "kaihi_max": 84,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 44,
+      "sakuteki_max": 79
+    },
+    "409": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 27,
+      "taisen_max": 52,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "410": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 27,
+      "taisen_max": 52,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "411": {
+      "kaihi_min": 34,
+      "kaihi_max": 69,
+      "taisen_min": 8,
+      "taisen_max": 28,
+      "sakuteki_min": 22,
+      "sakuteki_max": 59
+    },
+    "412": {
+      "kaihi_min": 35,
+      "kaihi_max": 69,
+      "taisen_min": 8,
+      "taisen_max": 29,
+      "sakuteki_min": 23,
+      "sakuteki_max": 59
+    },
+    "413": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "414": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 23,
+      "taisen_max": 50,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "415": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 24,
+      "taisen_max": 49,
+      "sakuteki_min": 8,
+      "sakuteki_max": 19
+    },
+    "416": {
+      "kaihi_min": 39,
+      "kaihi_max": 77,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 54
+    },
+    "417": {
+      "kaihi_min": 38,
+      "kaihi_max": 76,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 55
+    },
+    "418": {
+      "kaihi_min": 60,
+      "kaihi_max": 96,
+      "taisen_min": 30,
+      "taisen_max": 81,
+      "sakuteki_min": 10,
+      "sakuteki_max": 45
+    },
+    "419": {
+      "kaihi_min": 64,
+      "kaihi_max": 95,
+      "taisen_min": 28,
+      "taisen_max": 72,
+      "sakuteki_min": 11,
+      "sakuteki_max": 49
+    },
+    "420": {
+      "kaihi_min": 50,
+      "kaihi_max": 90,
+      "taisen_min": 28,
+      "taisen_max": 69,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "421": {
+      "kaihi_min": 47,
+      "kaihi_max": 84,
+      "taisen_min": 27,
+      "taisen_max": 63,
+      "sakuteki_min": 9,
+      "sakuteki_max": 29
+    },
+    "422": {
+      "kaihi_min": 47,
+      "kaihi_max": 83,
+      "taisen_min": 27,
+      "taisen_max": 63,
+      "sakuteki_min": 9,
+      "sakuteki_max": 29
+    },
+    "423": {
+      "kaihi_min": 48,
+      "kaihi_max": 85,
+      "taisen_min": 26,
+      "taisen_max": 62,
+      "sakuteki_min": 8,
+      "sakuteki_max": 28
+    },
+    "424": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 27,
+      "taisen_max": 52,
+      "sakuteki_min": 9,
+      "sakuteki_max": 24
+    },
+    "425": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 35,
+      "taisen_max": 70,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "426": {
+      "kaihi_min": 49,
+      "kaihi_max": 92,
+      "taisen_min": 26,
+      "taisen_max": 68,
+      "sakuteki_min": 14,
+      "sakuteki_max": 54
+    },
+    "427": {
+      "kaihi_min": 41,
+      "kaihi_max": 80,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 62
+    },
+    "428": {
+      "kaihi_min": 42,
+      "kaihi_max": 81,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 55
+    },
+    "429": {
+      "kaihi_min": 36,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 46,
+      "sakuteki_max": 80
+    },
+    "430": {
+      "kaihi_min": 37,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 44,
+      "sakuteki_max": 78
+    },
+    "431": {
+      "kaihi_min": 18,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 8,
+      "sakuteki_max": 28
+    },
+    "432": {
+      "kaihi_min": 29,
+      "kaihi_max": 49,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 69
+    },
+    "433": {
+      "kaihi_min": 21,
+      "kaihi_max": 42,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 68
+    },
+    "434": {
+      "kaihi_min": 51,
+      "kaihi_max": 90,
+      "taisen_min": 28,
+      "taisen_max": 69,
+      "sakuteki_min": 8,
+      "sakuteki_max": 43
+    },
+    "435": {
+      "kaihi_min": 50,
+      "kaihi_max": 91,
+      "taisen_min": 27,
+      "taisen_max": 69,
+      "sakuteki_min": 9,
+      "sakuteki_max": 44
+    },
+    "436": {
+      "kaihi_min": 24,
+      "kaihi_max": 68,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 34
+    },
+    "437": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 28,
+      "taisen_max": 66,
+      "sakuteki_min": 17,
+      "sakuteki_max": 60
+    },
+    "438": {
+      "kaihi_min": 23,
+      "kaihi_max": 53,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 48,
+      "sakuteki_max": 80
+    },
+    "439": {
+      "kaihi_min": 26,
+      "kaihi_max": 54,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 48
+    },
+    "440": {
+      "kaihi_min": 34,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 24,
+      "sakuteki_max": 64
+    },
+    "441": {
+      "kaihi_min": 28,
+      "kaihi_max": 54,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 44
+    },
+    "442": {
+      "kaihi_min": 27,
+      "kaihi_max": 52,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 46
+    },
+    "443": {
+      "kaihi_min": 48,
+      "kaihi_max": 82,
+      "taisen_min": 30,
+      "taisen_max": 60,
+      "sakuteki_min": 7,
+      "sakuteki_max": 20
+    },
+    "444": {
+      "kaihi_min": 34,
+      "kaihi_max": 58,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 30,
+      "sakuteki_max": 52
+    },
+    "445": {
+      "kaihi_min": 32,
+      "kaihi_max": 57,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 42
+    },
+    "446": {
+      "kaihi_min": 35,
+      "kaihi_max": 76,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 52
+    },
+    "447": {
+      "kaihi_min": 32,
+      "kaihi_max": 71,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 52
+    },
+    "448": {
+      "kaihi_min": 33,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 36
+    },
+    "449": {
+      "kaihi_min": 32,
+      "kaihi_max": 58,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 35
+    },
+    "450": {
+      "kaihi_min": 35,
+      "kaihi_max": 64,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 24,
+      "sakuteki_max": 54
+    },
+    "451": {
+      "kaihi_min": 19,
+      "kaihi_max": 37,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 36,
+      "sakuteki_max": 74
+    },
+    "452": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 28,
+      "taisen_max": 53,
+      "sakuteki_min": 7,
+      "sakuteki_max": 21
+    },
+    "453": {
+      "kaihi_min": 47,
+      "kaihi_max": 80,
+      "taisen_min": 27,
+      "taisen_max": 52,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "454": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 28,
+      "taisen_max": 62,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "455": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 26,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "456": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 23,
+      "taisen_max": 47,
+      "sakuteki_min": 8,
+      "sakuteki_max": 19
+    },
+    "457": {
+      "kaihi_min": 42,
+      "kaihi_max": 77,
+      "taisen_min": 19,
+      "taisen_max": 42,
+      "sakuteki_min": 5,
+      "sakuteki_max": 18
+    },
+    "458": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 23,
+      "taisen_max": 50,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "459": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "460": {
+      "kaihi_min": 9,
+      "kaihi_max": 28,
+      "taisen_min": 5,
+      "taisen_max": 20,
+      "sakuteki_min": 15,
+      "sakuteki_max": 40
+    },
+    "461": {
+      "kaihi_min": 39,
+      "kaihi_max": 84,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 53,
+      "sakuteki_max": 93
+    },
+    "462": {
+      "kaihi_min": 48,
+      "kaihi_max": 89,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 52,
+      "sakuteki_max": 92
+    },
+    "463": {
+      "kaihi_min": 49,
+      "kaihi_max": 90,
+      "taisen_min": 26,
+      "taisen_max": 59,
+      "sakuteki_min": 11,
+      "sakuteki_max": 57
+    },
+    "464": {
+      "kaihi_min": 52,
+      "kaihi_max": 90,
+      "taisen_min": 28,
+      "taisen_max": 68,
+      "sakuteki_min": 14,
+      "sakuteki_max": 55
+    },
+    "465": {
+      "kaihi_min": 25,
+      "kaihi_max": 51,
+      "taisen_min": 13,
+      "taisen_max": 43,
+      "sakuteki_min": 9,
+      "sakuteki_max": 36
+    },
+    "466": {
+      "kaihi_min": 36,
+      "kaihi_max": 81,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 50,
+      "sakuteki_max": 90
+    },
+    "467": {
+      "kaihi_min": 44,
+      "kaihi_max": 85,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 50,
+      "sakuteki_max": 90
+    },
+    "468": {
+      "kaihi_min": 47,
+      "kaihi_max": 88,
+      "taisen_min": 45,
+      "taisen_max": 89,
+      "sakuteki_min": 10,
+      "sakuteki_max": 55
+    },
+    "469": {
+      "kaihi_min": 51,
+      "kaihi_max": 89,
+      "taisen_min": 25,
+      "taisen_max": 63,
+      "sakuteki_min": 13,
+      "sakuteki_max": 53
+    },
+    "470": {
+      "kaihi_min": 56,
+      "kaihi_max": 92,
+      "taisen_min": 28,
+      "taisen_max": 68,
+      "sakuteki_min": 15,
+      "sakuteki_max": 56
+    },
+    "471": {
+      "kaihi_min": 39,
+      "kaihi_max": 80,
+      "taisen_min": 20,
+      "taisen_max": 60,
+      "sakuteki_min": 5,
+      "sakuteki_max": 18
+    },
+    "472": {
+      "kaihi_min": 37,
+      "kaihi_max": 72,
+      "taisen_min": 17,
+      "taisen_max": 55,
+      "sakuteki_min": 6,
+      "sakuteki_max": 19
+    },
+    "473": {
+      "kaihi_min": 38,
+      "kaihi_max": 74,
+      "taisen_min": 18,
+      "taisen_max": 56,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "474": {
+      "kaihi_min": 36,
+      "kaihi_max": 73,
+      "taisen_min": 21,
+      "taisen_max": 62,
+      "sakuteki_min": 4,
+      "sakuteki_max": 18
+    },
+    "475": {
+      "kaihi_min": 37,
+      "kaihi_max": 75,
+      "taisen_min": 17,
+      "taisen_max": 56,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "476": {
+      "kaihi_min": 60,
+      "kaihi_max": 98,
+      "taisen_min": 24,
+      "taisen_max": 77,
+      "sakuteki_min": 7,
+      "sakuteki_max": 42
+    },
+    "477": {
+      "kaihi_min": 42,
+      "kaihi_max": 82,
+      "taisen_min": 24,
+      "taisen_max": 70,
+      "sakuteki_min": 12,
+      "sakuteki_max": 53
+    },
+    "478": {
+      "kaihi_min": 42,
+      "kaihi_max": 84,
+      "taisen_min": 50,
+      "taisen_max": 82,
+      "sakuteki_min": 10,
+      "sakuteki_max": 52
+    },
+    "479": {
+      "kaihi_min": 41,
+      "kaihi_max": 80,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 20
+    },
+    "480": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "481": {
+      "kaihi_min": 37,
+      "kaihi_max": 69,
+      "taisen_min": 17,
+      "taisen_max": 41,
+      "sakuteki_min": 4,
+      "sakuteki_max": 17
+    },
+    "483": {
+      "kaihi_min": 13,
+      "kaihi_max": 37,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 39
+    },
+    "484": {
+      "kaihi_min": 46,
+      "kaihi_max": 80,
+      "taisen_min": 26,
+      "taisen_max": 52,
+      "sakuteki_min": 9,
+      "sakuteki_max": 24
+    },
+    "485": {
+      "kaihi_min": 46,
+      "kaihi_max": 79,
+      "taisen_min": 26,
+      "taisen_max": 53,
+      "sakuteki_min": 9,
+      "sakuteki_max": 24
+    },
+    "486": {
+      "kaihi_min": 42,
+      "kaihi_max": 84,
+      "taisen_min": 20,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "487": {
+      "kaihi_min": 44,
+      "kaihi_max": 82,
+      "taisen_min": 49,
+      "taisen_max": 87,
+      "sakuteki_min": 15,
+      "sakuteki_max": 60
+    },
+    "488": {
+      "kaihi_min": 43,
+      "kaihi_max": 84,
+      "taisen_min": 49,
+      "taisen_max": 83,
+      "sakuteki_min": 17,
+      "sakuteki_max": 64
+    },
+    "489": {
+      "kaihi_min": 51,
+      "kaihi_max": 90,
+      "taisen_min": 26,
+      "taisen_max": 60,
+      "sakuteki_min": 10,
+      "sakuteki_max": 55
+    },
+    "490": {
+      "kaihi_min": 50,
+      "kaihi_max": 90,
+      "taisen_min": 26,
+      "taisen_max": 59,
+      "sakuteki_min": 11,
+      "sakuteki_max": 52
+    },
+    "491": {
+      "kaihi_min": 20,
+      "kaihi_max": 43,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 32,
+      "sakuteki_max": 70
+    },
+    "492": {
+      "kaihi_min": 36,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 50
+    },
+    "493": {
+      "kaihi_min": 13,
+      "kaihi_max": 34,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 46
+    },
+    "494": {
+      "kaihi_min": 11,
+      "kaihi_max": 36,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 43
+    },
+    "495": {
+      "kaihi_min": 14,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 44
+    },
+    "496": {
+      "kaihi_min": 38,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 19,
+      "sakuteki_max": 64
+    },
+    "497": {
+      "kaihi_min": 50,
+      "kaihi_max": 91,
+      "taisen_min": 30,
+      "taisen_max": 83,
+      "sakuteki_min": 10,
+      "sakuteki_max": 50
+    },
+    "498": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 29,
+      "taisen_max": 77,
+      "sakuteki_min": 9,
+      "sakuteki_max": 47
+    },
+    "499": {
+      "kaihi_min": 13,
+      "kaihi_max": 27,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 48
+    },
+    "500": {
+      "kaihi_min": 16,
+      "kaihi_max": 38,
+      "taisen_min": 10,
+      "taisen_max": 30,
+      "sakuteki_min": 24,
+      "sakuteki_max": 54
+    },
+    "501": {
+      "kaihi_min": 39,
+      "kaihi_max": 83,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 28,
+      "sakuteki_max": 86
+    },
+    "502": {
+      "kaihi_min": 38,
+      "kaihi_max": 80,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 25,
+      "sakuteki_max": 82
+    },
+    "503": {
+      "kaihi_min": 41,
+      "kaihi_max": 82,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 26,
+      "sakuteki_max": 83
+    },
+    "504": {
+      "kaihi_min": 40,
+      "kaihi_max": 81,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 25,
+      "sakuteki_max": 81
+    },
+    "506": {
+      "kaihi_min": 39,
+      "kaihi_max": 81,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 24,
+      "sakuteki_max": 80
+    },
+    "507": {
+      "kaihi_min": 35,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 32,
+      "sakuteki_max": 89
+    },
+    "508": {
+      "kaihi_min": 42,
+      "kaihi_max": 83,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 46,
+      "sakuteki_max": 85
+    },
+    "509": {
+      "kaihi_min": 41,
+      "kaihi_max": 82,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 45,
+      "sakuteki_max": 83
+    },
+    "511": {
+      "kaihi_min": 23,
+      "kaihi_max": 47,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 8,
+      "sakuteki_max": 30
+    },
+    "512": {
+      "kaihi_min": 30,
+      "kaihi_max": 66,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 36
+    },
+    "513": {
+      "kaihi_min": 33,
+      "kaihi_max": 68,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 38
+    },
+    "514": {
+      "kaihi_min": 32,
+      "kaihi_max": 65,
+      "taisen_min": 38,
+      "taisen_max": 70,
+      "sakuteki_min": 22,
+      "sakuteki_max": 68
+    },
+    "515": {
+      "kaihi_min": 32,
+      "kaihi_max": 57,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 72
+    },
+    "516": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 33,
+      "taisen_max": 55,
+      "sakuteki_min": 7,
+      "sakuteki_max": 36
+    },
+    "517": {
+      "kaihi_min": 42,
+      "kaihi_max": 83,
+      "taisen_min": 32,
+      "taisen_max": 72,
+      "sakuteki_min": 3,
+      "sakuteki_max": 13
+    },
+    "518": {
+      "kaihi_min": 41,
+      "kaihi_max": 82,
+      "taisen_min": 31,
+      "taisen_max": 70,
+      "sakuteki_min": 4,
+      "sakuteki_max": 14
+    },
+    "519": {
+      "kaihi_min": 46,
+      "kaihi_max": 79,
+      "taisen_min": 40,
+      "taisen_max": 82,
+      "sakuteki_min": 10,
+      "sakuteki_max": 22
+    },
+    "520": {
+      "kaihi_min": 44,
+      "kaihi_max": 76,
+      "taisen_min": 40,
+      "taisen_max": 83,
+      "sakuteki_min": 10,
+      "sakuteki_max": 20
+    },
+    "521": {
+      "kaihi_min": 24,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 28,
+      "sakuteki_max": 48
+    },
+    "522": {
+      "kaihi_min": 24,
+      "kaihi_max": 38,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 28,
+      "sakuteki_max": 47
+    },
+    "524": {
+      "kaihi_min": 40,
+      "kaihi_max": 83,
+      "taisen_min": 35,
+      "taisen_max": 72,
+      "sakuteki_min": 3,
+      "sakuteki_max": 14
+    },
+    "525": {
+      "kaihi_min": 39,
+      "kaihi_max": 81,
+      "taisen_min": 35,
+      "taisen_max": 72,
+      "sakuteki_min": 3,
+      "sakuteki_max": 15
+    },
+    "526": {
+      "kaihi_min": 24,
+      "kaihi_max": 39,
+      "taisen_min": 35,
+      "taisen_max": 59,
+      "sakuteki_min": 30,
+      "sakuteki_max": 52
+    },
+    "527": {
+      "kaihi_min": 46,
+      "kaihi_max": 80,
+      "taisen_min": 26,
+      "taisen_max": 54,
+      "sakuteki_min": 9,
+      "sakuteki_max": 24
+    },
+    "528": {
+      "kaihi_min": 44,
+      "kaihi_max": 79,
+      "taisen_min": 25,
+      "taisen_max": 54,
+      "sakuteki_min": 9,
+      "sakuteki_max": 23
+    },
+    "529": {
+      "kaihi_min": 36,
+      "kaihi_max": 54,
+      "taisen_min": 75,
+      "taisen_max": 89,
+      "sakuteki_min": 40,
+      "sakuteki_max": 68
+    },
+    "530": {
+      "kaihi_min": 22,
+      "kaihi_max": 64,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 32
+    },
+    "531": {
+      "kaihi_min": 39,
+      "kaihi_max": 81,
+      "taisen_min": 36,
+      "taisen_max": 73,
+      "sakuteki_min": 3,
+      "sakuteki_max": 15
+    },
+    "532": {
+      "kaihi_min": 45,
+      "kaihi_max": 83,
+      "taisen_min": 25,
+      "taisen_max": 61,
+      "sakuteki_min": 8,
+      "sakuteki_max": 27
+    },
+    "533": {
+      "kaihi_min": 44,
+      "kaihi_max": 84,
+      "taisen_min": 24,
+      "taisen_max": 60,
+      "sakuteki_min": 8,
+      "sakuteki_max": 28
+    },
+    "534": {
+      "kaihi_min": 22,
+      "kaihi_max": 37,
+      "taisen_min": 36,
+      "taisen_max": 60,
+      "sakuteki_min": 28,
+      "sakuteki_max": 48
+    },
+    "535": {
+      "kaihi_min": 17,
+      "kaihi_max": 42,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 6,
+      "sakuteki_max": 24
+    },
+    "536": {
+      "kaihi_min": 34,
+      "kaihi_max": 53,
+      "taisen_min": 73,
+      "taisen_max": 88,
+      "sakuteki_min": 32,
+      "sakuteki_max": 64
+    },
+    "537": {
+      "kaihi_min": 51,
+      "kaihi_max": 91,
+      "taisen_min": 28,
+      "taisen_max": 71,
+      "sakuteki_min": 9,
+      "sakuteki_max": 49
+    },
+    "538": {
+      "kaihi_min": 50,
+      "kaihi_max": 92,
+      "taisen_min": 29,
+      "taisen_max": 71,
+      "sakuteki_min": 9,
+      "sakuteki_max": 49
+    },
+    "539": {
+      "kaihi_min": 20,
+      "kaihi_max": 62,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 30
+    },
+    "540": {
+      "kaihi_min": 41,
+      "kaihi_max": 84,
+      "taisen_min": 35,
+      "taisen_max": 72,
+      "sakuteki_min": 3,
+      "sakuteki_max": 13
+    },
+    "541": {
+      "kaihi_min": 25,
+      "kaihi_max": 70,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 55
+    },
+    "542": {
+      "kaihi_min": 48,
+      "kaihi_max": 93,
+      "taisen_min": 30,
+      "taisen_max": 77,
+      "sakuteki_min": 12,
+      "sakuteki_max": 45
+    },
+    "543": {
+      "kaihi_min": 48,
+      "kaihi_max": 91,
+      "taisen_min": 30,
+      "taisen_max": 68,
+      "sakuteki_min": 10,
+      "sakuteki_max": 45
+    },
+    "544": {
+      "kaihi_min": 18,
+      "kaihi_max": 36,
+      "taisen_min": 20,
+      "taisen_max": 60,
+      "sakuteki_min": 36,
+      "sakuteki_max": 60
+    },
+    "545": {
+      "kaihi_min": 27,
+      "kaihi_max": 60,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 54,
+      "sakuteki_max": 93
+    },
+    "546": {
+      "kaihi_min": 28,
+      "kaihi_max": 65,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 58
+    },
+    "547": {
+      "kaihi_min": 43,
+      "kaihi_max": 82,
+      "taisen_min": 43,
+      "taisen_max": 85,
+      "sakuteki_min": 14,
+      "sakuteki_max": 61
+    },
+    "548": {
+      "kaihi_min": 56,
+      "kaihi_max": 93,
+      "taisen_min": 30,
+      "taisen_max": 81,
+      "sakuteki_min": 11,
+      "sakuteki_max": 47
+    },
+    "549": {
+      "kaihi_min": 40,
+      "kaihi_max": 64,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 50,
+      "sakuteki_max": 80
+    },
+    "550": {
+      "kaihi_min": 26,
+      "kaihi_max": 56,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 56,
+      "sakuteki_max": 95
+    },
+    "551": {
+      "kaihi_min": 39,
+      "kaihi_max": 83,
+      "taisen_min": 40,
+      "taisen_max": 78,
+      "sakuteki_min": 3,
+      "sakuteki_max": 15
+    },
+    "552": {
+      "kaihi_min": 40,
+      "kaihi_max": 81,
+      "taisen_min": 40,
+      "taisen_max": 77,
+      "sakuteki_min": 3,
+      "sakuteki_max": 12
+    },
+    "553": {
+      "kaihi_min": 50,
+      "kaihi_max": 82,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 30,
+      "sakuteki_max": 72
+    },
+    "554": {
+      "kaihi_min": 49,
+      "kaihi_max": 83,
+      "taisen_min": 68,
+      "taisen_max": 85,
+      "sakuteki_min": 32,
+      "sakuteki_max": 75
+    },
+    "555": {
+      "kaihi_min": 37,
+      "kaihi_max": 74,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 80
+    },
+    "556": {
+      "kaihi_min": 49,
+      "kaihi_max": 88,
+      "taisen_min": 45,
+      "taisen_max": 88,
+      "sakuteki_min": 10,
+      "sakuteki_max": 48
+    },
+    "557": {
+      "kaihi_min": 52,
+      "kaihi_max": 91,
+      "taisen_min": 31,
+      "taisen_max": 71,
+      "sakuteki_min": 10,
+      "sakuteki_max": 52
+    },
+    "558": {
+      "kaihi_min": 50,
+      "kaihi_max": 89,
+      "taisen_min": 32,
+      "taisen_max": 73,
+      "sakuteki_min": 9,
+      "sakuteki_max": 47
+    },
+    "559": {
+      "kaihi_min": 53,
+      "kaihi_max": 94,
+      "taisen_min": 44,
+      "taisen_max": 86,
+      "sakuteki_min": 8,
+      "sakuteki_max": 42
+    },
+    "560": {
+      "kaihi_min": 35,
+      "kaihi_max": 67,
+      "taisen_min": 32,
+      "taisen_max": 48,
+      "sakuteki_min": 40,
+      "sakuteki_max": 77
+    },
+    "561": {
+      "kaihi_min": 38,
+      "kaihi_max": 80,
+      "taisen_min": 48,
+      "taisen_max": 80,
+      "sakuteki_min": 12,
+      "sakuteki_max": 20
+    },
+    "562": {
+      "kaihi_min": 45,
+      "kaihi_max": 81,
+      "taisen_min": 50,
+      "taisen_max": 82,
+      "sakuteki_min": 20,
+      "sakuteki_max": 32
+    },
+    "563": {
+      "kaihi_min": 48,
+      "kaihi_max": 89,
+      "taisen_min": 30,
+      "taisen_max": 72,
+      "sakuteki_min": 11,
+      "sakuteki_max": 43
+    },
+    "564": {
+      "kaihi_min": 48,
+      "kaihi_max": 92,
+      "taisen_min": 29,
+      "taisen_max": 78,
+      "sakuteki_min": 10,
+      "sakuteki_max": 45
+    },
+    "565": {
+      "kaihi_min": 41,
+      "kaihi_max": 84,
+      "taisen_min": 35,
+      "taisen_max": 72,
+      "sakuteki_min": 3,
+      "sakuteki_max": 13
+    },
+    "566": {
+      "kaihi_min": 49,
+      "kaihi_max": 90,
+      "taisen_min": 30,
+      "taisen_max": 67,
+      "sakuteki_min": 10,
+      "sakuteki_max": 42
+    },
+    "567": {
+      "kaihi_min": 49,
+      "kaihi_max": 90,
+      "taisen_min": 30,
+      "taisen_max": 68,
+      "sakuteki_min": 11,
+      "sakuteki_max": 43
+    },
+    "568": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 31,
+      "taisen_max": 70,
+      "sakuteki_min": 11,
+      "sakuteki_max": 41
+    },
+    "569": {
+      "kaihi_min": 48,
+      "kaihi_max": 93,
+      "taisen_min": 29,
+      "taisen_max": 80,
+      "sakuteki_min": 10,
+      "sakuteki_max": 44
+    },
+    "570": {
+      "kaihi_min": 39,
+      "kaihi_max": 82,
+      "taisen_min": 34,
+      "taisen_max": 74,
+      "sakuteki_min": 3,
+      "sakuteki_max": 15
+    },
+    "571": {
+      "kaihi_min": 22,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 42
+    },
+    "572": {
+      "kaihi_min": 21,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 43
+    },
+    "573": {
+      "kaihi_min": 24,
+      "kaihi_max": 71,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 56
+    },
+    "574": {
+      "kaihi_min": 36,
+      "kaihi_max": 68,
+      "taisen_min": 36,
+      "taisen_max": 58,
+      "sakuteki_min": 45,
+      "sakuteki_max": 70
+    },
+    "575": {
+      "kaihi_min": 48,
+      "kaihi_max": 82,
+      "taisen_min": 30,
+      "taisen_max": 60,
+      "sakuteki_min": 7,
+      "sakuteki_max": 20
+    },
+    "576": {
+      "kaihi_min": 23,
+      "kaihi_max": 58,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 48
+    },
+    "577": {
+      "kaihi_min": 22,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 48
+    },
+    "578": {
+      "kaihi_min": 47,
+      "kaihi_max": 94,
+      "taisen_min": 29,
+      "taisen_max": 76,
+      "sakuteki_min": 10,
+      "sakuteki_max": 44
+    },
+    "579": {
+      "kaihi_min": 37,
+      "kaihi_max": 77,
+      "taisen_min": 38,
+      "taisen_max": 62,
+      "sakuteki_min": 18,
+      "sakuteki_max": 55
+    },
+    "580": {
+      "kaihi_min": 49,
+      "kaihi_max": 93,
+      "taisen_min": 40,
+      "taisen_max": 80,
+      "sakuteki_min": 10,
+      "sakuteki_max": 46
+    },
+    "581": {
+      "kaihi_min": 26,
+      "kaihi_max": 45,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 80
+    },
+    "582": {
+      "kaihi_min": 40,
+      "kaihi_max": 76,
+      "taisen_min": 21,
+      "taisen_max": 48,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "583": {
+      "kaihi_min": 41,
+      "kaihi_max": 78,
+      "taisen_min": 21,
+      "taisen_max": 49,
+      "sakuteki_min": 5,
+      "sakuteki_max": 18
+    },
+    "584": {
+      "kaihi_min": 42,
+      "kaihi_max": 83,
+      "taisen_min": 31,
+      "taisen_max": 72,
+      "sakuteki_min": 3,
+      "sakuteki_max": 13
+    },
+    "585": {
+      "kaihi_min": 41,
+      "kaihi_max": 82,
+      "taisen_min": 32,
+      "taisen_max": 75,
+      "sakuteki_min": 4,
+      "sakuteki_max": 15
+    },
+    "586": {
+      "kaihi_min": 36,
+      "kaihi_max": 63,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 48,
+      "sakuteki_max": 96
+    },
+    "587": {
+      "kaihi_min": 49,
+      "kaihi_max": 90,
+      "taisen_min": 28,
+      "taisen_max": 82,
+      "sakuteki_min": 11,
+      "sakuteki_max": 51
+    },
+    "588": {
+      "kaihi_min": 50,
+      "kaihi_max": 87,
+      "taisen_min": 30,
+      "taisen_max": 86,
+      "sakuteki_min": 8,
+      "sakuteki_max": 41
+    },
+    "589": {
+      "kaihi_min": 34,
+      "kaihi_max": 64,
+      "taisen_min": 20,
+      "taisen_max": 39,
+      "sakuteki_min": 12,
+      "sakuteki_max": 41
+    },
+    "590": {
+      "kaihi_min": 34,
+      "kaihi_max": 65,
+      "taisen_min": 20,
+      "taisen_max": 40,
+      "sakuteki_min": 12,
+      "sakuteki_max": 40
+    },
+    "591": {
+      "kaihi_min": 40,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 51
+    },
+    "592": {
+      "kaihi_min": 39,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 17,
+      "sakuteki_max": 53
+    },
+    "593": {
+      "kaihi_min": 38,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 53
+    },
+    "594": {
+      "kaihi_min": 33,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 51,
+      "sakuteki_max": 91
+    },
+    "595": {
+      "kaihi_min": 36,
+      "kaihi_max": 60,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 50
+    },
+    "596": {
+      "kaihi_min": 45,
+      "kaihi_max": 82,
+      "taisen_min": 50,
+      "taisen_max": 83,
+      "sakuteki_min": 20,
+      "sakuteki_max": 33
+    },
+    "597": {
+      "kaihi_min": 34,
+      "kaihi_max": 67,
+      "taisen_min": 10,
+      "taisen_max": 20,
+      "sakuteki_min": 11,
+      "sakuteki_max": 40
+    },
+    "598": {
+      "kaihi_min": 32,
+      "kaihi_max": 66,
+      "taisen_min": 0,
+      "taisen_max": 35,
+      "sakuteki_min": 17,
+      "sakuteki_max": 65
+    },
+    "599": {
+      "kaihi_min": 33,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 50,
+      "sakuteki_max": 90
+    },
+    "600": {
+      "kaihi_min": 36,
+      "kaihi_max": 76,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 53
+    },
+    "601": {
+      "kaihi_min": 19,
+      "kaihi_max": 43,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 37
+    },
+    "602": {
+      "kaihi_min": 28,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 48
+    },
+    "603": {
+      "kaihi_min": 30,
+      "kaihi_max": 57,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 45,
+      "sakuteki_max": 70
+    },
+    "604": {
+      "kaihi_min": 35,
+      "kaihi_max": 68,
+      "taisen_min": 10,
+      "taisen_max": 40,
+      "sakuteki_min": 10,
+      "sakuteki_max": 42
+    },
+    "605": {
+      "kaihi_min": 18,
+      "kaihi_max": 56,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 8,
+      "sakuteki_max": 28
+    },
+    "606": {
+      "kaihi_min": 12,
+      "kaihi_max": 43,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 46
+    },
+    "607": {
+      "kaihi_min": 14,
+      "kaihi_max": 50,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 11,
+      "sakuteki_max": 30
+    },
+    "609": {
+      "kaihi_min": 39,
+      "kaihi_max": 73,
+      "taisen_min": 15,
+      "taisen_max": 50,
+      "sakuteki_min": 12,
+      "sakuteki_max": 55
+    },
+    "610": {
+      "kaihi_min": 28,
+      "kaihi_max": 71,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 50,
+      "sakuteki_max": 89
+    },
+    "611": {
+      "kaihi_min": 40,
+      "kaihi_max": 80,
+      "taisen_min": 40,
+      "taisen_max": 78,
+      "sakuteki_min": 3,
+      "sakuteki_max": 14
+    },
+    "612": {
+      "kaihi_min": 39,
+      "kaihi_max": 81,
+      "taisen_min": 40,
+      "taisen_max": 79,
+      "sakuteki_min": 3,
+      "sakuteki_max": 15
+    },
+    "613": {
+      "kaihi_min": 33,
+      "kaihi_max": 67,
+      "taisen_min": 15,
+      "taisen_max": 50,
+      "sakuteki_min": 9,
+      "sakuteki_max": 40
+    },
+    "614": {
+      "kaihi_min": 47,
+      "kaihi_max": 84,
+      "taisen_min": 30,
+      "taisen_max": 60,
+      "sakuteki_min": 7,
+      "sakuteki_max": 20
+    },
+    "615": {
+      "kaihi_min": 33,
+      "kaihi_max": 65,
+      "taisen_min": 0,
+      "taisen_max": 36,
+      "sakuteki_min": 18,
+      "sakuteki_max": 64
+    },
+    "616": {
+      "kaihi_min": 54,
+      "kaihi_max": 89,
+      "taisen_min": 40,
+      "taisen_max": 84,
+      "sakuteki_min": 5,
+      "sakuteki_max": 29
+    },
+    "617": {
+      "kaihi_min": 53,
+      "kaihi_max": 90,
+      "taisen_min": 39,
+      "taisen_max": 85,
+      "sakuteki_min": 5,
+      "sakuteki_max": 30
+    },
+    "618": {
+      "kaihi_min": 36,
+      "kaihi_max": 72,
+      "taisen_min": 20,
+      "taisen_max": 55,
+      "sakuteki_min": 10,
+      "sakuteki_max": 50
+    },
+    "619": {
+      "kaihi_min": 19,
+      "kaihi_max": 95,
+      "taisen_min": 38,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 46
+    },
+    "620": {
+      "kaihi_min": 39,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 40,
+      "sakuteki_min": 24,
+      "sakuteki_max": 76
+    },
+    "621": {
+      "kaihi_min": 13,
+      "kaihi_max": 38,
+      "taisen_min": 20,
+      "taisen_max": 40,
+      "sakuteki_min": 20,
+      "sakuteki_max": 52
+    },
+    "622": {
+      "kaihi_min": 40,
+      "kaihi_max": 83,
+      "taisen_min": 49,
+      "taisen_max": 83,
+      "sakuteki_min": 11,
+      "sakuteki_max": 52
+    },
+    "623": {
+      "kaihi_min": 39,
+      "kaihi_max": 81,
+      "taisen_min": 27,
+      "taisen_max": 70,
+      "sakuteki_min": 10,
+      "sakuteki_max": 50
+    },
+    "624": {
+      "kaihi_min": 40,
+      "kaihi_max": 85,
+      "taisen_min": 50,
+      "taisen_max": 89,
+      "sakuteki_min": 12,
+      "sakuteki_max": 54
+    },
+    "625": {
+      "kaihi_min": 46,
+      "kaihi_max": 81,
+      "taisen_min": 27,
+      "taisen_max": 53,
+      "sakuteki_min": 6,
+      "sakuteki_max": 20
+    },
+    "626": {
+      "kaihi_min": 14,
+      "kaihi_max": 48,
+      "taisen_min": 30,
+      "taisen_max": 48,
+      "sakuteki_min": 24,
+      "sakuteki_max": 58
+    },
+    "627": {
+      "kaihi_min": 58,
+      "kaihi_max": 93,
+      "taisen_min": 30,
+      "taisen_max": 79,
+      "sakuteki_min": 11,
+      "sakuteki_max": 48
+    },
+    "628": {
+      "kaihi_min": 47,
+      "kaihi_max": 92,
+      "taisen_min": 52,
+      "taisen_max": 93,
+      "sakuteki_min": 22,
+      "sakuteki_max": 64
+    },
+    "629": {
+      "kaihi_min": 47,
+      "kaihi_max": 94,
+      "taisen_min": 55,
+      "taisen_max": 97,
+      "sakuteki_min": 23,
+      "sakuteki_max": 66
+    },
+    "630": {
+      "kaihi_min": 37,
+      "kaihi_max": 78,
+      "taisen_min": 36,
+      "taisen_max": 60,
+      "sakuteki_min": 46,
+      "sakuteki_max": 72
+    },
+    "631": {
+      "kaihi_min": 39,
+      "kaihi_max": 80,
+      "taisen_min": 19,
+      "taisen_max": 49,
+      "sakuteki_min": 4,
+      "sakuteki_max": 19
+    },
+    "632": {
+      "kaihi_min": 43,
+      "kaihi_max": 80,
+      "taisen_min": 21,
+      "taisen_max": 50,
+      "sakuteki_min": 5,
+      "sakuteki_max": 19
+    },
+    "633": {
+      "kaihi_min": 43,
+      "kaihi_max": 79,
+      "taisen_min": 21,
+      "taisen_max": 50,
+      "sakuteki_min": 5,
+      "sakuteki_max": 20
+    },
+    "634": {
+      "kaihi_min": 13,
+      "kaihi_max": 28,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 20,
+      "sakuteki_max": 38
+    },
+    "635": {
+      "kaihi_min": 12,
+      "kaihi_max": 30,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 20,
+      "sakuteki_max": 37
+    },
+    "636": {
+      "kaihi_min": 13,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 7,
+      "sakuteki_max": 27
+    },
+    "637": {
+      "kaihi_min": 39,
+      "kaihi_max": 79,
+      "taisen_min": 30,
+      "taisen_max": 67,
+      "sakuteki_min": 2,
+      "sakuteki_max": 11
+    },
+    "638": {
+      "kaihi_min": 39,
+      "kaihi_max": 77,
+      "taisen_min": 30,
+      "taisen_max": 65,
+      "sakuteki_min": 2,
+      "sakuteki_max": 11
+    },
+    "639": {
+      "kaihi_min": 15,
+      "kaihi_max": 39,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 44
+    },
+    "640": {
+      "kaihi_min": 14,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 22,
+      "sakuteki_max": 43
+    },
+    "641": {
+      "kaihi_min": 35,
+      "kaihi_max": 70,
+      "taisen_min": 30,
+      "taisen_max": 75,
+      "sakuteki_min": 10,
+      "sakuteki_max": 25
+    },
+    "642": {
+      "kaihi_min": 34,
+      "kaihi_max": 71,
+      "taisen_min": 29,
+      "taisen_max": 74,
+      "sakuteki_min": 9,
+      "sakuteki_max": 24
+    },
+    "643": {
+      "kaihi_min": 33,
+      "kaihi_max": 69,
+      "taisen_min": 26,
+      "taisen_max": 76,
+      "sakuteki_min": 11,
+      "sakuteki_max": 24
+    },
+    "644": {
+      "kaihi_min": 31,
+      "kaihi_max": 69,
+      "taisen_min": 27,
+      "taisen_max": 76,
+      "sakuteki_min": 8,
+      "sakuteki_max": 24
+    },
+    "645": {
+      "kaihi_min": 26,
+      "kaihi_max": 79,
+      "taisen_min": 1,
+      "taisen_max": 2,
+      "sakuteki_min": 14,
+      "sakuteki_max": 18
+    },
+    "646": {
+      "kaihi_min": 26,
+      "kaihi_max": 68,
+      "taisen_min": 72,
+      "taisen_max": 84,
+      "sakuteki_min": 54,
+      "sakuteki_max": 93
+    },
+    "647": {
+      "kaihi_min": 47,
+      "kaihi_max": 93,
+      "taisen_min": 25,
+      "taisen_max": 66,
+      "sakuteki_min": 12,
+      "sakuteki_max": 44
+    },
+    "648": {
+      "kaihi_min": 47,
+      "kaihi_max": 91,
+      "taisen_min": 28,
+      "taisen_max": 75,
+      "sakuteki_min": 10,
+      "sakuteki_max": 42
+    },
+    "649": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 30,
+      "taisen_max": 72,
+      "sakuteki_min": 14,
+      "sakuteki_max": 60
+    },
+    "650": {
+      "kaihi_min": 27,
+      "kaihi_max": 88,
+      "taisen_min": 0,
+      "taisen_max": 4,
+      "sakuteki_min": 16,
+      "sakuteki_max": 32
+    },
+    "651": {
+      "kaihi_min": 65,
+      "kaihi_max": 97,
+      "taisen_min": 26,
+      "taisen_max": 60,
+      "sakuteki_min": 15,
+      "sakuteki_max": 50
+    },
+    "652": {
+      "kaihi_min": 42,
+      "kaihi_max": 82,
+      "taisen_min": 40,
+      "taisen_max": 80,
+      "sakuteki_min": 13,
+      "sakuteki_max": 58
+    },
+    "653": {
+      "kaihi_min": 48,
+      "kaihi_max": 81,
+      "taisen_min": 29,
+      "taisen_max": 60,
+      "sakuteki_min": 7,
+      "sakuteki_max": 20
+    },
+    "654": {
+      "kaihi_min": 26,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 46
+    },
+    "655": {
+      "kaihi_min": 36,
+      "kaihi_max": 61,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 51
+    },
+    "656": {
+      "kaihi_min": 66,
+      "kaihi_max": 100,
+      "taisen_min": 28,
+      "taisen_max": 74,
+      "sakuteki_min": 14,
+      "sakuteki_max": 48
+    },
+    "657": {
+      "kaihi_min": 41,
+      "kaihi_max": 81,
+      "taisen_min": 48,
+      "taisen_max": 84,
+      "sakuteki_min": 13,
+      "sakuteki_max": 53
+    },
+    "658": {
+      "kaihi_min": 47,
+      "kaihi_max": 92,
+      "taisen_min": 39,
+      "taisen_max": 80,
+      "sakuteki_min": 10,
+      "sakuteki_max": 46
+    },
+    "659": {
+      "kaihi_min": 35,
+      "kaihi_max": 66,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 62
+    },
+    "660": {
+      "kaihi_min": 34,
+      "kaihi_max": 75,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 52
+    },
+    "662": {
+      "kaihi_min": 43,
+      "kaihi_max": 83,
+      "taisen_min": 32,
+      "taisen_max": 84,
+      "sakuteki_min": 15,
+      "sakuteki_max": 61
+    },
+    "663": {
+      "kaihi_min": 45,
+      "kaihi_max": 88,
+      "taisen_min": 31,
+      "taisen_max": 83,
+      "sakuteki_min": 15,
+      "sakuteki_max": 60
+    },
+    "665": {
+      "kaihi_min": 62,
+      "kaihi_max": 91,
+      "taisen_min": 30,
+      "taisen_max": 74,
+      "sakuteki_min": 10,
+      "sakuteki_max": 46
+    },
+    "666": {
+      "kaihi_min": 45,
+      "kaihi_max": 90,
+      "taisen_min": 28,
+      "taisen_max": 75,
+      "sakuteki_min": 9,
+      "sakuteki_max": 43
+    },
+    "667": {
+      "kaihi_min": 49,
+      "kaihi_max": 85,
+      "taisen_min": 28,
+      "taisen_max": 82,
+      "sakuteki_min": 9,
+      "sakuteki_max": 71
+    },
+    "668": {
+      "kaihi_min": 42,
+      "kaihi_max": 86,
+      "taisen_min": 30,
+      "taisen_max": 80,
+      "sakuteki_min": 15,
+      "sakuteki_max": 60
+    },
+    "670": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 30,
+      "taisen_max": 69,
+      "sakuteki_min": 9,
+      "sakuteki_max": 42
+    },
+    "671": {
+      "kaihi_min": 43,
+      "kaihi_max": 77,
+      "taisen_min": 24,
+      "taisen_max": 54,
+      "sakuteki_min": 9,
+      "sakuteki_max": 23
+    },
+    "674": {
+      "kaihi_min": 46,
+      "kaihi_max": 78,
+      "taisen_min": 22,
+      "taisen_max": 53,
+      "sakuteki_min": 9,
+      "sakuteki_max": 23
+    },
+    "675": {
+      "kaihi_min": 42,
+      "kaihi_max": 74,
+      "taisen_min": 24,
+      "taisen_max": 55,
+      "sakuteki_min": 9,
+      "sakuteki_max": 22
+    },
+    "678": {
+      "kaihi_min": 53,
+      "kaihi_max": 87,
+      "taisen_min": 40,
+      "taisen_max": 83,
+      "sakuteki_min": 6,
+      "sakuteki_max": 29
+    },
+    "679": {
+      "kaihi_min": 54,
+      "kaihi_max": 90,
+      "taisen_min": 40,
+      "taisen_max": 85,
+      "sakuteki_min": 5,
+      "sakuteki_max": 28
+    },
+    "680": {
+      "kaihi_min": 47,
+      "kaihi_max": 90,
+      "taisen_min": 28,
+      "taisen_max": 65,
+      "sakuteki_min": 12,
+      "sakuteki_max": 56
+    },
+    "681": {
+      "kaihi_min": 48,
+      "kaihi_max": 88,
+      "taisen_min": 50,
+      "taisen_max": 88,
+      "sakuteki_min": 14,
+      "sakuteki_max": 48
+    },
+    "684": {
+      "kaihi_min": 53,
+      "kaihi_max": 89,
+      "taisen_min": 35,
+      "taisen_max": 81,
+      "sakuteki_min": 5,
+      "sakuteki_max": 29
+    },
+    "685": {
+      "kaihi_min": 55,
+      "kaihi_max": 92,
+      "taisen_min": 37,
+      "taisen_max": 80,
+      "sakuteki_min": 5,
+      "sakuteki_max": 27
+    },
+    "686": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 30,
+      "taisen_max": 72,
+      "sakuteki_min": 10,
+      "sakuteki_max": 44
+    },
+    "687": {
+      "kaihi_min": 44,
+      "kaihi_max": 88,
+      "taisen_min": 24,
+      "taisen_max": 58,
+      "sakuteki_min": 8,
+      "sakuteki_max": 37
+    },
+    "688": {
+      "kaihi_min": 45,
+      "kaihi_max": 88,
+      "taisen_min": 26,
+      "taisen_max": 69,
+      "sakuteki_min": 12,
+      "sakuteki_max": 55
+    },
+    "689": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 52,
+      "taisen_max": 90,
+      "sakuteki_min": 20,
+      "sakuteki_max": 60
+    },
+    "690": {
+      "kaihi_min": 32,
+      "kaihi_max": 58,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 48,
+      "sakuteki_max": 95
+    },
+    "691": {
+      "kaihi_min": 38,
+      "kaihi_max": 78,
+      "taisen_min": 25,
+      "taisen_max": 60,
+      "sakuteki_min": 13,
+      "sakuteki_max": 48
+    },
+    "692": {
+      "kaihi_min": 46,
+      "kaihi_max": 90,
+      "taisen_min": 52,
+      "taisen_max": 91,
+      "sakuteki_min": 20,
+      "sakuteki_max": 62
+    },
+    "693": {
+      "kaihi_min": 38,
+      "kaihi_max": 77,
+      "taisen_min": 25,
+      "taisen_max": 59,
+      "sakuteki_min": 13,
+      "sakuteki_max": 49
+    },
+    "695": {
+      "kaihi_min": 47,
+      "kaihi_max": 91,
+      "taisen_min": 28,
+      "taisen_max": 68,
+      "sakuteki_min": 9,
+      "sakuteki_max": 43
+    },
+    "696": {
+      "kaihi_min": 38,
+      "kaihi_max": 76,
+      "taisen_min": 12,
+      "taisen_max": 32,
+      "sakuteki_min": 11,
+      "sakuteki_max": 50
+    },
+    "697": {
+      "kaihi_min": 36,
+      "kaihi_max": 65,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 60
+    },
+    "698": {
+      "kaihi_min": 28,
+      "kaihi_max": 70,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 51,
+      "sakuteki_max": 90
+    },
+    "699": {
+      "kaihi_min": 27,
+      "kaihi_max": 77,
+      "taisen_min": 8,
+      "taisen_max": 32,
+      "sakuteki_min": 2,
+      "sakuteki_max": 12
+    },
+    "700": {
+      "kaihi_min": 44,
+      "kaihi_max": 89,
+      "taisen_min": 22,
+      "taisen_max": 60,
+      "sakuteki_min": 7,
+      "sakuteki_max": 41
+    },
+    "701": {
+      "kaihi_min": 49,
+      "kaihi_max": 91,
+      "taisen_min": 32,
+      "taisen_max": 76,
+      "sakuteki_min": 4,
+      "sakuteki_max": 20
+    },
+    "702": {
+      "kaihi_min": 38,
+      "kaihi_max": 83,
+      "taisen_min": 35,
+      "taisen_max": 80,
+      "sakuteki_min": 15,
+      "sakuteki_max": 45
+    },
+    "703": {
+      "kaihi_min": 44,
+      "kaihi_max": 88,
+      "taisen_min": 16,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 39
+    },
+    "704": {
+      "kaihi_min": 38,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 49,
+      "sakuteki_max": 90
+    },
+    "705": {
+      "kaihi_min": 38,
+      "kaihi_max": 79,
+      "taisen_min": 40,
+      "taisen_max": 77,
+      "sakuteki_min": 24,
+      "sakuteki_max": 72
+    },
+    "706": {
+      "kaihi_min": 37,
+      "kaihi_max": 83,
+      "taisen_min": 34,
+      "taisen_max": 79,
+      "sakuteki_min": 14,
+      "sakuteki_max": 43
+    },
+    "707": {
+      "kaihi_min": 28,
+      "kaihi_max": 63,
+      "taisen_min": 40,
+      "taisen_max": 77,
+      "sakuteki_min": 39,
+      "sakuteki_max": 70
+    },
+    "708": {
+      "kaihi_min": 36,
+      "kaihi_max": 82,
+      "taisen_min": 33,
+      "taisen_max": 81,
+      "sakuteki_min": 13,
+      "sakuteki_max": 43
+    },
+    "709": {
+      "kaihi_min": 36,
+      "kaihi_max": 85,
+      "taisen_min": 27,
+      "taisen_max": 66,
+      "sakuteki_min": 11,
+      "sakuteki_max": 54
+    },
+    "710": {
+      "kaihi_min": 37,
+      "kaihi_max": 79,
+      "taisen_min": 26,
+      "taisen_max": 69,
+      "sakuteki_min": 10,
+      "sakuteki_max": 54
+    },
+    "711": {
+      "kaihi_min": 38,
+      "kaihi_max": 79,
+      "taisen_min": 0,
+      "taisen_max": 43,
+      "sakuteki_min": 22,
+      "sakuteki_max": 76
+    },
+    "712": {
+      "kaihi_min": 46,
+      "kaihi_max": 89,
+      "taisen_min": 30,
+      "taisen_max": 74,
+      "sakuteki_min": 4,
+      "sakuteki_max": 19
+    },
+    "713": {
+      "kaihi_min": 32,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 46,
+      "sakuteki_max": 85
+    },
+    "714": {
+      "kaihi_min": 53,
+      "kaihi_max": 88,
+      "taisen_min": 38,
+      "taisen_max": 81,
+      "sakuteki_min": 6,
+      "sakuteki_max": 28
+    },
+    "715": {
+      "kaihi_min": 18,
+      "kaihi_max": 55,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 43
+    },
+    "716": {
+      "kaihi_min": 37,
+      "kaihi_max": 81,
+      "taisen_min": 33,
+      "taisen_max": 80,
+      "sakuteki_min": 16,
+      "sakuteki_max": 45
+    },
+    "717": {
+      "kaihi_min": 14,
+      "kaihi_max": 28,
+      "taisen_min": 32,
+      "taisen_max": 82,
+      "sakuteki_min": 23,
+      "sakuteki_max": 63
+    },
+    "718": {
+      "kaihi_min": 46,
+      "kaihi_max": 87,
+      "taisen_min": 25,
+      "taisen_max": 66,
+      "sakuteki_min": 12,
+      "sakuteki_max": 53
+    },
+    "719": {
+      "kaihi_min": 43,
+      "kaihi_max": 80,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 48
+    },
+    "720": {
+      "kaihi_min": 44,
+      "kaihi_max": 85,
+      "taisen_min": 26,
+      "taisen_max": 65,
+      "sakuteki_min": 9,
+      "sakuteki_max": 41
+    },
+    "721": {
+      "kaihi_min": 42,
+      "kaihi_max": 87,
+      "taisen_min": 24,
+      "taisen_max": 57,
+      "sakuteki_min": 6,
+      "sakuteki_max": 36
+    },
+    "722": {
+      "kaihi_min": 37,
+      "kaihi_max": 81,
+      "taisen_min": 0,
+      "taisen_max": 43,
+      "sakuteki_min": 22,
+      "sakuteki_max": 77
+    },
+    "723": {
+      "kaihi_min": 34,
+      "kaihi_max": 66,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 40,
+      "sakuteki_max": 82
+    },
+    "724": {
+      "kaihi_min": 38,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 53
+    },
+    "725": {
+      "kaihi_min": 43,
+      "kaihi_max": 90,
+      "taisen_min": 16,
+      "taisen_max": 59,
+      "sakuteki_min": 6,
+      "sakuteki_max": 40
+    },
+    "726": {
+      "kaihi_min": 45,
+      "kaihi_max": 89,
+      "taisen_min": 52,
+      "taisen_max": 90,
+      "sakuteki_min": 20,
+      "sakuteki_max": 61
+    },
+    "727": {
+      "kaihi_min": 36,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 3,
+      "sakuteki_max": 13
+    },
+    "728": {
+      "kaihi_min": 47,
+      "kaihi_max": 92,
+      "taisen_min": 33,
+      "taisen_max": 79,
+      "sakuteki_min": 4,
+      "sakuteki_max": 22
+    },
+    "729": {
+      "kaihi_min": 43,
+      "kaihi_max": 89,
+      "taisen_min": 24,
+      "taisen_max": 67,
+      "sakuteki_min": 5,
+      "sakuteki_max": 40
+    },
+    "730": {
+      "kaihi_min": 46,
+      "kaihi_max": 86,
+      "taisen_min": 46,
+      "taisen_max": 85,
+      "sakuteki_min": 4,
+      "sakuteki_max": 24
+    },
+    "731": {
+      "kaihi_min": 18,
+      "kaihi_max": 58,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 7,
+      "sakuteki_max": 28
+    },
+    "732": { "taisen_min": 0, "taisen_max": 0 },
+    "877": {
+      "kaihi_min": 21,
+      "kaihi_max": 40,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 6,
+      "sakuteki_max": 29
+    },
+    "878": {
+      "kaihi_min": 29,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 11,
+      "sakuteki_max": 40
+    },
+    "879": {
+      "kaihi_min": 31,
+      "kaihi_max": 70,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 58
+    },
+    "881": {
+      "kaihi_min": 39,
+      "kaihi_max": 70,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 8,
+      "sakuteki_max": 39
+    },
+    "882": {
+      "kaihi_min": 40,
+      "kaihi_max": 70,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 8,
+      "sakuteki_max": 38
+    },
+    "883": {
+      "kaihi_min": 40,
+      "kaihi_max": 79,
+      "taisen_min": 36,
+      "taisen_max": 50,
+      "sakuteki_min": 30,
+      "sakuteki_max": 77
+    },
+    "884": {
+      "kaihi_min": 23,
+      "kaihi_max": 39,
+      "taisen_min": 34,
+      "taisen_max": 59,
+      "sakuteki_min": 29,
+      "sakuteki_max": 52
+    },
+    "885": {
+      "kaihi_min": 31,
+      "kaihi_max": 58,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 39,
+      "sakuteki_max": 73
+    },
+    "886": {
+      "kaihi_min": 42,
+      "kaihi_max": 78,
+      "taisen_min": 22,
+      "taisen_max": 46,
+      "sakuteki_min": 9,
+      "sakuteki_max": 19
+    },
+    "887": {
+      "kaihi_min": 44,
+      "kaihi_max": 80,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 14,
+      "sakuteki_max": 48
+    },
+    "888": {
+      "kaihi_min": 37,
+      "kaihi_max": 75,
+      "taisen_min": 32,
+      "taisen_max": 46,
+      "sakuteki_min": 33,
+      "sakuteki_max": 80
+    },
+    "889": {
+      "kaihi_min": 35,
+      "kaihi_max": 54,
+      "taisen_min": 74,
+      "taisen_max": 89,
+      "sakuteki_min": 37,
+      "sakuteki_max": 66
+    },
+    "891": {
+      "kaihi_min": 15,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 42
+    },
+    "892": { "taisen_min": 0, "taisen_max": 0 },
+    "893": {
+      "kaihi_min": 47,
+      "kaihi_max": 86,
+      "taisen_min": 53,
+      "taisen_max": 93,
+      "sakuteki_min": 12,
+      "sakuteki_max": 52
+    },
+    "894": {
+      "kaihi_min": 36,
+      "kaihi_max": 77,
+      "taisen_min": 33,
+      "taisen_max": 69,
+      "sakuteki_min": 43,
+      "sakuteki_max": 82
+    },
+    "895": {
+      "kaihi_min": 39,
+      "kaihi_max": 82,
+      "taisen_min": 38,
+      "taisen_max": 76,
+      "sakuteki_min": 3,
+      "sakuteki_max": 14
+    },
+    "896": {
+      "kaihi_min": 31,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 35,
+      "sakuteki_min": 18,
+      "sakuteki_max": 67
+    },
+    "897": {
+      "kaihi_min": 16,
+      "kaihi_max": 57,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 45
+    },
+    "898": {
+      "kaihi_min": 39,
+      "kaihi_max": 81,
+      "taisen_min": 30,
+      "taisen_max": 71,
+      "sakuteki_min": 2,
+      "sakuteki_max": 13
+    },
+    "899": {
+      "kaihi_min": 33,
+      "kaihi_max": 73,
+      "taisen_min": 34,
+      "taisen_max": 71,
+      "sakuteki_min": 36,
+      "sakuteki_max": 76
+    },
+    "900": {
+      "kaihi_min": 14,
+      "kaihi_max": 25,
+      "taisen_min": 23,
+      "taisen_max": 63,
+      "sakuteki_min": 13,
+      "sakuteki_max": 53
+    },
+    "901": {
+      "kaihi_min": 44,
+      "kaihi_max": 77,
+      "taisen_min": 40,
+      "taisen_max": 81,
+      "sakuteki_min": 10,
+      "sakuteki_max": 21
+    },
+    "903": {
+      "kaihi_min": 54,
+      "kaihi_max": 92,
+      "taisen_min": 27,
+      "taisen_max": 76,
+      "sakuteki_min": 10,
+      "sakuteki_max": 44
+    },
+    "904": {
+      "kaihi_min": 41,
+      "kaihi_max": 80,
+      "taisen_min": 38,
+      "taisen_max": 80,
+      "sakuteki_min": 3,
+      "sakuteki_max": 13
+    },
+    "905": {
+      "kaihi_min": 40,
+      "kaihi_max": 81,
+      "taisen_min": 40,
+      "taisen_max": 80,
+      "sakuteki_min": 3,
+      "sakuteki_max": 14
+    },
+    "906": {
+      "kaihi_min": 47,
+      "kaihi_max": 87,
+      "taisen_min": 53,
+      "taisen_max": 92,
+      "sakuteki_min": 12,
+      "sakuteki_max": 53
+    },
+    "908": {
+      "kaihi_min": 53,
+      "kaihi_max": 90,
+      "taisen_min": 25,
+      "taisen_max": 79,
+      "sakuteki_min": 10,
+      "sakuteki_max": 44
+    },
+    "909": {
+      "kaihi_min": 52,
+      "kaihi_max": 89,
+      "taisen_min": 39,
+      "taisen_max": 87,
+      "sakuteki_min": 5,
+      "sakuteki_max": 28
+    },
+    "910": {
+      "kaihi_min": 54,
+      "kaihi_max": 91,
+      "taisen_min": 40,
+      "taisen_max": 86,
+      "sakuteki_min": 5,
+      "sakuteki_max": 29
+    },
+    "911": {
+      "kaihi_min": 28,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 59
+    },
+    "913": {
+      "kaihi_min": 19,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 36
+    },
+    "915": {
+      "kaihi_min": 47,
+      "kaihi_max": 87,
+      "taisen_min": 30,
+      "taisen_max": 65,
+      "sakuteki_min": 10,
+      "sakuteki_max": 41
+    },
+    "916": {
+      "kaihi_min": 25,
+      "kaihi_max": 60,
+      "taisen_min": 16,
+      "taisen_max": 48,
+      "sakuteki_min": 20,
+      "sakuteki_max": 68
+    },
+    "918": {
+      "kaihi_min": 22,
+      "kaihi_max": 53,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 51
+    },
+    "920": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 51,
+      "taisen_max": 90,
+      "sakuteki_min": 15,
+      "sakuteki_max": 52
+    },
+    "921": {
+      "kaihi_min": 38,
+      "kaihi_max": 84,
+      "taisen_min": 42,
+      "taisen_max": 84,
+      "sakuteki_min": 3,
+      "sakuteki_max": 14
+    },
+    "922": {
+      "kaihi_min": 37,
+      "kaihi_max": 81,
+      "taisen_min": 41,
+      "taisen_max": 83,
+      "sakuteki_min": 3,
+      "sakuteki_max": 13
+    },
+    "923": {
+      "kaihi_min": 36,
+      "kaihi_max": 63,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 55
+    },
+    "924": {
+      "kaihi_min": 20,
+      "kaihi_max": 47,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 8,
+      "sakuteki_max": 36
+    },
+    "925": {
+      "kaihi_min": 22,
+      "kaihi_max": 43,
+      "taisen_min": 16,
+      "taisen_max": 52,
+      "sakuteki_min": 40,
+      "sakuteki_max": 68
+    },
+    "926": {
+      "kaihi_min": 52,
+      "kaihi_max": 91,
+      "taisen_min": 48,
+      "taisen_max": 88,
+      "sakuteki_min": 5,
+      "sakuteki_max": 27
+    },
+    "928": {
+      "kaihi_min": 37,
+      "kaihi_max": 77,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 57
+    },
+    "929": {
+      "kaihi_min": 27,
+      "kaihi_max": 58,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 13,
+      "sakuteki_max": 50
+    },
+    "930": {
+      "kaihi_min": 30,
+      "kaihi_max": 57,
+      "taisen_min": 18,
+      "taisen_max": 58,
+      "sakuteki_min": 50,
+      "sakuteki_max": 80
+    },
+    "931": {
+      "kaihi_min": 28,
+      "kaihi_max": 54,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 38,
+      "sakuteki_max": 68
+    },
+    "933": {
+      "kaihi_min": 27,
+      "kaihi_max": 59,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 47
+    },
+    "934": {
+      "kaihi_min": 17,
+      "kaihi_max": 44,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 5,
+      "sakuteki_max": 24
+    },
+    "935": {
+      "kaihi_min": 35,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 12,
+      "sakuteki_max": 48
+    },
+    "936": {
+      "kaihi_min": 27,
+      "kaihi_max": 67,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 15,
+      "sakuteki_max": 52
+    },
+    "938": {
+      "kaihi_min": 35,
+      "kaihi_max": 66,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 18,
+      "sakuteki_max": 59
+    },
+    "939": {
+      "kaihi_min": 21,
+      "kaihi_max": 65,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 9,
+      "sakuteki_max": 31
+    },
+    "940": {
+      "kaihi_min": 23,
+      "kaihi_max": 68,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 10,
+      "sakuteki_max": 33
+    },
+    "941": {
+      "kaihi_min": 43,
+      "kaihi_max": 80,
+      "taisen_min": 49,
+      "taisen_max": 83,
+      "sakuteki_min": 20,
+      "sakuteki_max": 33
+    },
+    "943": {
+      "kaihi_min": 14,
+      "kaihi_max": 37,
+      "taisen_min": 22,
+      "taisen_max": 64,
+      "sakuteki_min": 13,
+      "sakuteki_max": 56
+    },
+    "944": { "taisen_min": 0, "taisen_max": 0 },
+    "945": {
+      "kaihi_min": 29,
+      "kaihi_max": 57,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 2,
+      "sakuteki_max": 9
+    },
+    "948": {
+      "kaihi_min": 16,
+      "kaihi_max": 50,
+      "taisen_min": 30,
+      "taisen_max": 74,
+      "sakuteki_min": 15,
+      "sakuteki_max": 60
+    },
+    "949": { "taisen_min": 0, "taisen_max": 0 },
+    "951": {
+      "kaihi_min": 56,
+      "kaihi_max": 99,
+      "taisen_min": 29,
+      "taisen_max": 67,
+      "sakuteki_min": 10,
+      "sakuteki_max": 44
+    },
+    "953": {
+      "kaihi_min": 6,
+      "kaihi_max": 16,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 1,
+      "sakuteki_max": 3
+    },
+    "954": {
+      "kaihi_min": 38,
+      "kaihi_max": 73,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 52
+    },
+    "955": {
+      "kaihi_min": 45,
+      "kaihi_max": 93,
+      "taisen_min": 28,
+      "taisen_max": 76,
+      "sakuteki_min": 9,
+      "sakuteki_max": 43
+    },
+    "958": {
+      "kaihi_min": 5,
+      "kaihi_max": 17,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 1,
+      "sakuteki_max": 4
+    },
+    "959": {
+      "kaihi_min": 48,
+      "kaihi_max": 90,
+      "taisen_min": 25,
+      "taisen_max": 65,
+      "sakuteki_min": 13,
+      "sakuteki_max": 51
+    },
+    "960": {
+      "kaihi_min": 45,
+      "kaihi_max": 95,
+      "taisen_min": 27,
+      "taisen_max": 74,
+      "sakuteki_min": 12,
+      "sakuteki_max": 50
+    },
+    "961": {
+      "kaihi_min": 63,
+      "kaihi_max": 98,
+      "taisen_min": 39,
+      "taisen_max": 88,
+      "sakuteki_min": 12,
+      "sakuteki_max": 51
+    },
+    "964": {
+      "kaihi_min": 37,
+      "kaihi_max": 82,
+      "taisen_min": 19,
+      "taisen_max": 48,
+      "sakuteki_min": 3,
+      "sakuteki_max": 19
+    },
+    "971": { "taisen_min": 0, "taisen_max": 0 },
+    "972": { "taisen_min": 0, "taisen_max": 0 },
+    "976": { "taisen_min": 0, "taisen_max": 0 },
+    "977": { "taisen_min": 0, "taisen_max": 0 },
+    "1496": {
+      "kaihi_min": 22,
+      "kaihi_max": 54,
+      "taisen_min": 0,
+      "taisen_max": 0,
+      "sakuteki_min": 16,
+      "sakuteki_max": 52
+    }
+  }
+}

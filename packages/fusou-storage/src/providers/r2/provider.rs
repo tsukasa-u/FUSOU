@@ -99,13 +99,6 @@ impl R2StorageProvider {
         }
     }
 
-    /// Get the integration batch size for R2
-    /// R2 integration is handled server-side, so batch size is not applicable
-    #[allow(clippy::unused_self)]
-    pub fn get_integration_batch_size(&self) -> i32 {
-        100 // Default, not used for R2
-    }
-
     /// Upload a single .bin file with tag-based identification using common Uploader
     async fn upload_to_r2(
         &self,

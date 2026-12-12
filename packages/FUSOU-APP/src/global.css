@@ -9,6 +9,7 @@
 html,
 body {
   background-color: transparent !important;
+  background-image: none !important;
   /* Disable synthetic faux-bold so single-weight stencil/pixel fonts keep crisp gaps,
      while fonts with genuine bold faces still use their real bold weights. */
   font-synthesis: style;
@@ -17,6 +18,7 @@ body {
 
 #root {
   background-color: transparent !important;
+  background-image: none !important;
   border-radius: 10px;
   overflow: hidden;
   height: 100vh;

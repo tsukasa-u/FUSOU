@@ -283,7 +283,7 @@ export default function BattlesListPanel(props: { dashboardState: SharedDashboar
 
   return (
     <div class="fusou-card">
-      <div class="fusou-card-body p-4 border-b border-base-300/60 flex flex-row items-center justify-between gap-4">
+      <div class="fusou-card-body p-4 pb-3 flex flex-row items-center justify-between gap-4">
         <div>
           <h3 class="font-bold text-lg">戦闘一覧</h3>
           <div class="text-xs text-base-content/60 mt-1">
@@ -305,7 +305,9 @@ export default function BattlesListPanel(props: { dashboardState: SharedDashboar
         </div>
       </div>
 
-      <div class="p-0">
+      <div class="mx-4 border-b border-base-300/60" />
+
+      <div class="px-4 pt-1 pb-3">
         <BattlesTable />
         <Show when={totalPages() > 1}>
           <div class="flex flex-wrap items-center justify-center py-4 gap-1">

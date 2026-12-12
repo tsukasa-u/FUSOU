@@ -8,6 +8,10 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import "./styles/chrome.css";
 import { ChromePage } from "./pages/chrome.tsx";
 import {
+  APP_LOCALE_STORAGE_KEY,
+  applyAppLocale,
+} from "./utility/i18n/index.ts";
+import {
   APP_THEME_STORAGE_KEY,
   applyAppTheme,
   normalizeAppTheme,
@@ -38,12 +42,19 @@ render(
         applyAppTheme(cachedTheme);
       }
 
+      const cachedLocale = localStorage.getItem(APP_LOCALE_STORAGE_KEY);
+      if (cachedLocale) {
+        applyAppLocale(cachedLocale, { persistStorage: false });
+      }
+
       const onStorage = (event: StorageEvent) => {
         if (
           event.key === APP_THEME_STORAGE_KEY &&
           (event.newValue === "light" || event.newValue === "dark")
         ) {
           applyAppTheme(event.newValue);
+        } else if (event.key === APP_LOCALE_STORAGE_KEY) {
+          applyAppLocale(event.newValue ?? "auto", { persistStorage: false });
         }
       };
       window.addEventListener("storage", onStorage);
@@ -109,6 +120,15 @@ render(
         })
         .catch((e) => {
           console.warn("Failed to listen window resize:", e);
+        });
+
+      invoke<string>("get_app_locale", {})
+        .then((locale) => {
+          if (disposed || locale === "") return;
+          applyAppLocale(locale, { persistStorage: true });
+        })
+        .catch((error) => {
+          console.error("Error fetching app locale:", error);
         });
 
       invoke<string>("get_app_theme", {})

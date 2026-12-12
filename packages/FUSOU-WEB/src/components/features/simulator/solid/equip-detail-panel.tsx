@@ -12,7 +12,6 @@ import {
 import {
   bannerUrl,
   equipImageUrl,
-  intersectSorted,
 } from "@/features/simulator/equip-calc";
 
 import {
@@ -70,6 +69,12 @@ import {
   SynergyScrollBox,
   type DetailTabItem,
 } from "./shared-ui";
+import {
+  isSpeedEquip,
+  resolveShipSpeedSynergies,
+  summarizeSpeedComboItems,
+} from "@/features/simulator/soku-speed-utils";
+import { DataCollectionNotice } from "@/components/common/solid/DataCollectionNotice";
 import { useStore } from "@nanostores/solid";
 import { simulatorSearchQuery } from "@/features/simulator/state";
 
@@ -494,8 +499,17 @@ function EquipDetailPanel(props: {
 
   type EquipMobShipEntry = {
     ship: MstShipData;
-    single: { before: number; after: number } | null;
-    partners: Array<{ equip: MstSlotItemData; before: number; after: number; placements?: Array<{ normal: number; exslot: number }> }>;
+    single: { before: number; after: number; minLevel?: number; isProvisional?: boolean } | null;
+    partners: Array<{
+      equip: MstSlotItemData;
+      selfMinLevel?: number;
+      comboItems?: Array<{ equip: MstSlotItemData; count: number; minLevel?: number }>;
+      before: number;
+      after: number;
+      isProvisional?: boolean;
+      placements?: Array<{ normal: number; exslot: number }>;
+    }>;
+    isProvisional?: boolean;
   };
 
   const [ready, setReady] = createSignal(false);
@@ -545,71 +559,78 @@ function EquipDetailPanel(props: {
       crossEntriesByPartner.push({ partnerId, entry });
     }
 
-    // ── Speed synergy — derived from actual gameplay observations ──
-    {
+    // ── Speed synergy — filtered to 機関部強化 (type[2] === 17), observed with provisional fallback ──
+    if (isSpeedEquip(props.equip)) {
       const speedData = getSokuSpeedData();
-      if (speedData) {
-        for (const ship of Object.values(getMasterShips())) {
-          if (ship.id >= ENEMY_ID_THRESHOLD) continue;
-          const masterObs = speedData[ship.id];
-          if (!masterObs) continue;
+      const isEquipUsable = (ship: MstShipData, equip: MstSlotItemData) => {
+        const compat = getCompatibilityMeta(ship, equip);
+        return compat.normalSlots.length > 0 || compat.exslot != null;
+      };
 
-          // Group speed-upgrade observations by speed tier.
-          const tierMap = new Map<number, number[][]>();
-          for (const obs of masterObs) {
-            if (obs.soku_observed <= ship.soku) continue;
-            const list = tierMap.get(obs.soku_observed);
-            if (list) list.push(obs.item_ids);
-            else tierMap.set(obs.soku_observed, [obs.item_ids]);
-          }
+      for (const ship of Object.values(getMasterShips())) {
+        if (ship.id >= ENEMY_ID_THRESHOLD) continue;
+        if (!isEquipUsable(ship, props.equip)) continue;
 
-          for (const [sokuTier, idArrays] of tierMap) {
-            const firstIds = idArrays[0];
-            if (!firstIds) continue;
-            let required = [...firstIds];
-            for (let k = 1; k < idArrays.length; k++) {
-              const ids = idArrays[k];
-              if (!ids) continue;
-              required = intersectSorted(required, ids);
+        const resolved = resolveShipSpeedSynergies(
+          ship,
+          speedData,
+          (id) => getMasterSlotItem(id),
+          isEquipUsable,
+        );
+        const matchingCombos = resolved.combos.filter((combo) =>
+          combo.itemIds.includes(equipId),
+        );
+        if (matchingCombos.length === 0) continue;
+
+        const e = getOrCreate(speedMap, ship);
+        e.isProvisional = resolved.isProvisional;
+
+        for (const combo of matchingCombos) {
+          const withoutOneSelf = [...combo.requirements];
+          const selfIdx = withoutOneSelf.findIndex((r) => r.id === equipId);
+          const selfReq = selfIdx !== -1 ? withoutOneSelf.splice(selfIdx, 1)[0] : undefined;
+          const selfMinLevel = selfReq?.minLevel ?? 0;
+
+          if (withoutOneSelf.length === 0) {
+            if (!e.single || combo.after > e.single.after) {
+              e.single = {
+                before: combo.before,
+                after: combo.after,
+                minLevel: selfMinLevel,
+                isProvisional: combo.isProvisional,
+              };
             }
-
-            const isReliable =
-              required.length > 0
-                ? required.includes(equipId)
-                : idArrays.some((ids) => ids.includes(equipId));
-
-            if (!isReliable) continue;
-
-            const requiredForPartners =
-              required.length > 0
-                ? required
-                : (idArrays.find((ids) => ids.includes(equipId)) ?? []);
-            const withoutSelf = [...requiredForPartners];
-            const selfIdx = withoutSelf.indexOf(equipId);
-            if (selfIdx !== -1) withoutSelf.splice(selfIdx, 1);
-
-            const e = getOrCreate(speedMap, ship);
-            if (withoutSelf.length === 0) {
-              if (!e.single || sokuTier > e.single.after) {
-                e.single = { before: ship.soku, after: sokuTier };
-              }
-            } else {
-              for (const pid of withoutSelf) {
-                const partnerItem = getMasterSlotItem(pid);
-                if (!partnerItem) continue;
-                if (
-                  !e.partners.some(
-                    (p) =>
-                      p.equip.id === partnerItem.id && p.after === sokuTier,
+          } else {
+            const partnerSummary = summarizeSpeedComboItems(
+              withoutOneSelf,
+              (id) => getMasterSlotItem(id),
+            );
+            const firstPartner = partnerSummary[0]?.equip;
+            if (!firstPartner) continue;
+            const comboSig = `${selfMinLevel}|${withoutOneSelf
+              .map((r) => `${r.id}@${r.minLevel}`)
+              .join(",")}:${combo.after}`;
+            const alreadyAdded = e.partners.some((p) => {
+              const existingSig = `${p.selfMinLevel ?? 0}|${(p.comboItems
+                ? p.comboItems.flatMap((ci) =>
+                    Array.from(
+                      { length: ci.count },
+                      () => `${ci.equip.id}@${ci.minLevel ?? 0}`,
+                    ),
                   )
-                ) {
-                  e.partners.push({
-                    equip: partnerItem,
-                    before: ship.soku,
-                    after: sokuTier,
-                  });
-                }
-              }
+                : [`${p.equip.id}@0`]
+              ).join(",")}:${p.after}`;
+              return existingSig === comboSig;
+            });
+            if (!alreadyAdded) {
+              e.partners.push({
+                equip: firstPartner,
+                selfMinLevel,
+                comboItems: partnerSummary,
+                before: combo.before,
+                after: combo.after,
+                isProvisional: combo.isProvisional,
+              });
             }
           }
         }
@@ -1102,7 +1123,7 @@ function EquipDetailPanel(props: {
             </Show>
 
             </section>
-            <section class={activeTab() === "speed" ? "flex-1 min-h-0 flex flex-col" : "hidden"}>
+            <section class={activeTab() === "speed" ? "flex-1 min-h-0 flex flex-col gap-2.5" : "hidden"}>
             <Show
               when={ready()}
               fallback={
@@ -1111,6 +1132,18 @@ function EquipDetailPanel(props: {
                 </div>
               }
             >
+              <Show
+                when={equipMobilitySynergies().speedEntries.some(
+                  (e) => e.isProvisional,
+                )}
+              >
+                <DataCollectionNotice
+                  variant="provisional"
+                  compact
+                  title="一部または全ての速力データは仮のデータです"
+                  description="現在期間の実測速力データが未収集の艦には、機関部強化（タービン・缶）の仮データを表示しています。実測データが集まり次第、自動的に置き換わります。データ収集に協力してみませんか？"
+                />
+              </Show>
               <Show
                 when={equipMobilitySynergies().speedEntries.length > 0}
                 fallback={
@@ -1172,8 +1205,13 @@ function EquipDetailPanel(props: {
                                     </span>
                                   </button>
                                   <Show when={entry.single != null}>
-                                    <div class="text-xs text-base-content/70 inline-flex items-center h-5">
-                                      単体
+                                    <div class="text-xs text-base-content/70 inline-flex items-center gap-1 h-5">
+                                      <span>単体</span>
+                                      <Show when={(entry.single!.minLevel ?? 0) > 0}>
+                                        <span class="font-mono text-[10px] text-warning font-semibold">
+                                          ★{entry.single!.minLevel}+
+                                        </span>
+                                      </Show>
                                     </div>
                                     <div class="flex flex-wrap items-center gap-1">
                                       <span
@@ -1219,30 +1257,81 @@ function EquipDetailPanel(props: {
                                                 </span>
                                                 <span class="truncate max-w-full">
                                                   {props.equip.name}
+                                                  <Show when={(partner.selfMinLevel ?? 0) > 0}>
+                                                    <span class="ml-0.5 font-mono text-[10px] text-warning font-semibold">
+                                                      ★{partner.selfMinLevel}+
+                                                    </span>
+                                                  </Show>
                                                 </span>
                                               </button>
                                               <span>+</span>
-                                              <button
-                                                class={`inline-flex items-center gap-1 min-w-0 hover:underline transition-colors ${partner.equip.id === props.equip.id ? "text-primary font-bold" : ""}`}
-                                                onClick={() =>
-                                                  props.onOpenEquip(
-                                                    partner.equip.id,
-                                                  )
-                                                }
-                                                title={partner.equip.name}
-                                              >
-                                                <span class="inline-flex w-5 h-5 items-center justify-center rounded bg-base-200/70 shrink-0">
-                                                  <WeaponIcon
-                                                    iconNum={
-                                                      partner.equip.type?.[3] ??
-                                                      0
+                                              <Show
+                                                when={partner.comboItems && partner.comboItems.length > 0}
+                                                fallback={
+                                                  <button
+                                                    class={`inline-flex items-center gap-1 min-w-0 hover:underline transition-colors ${partner.equip.id === props.equip.id ? "text-primary font-bold" : ""}`}
+                                                    onClick={() =>
+                                                      props.onOpenEquip(
+                                                        partner.equip.id,
+                                                      )
                                                     }
-                                                  />
-                                                </span>
-                                                <span class="truncate max-w-full">
-                                                  {partner.equip.name}
-                                                </span>
-                                              </button>
+                                                    title={partner.equip.name}
+                                                  >
+                                                    <span class="inline-flex w-5 h-5 items-center justify-center rounded bg-base-200/70 shrink-0">
+                                                      <WeaponIcon
+                                                        iconNum={
+                                                          partner.equip.type?.[3] ??
+                                                          0
+                                                        }
+                                                      />
+                                                    </span>
+                                                    <span class="truncate max-w-full">
+                                                      {partner.equip.name}
+                                                    </span>
+                                                  </button>
+                                                }
+                                              >
+                                                <For each={partner.comboItems}>
+                                                  {(ci, ciIdx) => (
+                                                    <>
+                                                      <Show when={ciIdx() > 0}>
+                                                        <span>+</span>
+                                                      </Show>
+                                                      <button
+                                                        class={`inline-flex items-center gap-1 min-w-0 hover:underline transition-colors ${ci.equip.id === props.equip.id ? "text-primary font-bold" : ""}`}
+                                                        onClick={() =>
+                                                          props.onOpenEquip(
+                                                            ci.equip.id,
+                                                          )
+                                                        }
+                                                        title={ci.equip.name}
+                                                      >
+                                                        <span class="inline-flex w-5 h-5 items-center justify-center rounded bg-base-200/70 shrink-0">
+                                                          <WeaponIcon
+                                                            iconNum={
+                                                              ci.equip.type?.[3] ??
+                                                              0
+                                                            }
+                                                          />
+                                                        </span>
+                                                        <span class="truncate max-w-full">
+                                                          {ci.equip.name}
+                                                          <Show when={(ci.minLevel ?? 0) > 0}>
+                                                            <span class="ml-0.5 font-mono text-[10px] text-warning font-semibold">
+                                                              ★{ci.minLevel}+
+                                                            </span>
+                                                          </Show>
+                                                          <Show when={ci.count > 1}>
+                                                            <span class="ml-0.5 font-mono text-[10px] text-base-content/60">
+                                                              ×{ci.count}
+                                                            </span>
+                                                          </Show>
+                                                        </span>
+                                                      </button>
+                                                    </>
+                                                  )}
+                                                </For>
+                                              </Show>
                                             </div>
                                             <div class="flex flex-wrap items-center gap-1 mt-1">
                                               <span
@@ -1258,6 +1347,14 @@ function EquipDetailPanel(props: {
                                                 {speedDisplay(partner.before)} →{" "}
                                                 {speedDisplay(partner.after)}
                                               </span>
+                                              <Show when={partner.isProvisional}>
+                                                <span
+                                                  class="badge badge-warning badge-outline badge-xs font-normal"
+                                                  title="現在期間の実測データが未収集のため仮データを表示しています"
+                                                >
+                                                  仮データ
+                                                </span>
+                                              </Show>
                                             </div>
                                           </div>
                                         )}
@@ -1347,8 +1444,13 @@ function EquipDetailPanel(props: {
                                     </span>
                                   </button>
                                   <Show when={entry.single != null}>
-                                    <div class="text-xs text-base-content/70 inline-flex items-center h-5">
-                                      単体
+                                    <div class="text-xs text-base-content/70 inline-flex items-center gap-1 h-5">
+                                      <span>単体</span>
+                                      <Show when={(entry.single!.minLevel ?? 0) > 0}>
+                                        <span class="font-mono text-[10px] text-warning font-semibold">
+                                          ★{entry.single!.minLevel}+
+                                        </span>
+                                      </Show>
                                     </div>
                                     <div class="flex flex-wrap items-center gap-1">
                                       <span
@@ -1394,6 +1496,11 @@ function EquipDetailPanel(props: {
                                                 </span>
                                                 <span class="truncate max-w-full">
                                                   {props.equip.name}
+                                                  <Show when={(partner.selfMinLevel ?? 0) > 0}>
+                                                    <span class="ml-0.5 font-mono text-[10px] text-warning font-semibold">
+                                                      ★{partner.selfMinLevel}+
+                                                    </span>
+                                                  </Show>
                                                 </span>
                                               </button>
                                               <span>+</span>

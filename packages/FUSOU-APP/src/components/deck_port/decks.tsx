@@ -6,13 +6,22 @@ import {
   isFleetVisible,
   useUiConfig,
 } from "../../utility/ui_config";
+import { t } from "../../utility/i18n";
 
 export function DecksComponent() {
-  const fleet_name: { [key: number]: string } = {
-    1: "First Fleet",
-    2: "Second Fleet",
-    3: "Third Fleet",
-    4: "Fourth Fleet",
+  const getFleetName = (id: number): string => {
+    switch (id) {
+      case 1:
+        return t("fleet.first");
+      case 2:
+        return t("fleet.second");
+      case 3:
+        return t("fleet.third");
+      case 4:
+        return t("fleet.fourth");
+      default:
+        return `#${id}`;
+    }
   };
 
   const uiConfig = useUiConfig();
@@ -32,15 +41,15 @@ export function DecksComponent() {
     <>
       <li>
         <details open={isOpen()} onToggle={onToggle}>
-          <summary>Fleets</summary>
+          <summary>{t("fleet.title")}</summary>
           <ul class="pl-0">
             <For
               each={visibleDeckEntries()}
               fallback={
                 <li class="text-xs py-2">
                   {allDeckEntries().length > 0
-                    ? "All fleets are hidden by UI config."
-                    : "Loading Fleet Data ..."}
+                    ? t("fleet.all_hidden")
+                    : t("fleet.loading")}
                 </li>
               }
             >
@@ -48,7 +57,7 @@ export function DecksComponent() {
                 <>
                   <DeckComponent
                     deck_id={Number(item[0])}
-                    fleet_name={fleet_name[Number(item[0])]}
+                    fleet_name={getFleetName(Number(item[0]))}
                   />
                 </>
               )}

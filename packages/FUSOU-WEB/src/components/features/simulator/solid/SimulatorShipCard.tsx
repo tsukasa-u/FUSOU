@@ -1,4 +1,4 @@
-﻿/** @jsxImportSource solid-js */
+/** @jsxImportSource solid-js */
 import { Index, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { useStore } from "@nanostores/solid";
@@ -10,9 +10,9 @@ import { openEquipModal } from "@/features/simulator/equip-modal";
 import { openShipModal } from "@/features/simulator/ship-modal";
 import { applyFleetEquipSelection, applyFleetExslotSelection, applyShipSelectionToFleetSlot, assignShipToFleetSlot, cycleFleetEquipImprovement, cycleFleetEquipProficiency, cycleFleetExslotImprovement, ensureFleetStatOverrides, setEquipModalTargetForFleet, setFleetEquip, setFleetExslotEquip, setShipModalTargetForFleet } from "@/features/simulator/simulator-mutations";
 import { markSimulatorStateDirty, simulatorFleetState } from "@/features/simulator/state";
-import { getFleetState, getMasterShip, getMasterSlotItem, isWorkspaceReadOnly } from "@/features/simulator/simulator-selectors";
-import type { NormalizedShipGrowthCaps } from "@/features/simulator/ship-growth-utils";
-import { ShipGrowthBoundsResponseSchema, ShipGrowthSummaryResponseSchema, deriveShipGrowthCapsFromBounds, mergeShipGrowthCaps, needsStatFallback, normalizeShipGrowthCaps, selectLatestShipGrowthPeriod } from "@/features/simulator/ship-growth-utils";
+import { getFleetState, getMasterShip, getMasterShips, getMasterSlotItem, isWorkspaceReadOnly } from "@/features/simulator/simulator-selectors";
+import type { NormalizedShipGrowthCaps, NormalizedShipGrowthMinBounds } from "@/features/simulator/ship-growth-utils";
+import { ShipGrowthBoundsResponseSchema, ShipGrowthSummaryResponseSchema, applyShipStatsCapsFallback, applyShipStatsMinBoundsFallback, deriveShipGrowthCapsFromBounds, deriveShipGrowthMinBounds, mergeShipGrowthCaps, needsStatFallback, normalizeShipGrowthCaps, resolveShipMinLevel, selectLatestShipGrowthPeriod } from "@/features/simulator/ship-growth-utils";
 import { DeleteIcon, EquipSlotControls, EquipSlotRow } from "@/features/simulator/solid/renderer-parts";
 import {
   SimulatorBulkStatControl,
@@ -29,7 +29,11 @@ let shipGrowthPeriodPromise: Promise<{
   period_tag: string;
   table_version: string;
 } | null> | null = null;
-const shipGrowthCapsCache = new Map<number, NormalizedShipGrowthCaps | null>();
+type ShipGrowthResolvedStats = {
+  caps: NormalizedShipGrowthCaps | null;
+  minBounds: NormalizedShipGrowthMinBounds | null;
+};
+const shipGrowthStatsCache = new Map<number, ShipGrowthResolvedStats>();
 
 
 async function getLatestShipGrowthPeriod(): Promise<{
@@ -48,30 +52,42 @@ async function getLatestShipGrowthPeriod(): Promise<{
   return shipGrowthPeriodPromise;
 }
 
-async function getShipGrowthCaps(
+function buildFallbackOnlyShipGrowthStats(masterId: number): ShipGrowthResolvedStats {
+  if (masterId >= 1500) return { caps: null, minBounds: null };
+  const { minLv, isRemodeled } = resolveShipMinLevel(masterId, getMasterShips());
+  return {
+    caps: applyShipStatsCapsFallback(masterId, null),
+    minBounds: applyShipStatsMinBoundsFallback(
+      deriveShipGrowthMinBounds(masterId, minLv, isRemodeled, []),
+    ),
+  };
+}
+
+async function getShipGrowthStats(
   masterId: number,
-): Promise<NormalizedShipGrowthCaps | null> {
-  if (shipGrowthCapsCache.has(masterId))
-    return shipGrowthCapsCache.get(masterId) ?? null;
+): Promise<ShipGrowthResolvedStats> {
+  const cached = shipGrowthStatsCache.get(masterId);
+  if (cached) return cached;
+  const fallbackOnly = buildFallbackOnlyShipGrowthStats(masterId);
   try {
     const latest = await getLatestShipGrowthPeriod();
     if (!latest) {
-      shipGrowthCapsCache.set(masterId, null);
-      return null;
+      shipGrowthStatsCache.set(masterId, fallbackOnly);
+      return fallbackOnly;
     }
     const boundsRes = await cachedFetch(
       `/api/ship-growth/bounds?period_tag=${encodeURIComponent(latest.period_tag)}&table_version=${encodeURIComponent(latest.table_version)}`,
     );
     if (!boundsRes.ok) {
-      shipGrowthCapsCache.set(masterId, null);
-      return null;
+      shipGrowthStatsCache.set(masterId, fallbackOnly);
+      return fallbackOnly;
     }
     const parsed = ShipGrowthBoundsResponseSchema.safeParse(
       await boundsRes.json(),
     );
     if (!parsed.success || !parsed.data.ok) {
-      shipGrowthCapsCache.set(masterId, null);
-      return null;
+      shipGrowthStatsCache.set(masterId, fallbackOnly);
+      return fallbackOnly;
     }
     const boundsJson = parsed.data;
     const capFromCaps = normalizeShipGrowthCaps(
@@ -81,12 +97,28 @@ async function getShipGrowthCaps(
       masterId,
       boundsJson.bounds ?? [],
     );
-    const merged = mergeShipGrowthCaps(capFromCaps, capFromBounds);
-    shipGrowthCapsCache.set(masterId, merged);
-    return merged;
+    const merged = applyShipStatsCapsFallback(
+      masterId,
+      mergeShipGrowthCaps(capFromCaps, capFromBounds),
+    );
+    const { minLv, isRemodeled } = resolveShipMinLevel(
+      masterId,
+      getMasterShips(),
+    );
+    const minBounds = applyShipStatsMinBoundsFallback(
+      deriveShipGrowthMinBounds(
+        masterId,
+        minLv,
+        isRemodeled,
+        boundsJson.bounds ?? [],
+      ),
+    );
+    const resolved: ShipGrowthResolvedStats = { caps: merged, minBounds };
+    shipGrowthStatsCache.set(masterId, resolved);
+    return resolved;
   } catch {
-    shipGrowthCapsCache.set(masterId, null);
-    return null;
+    shipGrowthStatsCache.set(masterId, fallbackOnly);
+    return fallbackOnly;
   }
 }
 
@@ -231,7 +263,7 @@ function StatCell(props: {
 }): JSX.Element {
   const formatStatVal = (): string => {
     const ov = props.overrides[props.keyName];
-    const baseVal = ov ?? props.base;
+    const baseVal = ov ?? props.base ?? props.fallbackBase;
     const equipSumVal = props.equipSums[props.keyName] || 0;
     const bonusContrib = props.equipBonuses[props.keyName] || 0;
 
@@ -406,22 +438,31 @@ export function SimulatorShipCard(props: {
 
   const [shipGrowthCap, setShipGrowthCap] =
     createSignal<NormalizedShipGrowthCaps | null>(null);
+  const [shipGrowthMinBounds, setShipGrowthMinBounds] =
+    createSignal<NormalizedShipGrowthMinBounds | null>(null);
   let shipGrowthFetchSeq = 0;
   createEffect(() => {
     const s = ship();
     const seq = ++shipGrowthFetchSeq;
     setShipGrowthCap(null);
+    setShipGrowthMinBounds(null);
     if (!s) return;
 
     const shouldLookupFallback =
-      needsStatFallback(s.tais) ||
-      needsStatFallback(s.kaih) ||
-      needsStatFallback(s.saku);
+      s.id < 1500 &&
+      (needsStatFallback(s.tais) ||
+        needsStatFallback(s.kaih) ||
+        needsStatFallback(s.saku));
     if (!shouldLookupFallback) return;
 
-    void getShipGrowthCaps(s.id).then((cap) => {
+    const initial = buildFallbackOnlyShipGrowthStats(s.id);
+    setShipGrowthCap(initial.caps);
+    setShipGrowthMinBounds(initial.minBounds);
+
+    void getShipGrowthStats(s.id).then(({ caps, minBounds }) => {
       if (seq !== shipGrowthFetchSeq) return;
-      setShipGrowthCap(cap);
+      setShipGrowthCap(caps);
+      setShipGrowthMinBounds(minBounds);
     });
   });
 
@@ -459,14 +500,14 @@ export function SimulatorShipCard(props: {
       [
         "装甲",
         "souk",
-        ist?.["souk"] ?? s["souk"]?.[0] ?? null,
+        ist?.["souk"] ?? s["souk"]?.[1] ?? s["souk"]?.[0] ?? null,
         s["souk"]?.[1] ?? null,
         true,
       ],
       [
         "回避",
         "kaih",
-        ist?.["kaih"] ?? null,
+        ist?.["kaih"] ?? (!needsStatFallback(s.kaih) ? (s.kaih?.[1] ?? s.kaih?.[0] ?? null) : null),
         null,
         true,
         shipGrowthCap()?.kaihi_max ?? null,
@@ -486,28 +527,28 @@ export function SimulatorShipCard(props: {
       [
         "火力",
         "houg",
-        ist?.["houg"] ?? s["houg"]?.[0] ?? null,
+        ist?.["houg"] ?? s["houg"]?.[1] ?? s["houg"]?.[0] ?? null,
         s["houg"]?.[1] ?? null,
         true,
       ],
       [
         "雷装",
         "raig",
-        ist?.["raig"] ?? s["raig"]?.[0] ?? null,
+        ist?.["raig"] ?? s["raig"]?.[1] ?? s["raig"]?.[0] ?? null,
         s["raig"]?.[1] ?? null,
         true,
       ],
       [
         "対空",
         "tyku",
-        ist?.["tyku"] ?? s["tyku"]?.[0] ?? null,
+        ist?.["tyku"] ?? s["tyku"]?.[1] ?? s["tyku"]?.[0] ?? null,
         s["tyku"]?.[1] ?? null,
         true,
       ],
       [
         "対潜",
         "tais",
-        ist?.["tais"] ?? s["tais"]?.[0] ?? null,
+        ist?.["tais"] ?? (!needsStatFallback(s.tais) ? (s.tais?.[1] ?? s.tais?.[0] ?? null) : null),
         s["tais"]?.[1] ?? null,
         true,
         shipGrowthCap()?.taisen_max ?? null,
@@ -515,7 +556,7 @@ export function SimulatorShipCard(props: {
       [
         "索敵",
         "saku",
-        ist?.["saku"] ?? null,
+        ist?.["saku"] ?? (!needsStatFallback(s.saku) ? (s.saku?.[1] ?? s.saku?.[0] ?? null) : null),
         null,
         true,
         shipGrowthCap()?.sakuteki_max ?? null,
@@ -593,16 +634,75 @@ export function SimulatorShipCard(props: {
             setBulkDraft({ [key]: value });
           };
 
-          const getBulkBounds = (st: SimulatorStatDef): { lo: number; hi: number } => {
+          const getBulkBounds = (
+            st: SimulatorStatDef,
+          ): {
+            lo: number;
+            hi: number;
+            minState?: "observed" | "provisional" | "uncollected";
+            maxProvisional?: boolean;
+          } => {
             const key = st[1];
             const baseRef = st[2] ?? st[5] ?? 0;
-            const lo =
-              ZERO_FLOOR_STAT_KEYS.has(key) || isEnemyShip ? 0 : baseRef;
-            if (overrideEnabled()) return { lo, hi: Infinity };
+            const modernizedFloor =
+              key === "houg"
+                ? d.s.houg?.[0]
+                : key === "raig"
+                  ? d.s.raig?.[0]
+                  : key === "tyku"
+                    ? d.s.tyku?.[0]
+                    : key === "souk"
+                      ? d.s.souk?.[0]
+                      : null;
+            let lo = modernizedFloor ?? baseRef;
+            let minState: "observed" | "provisional" | "uncollected" = "observed";
+            let maxProvisional = false;
+            if (isEnemyShip) {
+              lo = 0;
+            } else if (ZERO_FLOOR_STAT_KEYS.has(key)) {
+              const masterArr =
+                key === "tais"
+                  ? d.s.tais
+                  : key === "kaih"
+                    ? d.s.kaih
+                    : d.s.saku;
+              if (!needsStatFallback(masterArr) && masterArr?.[0] != null) {
+                lo = masterArr[0];
+              } else {
+                const minBounds = shipGrowthMinBounds();
+                const cap = shipGrowthCap();
+                const observedMin =
+                  key === "tais"
+                    ? minBounds?.taisen_min
+                    : key === "kaih"
+                      ? minBounds?.kaihi_min
+                      : minBounds?.sakuteki_min;
+                const isMinProvisional =
+                  key === "tais"
+                    ? Boolean(minBounds?.taisen_min_provisional)
+                    : key === "kaih"
+                      ? Boolean(minBounds?.kaihi_min_provisional)
+                      : Boolean(minBounds?.sakuteki_min_provisional);
+                maxProvisional =
+                  key === "tais"
+                    ? Boolean(cap?.taisen_max_provisional)
+                    : key === "kaih"
+                      ? Boolean(cap?.kaihi_max_provisional)
+                      : Boolean(cap?.sakuteki_max_provisional);
+                if (typeof observedMin === "number" && Number.isFinite(observedMin)) {
+                  lo = observedMin;
+                  minState = isMinProvisional ? "provisional" : "observed";
+                } else {
+                  lo = 0;
+                  minState = "uncollected";
+                }
+              }
+            }
+            if (overrideEnabled()) return { lo, hi: Infinity, minState, maxProvisional };
             const normalHi = st[3] ?? st[5] ?? baseRef;
             const hi =
               key === "tais" ? Math.max(normalHi, baseRef + 9) : normalHi;
-            return { lo, hi };
+            return { lo, hi, minState, maxProvisional };
           };
 
           const bumpBulkValue = (st: SimulatorStatDef, sign: 1 | -1) => {
@@ -714,7 +814,7 @@ export function SimulatorShipCard(props: {
                 </Show>
 
                 <div
-                  class="relative z-10 flex flex-col"
+                  class="relative z-10 flex flex-col pl-1.5"
                   style={{
                     width: "65%",
                     background:

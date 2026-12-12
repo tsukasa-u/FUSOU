@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   normalizeShipGrowthCaps,
+  deriveShipGrowthCapsFromBounds,
+  deriveShipGrowthMinBounds,
+  applyShipStatsCapsFallback,
+  applyShipStatsMinBoundsFallback,
+  resolveShipMinLevel,
   selectLatestShipGrowthPeriod,
   ShipGrowthAllPeriodsResponseSchema,
   ShipGrowthBoundsResponseSchema,
@@ -12,6 +17,7 @@ import {
   type BoundRow,
   type AllPeriodsEntry,
 } from "../ship-growth-utils";
+import { statRangeLabelWithFallback } from "../display-utils";
 
 describe("ship-growth-utils", () => {
   it("normalizes legacy response aliases without accepting a missing successful result", () => {
@@ -199,6 +205,113 @@ describe("ship-growth-utils", () => {
       expect(labels).toContain("回避(naked) - 2026-04-07(v0.5.0)");
       expect(labels).not.toContain("運(naked) - 2026-04-07(v0.5.0)");
       expect(labels).toContain("運(naked) - 2026-10-14(v0.6.0)");
+    });
+  });
+
+  describe("resolveShipMinLevel and deriveShipGrowthMinBounds", () => {
+    it("resolves Lv.1 for unremodeled ships and minimum remodel level for remodeled/convertible chains", () => {
+      const ships = [
+        { id: 100, afterlv: 20, aftershipid: 200 }, // Base
+        { id: 200, afterlv: 70, aftershipid: 300 }, // Kai
+        { id: 300, afterlv: 88, aftershipid: 400 }, // Kai Ni
+        { id: 400, afterlv: 88, aftershipid: 300 }, // Kai Ni A (convertible back to 300)
+      ];
+      expect(resolveShipMinLevel(100, ships)).toEqual({ minLv: 1, isRemodeled: false });
+      expect(resolveShipMinLevel(200, ships)).toEqual({ minLv: 20, isRemodeled: true });
+      expect(resolveShipMinLevel(300, ships)).toEqual({ minLv: 70, isRemodeled: true });
+      expect(resolveShipMinLevel(400, ships)).toEqual({ minLv: 88, isRemodeled: true });
+    });
+
+    it("derives min bounds strictly at the target level and filters caps by master_id", () => {
+      const bounds = [
+        { master_id: 100, lv: 1, kaihi_naked: 38, taisen_naked: 24, sakuteki_naked: 6 },
+        { master_id: 100, lv: 99, kaihi_naked: 79, taisen_naked: 59, sakuteki_naked: 39 },
+        { master_id: 200, lv: 20, kaihi_naked: 49, taisen_naked: 0, sakuteki_naked: 12 },
+        { master_id: 999, lv: 99, kaihi_naked: 150, taisen_naked: 150, sakuteki_naked: 150 },
+      ];
+
+      expect(deriveShipGrowthMinBounds(100, 1, false, bounds)).toEqual({
+        master_id: 100,
+        target_lv: 1,
+        is_remodeled: false,
+        observed_lv: 1,
+        kaihi_min: 38,
+        taisen_min: 24,
+        sakuteki_min: 6,
+      });
+
+      expect(deriveShipGrowthMinBounds(200, 20, true, bounds)).toEqual({
+        master_id: 200,
+        target_lv: 20,
+        is_remodeled: true,
+        observed_lv: 20,
+        kaihi_min: 49,
+        taisen_min: 0,
+        sakuteki_min: 12,
+      });
+
+      // Missing target level returns nulls (provisional fallback)
+      expect(deriveShipGrowthMinBounds(200, 70, true, bounds).observed_lv).toBeNull();
+
+      // Caps must be filtered to master_id 100, not polluted by master_id 999
+      expect(deriveShipGrowthCapsFromBounds(100, bounds)).toEqual({
+        master_id: 100,
+        kaihi_max: 79,
+        taisen_max: 59,
+        sakuteki_max: 39,
+      });
+    });
+
+    it("formats statRangeLabelWithFallback with observed, provisional (仮), and 未収集", () => {
+      expect(statRangeLabelWithFallback(null, 80, 42)).toBe("42 / 80");
+      expect(statRangeLabelWithFallback(null, 80, 42, { minProvisional: true, maxProvisional: false })).toBe("42(仮) / 80");
+      expect(statRangeLabelWithFallback(null, 80, 42, { minProvisional: true, maxProvisional: true })).toBe("42(仮) / 80(仮)");
+      expect(statRangeLabelWithFallback(null, 0, 0, { minProvisional: true, maxProvisional: true })).toBe("0(仮) / 0(仮)");
+      expect(statRangeLabelWithFallback(null, 80, null)).toBe("未収集 / 80");
+      expect(statRangeLabelWithFallback(null, null, 42)).toBe("42 / 未収集");
+      expect(statRangeLabelWithFallback(null, null, null)).toBe("未収集 / 未収集");
+      expect(statRangeLabelWithFallback([15, 45], 80, 42)).toBe("15 / 45");
+    });
+
+    it("applies ship-stats-fallback.json only for unobserved fields and marks them provisional", () => {
+      const fbConfig = {
+        ships: {
+          "100": { kaihi_min: 35, kaihi_max: 75, taisen_min: 20, taisen_max: 55 },
+        },
+      };
+      const caps = applyShipStatsCapsFallback(
+        100,
+        { master_id: 100, kaihi_max: 80, taisen_max: 0, sakuteki_max: 0 },
+        fbConfig,
+      );
+      expect(caps).toEqual({
+        master_id: 100,
+        kaihi_max: 80, // observed wins
+        taisen_max: 55, // filled from fallback
+        sakuteki_max: 0,
+        kaihi_max_provisional: false,
+        taisen_max_provisional: true,
+        sakuteki_max_provisional: false,
+      });
+
+      const minBounds = applyShipStatsMinBoundsFallback(
+        {
+          master_id: 100,
+          target_lv: 1,
+          is_remodeled: false,
+          observed_lv: null,
+          kaihi_min: 38,
+          taisen_min: null,
+          sakuteki_min: null,
+        },
+        fbConfig,
+      );
+      expect(minBounds.kaihi_min).toBe(38); // observed wins
+      expect(minBounds.kaihi_min_provisional).toBe(false);
+      expect(minBounds.taisen_min).toBe(20); // filled from fallback
+      expect(minBounds.taisen_min_provisional).toBe(true);
+      expect(minBounds.sakuteki_min).toBeNull();
+      expect(minBounds.sakuteki_min_provisional).toBe(false);
     });
   });
 });

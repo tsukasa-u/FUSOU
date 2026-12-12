@@ -56,7 +56,11 @@ function isValidAirBaseEquipId(equipId: number): boolean {
 
 export function assignShipToFleetSlot(slot: FleetSlot, shipId: number | null): void {
   slot.shipId = shipId;
-  if (shipId == null) slot.shipLevel = null;
+  if (shipId == null) {
+    slot.shipLevel = null;
+  } else if (slot.shipLevel == null) {
+    slot.shipLevel = 99;
+  }
   slot.equipIds = [null, null, null, null, null];
   slot.equipImprovement = [0, 0, 0, 0, 0];
   slot.equipProficiency = [0, 0, 0, 0, 0];
@@ -74,7 +78,9 @@ export function applyShipSelectionToFleetSlot(
   if (selection.id == null) {
     slot.shipLevel = null;
   } else if (selection.level !== undefined) {
-    slot.shipLevel = clampInt(selection.level, 1, 180, 1);
+    slot.shipLevel = clampInt(selection.level, 1, 180, 99);
+  } else if (slot.shipLevel == null) {
+    slot.shipLevel = 99;
   }
   slot.equipIds = [null, null, null, null, null];
   slot.equipImprovement = [0, 0, 0, 0, 0];

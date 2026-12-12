@@ -1247,7 +1247,7 @@ export default function BattlePhaseView(props: {
           when={isReconOrPeaceCell()}
           fallback={<EmptyState message="戦闘フェーズ情報がありません" size="compact" />}
         >
-          <div class="rounded-xl border border-base-300/75 bg-base-200/40 p-6 text-center">
+          <div class="rounded-lg bg-base-200/40 p-6 text-center">
             <div class="badge badge-outline badge-info mb-2 text-xs">航空偵察 / 非戦闘マス</div>
             <p class="text-sm font-medium text-base-content/80">
               このマスは航空偵察または非戦闘セルのため、砲撃戦・雷撃戦などの戦闘フェーズは発生していません。
@@ -1267,8 +1267,8 @@ export default function BattlePhaseView(props: {
             const lostKind = () => readNum(db(), "lost_kind");
             const spriteCounts = () => readSpriteCounts(db());
             return (
-              <div class="rounded-xl border border-base-300/75 bg-base-100 overflow-hidden">
-                <div class="px-3.5 py-2 border-b border-base-300/75 bg-base-200/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="rounded-lg bg-base-200/40 px-3.5 py-2.5 space-y-1.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span class="font-semibold">基地空襲</span>
                   <div class="flex flex-wrap items-center gap-3">
                     <Show when={AIR_STATE[airSup()]}>
@@ -1287,7 +1287,7 @@ export default function BattlePhaseView(props: {
                 </div>
                 <Show when={spriteCounts()}>
                   {(sc) => (
-                    <div class="px-3.5 py-2 text-xs text-base-content/80">
+                    <div class="pt-1.5 border-t border-base-300/50 text-xs text-base-content/80">
                       <SpriteMotionCounts counts={sc()} />
                     </div>
                   )}
@@ -1297,13 +1297,19 @@ export default function BattlePhaseView(props: {
           }}
         </Show>
 
-        {/* Unified Dense Matrix Card (Variant 3) */}
+        {/* Unified Dense Matrix (lives directly inside parent fusou-card-body without nested card border) */}
         <Show when={phaseSections().length > 0}>
-          <div class="rounded-xl border border-base-300/75 bg-base-100 overflow-hidden">
+          <div class="space-y-2">
             {/* Phase Filter Tab Strip */}
-            <div class="px-3 py-2 border-b border-base-300/75 bg-base-200/50 flex items-center gap-1 overflow-x-auto">
+            <div
+              role="tablist"
+              aria-label="フェーズ絞り込み"
+              class="px-2.5 py-1.5 rounded-lg bg-base-200/50 flex items-center gap-1 overflow-x-auto"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={selectedPhaseKey() === "ALL"}
                 class={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 ${
                   selectedPhaseKey() === "ALL"
                     ? "bg-base-100 border-base-300 text-base-content"
@@ -1323,6 +1329,8 @@ export default function BattlePhaseView(props: {
                   return (
                     <button
                       type="button"
+                      role="tab"
+                      aria-selected={active()}
                       class={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 ${
                         active()
                           ? "bg-base-100 border-base-300 text-base-content"

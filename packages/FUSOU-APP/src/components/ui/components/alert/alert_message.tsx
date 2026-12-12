@@ -45,29 +45,33 @@ export function AlertMessage(props: ParentProps<AlertMessageProps>) {
   return (
     <div
       role={role()}
-      class={`alert items-start ${variant().alert} ${props.class ?? ""}`.trim()}
+      class={`alert flex items-start gap-3 px-4 py-3 text-left ${variant().alert} ${props.class ?? ""}`.trim()}
     >
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        class={`w-5 h-5 shrink-0 stroke-current mt-0.5 ${variant().text}`}
-        fill="none"
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-      >
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="2"
-          d={ALERT_ICON_PATHS[props.type]}
-        />
-      </svg>
-      <div class="min-w-0 flex-1 leading-snug">
+      <span class="flex h-5 items-center shrink-0">
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          class={`w-[18px] h-[18px] shrink-0 stroke-current ${variant().text}`}
+          fill="none"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            d={ALERT_ICON_PATHS[props.type]}
+          />
+        </svg>
+      </span>
+      <div class="min-w-0 flex-1 leading-5 space-y-1">
         <Show when={props.title}>
-          <div class={`font-semibold ${variant().text}`}>{props.title}</div>
+          <div class={`font-semibold leading-5 ${variant().text}`}>
+            {props.title}
+          </div>
         </Show>
-        <div>{props.children}</div>
+        <div class="leading-5">{props.children}</div>
         <Show when={props.details && detailsOpen()}>
-          <div class="mt-2 pt-2 border-t border-base-content/15 text-xs text-base-content/75">
+          <div class="mt-2 pt-2 border-t border-base-content/15 text-xs text-base-content/75 leading-relaxed">
             {props.details}
           </div>
         </Show>
@@ -75,7 +79,7 @@ export function AlertMessage(props: ParentProps<AlertMessageProps>) {
       <Show when={props.details}>
         <button
           type="button"
-          class="btn btn-xs btn-ghost shrink-0 justify-self-end"
+          class="btn btn-xs btn-ghost shrink-0 self-start"
           aria-expanded={detailsOpen()}
           onClick={() => setDetailsOpen((prev) => !prev)}
         >

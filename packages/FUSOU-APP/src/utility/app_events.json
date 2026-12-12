@@ -30,6 +30,7 @@
   "SetKcsDeckBattles": "set-kcs-deck-battles",
   "SetMainPageLaunch": "set-main-page-launch",
   "SetMainPageUpdate": "set-main-page-update",
+  "OpenSetupWizard": "open-setup-wizard",
   "SetSupabaseTokens": "set-supabase-tokens",
   "LogEvent": "log-event",
   "SetDebugApiReadDir": "set-debug-api-read-dir"

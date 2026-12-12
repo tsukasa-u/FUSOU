@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { createSignal, onMount, onCleanup, Show } from "solid-js";
 import { isTauri } from "../../utility/tauri";
+import { t } from "../../utility/i18n";
 import {
   closeGamePane,
   cycleDockPosition,
@@ -275,15 +276,17 @@ export function CustomTitlebar(props: Props) {
             disabled={isCapturing()}
             aria-busy={isCapturing()}
             aria-label={
-              isCapturing() ? "Capturing screenshot" : "Capture screenshot"
+              isCapturing()
+                ? t("titlebar.capturing_screenshot")
+                : t("titlebar.capture_screenshot")
             }
             class={`fusou-tool-btn ${
               isCapturing() ? "fusou-active scale-95" : ""
             }`}
             title={
               isCapturing()
-                ? "Capturing screenshot..."
-                : "Capture Screenshot (External Window)"
+                ? t("titlebar.capturing_screenshot")
+                : t("titlebar.capture_screenshot")
             }
           >
             <Show
@@ -323,7 +326,7 @@ export function CustomTitlebar(props: Props) {
           </button>
           <Show when={isCapturing()}>
             <span class="text-[10px] opacity-80" aria-live="polite">
-              Capturing...
+              {t("titlebar.capturing")}
             </span>
           </Show>
         </Show>
@@ -335,11 +338,15 @@ export function CustomTitlebar(props: Props) {
           class={`fusou-tool-btn ${
             isReloading() ? "fusou-active rotate-180" : ""
           }`}
-          aria-label={isCombinedChrome() ? "Reload external window" : "Reload app"}
+          aria-label={
+            isCombinedChrome()
+              ? t("titlebar.reload_external")
+              : t("titlebar.reload_app")
+          }
           title={
             isCombinedChrome()
-              ? "Reload External Window (Shift+Click: Reload App)"
-              : "Reload App"
+              ? t("titlebar.reload_external")
+              : t("titlebar.reload_app")
           }
         >
           <svg
@@ -368,8 +375,12 @@ export function CustomTitlebar(props: Props) {
               type="button"
               onClick={toggleMute}
               class="fusou-inline-icon-btn"
-              title={isMuted() ? "Unmute Audio" : "Mute Audio"}
-              aria-label={isMuted() ? "Unmute Audio" : "Mute Audio"}
+              title={
+                isMuted() ? t("titlebar.unmute_audio") : t("titlebar.mute_audio")
+              }
+              aria-label={
+                isMuted() ? t("titlebar.unmute_audio") : t("titlebar.mute_audio")
+              }
             >
               <Show
                 when={!isMuted() && volume() > 0}
@@ -436,7 +447,7 @@ export function CustomTitlebar(props: Props) {
               onInput={handleVolumeChange}
               onChange={handleVolumeChange}
               class={`fusou-custom-range fusou-inline-range ${isMuted() ? "opacity-50" : ""}`}
-              aria-label="Game volume"
+              aria-label={t("titlebar.game_volume")}
             />
             <span class="text-[10px] w-7 text-right tabular-nums opacity-85">
               {isMuted() ? "0%" : `${volume()}%`}
@@ -450,7 +461,9 @@ export function CustomTitlebar(props: Props) {
             type="button"
             onClick={handleCycleDockPosition}
             class="fusou-tool-btn"
-            title={`Switch Panel Dock Position (Current: ${getDockPositionLabel(windowLayout.dock_position)})`}
+            title={t("titlebar.switch_dock", {
+              position: getDockPositionLabel(windowLayout.dock_position),
+            })}
           >
             <svg
               class="w-3.5 h-3.5"
@@ -473,12 +486,14 @@ export function CustomTitlebar(props: Props) {
             class={`fusou-tool-btn ${windowLayout.game_visible ? "fusou-active" : ""}`}
             title={
               windowLayout.game_visible
-                ? "Hide Game View (keeps game running)"
-                : "Show Game View"
+                ? t("titlebar.hide_game_title")
+                : t("titlebar.show_game_title")
             }
           >
             <span class="text-[10px]">
-              {windowLayout.game_visible ? "Hide Game" : "Show Game"}
+              {windowLayout.game_visible
+                ? t("titlebar.hide_game")
+                : t("titlebar.show_game")}
             </span>
           </button>
         </Show>
@@ -492,7 +507,7 @@ export function CustomTitlebar(props: Props) {
           type="button"
           onClick={handleMinimize}
           class="fusou-win-btn"
-          title="Minimize"
+          title={t("titlebar.minimize")}
         >
           <svg class="w-3 h-3" viewBox="0 0 12 12">
             <rect fill="currentColor" width="10" height="1" x="1" y="6" />
@@ -503,7 +518,9 @@ export function CustomTitlebar(props: Props) {
           type="button"
           onClick={handleToggleMaximize}
           class="fusou-win-btn"
-          title={props.isMaximized ? "Restore" : "Maximize"}
+          title={
+            props.isMaximized ? t("titlebar.restore") : t("titlebar.maximize")
+          }
         >
           <Show
             when={props.isMaximized}
@@ -545,7 +562,7 @@ export function CustomTitlebar(props: Props) {
           type="button"
           onClick={handleClose}
           class="fusou-win-btn fusou-win-close"
-          title="Close"
+          title={t("titlebar.close")}
         >
           <svg class="w-3 h-3" viewBox="0 0 12 12">
             <line

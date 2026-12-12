@@ -18,6 +18,7 @@ import {
   createConfigDisclosure,
   useUiConfig,
 } from "../../utility/ui_config.ts";
+import { t } from "../../utility/i18n";
 
 export function ItemsComponent() {
   const uiConfig = useUiConfig();
@@ -164,7 +165,7 @@ export function ItemsComponent() {
   );
 
   const renderShelf = (
-    title: string,
+    title: () => string,
     items: () => ItemViewEntry[],
     visible: () => boolean,
     isOpen: () => boolean,
@@ -174,7 +175,7 @@ export function ItemsComponent() {
       <li class="w-150 max-w-full min-w-0">
         <details open={isOpen()} onToggle={onToggle} class="min-w-0 w-full">
           <summary class="text-xs font-semibold text-base-content/80">
-            {title} ({items().length})
+            {title()} ({items().length})
           </summary>
           <ul class="pl-0">
             <For
@@ -201,43 +202,43 @@ export function ItemsComponent() {
           onToggle={onToggleItems}
           class="min-w-0 w-full"
         >
-          <summary>Items</summary>
+          <summary>{t("items.title")}</summary>
           <ul class="pl-0 max-w-[960px]">
             <Show
               when={hasLoaded()}
-              fallback={<li class="text-xs py-2">Loading Item Data ...</li>}
+              fallback={<li class="text-xs py-2">{t("common.loading")}</li>}
             >
               <MenuFilterBar
                 value={query()}
                 onInput={setQuery}
-                placeholder="Filter items..."
+                placeholder={t("items.search_placeholder")}
                 filteredCount={filteredTotalCount()}
                 totalCount={rawTotalCount()}
               />
 
               {renderShelf(
-                "Normal Items",
+                () => t("items.normal"),
                 normalItems,
                 () => uiConfig.items.show_normal,
                 isNormalOpen,
                 onToggleNormal,
               )}
               {renderShelf(
-                "Special Items",
+                () => t("items.special"),
                 specialItems,
                 () => uiConfig.items.show_special,
                 isSpecialOpen,
                 onToggleSpecial,
               )}
               {renderShelf(
-                "Purchased Items",
+                () => t("items.purchased"),
                 purchasedItems,
                 () => uiConfig.items.show_purchased,
                 isPurchasedOpen,
                 onTogglePurchased,
               )}
               {renderShelf(
-                "Furniture Store",
+                () => t("items.furniture"),
                 furnitureItems,
                 () => uiConfig.items.show_furniture,
                 isFurnitureOpen,

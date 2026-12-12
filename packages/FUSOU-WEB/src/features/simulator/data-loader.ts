@@ -103,6 +103,11 @@ function parseMstShip(value: unknown, idOverride?: unknown): MstShipData | null 
     leng: numberOrDefault(record["leng"]),
     slot_num: numberOrDefault(record["slot_num"]),
     maxeq: numberArrayOrNull(record["maxeq"]),
+    afterlv: finiteNumberOrNull(record["afterlv"]),
+    aftershipid: (() => {
+      const parsed = finiteNumberOrNull(record["aftershipid"]);
+      return parsed !== null && parsed > 0 ? parsed : null;
+    })(),
   };
 }
 

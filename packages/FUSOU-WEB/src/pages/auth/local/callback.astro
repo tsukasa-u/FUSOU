@@ -292,27 +292,6 @@ cookies.delete(`sb-local-expires-at${localCookieSuffix}`, { path: "/" });
         const successContent = document.getElementById("success-content");
         const errorMessageEl = errorContent?.querySelector("#error-message");
 
-        function createStepStatusIcon(pathData: string): SVGSVGElement {
-          const svgNs = "http://www.w3.org/2000/svg";
-          const svg = document.createElementNS(svgNs, "svg");
-          svg.setAttribute("class", "w-5 h-5");
-          svg.setAttribute("fill", "none");
-          svg.setAttribute("stroke", "currentColor");
-          svg.setAttribute("viewBox", "0 0 24 24");
-
-          const path = document.createElementNS(svgNs, "path");
-          path.setAttribute("stroke-linecap", "round");
-          path.setAttribute("stroke-linejoin", "round");
-          path.setAttribute("stroke-width", "3");
-          path.setAttribute("d", pathData);
-          svg.appendChild(path);
-          return svg;
-        }
-
-        // Update Step 3 indicator based on error state
-        const step3Box = document.querySelector(".step-3-box");
-        const step3Circle = document.querySelector(".step-3-circle");
-
         if (errorFlag) {
           // Show error state
           errorContent?.classList.remove("hidden");
@@ -322,17 +301,6 @@ cookies.delete(`sb-local-expires-at${localCookieSuffix}`, { path: "/" });
             errorMessageEl.textContent = errorMessage;
           }
 
-          // Update Step 3 to error state
-          if (step3Box && step3Circle) {
-            step3Box.className =
-              "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-3-box border-error bg-error/10";
-            step3Circle.className =
-              "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-3-circle bg-error text-error-content";
-            step3Circle.replaceChildren(
-              createStepStatusIcon("M6 18L18 6M6 6l12 12"),
-            );
-          }
-
           // On error, do not auto-redirect to the app with any token URL.
           // The app-redirect cookie has already expired or been consumed.
           // The user can retry sign-in instead.
@@ -340,15 +308,6 @@ cookies.delete(`sb-local-expires-at${localCookieSuffix}`, { path: "/" });
           // Show success state (Step 3)
           errorContent?.classList.add("hidden");
           successContent?.classList.remove("hidden");
-
-          // Update Step 3 to success state
-          if (step3Box && step3Circle) {
-            step3Box.className =
-              "flex h-20 w-full min-w-0 items-center gap-3 rounded-lg border-2 p-3 transition-all duration-200 step-3-box border-success bg-success/10";
-            step3Circle.className =
-              "shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold step-3-circle bg-success text-success-content";
-            step3Circle.replaceChildren(createStepStatusIcon("M5 13l4 4L19 7"));
-          }
 
           // Auto-redirect to app on success via the one-time server endpoint.
           // Tokens are in an httpOnly cookie consumed by /api/local_auth/app-redirect,

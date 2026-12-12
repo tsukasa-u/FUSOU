@@ -6,6 +6,86 @@ import type { ChartData, ChartDataset } from "chart.js";
 
 import { z } from "zod";
 import { compareTableVersions } from "@/features/battles/helpers";
+import shipStatsFallbackJson from "@/data/ship-stats-fallback.json";
+
+export type ShipStatsFallbackEntry = {
+  kaihi_min?: number;
+  kaihi_max?: number;
+  taisen_min?: number;
+  taisen_max?: number;
+  sakuteki_min?: number;
+  sakuteki_max?: number;
+};
+
+type ShipStatsFallbackConfig = {
+  ships?: Record<string, ShipStatsFallbackEntry>;
+};
+
+const DEFAULT_SHIP_STATS_FALLBACK =
+  shipStatsFallbackJson as ShipStatsFallbackConfig;
+
+export function getShipStatsFallback(
+  masterId: number,
+  config: ShipStatsFallbackConfig = DEFAULT_SHIP_STATS_FALLBACK,
+): ShipStatsFallbackEntry | null {
+  return config.ships?.[String(masterId)] ?? null;
+}
+
+export function applyShipStatsCapsFallback(
+  masterId: number,
+  observed: NormalizedShipGrowthCaps | null,
+  config: ShipStatsFallbackConfig = DEFAULT_SHIP_STATS_FALLBACK,
+): NormalizedShipGrowthCaps | null {
+  const fb = getShipStatsFallback(masterId, config);
+  if (!fb) return observed;
+  const hasObsKaihi = Boolean(observed && observed.kaihi_max > 0);
+  const hasObsTaisen = Boolean(observed && observed.taisen_max > 0);
+  const hasObsSakuteki = Boolean(observed && observed.sakuteki_max > 0);
+  const hasFbKaihi = typeof fb.kaihi_max === "number" && Number.isFinite(fb.kaihi_max) && fb.kaihi_max >= 0;
+  const hasFbTaisen = typeof fb.taisen_max === "number" && Number.isFinite(fb.taisen_max) && fb.taisen_max >= 0;
+  const hasFbSakuteki = typeof fb.sakuteki_max === "number" && Number.isFinite(fb.sakuteki_max) && fb.sakuteki_max >= 0;
+
+  const kaihi_max = hasObsKaihi ? observed!.kaihi_max : hasFbKaihi ? fb.kaihi_max! : 0;
+  const taisen_max = hasObsTaisen ? observed!.taisen_max : hasFbTaisen ? fb.taisen_max! : 0;
+  const sakuteki_max = hasObsSakuteki ? observed!.sakuteki_max : hasFbSakuteki ? fb.sakuteki_max! : 0;
+
+  if (!hasObsKaihi && !hasObsTaisen && !hasObsSakuteki && !hasFbKaihi && !hasFbTaisen && !hasFbSakuteki) {
+    return observed;
+  }
+  return {
+    master_id: masterId,
+    kaihi_max,
+    taisen_max,
+    sakuteki_max,
+    kaihi_max_provisional: !hasObsKaihi && hasFbKaihi,
+    taisen_max_provisional: !hasObsTaisen && hasFbTaisen,
+    sakuteki_max_provisional: !hasObsSakuteki && hasFbSakuteki,
+  };
+}
+
+export function applyShipStatsMinBoundsFallback(
+  observed: NormalizedShipGrowthMinBounds,
+  config: ShipStatsFallbackConfig = DEFAULT_SHIP_STATS_FALLBACK,
+): NormalizedShipGrowthMinBounds {
+  const fb = getShipStatsFallback(observed.master_id, config);
+  if (!fb) return observed;
+  const hasObsKaihi = observed.kaihi_min != null;
+  const hasObsTaisen = observed.taisen_min != null;
+  const hasObsSakuteki = observed.sakuteki_min != null;
+  const hasFbKaihi = typeof fb.kaihi_min === "number" && Number.isFinite(fb.kaihi_min);
+  const hasFbTaisen = typeof fb.taisen_min === "number" && Number.isFinite(fb.taisen_min);
+  const hasFbSakuteki = typeof fb.sakuteki_min === "number" && Number.isFinite(fb.sakuteki_min);
+
+  return {
+    ...observed,
+    kaihi_min: hasObsKaihi ? observed.kaihi_min : hasFbKaihi ? fb.kaihi_min! : null,
+    taisen_min: hasObsTaisen ? observed.taisen_min : hasFbTaisen ? fb.taisen_min! : null,
+    sakuteki_min: hasObsSakuteki ? observed.sakuteki_min : hasFbSakuteki ? fb.sakuteki_min! : null,
+    kaihi_min_provisional: !hasObsKaihi && hasFbKaihi,
+    taisen_min_provisional: !hasObsTaisen && hasFbTaisen,
+    sakuteki_min_provisional: !hasObsSakuteki && hasFbSakuteki,
+  };
+}
 
 export type ShipGrowthSummary = {
   ok: boolean;
@@ -27,6 +107,28 @@ export type NormalizedShipGrowthCaps = {
   kaihi_max: number;
   taisen_max: number;
   sakuteki_max: number;
+  kaihi_max_provisional?: boolean;
+  taisen_max_provisional?: boolean;
+  sakuteki_max_provisional?: boolean;
+};
+
+export type NormalizedShipGrowthMinBounds = {
+  master_id: number;
+  target_lv: number;
+  is_remodeled: boolean;
+  observed_lv: number | null;
+  kaihi_min: number | null;
+  taisen_min: number | null;
+  sakuteki_min: number | null;
+  kaihi_min_provisional?: boolean;
+  taisen_min_provisional?: boolean;
+  sakuteki_min_provisional?: boolean;
+};
+
+export type ShipRemodelMeta = {
+  id: number;
+  afterlv?: number | null | undefined;
+  aftershipid?: number | null | undefined;
 };
 
 export type ShipGrowthBoundRow = {
@@ -157,18 +259,22 @@ export function deriveShipGrowthCapsFromBounds(
   bounds: ShipGrowthBoundRow[],
 ): NormalizedShipGrowthCaps | null {
   if (!Array.isArray(bounds) || bounds.length === 0) return null;
+  const shipBounds = bounds.filter(
+    (row) => row.master_id == null || row.master_id === masterId,
+  );
+  if (shipBounds.length === 0) return null;
 
   const kaihiMax = Math.max(
     0,
-    ...bounds.map((row) => Number(row.kaihi_naked || 0)),
+    ...shipBounds.map((row) => Number(row.kaihi_naked || 0)),
   );
   const taisenMax = Math.max(
     0,
-    ...bounds.map((row) => Number(row.taisen_naked || 0)),
+    ...shipBounds.map((row) => Number(row.taisen_naked || 0)),
   );
   const sakutekiMax = Math.max(
     0,
-    ...bounds.map((row) => Number(row.sakuteki_naked || 0)),
+    ...shipBounds.map((row) => Number(row.sakuteki_naked || 0)),
   );
 
   return {
@@ -176,6 +282,139 @@ export function deriveShipGrowthCapsFromBounds(
     kaihi_max: kaihiMax,
     taisen_max: taisenMax,
     sakuteki_max: sakutekiMax,
+  };
+}
+
+/**
+ * Compute the minimum attainable level for each player ship from the master remodel graph:
+ * - Unremodeled ships (no incoming remodel edge): Lv.1
+ * - Remodeled ships: minimum reachable level across remodel paths from base ships
+ *   (handles convertible remodel cycles cleanly via minimax path relaxation).
+ */
+export function resolveShipMinLevelMap(
+  ships: Iterable<ShipRemodelMeta>,
+  enemyIdThreshold = 1500,
+): Map<number, { minLv: number; isRemodeled: boolean }> {
+  const shipList: ShipRemodelMeta[] = [];
+  const validIds = new Set<number>();
+  for (const s of ships) {
+    if (s.id > 0 && s.id < enemyIdThreshold) {
+      shipList.push(s);
+      validIds.add(s.id);
+    }
+  }
+
+  const incoming = new Map<number, Array<{ from: number; afterLv: number }>>();
+  for (const s of shipList) {
+    const nextId = typeof s.aftershipid === "number" ? s.aftershipid : Number(s.aftershipid ?? 0);
+    const nextLv = typeof s.afterlv === "number" ? s.afterlv : Number(s.afterlv ?? 0);
+    if (nextId > 0 && nextId !== s.id && validIds.has(nextId) && nextLv > 0) {
+      const list = incoming.get(nextId);
+      if (list) list.push({ from: s.id, afterLv: nextLv });
+      else incoming.set(nextId, [{ from: s.id, afterLv: nextLv }]);
+    }
+  }
+
+  const minLv = new Map<number, number>();
+  const isRemodeled = new Map<number, boolean>();
+  for (const s of shipList) {
+    const hasIncoming = (incoming.get(s.id)?.length ?? 0) > 0;
+    isRemodeled.set(s.id, hasIncoming);
+    minLv.set(s.id, hasIncoming ? Infinity : 1);
+  }
+
+  // Minimax Bellman-Ford relaxation over remodel edges (small graph, converges in <= 5 passes)
+  for (let iter = 0; iter < 16; iter++) {
+    let changed = false;
+    for (const [targetId, edges] of incoming) {
+      let best = minLv.get(targetId) ?? Infinity;
+      for (const edge of edges) {
+        const prevLv = minLv.get(edge.from) ?? Infinity;
+        if (!Number.isFinite(prevLv)) continue;
+        const cand = Math.max(prevLv, edge.afterLv);
+        if (cand < best) {
+          best = cand;
+          changed = true;
+        }
+      }
+      if (best < (minLv.get(targetId) ?? Infinity)) {
+        minLv.set(targetId, best);
+      }
+    }
+    if (!changed) break;
+  }
+
+  const result = new Map<number, { minLv: number; isRemodeled: boolean }>();
+  for (const s of shipList) {
+    let lv = minLv.get(s.id) ?? 1;
+    if (!Number.isFinite(lv)) {
+      const edges = incoming.get(s.id) ?? [];
+      lv = edges.length > 0 ? Math.min(...edges.map((e) => e.afterLv)) : 1;
+    }
+    result.set(s.id, {
+      minLv: Math.max(1, Math.floor(lv)),
+      isRemodeled: isRemodeled.get(s.id) ?? false,
+    });
+  }
+  return result;
+}
+
+export function resolveShipMinLevel(
+  shipId: number,
+  masterShips: Record<number, ShipRemodelMeta> | Iterable<ShipRemodelMeta>,
+): { minLv: number; isRemodeled: boolean } {
+  const iter =
+    Symbol.iterator in masterShips
+      ? (masterShips as Iterable<ShipRemodelMeta>)
+      : Object.values(masterShips);
+  return resolveShipMinLevelMap(iter).get(shipId) ?? { minLv: 1, isRemodeled: false };
+}
+
+/**
+ * Derive lower-bound stats (回避/対潜/索敵) from ship-growth bounds at the ship's
+ * minimum attainable level (Lv.1 for unremodeled ships, minimum remodel level for remodeled ships).
+ */
+export function deriveShipGrowthMinBounds(
+  masterId: number,
+  targetLv: number,
+  isRemodeled: boolean,
+  bounds: ShipGrowthBoundRow[],
+): NormalizedShipGrowthMinBounds {
+  const empty: NormalizedShipGrowthMinBounds = {
+    master_id: masterId,
+    target_lv: targetLv,
+    is_remodeled: isRemodeled,
+    observed_lv: null,
+    kaihi_min: null,
+    taisen_min: null,
+    sakuteki_min: null,
+  };
+  if (!Array.isArray(bounds) || bounds.length === 0) return empty;
+
+  const row = bounds.find(
+    (r) =>
+      (r.master_id == null || r.master_id === masterId) && r.lv === targetLv,
+  );
+  if (!row) return empty;
+
+  const kaihi = Number(row.kaihi_naked);
+  const taisen = Number(row.taisen_naked);
+  const sakuteki = Number(row.sakuteki_naked);
+  const hasAnyPositive =
+    (Number.isFinite(kaihi) && kaihi > 0) ||
+    (Number.isFinite(taisen) && taisen > 0) ||
+    (Number.isFinite(sakuteki) && sakuteki > 0);
+  if (!hasAnyPositive) return empty;
+
+  return {
+    master_id: masterId,
+    target_lv: targetLv,
+    is_remodeled: isRemodeled,
+    observed_lv: targetLv,
+    kaihi_min: Number.isFinite(kaihi) && kaihi > 0 ? kaihi : null,
+    // Ships like battleships/carriers genuinely have 0 ASW; if this level row is observed, 0 is valid.
+    taisen_min: Number.isFinite(taisen) && taisen >= 0 ? taisen : null,
+    sakuteki_min: Number.isFinite(sakuteki) && sakuteki > 0 ? sakuteki : null,
   };
 }
 

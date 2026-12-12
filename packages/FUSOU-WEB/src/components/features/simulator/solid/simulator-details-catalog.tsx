@@ -665,7 +665,7 @@ function SimulatorDetailsCatalog(): JSX.Element {
             <h4 class="font-semibold text-sm mb-2 text-base-content/80">
               表示ラベルの規則
             </h4>
-            <div class="overflow-x-auto rounded-lg border border-base-300/70">
+            <div class="overflow-x-auto rounded-lg border border-base-300/70 px-2 py-1">
               <table class="table table-sm w-full text-sm">
                 <thead>
                   <tr class="text-base-content/60">

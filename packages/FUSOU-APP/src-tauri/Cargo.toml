@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.8.2"
+version = "0.9.0"
 description = "A Tauri App for proxy KanColle data"
 authors = ["Hideyuki Oguri"]
 license = "MIT/Apache-2.0"
@@ -93,7 +93,7 @@ arboard = "3.7.0"
 webview2-com = "0.39"
 windows-core = "0.62"
 winreg = "0.52"
-windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Console"] }
+windows-sys = { version = "0.59.0", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_System_Console"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3.7.0", features = ["wayland-data-control"] }
