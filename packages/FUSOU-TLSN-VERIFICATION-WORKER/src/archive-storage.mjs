@@ -1,3 +1,9 @@
+import {
+  constants as ZLIB_CONSTANTS,
+  createBrotliCompress,
+  createBrotliDecompress,
+} from "node:zlib";
+
 export const MAX_ARCHIVE_CANONICAL_BYTES = 8 * 1024 * 1024;
 export const MAX_ARCHIVE_STORED_BYTES = 8 * 1024 * 1024;
 
@@ -5,6 +11,7 @@ const STORAGE_FORMATS = new Map([
   ["identity-v1", "identity"],
   ["gzip-v1", "gzip"],
   ["deflate-raw-v1", "deflate-raw"],
+  ["brotli-v1", "brotli"],
   ["result-range-reference-gzip-v1", "result-reference"],
 ]);
 const STORAGE_METADATA_KEYS = [
@@ -15,6 +22,32 @@ const STORAGE_METADATA_KEYS = [
 const SHA256_BASE64URL = /^[A-Za-z0-9_-]{43}$/;
 
 export class ArchiveStorageError extends Error {}
+
+function collectNodeTransform(transform, bytes, outputLimit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let byteLength = 0;
+    transform.on("data", (chunk) => {
+      byteLength += chunk.byteLength;
+      if (byteLength > outputLimit) {
+        transform.destroy(new ArchiveStorageError("archive transform exceeds its byte limit"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    transform.once("error", reject);
+    transform.once("end", () => {
+      const output = new Uint8Array(byteLength);
+      let offset = 0;
+      for (const chunk of chunks) {
+        output.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      resolve(output);
+    });
+    transform.end(bytes);
+  });
+}
 
 export async function archiveStorageSha256(bytes) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -58,18 +91,28 @@ export async function encodeArchiveStorage(bytes, format = "identity") {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > MAX_ARCHIVE_CANONICAL_BYTES) {
     throw new ArchiveStorageError("canonical archive object is empty or too large");
   }
-  if (!["identity", "gzip", "deflate-raw"].includes(format)) {
+  if (!["identity", "gzip", "deflate-raw", "brotli"].includes(format)) {
     throw new ArchiveStorageError("archive storage format is unsupported");
   }
 
   let storedBytes;
   try {
-    storedBytes = format === "identity"
-      ? bytes.slice()
-      : await readStreamWithLimit(
+    if (format === "identity") {
+      storedBytes = bytes.slice();
+    } else if (format === "brotli") {
+      storedBytes = await collectNodeTransform(
+        createBrotliCompress({
+          params: { [ZLIB_CONSTANTS.BROTLI_PARAM_QUALITY]: 6 },
+        }),
+        bytes,
+        MAX_ARCHIVE_STORED_BYTES,
+      );
+    } else {
+      storedBytes = await readStreamWithLimit(
         new Blob([bytes]).stream().pipeThrough(new CompressionStream(format)),
         MAX_ARCHIVE_STORED_BYTES,
       );
+    }
   } catch (error) {
     if (error instanceof ArchiveStorageError) throw error;
     throw new ArchiveStorageError("archive object compression failed", { cause: error });
@@ -112,7 +155,18 @@ export async function decodeArchiveStorage(storedBytes, customMetadata, maxCanon
   }
 
   let canonicalBytes = storedBytes;
-  if (format === "gzip" || format === "deflate-raw" || format === "result-reference") {
+  if (format === "brotli") {
+    try {
+      canonicalBytes = await collectNodeTransform(
+        createBrotliDecompress(),
+        storedBytes,
+        maxCanonicalBytes,
+      );
+    } catch (error) {
+      if (error instanceof ArchiveStorageError) throw error;
+      throw new ArchiveStorageError("archive brotli data is invalid or truncated", { cause: error });
+    }
+  } else if (format === "gzip" || format === "deflate-raw" || format === "result-reference") {
     try {
       canonicalBytes = await readStreamWithLimit(
         new Blob([storedBytes]).stream().pipeThrough(

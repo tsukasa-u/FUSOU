@@ -24,6 +24,14 @@ use tlsn_core::{
 
 use crate::{Role, transcript_internal::TranscriptRefs};
 
+type HashCommitInnerOutput = (
+    Direction,
+    RangeSet<usize>,
+    HashAlgId,
+    Array<U8, 32>,
+    Vector<U8>,
+);
+
 /// Future which will resolve to the committed hash values.
 #[derive(Debug)]
 pub(crate) struct HashCommitFuture {
@@ -39,9 +47,15 @@ pub(crate) struct HashCommitFuture {
 impl HashCommitFuture {
     /// Tries to receive the value, returning an error if the value is not
     /// ready.
-    pub(crate) fn try_recv(self) -> Result<Vec<PlaintextHash>, HashCommitError> {
-        let mut output = Vec::new();
-        for (direction, idx, alg, mut fut) in self.futs {
+    pub(crate) fn try_recv(mut self) -> Result<Vec<PlaintextHash>, HashCommitError> {
+        let mut output = Vec::with_capacity(self.futs.len());
+        self.try_recv_into(&mut output)?;
+        Ok(output)
+    }
+
+    fn try_recv_into(&mut self, output: &mut Vec<PlaintextHash>) -> Result<(), HashCommitError> {
+        output.clear();
+        for (direction, idx, alg, mut fut) in self.futs.drain(..) {
             let hash = fut
                 .try_recv()
                 .map_err(|_| HashCommitError::decode())?
@@ -56,7 +70,7 @@ impl HashCommitFuture {
             });
         }
 
-        Ok(output)
+        Ok(())
     }
 }
 
@@ -66,11 +80,19 @@ pub(crate) fn prove_hash(
     refs: &TranscriptRefs,
     idxs: impl IntoIterator<Item = (Direction, RangeSet<usize>, HashAlgId)>,
 ) -> Result<(HashCommitFuture, Vec<PlaintextHashSecret>), HashCommitError> {
-    let mut futs = Vec::new();
-    let mut secrets = Vec::new();
-    for (direction, idx, alg, hash_ref, blinder_ref) in
-        hash_commit_inner(vm, Role::Prover, refs, idxs)?
-    {
+    let mut inner_output = Vec::new();
+    let mut hashers = HashMap::new();
+    hash_commit_inner(
+        vm,
+        Role::Prover,
+        refs,
+        idxs,
+        &mut inner_output,
+        &mut hashers,
+    )?;
+    let mut futs = Vec::with_capacity(inner_output.len());
+    let mut secrets = Vec::with_capacity(inner_output.len());
+    for (direction, idx, alg, hash_ref, blinder_ref) in inner_output {
         let blinder: Blinder = rand::random();
 
         vm.assign(blinder_ref, blinder.as_bytes().to_vec())?;
@@ -96,10 +118,18 @@ pub(crate) fn verify_hash(
     refs: &TranscriptRefs,
     idxs: impl IntoIterator<Item = (Direction, RangeSet<usize>, HashAlgId)>,
 ) -> Result<HashCommitFuture, HashCommitError> {
-    let mut futs = Vec::new();
-    for (direction, idx, alg, hash_ref, blinder_ref) in
-        hash_commit_inner(vm, Role::Verifier, refs, idxs)?
-    {
+    let mut inner_output = Vec::new();
+    let mut hashers = HashMap::new();
+    hash_commit_inner(
+        vm,
+        Role::Verifier,
+        refs,
+        idxs,
+        &mut inner_output,
+        &mut hashers,
+    )?;
+    let mut futs = Vec::with_capacity(inner_output.len());
+    for (direction, idx, alg, hash_ref, blinder_ref) in inner_output {
         vm.commit(blinder_ref)?;
 
         let hash_fut = vm.decode(Vector::<U8>::from(hash_ref))?;
@@ -119,6 +149,109 @@ enum Hasher {
     Keccak256(Keccak256),
 }
 
+pub(crate) struct HashCommitWorkspace {
+    future: HashCommitFuture,
+    secrets: Vec<PlaintextHashSecret>,
+    output: Vec<PlaintextHash>,
+    inner_output: Vec<HashCommitInnerOutput>,
+    hashers: HashMap<HashAlgId, Hasher>,
+}
+
+impl HashCommitWorkspace {
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        let capacity = capacity.max(1);
+        Self {
+            future: HashCommitFuture {
+                futs: Vec::with_capacity(capacity),
+            },
+            secrets: Vec::with_capacity(capacity),
+            output: Vec::with_capacity(capacity),
+            inner_output: Vec::with_capacity(capacity),
+            hashers: HashMap::with_capacity(1),
+        }
+    }
+
+    pub(crate) fn prepare_prover(
+        &mut self,
+        vm: &mut dyn Vm<Binary>,
+        refs: &TranscriptRefs,
+        idxs: impl IntoIterator<Item = (Direction, RangeSet<usize>, HashAlgId)>,
+    ) -> Result<(), HashCommitError> {
+        self.clear_batch();
+        hash_commit_inner(
+            vm,
+            Role::Prover,
+            refs,
+            idxs,
+            &mut self.inner_output,
+            &mut self.hashers,
+        )?;
+        self.hashers.clear();
+        for (direction, idx, alg, hash_ref, blinder_ref) in self.inner_output.drain(..) {
+            let blinder: Blinder = rand::random();
+            vm.assign(blinder_ref, blinder.as_bytes().to_vec())?;
+            vm.commit(blinder_ref)?;
+            let hash_fut = vm.decode(Vector::<U8>::from(hash_ref))?;
+            self.future
+                .futs
+                .push((direction, idx.clone(), alg, hash_fut));
+            self.secrets.push(PlaintextHashSecret {
+                direction,
+                idx,
+                blinder,
+                alg,
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_verifier(
+        &mut self,
+        vm: &mut dyn Vm<Binary>,
+        refs: &TranscriptRefs,
+        idxs: impl IntoIterator<Item = (Direction, RangeSet<usize>, HashAlgId)>,
+    ) -> Result<(), HashCommitError> {
+        self.clear_batch();
+        hash_commit_inner(
+            vm,
+            Role::Verifier,
+            refs,
+            idxs,
+            &mut self.inner_output,
+            &mut self.hashers,
+        )?;
+        self.hashers.clear();
+        for (direction, idx, alg, hash_ref, blinder_ref) in self.inner_output.drain(..) {
+            vm.commit(blinder_ref)?;
+            let hash_fut = vm.decode(Vector::<U8>::from(hash_ref))?;
+            self.future.futs.push((direction, idx, alg, hash_fut));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn try_recv(&mut self) -> Result<(), HashCommitError> {
+        self.future.try_recv_into(&mut self.output)
+    }
+
+    pub(crate) fn prover_outputs(
+        &mut self,
+    ) -> impl Iterator<Item = (PlaintextHash, PlaintextHashSecret)> + '_ {
+        self.output.drain(..).zip(self.secrets.drain(..))
+    }
+
+    pub(crate) fn verifier_outputs(&mut self) -> impl Iterator<Item = PlaintextHash> + '_ {
+        self.output.drain(..)
+    }
+
+    fn clear_batch(&mut self) {
+        self.future.futs.clear();
+        self.secrets.clear();
+        self.output.clear();
+        self.inner_output.clear();
+        self.hashers.clear();
+    }
+}
+
 /// Commit plaintext hashes of the transcript.
 #[allow(clippy::type_complexity)]
 fn hash_commit_inner(
@@ -126,18 +259,11 @@ fn hash_commit_inner(
     role: Role,
     refs: &TranscriptRefs,
     idxs: impl IntoIterator<Item = (Direction, RangeSet<usize>, HashAlgId)>,
-) -> Result<
-    Vec<(
-        Direction,
-        RangeSet<usize>,
-        HashAlgId,
-        Array<U8, 32>,
-        Vector<U8>,
-    )>,
-    HashCommitError,
-> {
-    let mut output = Vec::new();
-    let mut hashers = HashMap::new();
+    output: &mut Vec<HashCommitInnerOutput>,
+    hashers: &mut HashMap<HashAlgId, Hasher>,
+) -> Result<(), HashCommitError> {
+    output.clear();
+    hashers.clear();
     for (direction, idx, alg) in idxs {
         let blinder = vm.alloc_vec::<U8>(16)?;
         match role {
@@ -227,7 +353,7 @@ fn hash_commit_inner(
         output.push((direction, idx, alg, hash, blinder));
     }
 
-    Ok(output)
+    Ok(())
 }
 
 /// Error type for hash commitments.

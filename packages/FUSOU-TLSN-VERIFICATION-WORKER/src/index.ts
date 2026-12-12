@@ -743,7 +743,7 @@ export function benchmarkEnabled(env: Bindings): boolean {
 function localQueueArchiveFormat(
   env: Bindings,
   productionInventoryMode: boolean,
-): "identity" | "gzip" | "result-reference" | "deflate-raw-result-reference" {
+): "identity" | "gzip" | "result-reference" | "deflate-raw-result-reference" | "brotli-result-reference" {
   const requested = env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT;
   if (requested === undefined) return "identity";
   if (
@@ -752,11 +752,11 @@ function localQueueArchiveFormat(
     env.TLSN_PRODUCTION_EXECUTION_MODE !== "queue" ||
     env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT !== "true" ||
     !productionInventoryMode ||
-    !["identity", "gzip", "result-reference", "deflate-raw-result-reference"].includes(requested)
+    !["identity", "gzip", "result-reference", "deflate-raw-result-reference", "brotli-result-reference"].includes(requested)
   ) {
     throw new Error("local archive format override is restricted to the synthetic Production Queue test runtime");
   }
-  return requested as "identity" | "gzip" | "result-reference" | "deflate-raw-result-reference";
+  return requested as "identity" | "gzip" | "result-reference" | "deflate-raw-result-reference" | "brotli-result-reference";
 }
 
 function benchmarkRegister(
@@ -3884,12 +3884,15 @@ async function completeVerification(
     } : undefined;
     const archiveFormat = localQueueArchiveFormat(c.env, config.productionInventoryMode);
     const usesResultReference = archiveFormat === "result-reference" ||
-      archiveFormat === "deflate-raw-result-reference";
+      archiveFormat === "deflate-raw-result-reference" ||
+      archiveFormat === "brotli-result-reference";
     const presentationArchiveFormat = archiveFormat === "result-reference"
       ? "gzip"
       : archiveFormat === "deflate-raw-result-reference"
         ? "deflate-raw"
-        : archiveFormat;
+        : archiveFormat === "brotli-result-reference"
+          ? "brotli"
+          : archiveFormat;
     const resultArchiveOptions = usesResultReference
       ? {
         format: "result-reference" as const,

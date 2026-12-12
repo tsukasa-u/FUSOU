@@ -50,5 +50,5 @@ export function createAuthorityCatalogReadback(options: {
   get(request: { role: "presentation" | "result"; object_key: string; representation?: "range-reference" }): Promise<{
   role: "presentation" | "result"; source_sha: string; session_id: string; job_id: string; verification_attempt_id: string;
   binding_id: string; object_key: string; version_id: string; capture_id: string; backend_id: string; sha256: string;
-  storage_format: "identity" | "gzip" | "deflate-raw" | "result-reference"; bytes: Uint8Array; retention_status: "NOT_CHECKED";
+  storage_format: "identity" | "gzip" | "deflate-raw" | "brotli" | "result-reference"; bytes: Uint8Array; retention_status: "NOT_CHECKED";
 }> }>;

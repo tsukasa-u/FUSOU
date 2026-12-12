@@ -1,6 +1,100 @@
 # 初回テストプレイ後のSparse実装と未完了要件
 
-## 2026-12-12 Clean-commit WASMとArchive保存・転送の最新結果
+## 2026-12-12 同一証拠のArchive利用条件別再計測 — 最新結果
+
+固定WASMはclean code commit
+`c705fd5af2a1cd89991c69779cc3059486e26a2f`から生成した805,384 B artifact。
+`source_commit_binding=VERIFIED`、SHA-256/base64url
+`zA3fr5XiNQpTHHJzzGNiY4zm_X7t-8-6oly6eepA9WM`。Rust 1.98.1、
+wasm-pack 0.15.1、wasm-bindgen 0.2.128、wasm-opt 133、Clang 18.1.3。
+実Worker startupと各profileの実DO catalogがdigest/source SHAに一致した。
+今回の変更はローカル計測用JavaScriptのみで、WASMを変更していない。
+
+実Worker HTTPS listener、実Queue、DO catalog、RS256 OIDC、grant、実Worker
+R2操作計測を使用。各profileで固定したPresentation・署名済みResult・catalogを、
+canonical gzipと明示的Result-reference gzipで再利用した。3 profile × 3利用条件、
+入力wire/gzip長はrepeated 169,966/1,246 B、structured 169,960/16,209 B、
+lower-compressibility 170,012/24,732 B。
+各方式6試行（初回1 + 暖機5）、開始方式を交互にしたpair順で合計108試行すべて成功。exact bytes、
+署名、consume receipt、Session/device/challenge、各試行1回の独立CLIを確認した。
+workerはtrial間に再起動せず、persistent HTTPS agentを方式ごとに使った。
+Worker cold startは未計測。
+
+| 利用条件 | profile | HTTP body bytes canonical → reference | R2 GET / physical bytes canonical → reference | 初回全体ms canonical / reference | 暖機median ms canonical / reference | 全試行max ms canonical / reference |
+|---|---|---:|---:|---:|---:|---:|
+| 両方取得 | repeated | 17,292 → 11,851 | 3 → 2 / 13,007 → 7,209 | 209.35 / 231.78 | 191.75 / 221.45 | 209.35 / 231.78 |
+| 両方取得 | structured | 63,300–63,301 → 32,343 | 3 → 2 / 44,585 → 22,995 | 192.96 / 221.11 | 188.27 / 209.93 | 192.96 / 221.11 |
+| 両方取得 | lower-compressibility | 83,481 → 41,900 | 3 → 2 / 62,337 → 31,872 | 194.67 / 219.12 | 193.90 / 212.65 | 197.47 / 221.14 |
+| Result単独、Presentation保持 | repeated | 8,909 → 3,469 | 2 → 1 / 7,209 → 1,411 | 168.00 / 197.00 | 167.09 / 194.40 | 173.14 / 206.83 |
+| Result単独、Presentation保持 | structured | 34,419 → 3,461 | 2 → 1 / 22,995 → 1,405 | 158.75 / 187.11 | 159.84 / 183.42 | 160.36 / 187.11 |
+| Result単独、Presentation保持 | lower-compressibility | 45,048–45,049 → 3,468–3,469 | 2 → 1 / 31,872 → 1,407 | 157.46 / 186.17 | 160.74 / 183.95 | 162.46 / 186.51 |
+| Result単独、Presentationなし | repeated | 17,292 → 11,852 | 3 → 2 / 13,007 → 7,209 | 262.80 / 218.13 | 264.26 / 226.33 | 268.19 / 231.37 |
+| Result単独、Presentationなし | structured | 63,300–63,301 → 32,342–32,343 | 3 → 2 / 44,585 → 22,995 | 252.60 / 215.47 | 256.54 / 214.98 | 259.49 / 229.24 |
+| Result単独、Presentationなし | lower-compressibility | 83,481–83,482 → 41,901–41,903 | 3 → 2 / 62,337 → 31,872 | 256.24 / 216.53 | 252.75 / 214.93 | 270.50 / 216.88 |
+
+両方取得・Presentationなしのbody合計はPresentation + Result。Presentation保持条件は
+Resultだけをtrial中に取得し、保持Presentationの事前取得・検証はtiming外。
+各requestの個別gzip size、expanded bytes、HTTP、R2 GET/bytes/time、復元・署名/receipt・
+CLIの時間は試行別JSONに保存した。全180応答はgzipだが`Content-Length` headerなしのため
+一致判定はN/A。wire bytesはraw HTTPS bodyの実長で計測し、自動展開後の値を転送量に
+代用していない。保持Presentationの事前取得・検証時間も別記録とし、Session/generation/
+digest bindingが成功、異なるSession・世代・digest・bytesの4 variantが拒否された。
+
+使い分けは利用条件依存。両方取得ではResult-referenceが31.46–49.81%の転送量と
+1 GETを削減する一方、canonicalの暖機medianが19–30 ms速い。Presentation保持時も
+referenceがResult転送量を61.1–92.3%減らし、1 GET少ないがcanonicalが23–29 ms速い。
+Presentationなしではreferenceが31.45–49.81%少ない転送量、1 GET少なく、全体で
+38–42 ms速い。従って最初の二条件は低latencyならcanonical、転送量/GET優先なら
+明示reference、Presentationなしならreferenceが今回の測定候補。保存形式や製品既定値を
+自動選択しない。
+
+追加実装した最適化はtest harnessで、Result取得をPromise化し、独立CLIを非同期起動して
+両方取得/Presentation保持のResult requestと重ねた。PresentationなしはCLI前に
+Presentation取得が必要なため従来どおり直列。旧serial batchの同一証拠と比べ、
+canonical warmed medianは両方取得で64.9–81.7 ms、保持条件で64.9–73.4 ms改善。
+reference側の変化は小さく方向も不定で、Presentationなしの改善とは扱わない。
+最新race-handling patch後に`node --check`とcoordinator runtime tests 76/76を通した。
+これはローカルharness最適化で製品Workerの挙動変更ではない。
+比較したserial baselineは
+`/home/ogu-h/.copilot/session-state/deee4366-638a-41b6-a511-a236be1903ab/files/archive-readback-use-cases-20261212-0734`。
+各profileのPresentation/Result/catalog digestは最終batchと一致した。
+
+Queue redeliveryはlower-compressibility jobで再確認した。DO consumed stateと
+catalog/result digest不変、R2 object count 6 → 6、backlog 0。Result署名・receipt・
+独立CLIも再検証済み。missing-token、wrong-audience、unsupported representationは
+証拠を返さず、R2 GET 0。truncated/corrupt gzipと展開上限超過も拒否した。
+計測JSONはprivacy scanを通過した。
+
+試行別JSONの永続先は
+`/home/ogu-h/.copilot/session-state/deee4366-638a-41b6-a511-a236be1903ab/files/archive-readback-use-cases-20261212-overlap-v2`
+(9 files)。profile/condition全件、evidence digest、候補SHA/WASM、trial数を検査する集計:
+
+```sh
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/aggregate-archive-readback-use-cases.mjs \
+  /home/ogu-h/.copilot/session-state/deee4366-638a-41b6-a511-a236be1903ab/files/archive-readback-use-cases-20261212-overlap-v2
+```
+
+既存Sessionを使って再測定する場合、同じDO catalogの`JOB_ID`/`ATTEMPT_ID`を
+`configure-archive-readback`に渡し、profileごとのWorker再起動後に同じ条件を実行する。
+計測JSONはprivate run directoryの外に保存する。
+
+```sh
+export FUSOU_LOCAL_TEST_RUN_DIR="$RUN"
+export FUSOU_LOCAL_PRESENTATION_FILE="presentations/$PROFILE/presentation.bin"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+  configure-archive-readback "$SESSION_ID" result-reference "$JOB_ID" "$ATTEMPT_ID"
+# profileごとの設定を読み込むようWorkerを再起動してから実行
+for CONDITION in both result-with-held-presentation result-without-presentation; do
+  node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+    archive-readback "$SESSION_ID" "$CONDITION" "$PROFILE" 6 "$MEASUREMENTS/$PROFILE-$CONDITION.json"
+done
+```
+
+この計測はlocalhostの性能・GET操作数であり、Hosted Cloudflare latencyや請求額ではない。
+製品既定値、Sparse受付、Complete v2 / Sparse v3、APP、Stage A/B/C、
+Production acceptanceは変更しない。以前の3-trial/handler-level記録は履歴として維持する。
+
+## Historical 2026-12-12 clean-commit WASMとArchive保存・転送 (ccad15d)
 
 専用のclean source commit
 `ccad15d70d10f004c90cc21b6b9c8bb231f698b9`からWorker WASMを生成し、
@@ -85,7 +179,7 @@ node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COO
 same Session and Presentation for all storage comparisons; never regenerate
 proof bytes between formats.
 
-## 2026-12-12 3種類の合成入力とResult-reference HTTP — local-only
+## Historical 2026-12-12 3種類の合成入力とResult-reference HTTP — handler-level
 
 ### 固定WASMでの `verify-logs`
 
@@ -186,6 +280,91 @@ node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COO
 
 readback trialは同じSession/Presentationのまま3回繰り返す。各profileを比較する時も
 新しいSessionを消費し直さず、別々の初回Queue evidenceを生成する。
+
+## 2026-12-12 実Worker HTTPS listenerと固定WASMの詳細closeout
+
+### Provenanceとnegative Queue job
+
+clean source/code commit
+`c705fd5af2a1cd89991c69779cc3059486e26a2f`のprovenanceは
+`source_commit_binding=VERIFIED`、artifact 805,384 B、
+`zA3fr5XiNQpTHHJzzGNiY4zm_X7t-8-6oly6eepA9WM`。toolchainはRust 1.98.1、
+wasm-pack 0.15.1、wasm-bindgen 0.2.128、wasm-opt 133、Clang 18.1.3。
+actual Worker startupと各Queue completion後のDO catalog source SHAが一致した。
+
+別Session/jobをproduction-default trustで投入し、合成local-CAの証明書を
+WASM `inspect_alpha15_server_identity` で拒否させた。`verify-logs`:
+actual Queue delivery 1、同じjobのcontrolled handler delivery 13、
+`failure_stage=wasm_verification`、`failure_code=verifier_failed`、
+`exception_kind=wasm_string`、`diagnostic_code=certificate_path_invalid`。
+DOはterminal `not_verified`、Result SHA/commitなし、成功archive object 0、
+backlog 0。成功Result/catalogを作らない失敗経路を確認した。
+
+### Actual HTTPS listenerの同一証拠比較
+
+`repeated`、`structured`、`lower-compressibility`をそれぞれ新規Sessionで
+一度だけ証明し、同じcanonical Presentation/Result/catalogに対する
+canonical gzipと明示的なResult-reference gzipを3回交互に取得した。
+計測は最初のPresentation要求直前からResult署名・receipt・Session結合と
+独立CLI完了まで。raw HTTPS entity bodyは`Content-Length`と照合し、
+R2操作数とbytesは実Worker routeのtest-only instrumentationから採取した。
+
+| profile | input wire / gzip | canonical → reference HTTP pair | 削減 | R2 GET / physical bytes, canonical → reference | 3 trial total median, canonical → reference |
+|---|---:|---:|---:|---:|---:|
+| repeated | 169,966 / 1,246 B | 17,281 → 11,835 B | 31.50% | 3 → 2 / 12,994 → 7,199 B | 255.086 → 205.542 ms |
+| structured | 169,960 / 16,209 B | 63,215 → 32,254 B | 48.98% | 3 → 2 / 44,547 → 22,976 B | 260.581 → 214.639 ms |
+| lower-compressibility | 170,012 / 24,732 B | 83,438 → 41,863 B | 49.83% | 3 → 2 / 62,347 → 31,874 B | 257.420 → 219.664 ms |
+
+全sampleでPresentation/署名済みResultのexact bytes、Result署名、
+consume receipt、Session/device/challenge結合、別プロセスCLIを確認。
+canonical/reference各方式で同じ回数のCLIを起動した。missing token、
+wrong audience、unsupported representationはactual listenerで証拠なし、
+R2 GET 0件。truncated/corrupt gzipと展開上限超過も拒否した。
+repeatedのQueue redeliveryはackされ、catalog/Result digest不変、R2 object
+数5→5。
+
+追加した`archive-http.mjs`のencoding negotiation前倒しはunsupported
+representationのR2 GETを1→0にし、406に証拠を含めない。既存のcanonical
+identity/gzip応答、OIDC、grant、catalog世代/digest検査は維持した。
+`archive-http-contract.mjs`は検査済みcatalogを戻し、test harnessの未定義値
+比較を直した。Worker/coordinator `typecheck`と
+`node --test packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-archive-storage-comparison.test.mjs`
+が成功した。
+
+記録されているのは各方式3 sampleのaggregate median。個別initial/warm
+値とmaximumは保存済みcloseoutに残っていないため報告しない。再試験では
+`archive-readback`のJSON全体をprivate run directoryに保存する。
+これはhosted Cloudflare latencyや請求額の測定ではない。
+
+### 再実行
+
+provenance build:
+
+```sh
+export FUSOU_RELEASE_SOURCE_SHA=c705fd5af2a1cd89991c69779cc3059486e26a2f
+export FUSOU_RELEASE_ALLOW_WASM_BUILD=1
+export RUSTUP_TOOLCHAIN=1.98.1 CARGO_NET_OFFLINE=true RUSTUP_AUTO_INSTALL=0
+export CC_wasm32_unknown_unknown=clang-18
+export PATH="$HOME/.cache/fusou-wasm-toolchain-20261212/wasm-pack-0.15.1/bin:$HOME/.cache/fusou-wasm-toolchain-20261212/binaryen-133/bin:$PATH"
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run build:wasm
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run verify:wasm-provenance
+```
+
+各positive profileではfresh synthetic Auth/device/Sessionを作り、
+`configure-archive-readback "$SESSION_ID" result-reference`後にWorkerを再起動。
+`FUSOU_TEST_ORIGIN_RESPONSE_INPUT=synthetic-inputs/response-$PROFILE.http`と
+`FUSOU_LOCAL_PRESENTATION_FILE=profiles/$PROFILE/presentation.bin`を設定し、
+`prepare-fixture`、`submit`、`status`、`archive-readback`を順に実行する。
+`archive-readback`出力は
+`tee "$RUN/archive-readback-$PROFILE.json"`で保存し、3 sampleのraw timingと
+aggregate値を区別する。
+
+negativeは別Session/jobを使い、`configure-archive-readback`を呼ばずに
+production-default trustでlocal-CA rejectionを発生させる。`serve`を
+`FUSOU_LOCAL_PRODUCTION_QUEUE_LEASE_BARRIER=true`で起動し、
+`mismatches "$JOB_ID" processing`、`mismatches "$JOB_ID" lease`、
+`status "$JOB_ID"`、`verify-logs "$JOB_ID"`を実行する。private run、
+Auth credentials、JWT、Presentationはcommitしない。
 
 ## Historical 2026-12-12 pre-clean-commit 同一証拠のArchive保存・転送
 

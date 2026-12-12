@@ -15,7 +15,11 @@ use tlsn_core::{
 
 use crate::{
     Error, Result,
-    transcript_internal::{TranscriptRefs, auth::prove_plaintext, commit::hash::prove_hash},
+    transcript_internal::{
+        TranscriptRefs,
+        auth::prove_plaintext,
+        commit::hash::{HashCommitWorkspace, prove_hash},
+    },
 };
 
 pub(crate) async fn prove<T: Vm<Binary> + Send + Sync>(
@@ -90,6 +94,10 @@ pub(crate) async fn prove<T: Vm<Binary> + Send + Sync>(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        output.transcript_commitments.reserve(hash_inputs.len());
+        output.transcript_secrets.reserve(hash_inputs.len());
+        let mut hash_workspace =
+            HashCommitWorkspace::with_capacity(batch_size.min(hash_inputs.len()));
 
         vm.execute_all(ctx).await.map_err(|e| {
             Error::internal()
@@ -99,7 +107,8 @@ pub(crate) async fn prove<T: Vm<Binary> + Send + Sync>(
 
         for (batch_index, batch) in hash_inputs.chunks(batch_size).enumerate() {
             measurement_marker(&format!("hash-batch-{batch_index}-start"));
-            let (hash_fut, hash_secrets) = prove_hash(vm, &transcript_refs, batch.iter().cloned())
+            hash_workspace
+                .prepare_prover(vm, &transcript_refs, batch.iter().cloned())
                 .map_err(|e| {
                     Error::internal()
                         .with_msg("proving failed during hash commitment setup")
@@ -110,12 +119,12 @@ pub(crate) async fn prove<T: Vm<Binary> + Send + Sync>(
                     .with_msg("proving failed during batched hash execution")
                     .with_source(e)
             })?;
-            let hash_commitments = hash_fut.try_recv().map_err(|e| {
+            hash_workspace.try_recv().map_err(|e| {
                 Error::internal()
                     .with_msg("proving failed during hash commitment finalization")
                     .with_source(e)
             })?;
-            for (commitment, secret) in hash_commitments.into_iter().zip(hash_secrets) {
+            for (commitment, secret) in hash_workspace.prover_outputs() {
                 output
                     .transcript_commitments
                     .push(TranscriptCommitment::Hash(commitment));

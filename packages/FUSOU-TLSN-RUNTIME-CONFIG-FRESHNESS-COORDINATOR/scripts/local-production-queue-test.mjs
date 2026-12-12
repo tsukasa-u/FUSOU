@@ -11,10 +11,10 @@ import {
   verify,
 } from "node:crypto";
 import { appendFileSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -603,8 +603,8 @@ async function configure() {
 }
 
 async function configureArchiveReadback(sessionId, archiveFormat = "gzip", existingJobId, existingAttemptId) {
-  if (!["identity", "gzip", "result-reference", "deflate-raw-result-reference"].includes(archiveFormat)) {
-    throw new Error("local archive format must be identity, gzip, result-reference, or deflate-raw-result-reference");
+  if (!["identity", "gzip", "result-reference", "deflate-raw-result-reference", "brotli-result-reference"].includes(archiveFormat)) {
+    throw new Error("local archive format must be identity, gzip, result-reference, deflate-raw-result-reference, or brotli-result-reference");
   }
   if ((existingJobId === undefined) !== (existingAttemptId === undefined) ||
       existingJobId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(existingJobId) ||
@@ -2079,6 +2079,63 @@ function archiveListenerR2Metrics(response) {
   };
 }
 
+function assertHeldPresentationMatchesCatalog(held, expectedCatalog, expectedSessionId) {
+  if (
+    !held ||
+    !(held.bytes instanceof Uint8Array) ||
+    !held.catalog ||
+    held.catalog.session_id !== expectedSessionId ||
+    expectedCatalog.session_id !== expectedSessionId ||
+    canonicalJson(held.catalog) !== canonicalJson(expectedCatalog)
+  ) {
+    throw new Error("held Presentation Session, catalog generation, or object metadata differs");
+  }
+  const presentation = expectedCatalog.objects?.presentation;
+  if (
+    !presentation ||
+    held.bytes.byteLength !== presentation.byte_length ||
+    sha256(held.bytes) !== presentation.sha256
+  ) {
+    throw new Error("held Presentation bytes differ from the catalog-fixed digest or length");
+  }
+}
+
+function verifyHeldPresentationMismatchRejections(held, expectedCatalog, expectedSessionId) {
+  const otherSession = {
+    ...held,
+    catalog: { ...held.catalog, session_id: randomUUID() },
+  };
+  const otherGenerationCatalog = JSON.parse(JSON.stringify(held.catalog));
+  otherGenerationCatalog.objects.presentation.version_id += "-other-generation";
+  const otherGeneration = { ...held, catalog: otherGenerationCatalog };
+  const otherDigestCatalog = JSON.parse(JSON.stringify(held.catalog));
+  const currentDigest = otherDigestCatalog.objects.presentation.sha256;
+  otherDigestCatalog.objects.presentation.sha256 =
+    `${currentDigest.startsWith("A") ? "B" : "A"}${currentDigest.slice(1)}`;
+  const otherDigest = { ...held, catalog: otherDigestCatalog };
+  const changedBytes = Buffer.from(held.bytes);
+  changedBytes[0] ^= 0x01;
+  const variants = {
+    different_session: otherSession,
+    different_generation: otherGeneration,
+    different_digest: otherDigest,
+    changed_presentation_bytes: { ...held, bytes: changedBytes },
+  };
+  const rejected = {};
+  for (const [name, candidate] of Object.entries(variants)) {
+    try {
+      assertHeldPresentationMatchesCatalog(candidate, expectedCatalog, expectedSessionId);
+      rejected[name] = false;
+    } catch {
+      rejected[name] = true;
+    }
+  }
+  if (Object.values(rejected).some((value) => value !== true)) {
+    throw new Error("held Presentation mismatch checks accepted an unrelated Session, generation, digest, or byte sequence");
+  }
+  return rejected;
+}
+
 async function measureArchiveHttpListener({
   run,
   runtime,
@@ -2095,7 +2152,24 @@ async function measureArchiveHttpListener({
   session,
   identity,
   trust,
+  usageCondition = "both",
+  trialCount = 3,
+  fixtureProfile = "unspecified",
 }) {
+  const usageConditions = new Set([
+    "both",
+    "result-with-held-presentation",
+    "result-without-presentation",
+  ]);
+  if (!usageConditions.has(usageCondition)) {
+    throw new Error("Archive HTTP usage condition is unsupported");
+  }
+  if (!Number.isSafeInteger(trialCount) || trialCount < 1 || trialCount > 10) {
+    throw new Error("Archive HTTP trial count must be between 1 and 10");
+  }
+  if (!["repeated", "structured", "lower-compressibility", "unspecified"].includes(fixtureProfile)) {
+    throw new Error("Archive HTTP fixture profile is unsupported");
+  }
   if (!runtime.archiveHttpsReady || !runtime.serviceCertificate) {
     throw new Error("actual Worker Archive HTTP listener is not running with the local TLS certificate");
   }
@@ -2174,11 +2248,11 @@ async function measureArchiveHttpListener({
     probeAgent.destroy();
   }
 
-  const trialOrder = [
-    ["canonical-gzip", "result-reference-gzip"],
-    ["result-reference-gzip", "canonical-gzip"],
-    ["canonical-gzip", "result-reference-gzip"],
-  ];
+  const trialOrder = Array.from({ length: trialCount }, (_, index) =>
+    index % 2 === 0
+      ? ["canonical-gzip", "result-reference-gzip"]
+      : ["result-reference-gzip", "canonical-gzip"],
+  );
   const agents = {
     "canonical-gzip": makeAgent(),
     "result-reference-gzip": makeAgent(),
@@ -2188,6 +2262,33 @@ async function measureArchiveHttpListener({
     "result-reference-gzip": [],
   };
   let representativePresentationWireBody;
+  const requestRecord = (role, representation, read) => {
+    const { response, expandedBody, r2, timings } = read;
+    const contentLengthHeader = response.headers.get("content-length");
+    const contentLengthBytes = contentLengthHeader === null ? null : Number(contentLengthHeader);
+    const contentLengthMatches = contentLengthBytes === null
+      ? null
+      : contentLengthBytes === response.wireBody.byteLength;
+    return {
+      role,
+      representation,
+      status: contentLengthMatches === false ? "FAIL" : "PASS",
+      http_status: response.status,
+      content_encoding: response.headers.get("content-encoding"),
+      content_length_bytes: contentLengthBytes,
+      content_length_matches: contentLengthMatches,
+      wire_body_bytes: response.wireBody.byteLength,
+      expanded_response_body_bytes: expandedBody.byteLength,
+      r2_get_requests: r2.get_requests,
+      r2_physical_bytes_read: r2.bytes_read,
+      r2_get_duration_ms: r2.get_duration_ms,
+      r2_array_buffer_duration_ms: r2.array_buffer_duration_ms,
+      http_request_ms: timings.http_request_ms,
+      gzip_expansion_ms: timings.gzip_expansion_ms,
+      response_contract_ms: timings.response_contract_ms,
+      socket_reused: response.socket_reused,
+    };
+  };
   const assertResponseHeaders = (response) => {
     if (
       response.status !== 200 ||
@@ -2198,18 +2299,26 @@ async function measureArchiveHttpListener({
       throw new Error("actual Worker Archive HTTP response violated the gzip/no-store contract");
     }
   };
-  const readCanonical = async (role, request, requestMethod, r2Reads) => {
+  const readCanonical = async (role, request, requestMethod, r2Reads, agentOverride) => {
+    const httpStartedAt = performance.now();
     const response = await dispatchWorkerArchiveHttpRequest(token, request, {
       endpoint: archiveConfig.endpoint,
       listenerPort,
-      agent: agents[requestMethod],
+      agent: agentOverride ?? agents[requestMethod],
     });
+    const httpRequestMs = performance.now() - httpStartedAt;
     assertResponseHeaders(response);
+    if (role === "presentation") {
+      representativePresentationWireBody ??= Buffer.from(response.wireBody);
+    }
     const r2 = archiveListenerR2Metrics(response);
     r2Reads.push(r2);
-    const expandedBody = new Uint8Array(gunzipSync(response.wireBody, {
+    const expansionStartedAt = performance.now();
+    const expandedBody = gunzipSync(response.wireBody, {
       maxOutputLength: 16 * 1024 * 1024,
-    }));
+    });
+    const gzipExpansionMs = performance.now() - expansionStartedAt;
+    const verifyStartedAt = performance.now();
     const restored = await verifyArchiveHttpResponse(expandedBody, {
       spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
       policy: archiveConfig.policy,
@@ -2220,24 +2329,37 @@ async function measureArchiveHttpListener({
     if (canonicalJson(restored.catalog) !== canonicalJson(catalog)) {
       throw new Error(`actual Worker ${role} response changed the authorized Durable Object catalog`);
     }
+    const responseContractMs = performance.now() - verifyStartedAt;
     return {
       response,
       expandedBody,
-      restoredBytes: Buffer.from(restored.bytes),
+      restoredBytes: Buffer.isBuffer(restored.bytes) ? restored.bytes : Buffer.from(restored.bytes),
+      catalog: restored.catalog,
+      r2,
+      timings: {
+        http_request_ms: httpRequestMs,
+        gzip_expansion_ms: gzipExpansionMs,
+        response_contract_ms: responseContractMs,
+      },
     };
   };
   const readResultReference = async (request, r2Reads) => {
+    const httpStartedAt = performance.now();
     const response = await dispatchWorkerArchiveHttpRequest(token, request, {
       endpoint: archiveConfig.endpoint,
       listenerPort,
       agent: agents["result-reference-gzip"],
     });
+    const httpRequestMs = performance.now() - httpStartedAt;
     assertResponseHeaders(response);
     const r2 = archiveListenerR2Metrics(response);
     r2Reads.push(r2);
-    const expandedBody = new Uint8Array(gunzipSync(response.wireBody, {
+    const expansionStartedAt = performance.now();
+    const expandedBody = gunzipSync(response.wireBody, {
       maxOutputLength: 16 * 1024 * 1024,
-    }));
+    });
+    const gzipExpansionMs = performance.now() - expansionStartedAt;
+    const verifyStartedAt = performance.now();
     const restored = await verifyArchiveHttpResultRangeReferenceResponse(expandedBody, {
       spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
       policy: archiveConfig.policy,
@@ -2248,156 +2370,373 @@ async function measureArchiveHttpListener({
     if (canonicalJson(restored.catalog) !== canonicalJson(catalog)) {
       throw new Error("actual Worker Result-reference response changed the authorized Durable Object catalog");
     }
-    return { response, expandedBody, referenceBytes: restored.referenceBytes };
-  };
-  const runSample = async (method, trialIndex) => {
-    const startedAt = performance.now();
-    const r2Reads = [];
-    const presentationRequest = archiveReadRequest(archiveContext, expected, "presentation");
-    const presentationStartedAt = performance.now();
-    const presentationResponse = await dispatchWorkerArchiveHttpRequest(token, presentationRequest, {
-      endpoint: archiveConfig.endpoint,
-      listenerPort,
-      agent: agents[method],
-    });
-    assertResponseHeaders(presentationResponse);
-    representativePresentationWireBody ??= Buffer.from(presentationResponse.wireBody);
-    const presentationR2 = archiveListenerR2Metrics(presentationResponse);
-    r2Reads.push(presentationR2);
-    const presentationExpanded = new Uint8Array(gunzipSync(presentationResponse.wireBody, {
-      maxOutputLength: 16 * 1024 * 1024,
-    }));
-    const presentation = await verifyArchiveHttpResponse(presentationExpanded, {
-      spec: { policy: archiveConfig.policy, policy_sha256: archiveConfig.policy_sha256 },
-      policy: archiveConfig.policy,
-      request: presentationRequest,
-      expected,
-      nowMs: Date.now(),
-    });
-    const presentationDurationMs = performance.now() - presentationStartedAt;
-    if (
-      canonicalJson(presentation.catalog) !== canonicalJson(catalog) ||
-      presentation.bytes.byteLength !== catalog.objects.presentation.byte_length ||
-      sha256(presentation.bytes) !== catalog.objects.presentation.sha256 ||
-      !Buffer.from(presentation.bytes).equals(Buffer.from(originalPresentation))
-    ) {
-      throw new Error(`actual Worker Presentation readback did not match the exact catalog-fixed bytes (${JSON.stringify({
-        catalog_matches: canonicalJson(presentation.catalog) === canonicalJson(catalog),
-        catalog_difference_keys: [...new Set([
-          ...Object.keys(presentation.catalog ?? {}),
-          ...Object.keys(catalog ?? {}),
-        ])].filter((key) =>
-          !Object.hasOwn(presentation.catalog ?? {}, key) ||
-          !Object.hasOwn(catalog ?? {}, key) ||
-          canonicalJson(presentation.catalog[key]) !== canonicalJson(catalog[key])
-        ),
-        actual_bytes: presentation.bytes.byteLength,
-        expected_bytes: originalPresentation.byteLength,
-        catalog_bytes: catalog.objects.presentation.byte_length,
-        actual_sha256: sha256(presentation.bytes),
-        expected_sha256: sha256(originalPresentation),
-        catalog_sha256: catalog.objects.presentation.sha256,
-      })})`);
-    }
-
-    let resultBytes;
-    let resultReference;
-    let resultResponse;
-    let resultExpandedBody;
-    let resultRequest;
-    let resultDurationMs;
-    if (method === "canonical-gzip") {
-      resultRequest = archiveReadRequest(archiveContext, expected, "result");
-      const resultStartedAt = performance.now();
-      const resultRead = await readCanonical("result", resultRequest, method, r2Reads);
-      resultDurationMs = performance.now() - resultStartedAt;
-      resultResponse = resultRead.response;
-      resultExpandedBody = resultRead.expandedBody;
-      resultBytes = resultRead.restoredBytes;
-    } else {
-      resultRequest = archiveReadRequest(archiveContext, expected, "result", "range-reference");
-      const resultStartedAt = performance.now();
-      resultReference = await readResultReference(resultRequest, r2Reads);
-      resultDurationMs = performance.now() - resultStartedAt;
-      resultResponse = resultReference.response;
-      resultExpandedBody = resultReference.expandedBody;
-    }
-
-    const presentationPath = join(run, "archive-worker-listener-presentation.bin");
-    await writePrivateFile(presentationPath, presentation.bytes);
-    const cliStartedAt = performance.now();
-    const independent = await runIndependentRequireInfoCli(
-      presentationPath,
-      run,
-      resultVerificationConfig,
-      session,
-      identity,
-      trust,
-    );
-    const independentCliDurationMs = performance.now() - cliStartedAt;
-    let resultRestoreDurationMs = 0;
-    if (method === "result-reference-gzip") {
-      const restoreStartedAt = performance.now();
-      resultBytes = Buffer.from(await restoreArchivedResultRangeReference({
-        referenceBytes: resultReference.referenceBytes,
-        presentationBytes: presentation.bytes,
-        unsignedResultCanonicalJson: independent.unsignedResultCanonicalJson,
-        expectedPresentationSha256: catalog.objects.presentation.sha256,
-        expectedResultSha256: catalog.objects.result.sha256,
-        expectedResultByteLength: catalog.objects.result.byte_length,
-        attachResultSignature: (unsignedJson, signatureBytes) =>
-          attach_verifier_result_signature(unsignedJson, signatureBytes),
-      }));
-      resultRestoreDurationMs = performance.now() - restoreStartedAt;
-    }
-    const verificationStartedAt = performance.now();
-    if (
-      resultBytes.byteLength !== catalog.objects.result.byte_length ||
-      sha256(resultBytes) !== catalog.objects.result.sha256 ||
-      !resultBytes.equals(Buffer.from(originalResult))
-    ) {
-      throw new Error("actual Worker Result readback did not match the exact catalog-fixed signed bytes");
-    }
-    const verifiedMemberId = verifyArchivedResult(
-      resultBytes,
-      presentation.bytes,
-      resultVerificationConfig,
-      session,
-      identity,
-      catalogRecord,
-    );
-    if (verifiedMemberId !== independent.memberId) {
-      throw new Error("actual Worker Archive HTTP member ID differs from independent CLI verification");
-    }
-    const verificationDurationMs = performance.now() - verificationStartedAt;
-    const totalDurationMs = performance.now() - startedAt;
+    const responseContractMs = performance.now() - verifyStartedAt;
     return {
+      response,
+      expandedBody,
+      referenceBytes: restored.referenceBytes,
+      catalog: restored.catalog,
+      r2,
+      timings: {
+        http_request_ms: httpRequestMs,
+        gzip_expansion_ms: gzipExpansionMs,
+        response_contract_ms: responseContractMs,
+      },
+    };
+  };
+  let heldPresentation;
+  let heldPresentationPreparation;
+  if (usageCondition === "result-with-held-presentation") {
+    const preparationStartedAt = performance.now();
+    const preparationR2Reads = [];
+    const preparationAgent = makeAgent();
+    try {
+      const request = archiveReadRequest(archiveContext, expected, "presentation");
+      const read = await readCanonical(
+        "presentation",
+        request,
+        "canonical-gzip",
+        preparationR2Reads,
+        preparationAgent,
+      );
+      heldPresentation = { bytes: read.restoredBytes, catalog: read.catalog };
+      assertHeldPresentationMatchesCatalog(heldPresentation, catalog, session.session_id);
+      if (!heldPresentation.bytes.equals(Buffer.from(originalPresentation))) {
+        throw new Error("preloaded Presentation differs from the original catalog-fixed bytes");
+      }
+      const presentationPath = join(run, `archive-held-presentation-${catalog.objects.presentation.sha256}.bin`);
+      await writePrivateFile(presentationPath, heldPresentation.bytes);
+      const cliStartedAt = performance.now();
+      const independent = await runIndependentRequireInfoCli(
+        presentationPath,
+        run,
+        resultVerificationConfig,
+        session,
+        identity,
+        trust,
+      );
+      const cliDurationMs = performance.now() - cliStartedAt;
+      if (independent.presentationSha256 !== catalog.objects.presentation.sha256) {
+        throw new Error("preloaded Presentation did not pass the independent CLI digest check");
+      }
+      heldPresentation.path = presentationPath;
+      heldPresentationPreparation = {
+        status: "PASS",
+        excluded_from_trial_timing: true,
+        setup_duration_ms: performance.now() - preparationStartedAt,
+        independent_cli_ms: cliDurationMs,
+        request: requestRecord("presentation", "canonical-gzip", read),
+        session_generation_digest_binding: "VERIFIED",
+        mismatches_rejected: verifyHeldPresentationMismatchRejections(
+          heldPresentation,
+          catalog,
+          session.session_id,
+        ),
+      };
+    } finally {
+      preparationAgent.destroy();
+    }
+  }
+  let executionOrder = 0;
+  const runSample = async (method, trialIndex) => {
+    let startedAt;
+    const startTiming = () => {
+      if (startedAt === undefined) startedAt = performance.now();
+    };
+    const r2Reads = [];
+    const requests = [];
+    let activeStage = "result_http";
+    let pendingRequestRole;
+    let presentation;
+    let presentationPath;
+    let temporaryPresentationPath = false;
+    let presentationRead;
+    let resultRead;
+    let resultReference;
+    let resultBytes;
+    let resultRetrievalMs = 0;
+    let presentationFileWriteMs = 0;
+    let independentCliMs = 0;
+    let resultReferenceRestoreMs = 0;
+    let signatureReceiptSessionVerifyMs = 0;
+    let status = "PASS";
+    const currentExecutionOrder = executionOrder++;
+    const recordRequest = (role, representation, read) => {
+      const record = requestRecord(role, representation, read);
+      requests.push(record);
+      pendingRequestRole = undefined;
+      if (record.content_length_matches === false) {
+        throw new Error(`${role} Content-Length did not match the received raw HTTP body`);
+      }
+      return record;
+    };
+    const writeTrialPresentation = async (bytes) => {
+      const writeStartedAt = performance.now();
+      presentationPath = join(
+        run,
+        `archive-readback-${usageCondition}-${method}-${trialIndex + 1}-${currentExecutionOrder}.bin`,
+      );
+      await writePrivateFile(presentationPath, bytes);
+      temporaryPresentationPath = true;
+      presentationFileWriteMs = performance.now() - writeStartedAt;
+    };
+    const presentationRequest = archiveReadRequest(archiveContext, expected, "presentation");
+    const resultRequest = method === "canonical-gzip"
+      ? archiveReadRequest(archiveContext, expected, "result")
+      : archiveReadRequest(archiveContext, expected, "result", "range-reference");
+    let independent;
+    try {
+      if (usageCondition === "both") {
+        activeStage = "presentation_http";
+        pendingRequestRole = "presentation";
+        startTiming();
+        presentationRead = await readCanonical(
+          "presentation",
+          presentationRequest,
+          method,
+          r2Reads,
+        );
+        recordRequest("presentation", "canonical-gzip", presentationRead);
+        presentation = presentationRead.restoredBytes;
+        assertHeldPresentationMatchesCatalog(
+          { bytes: presentation, catalog: presentationRead.catalog },
+          catalog,
+          session.session_id,
+        );
+        if (!presentation.equals(Buffer.from(originalPresentation))) {
+          throw new Error("actual Worker Presentation readback differs from the exact original bytes");
+        }
+        activeStage = "presentation_file_write";
+        await writeTrialPresentation(presentation);
+      } else if (usageCondition === "result-with-held-presentation") {
+        assertHeldPresentationMatchesCatalog(heldPresentation, catalog, session.session_id);
+        presentation = heldPresentation.bytes;
+        presentationPath = heldPresentation.path;
+      }
+
+      activeStage = "result_http";
+      pendingRequestRole = "result";
+      startTiming();
+      const resultStartedAt = performance.now();
+      const resultPromise = method === "canonical-gzip"
+        ? readCanonical("result", resultRequest, method, r2Reads)
+        : readResultReference(resultRequest, r2Reads);
+      const timedResultPromise = resultPromise.then((read) => {
+        resultRetrievalMs = performance.now() - resultStartedAt;
+        return read;
+      });
+      const resultOutcomePromise = timedResultPromise.then(
+        (read) => ({ ok: true, read }),
+        (error) => ({ ok: false, error }),
+      );
+      if (usageCondition === "result-without-presentation") {
+        const resultOutcome = await resultOutcomePromise;
+        if (!resultOutcome.ok) {
+          activeStage = "result_http";
+          throw resultOutcome.error;
+        }
+        if (method === "canonical-gzip") {
+          resultRead = resultOutcome.read;
+          recordRequest("result", "canonical-gzip", resultRead);
+          resultBytes = resultRead.restoredBytes;
+        } else {
+          resultReference = resultOutcome.read;
+          recordRequest("result", "range-reference-gzip", resultReference);
+        }
+      } else {
+        activeStage = "result_http_and_independent_cli";
+        const cliStartedAt = performance.now();
+        const cliPromise = runIndependentRequireInfoCli(
+          presentationPath,
+          run,
+          resultVerificationConfig,
+          session,
+          identity,
+          trust,
+        ).then((value) => {
+          independentCliMs = performance.now() - cliStartedAt;
+          return value;
+        });
+        const cliOutcomePromise = cliPromise.then(
+          (value) => ({ ok: true, value }),
+          (error) => ({ ok: false, error }),
+        );
+        const [resultOutcome, cliOutcome] = await Promise.all([
+          resultOutcomePromise,
+          cliOutcomePromise,
+        ]);
+        if (resultOutcome.ok) {
+          activeStage = "result_http";
+          if (method === "canonical-gzip") {
+            resultRead = resultOutcome.read;
+            recordRequest("result", "canonical-gzip", resultRead);
+            resultBytes = resultRead.restoredBytes;
+          } else {
+            resultReference = resultOutcome.read;
+            recordRequest("result", "range-reference-gzip", resultReference);
+          }
+        }
+        if (cliOutcome.ok) independent = cliOutcome.value;
+        if (!resultOutcome.ok) {
+          activeStage = "result_http";
+          throw resultOutcome.error;
+        }
+        if (!cliOutcome.ok) {
+          activeStage = "independent_cli";
+          throw cliOutcome.error;
+        }
+      }
+
+      if (usageCondition === "result-without-presentation") {
+        activeStage = "presentation_http";
+        pendingRequestRole = "presentation";
+        presentationRead = await readCanonical(
+          "presentation",
+          presentationRequest,
+          method,
+          r2Reads,
+        );
+        recordRequest("presentation", "canonical-gzip", presentationRead);
+        presentation = presentationRead.restoredBytes;
+        assertHeldPresentationMatchesCatalog(
+          { bytes: presentation, catalog: presentationRead.catalog },
+          catalog,
+          session.session_id,
+        );
+        if (!presentation.equals(Buffer.from(originalPresentation))) {
+          throw new Error("actual Worker Presentation readback differs from the exact original bytes");
+        }
+      }
+      if (!presentationPath) {
+        activeStage = "presentation_file_write";
+        await writeTrialPresentation(presentation);
+      }
+      if (usageCondition === "result-without-presentation") {
+        activeStage = "independent_cli";
+        const cliStartedAt = performance.now();
+        independent = await runIndependentRequireInfoCli(
+          presentationPath,
+          run,
+          resultVerificationConfig,
+          session,
+          identity,
+          trust,
+        );
+        independentCliMs = performance.now() - cliStartedAt;
+      }
+
+      activeStage = "result_reference_restore";
+      if (method === "result-reference-gzip") {
+        const restoreStartedAt = performance.now();
+        resultBytes = Buffer.from(await restoreArchivedResultRangeReference({
+          referenceBytes: resultReference.referenceBytes,
+          presentationBytes: presentation,
+          unsignedResultCanonicalJson: independent.unsignedResultCanonicalJson,
+          expectedPresentationSha256: catalog.objects.presentation.sha256,
+          expectedResultSha256: catalog.objects.result.sha256,
+          expectedResultByteLength: catalog.objects.result.byte_length,
+          attachResultSignature: (unsignedJson, signatureBytes) =>
+            attach_verifier_result_signature(unsignedJson, signatureBytes),
+        }));
+        resultReferenceRestoreMs = performance.now() - restoreStartedAt;
+      }
+
+      activeStage = "signature_receipt_session_verification";
+      const verificationStartedAt = performance.now();
+      if (
+        presentation.byteLength !== catalog.objects.presentation.byte_length ||
+        sha256(presentation) !== catalog.objects.presentation.sha256 ||
+        !presentation.equals(Buffer.from(originalPresentation)) ||
+        resultBytes.byteLength !== catalog.objects.result.byte_length ||
+        sha256(resultBytes) !== catalog.objects.result.sha256 ||
+        !resultBytes.equals(Buffer.from(originalResult))
+      ) {
+        throw new Error("Archive HTTP readback did not match both exact catalog-fixed canonical byte sequences");
+      }
+      const verifiedMemberId = verifyArchivedResult(
+        resultBytes,
+        presentation,
+        resultVerificationConfig,
+        session,
+        identity,
+        catalogRecord,
+      );
+      if (verifiedMemberId !== independent.memberId) {
+        throw new Error("Archive HTTP Result and independent CLI verification returned different member IDs");
+      }
+      signatureReceiptSessionVerifyMs = performance.now() - verificationStartedAt;
+    } catch (error) {
+      status = "FAIL";
+      if (pendingRequestRole) {
+        requests.push({
+          role: pendingRequestRole,
+          representation: pendingRequestRole === "presentation" ? "canonical-gzip" : method,
+          status: "FAILED",
+          measurements_available: false,
+        });
+      }
+      console.error(JSON.stringify({
+        event: "archive-readback-trial-failed",
+        fixture_profile: fixtureProfile,
+        usage_condition: usageCondition,
+        method,
+        trial: trialIndex + 1,
+        stage: activeStage,
+        error_name: error instanceof Error ? error.name : "UnknownError",
+      }));
+    } finally {
+      if (temporaryPresentationPath && presentationPath) {
+        await unlink(presentationPath).catch((error) => {
+          if (error?.code !== "ENOENT") throw error;
+        });
+      }
+    }
+    const successfulRequests = requests.filter((request) => request.status === "PASS");
+    const sumObserved = (field) => requests.length > 0 && successfulRequests.length === requests.length
+      ? successfulRequests.reduce((total, request) => total + request[field], 0)
+      : null;
+    const durationMs = startedAt === undefined ? null : performance.now() - startedAt;
+    return {
+      fixture_profile: fixtureProfile,
+      usage_condition: usageCondition,
       method,
       trial: trialIndex + 1,
+      execution_order: currentExecutionOrder + 1,
       phase: trialIndex === 0 ? "initial" : "warmed",
-      total_duration_ms: totalDurationMs,
-      presentation_http_and_verify_ms: presentationDurationMs,
-      result_http_and_decode_ms: resultDurationMs,
-      independent_cli_ms: independentCliDurationMs,
-      result_reference_restore_ms: resultRestoreDurationMs,
-      signature_receipt_session_verify_ms: verificationDurationMs,
-      presentation_wire_body_bytes: presentationResponse.wireBody.byteLength,
-      result_wire_body_bytes: resultResponse.wireBody.byteLength,
-      presentation_expanded_response_bytes: presentationExpanded.byteLength,
-      result_expanded_response_bytes: resultExpandedBody.byteLength,
-      http_content_length_matches: [presentationResponse, resultResponse].every((response) => {
-        const contentLength = response.headers.get("content-length");
-        return contentLength === null || Number(contentLength) === response.wireBody.byteLength;
-      }),
-      r2_get_requests: r2Reads.reduce((total, item) => total + item.get_requests, 0),
-      r2_bytes_read: r2Reads.reduce((total, item) => total + item.bytes_read, 0),
-      r2_get_duration_ms: r2Reads.reduce((total, item) => total + item.get_duration_ms, 0),
-      r2_array_buffer_duration_ms: r2Reads.reduce((total, item) => total + item.array_buffer_duration_ms, 0),
-      socket_reused: [presentationResponse.socket_reused, resultResponse.socket_reused],
-      exact_presentation_and_signed_result_bytes: true,
-      signature_consume_receipt_session_binding: "VERIFIED",
-      independent_cli: "VERIFIED",
-      member_id_matches: true,
+      connection_reuse_condition: "one keep-alive HTTPS agent per method, maxSockets=1, methods interleaved",
+      worker_restarted_before_trial: false,
+      independent_cli_overlapped_result_request: usageCondition !== "result-without-presentation",
+      status,
+      failure_stage: status === "PASS" ? null : activeStage,
+      result_response_retrieval_ms: resultRetrievalMs,
+      presentation_file_write_ms: presentationFileWriteMs,
+      independent_cli_ms: independentCliMs,
+      result_reference_restore_ms: resultReferenceRestoreMs,
+      signature_receipt_session_verify_ms: signatureReceiptSessionVerifyMs,
+      total_duration_ms: durationMs,
+      requests,
+      request_order: requests.map((request) => request.role),
+      objects_not_requested: usageCondition === "result-with-held-presentation"
+        ? { presentation: "verified catalog-bound Presentation was retained before each trial" }
+        : {},
+      total: {
+        http_requests: requests.length,
+        wire_body_bytes: sumObserved("wire_body_bytes"),
+        expanded_response_body_bytes: sumObserved("expanded_response_body_bytes"),
+        r2_get_requests: sumObserved("r2_get_requests"),
+        r2_physical_bytes_read: sumObserved("r2_physical_bytes_read"),
+        r2_get_duration_ms: sumObserved("r2_get_duration_ms"),
+        r2_array_buffer_duration_ms: sumObserved("r2_array_buffer_duration_ms"),
+      },
+      presentation_object_byte_length: catalog.objects.presentation.byte_length,
+      presentation_object_sha256: catalog.objects.presentation.sha256,
+      signed_result_byte_length: catalog.objects.result.byte_length,
+      signed_result_sha256: catalog.objects.result.sha256,
+      exact_presentation_and_signed_result_bytes: status === "PASS",
+      signature_consume_receipt_session_binding: status === "PASS" ? "VERIFIED" : "NOT_VERIFIED",
+      independent_cli: independent ? "VERIFIED" : "NOT_VERIFIED",
+      cli_invocations: independent ? 1 : 0,
+      member_id_matches: status === "PASS",
     };
   };
   try {
@@ -2406,9 +2745,18 @@ async function measureArchiveHttpListener({
         methodSamples[method].push(await runSample(method, trialIndex));
       }
     }
-    const firstSuccess = methodSamples["canonical-gzip"][0];
     if (!representativePresentationWireBody) {
       throw new Error("actual Worker Archive HTTP measurement did not capture a Presentation body");
+    }
+    const firstSuccess = [
+      ...methodSamples["canonical-gzip"],
+      ...methodSamples["result-reference-gzip"],
+    ].find((sample) => sample.status === "PASS");
+    const presentationExpandedBytes =
+      firstSuccess?.requests.find((request) => request.role === "presentation")?.expanded_response_body_bytes ??
+      heldPresentationPreparation?.request.expanded_response_body_bytes;
+    if (!presentationExpandedBytes) {
+      throw new Error("no verified Presentation response was available for bounded gzip negative checks");
     }
     let truncatedGzipRejected = false;
     let corruptGzipRejected = false;
@@ -2429,7 +2777,7 @@ async function measureArchiveHttpListener({
     }
     try {
       gunzipSync(representativePresentationWireBody, {
-        maxOutputLength: firstSuccess.presentation_expanded_response_bytes - 1,
+        maxOutputLength: presentationExpandedBytes - 1,
       });
     } catch {
       expansionLimitRejected = true;
@@ -2439,44 +2787,113 @@ async function measureArchiveHttpListener({
     }
     const summarize = (samples) => {
       const median = (values) => {
+        if (values.length === 0) return null;
         const sorted = [...values].sort((left, right) => left - right);
-        return sorted[Math.floor(sorted.length / 2)];
+        const middle = Math.floor(sorted.length / 2);
+        return sorted.length % 2 === 0
+          ? (sorted[middle - 1] + sorted[middle]) / 2
+          : sorted[middle];
       };
-      const warmed = samples.filter((sample) => sample.phase === "warmed");
+      const successful = samples.filter((sample) => sample.status === "PASS");
+      const warmed = successful.filter((sample) => sample.phase === "warmed");
+      const summarizeRequests = (role) => {
+        const attemptedRecords = samples.flatMap((sample) =>
+          sample.requests.filter((request) => request.role === role),
+        );
+        const records = attemptedRecords.filter((request) => request.status === "PASS");
+        return {
+          attempt_count: attemptedRecords.length,
+          request_count: records.length,
+          failed_request_count: attemptedRecords.length - records.length,
+          initial_wire_body_bytes: records.find((request) => request.role === role)?.wire_body_bytes ?? null,
+          warmed_wire_body_bytes_median: median(records.slice(1).map((request) => request.wire_body_bytes)),
+          max_wire_body_bytes: records.length
+            ? Math.max(...records.map((request) => request.wire_body_bytes))
+            : null,
+          initial_expanded_response_body_bytes:
+            records.find((request) => request.role === role)?.expanded_response_body_bytes ?? null,
+          content_length_matches_all: attemptedRecords.length > 0 &&
+            attemptedRecords.every((request) =>
+              request.status !== "FAILED" && request.content_length_matches !== false,
+            ),
+          median_http_request_ms: median(records.map((request) => request.http_request_ms)),
+          max_http_request_ms: records.length
+            ? Math.max(...records.map((request) => request.http_request_ms))
+            : null,
+          r2_get_requests_total: records.reduce((total, request) => total + request.r2_get_requests, 0),
+          r2_physical_bytes_read_total: records.reduce(
+            (total, request) => total + request.r2_physical_bytes_read,
+            0,
+          ),
+        };
+      };
+      const initial = samples.find((sample) => sample.trial === 1);
       return {
         samples: samples.length,
-        initial_total_ms: samples[0].total_duration_ms,
+        success_count: successful.length,
+        failure_count: samples.length - successful.length,
+        initial_total_ms: initial?.total_duration_ms ?? null,
         warmed_total_median_ms: median(warmed.map((sample) => sample.total_duration_ms)),
-        warmed_total_max_ms: Math.max(...warmed.map((sample) => sample.total_duration_ms)),
-        median_total_ms: median(samples.map((sample) => sample.total_duration_ms)),
-        max_total_ms: Math.max(...samples.map((sample) => sample.total_duration_ms)),
-        presentation_wire_body_bytes: samples[0].presentation_wire_body_bytes,
-        result_wire_body_bytes: samples[0].result_wire_body_bytes,
-        total_wire_body_bytes:
-          samples[0].presentation_wire_body_bytes + samples[0].result_wire_body_bytes,
-        presentation_expanded_response_bytes: samples[0].presentation_expanded_response_bytes,
-        result_expanded_response_bytes: samples[0].result_expanded_response_bytes,
-        r2_get_requests: samples[0].r2_get_requests,
-        r2_bytes_read: samples[0].r2_bytes_read,
-        warmed_r2_get_duration_median_ms: median(warmed.map((sample) => sample.r2_get_duration_ms)),
-        warmed_r2_array_buffer_duration_median_ms: median(
-          warmed.map((sample) => sample.r2_array_buffer_duration_ms),
+        warmed_total_max_ms: samples.some((sample) => sample.phase === "warmed")
+          ? Math.max(...samples
+            .filter((sample) => sample.phase === "warmed")
+            .map((sample) => sample.total_duration_ms))
+          : null,
+        all_trial_max_ms: samples.length
+          ? Math.max(...samples.map((sample) => sample.total_duration_ms))
+          : null,
+        initial_result_response_retrieval_ms:
+          initial?.result_response_retrieval_ms ?? null,
+        warmed_result_response_retrieval_median_ms: median(
+          warmed.map((sample) => sample.result_response_retrieval_ms),
         ),
-        all_trials_verified: samples.every((sample) =>
+        max_result_response_retrieval_ms: samples.length
+          ? Math.max(...samples.map((sample) => sample.result_response_retrieval_ms))
+          : null,
+        presentation_request: summarizeRequests("presentation"),
+        result_request: summarizeRequests("result"),
+        initial_total: initial?.total ?? null,
+        warmed_total_r2_get_requests_median: median(
+          warmed.map((sample) => sample.total.r2_get_requests),
+        ),
+        warmed_total_r2_physical_bytes_read_median: median(
+          warmed.map((sample) => sample.total.r2_physical_bytes_read),
+        ),
+        all_trials_verified: successful.length === trialCount && samples.every((sample) =>
+          sample.status === "PASS" &&
           sample.exact_presentation_and_signed_result_bytes &&
           sample.signature_consume_receipt_session_binding === "VERIFIED" &&
-          sample.independent_cli === "VERIFIED"
+          sample.independent_cli === "VERIFIED" &&
+          sample.cli_invocations === 1
         ),
       };
     };
     return {
       execution: "raw HTTPS requests to the actual Miniflare Worker listener; certificate chain, SNI, and Host verified",
+      fixture_profile: fixtureProfile,
+      usage_condition: usageCondition,
       worker_wasm_sha256: runtime.wasmSha256,
       catalog_source_sha: catalog.source_sha,
+      expected_trials_per_method: trialCount,
       request_order: trialOrder,
-      measurement_window: "before first Presentation request through exact-byte, signature/receipt/Session checks and one independent CLI completion",
+      measurement_strategy: usageCondition === "result-without-presentation"
+        ? "result-then-presentation-then-independent-cli"
+        : "result-http-and-independent-cli-overlap",
+      measurement_window: usageCondition === "both"
+        ? "before Presentation HTTP request through Result restoration, exact-byte, signature/receipt/Session checks and one independent CLI completion; the Result request and CLI overlap after Presentation acquisition"
+        : usageCondition === "result-with-held-presentation"
+          ? "before Result HTTP request through Result restoration, exact-byte, signature/receipt/Session checks and one independent CLI completion; the Result request and CLI overlap; verified Presentation preload is reported separately"
+          : "before Result HTTP request through required Presentation HTTP retrieval, Result restoration, exact-byte, signature/receipt/Session checks and one independent CLI completion",
       r2_metrics_source: "test-only headers added by the actual Worker route around its bound R2 operations",
-      transport: "gzip entity-body bytes measured before client decompression; Content-Length checked when present",
+      transport: "gzip entity-body bytes measured before client decompression; each present Content-Length is checked against raw received bytes",
+      connection_condition: "separate persistent HTTPS agent per method; all methods interleaved; no Worker restart between trials",
+      worker_cold_start: "NOT_MEASURED",
+      setup_operations_excluded_from_trials: {
+        catalog_and_authorization_setup: true,
+        held_presentation_preload: heldPresentationPreparation ?? "not_applicable",
+        test_only_head_list_and_inspection_gets: "excluded from request-level Worker R2 metrics",
+      },
+      cli_invocations_per_successful_trial: 1,
       by_method: {
         canonical_gzip: summarize(methodSamples["canonical-gzip"]),
         result_reference_gzip: summarize(methodSamples["result-reference-gzip"]),
@@ -2484,7 +2901,7 @@ async function measureArchiveHttpListener({
       trials: [
         ...methodSamples["canonical-gzip"],
         ...methodSamples["result-reference-gzip"],
-      ].sort((left, right) => left.trial - right.trial || left.method.localeCompare(right.method)),
+      ].sort((left, right) => left.execution_order - right.execution_order),
       negatives: {
         actual_listener_rejections: probeRejections,
         truncated_gzip_rejected: truncatedGzipRejected,
@@ -2494,6 +2911,11 @@ async function measureArchiveHttpListener({
     };
   } finally {
     for (const agent of Object.values(agents)) agent.destroy();
+    if (heldPresentation?.path) {
+      await unlink(heldPresentation.path).catch((error) => {
+        if (error?.code !== "ENOENT") throw error;
+      });
+    }
   }
 }
 
@@ -2701,19 +3123,30 @@ async function runIndependentRequireInfoCli(presentationPath, run, config, sessi
     "--expected-session-id",
     session.session_id,
   ];
-  const child = spawnSync("cargo", args, {
-    cwd: coordinatorRoot,
-    env: cargoEnvironment(run),
-    encoding: "utf8",
-    maxBuffer: 8 * 1024 * 1024,
-    timeout: 15 * 60 * 1000,
+  const stdout = await new Promise((resolve, reject) => {
+    execFile("cargo", args, {
+      cwd: coordinatorRoot,
+      env: cargoEnvironment(run),
+      encoding: "utf8",
+      maxBuffer: 8 * 1024 * 1024,
+      timeout: 15 * 60 * 1000,
+    }, (error, output) => {
+      if (error) {
+        reject(new Error(
+          `independent require_info CLI failed with status ${error.code ?? "unavailable"}`,
+          { cause: error },
+        ));
+        return;
+      }
+      resolve(output);
+    });
   });
-  if (child.error || child.status !== 0 || !child.stdout) {
-    throw new Error(`independent require_info CLI failed with status ${child.status ?? "unavailable"}`);
+  if (!stdout) {
+    throw new Error("independent require_info CLI returned an empty response");
   }
   let output;
   try {
-    output = JSON.parse(child.stdout);
+    output = JSON.parse(stdout);
   } catch {
     throw new Error("independent require_info CLI returned malformed JSON");
   }
@@ -2742,7 +3175,25 @@ async function runIndependentRequireInfoCli(presentationPath, run, config, sessi
   };
 }
 
-async function performArchiveReadback(run, runtime, sessionId) {
+async function performArchiveReadback(
+  run,
+  runtime,
+  sessionId,
+  {
+    usageCondition = "both",
+    trialCount = 3,
+    fixtureProfile = "unspecified",
+  } = {},
+) {
+  if (!["both", "result-with-held-presentation", "result-without-presentation"].includes(usageCondition)) {
+    throw new Error("archive-readback usage condition is unsupported");
+  }
+  if (!Number.isSafeInteger(trialCount) || trialCount < 1 || trialCount > 10) {
+    throw new Error("archive-readback trial count must be between 1 and 10");
+  }
+  if (!["repeated", "structured", "lower-compressibility", "unspecified"].includes(fixtureProfile)) {
+    throw new Error("archive-readback fixture profile is unsupported");
+  }
   const localConfig = await readJson(join(run, "local-test-config.json"));
   const archiveConfig = await readJson(join(run, "archive-readback-test-config.json"));
   const identity = await requireIdentity(localConfig);
@@ -3419,16 +3870,22 @@ async function performArchiveReadback(run, runtime, sessionId) {
     session,
     identity,
     trust,
+    usageCondition,
+    trialCount,
+    fixtureProfile,
   });
   const presentationObject = await runtime.bucket.get(catalog.objects.presentation.object_key);
   const resultObject = await runtime.bucket.get(catalog.objects.result.object_key);
   const archiveFormat = archiveConfig.archive_format ?? "gzip";
   const usesResultReference = archiveFormat === "result-reference" ||
-    archiveFormat === "deflate-raw-result-reference";
+    archiveFormat === "deflate-raw-result-reference" ||
+    archiveFormat === "brotli-result-reference";
   const expectedStorageFormats = archiveFormat === "result-reference"
     ? ["gzip-v1", "result-range-reference-gzip-v1"]
     : archiveFormat === "deflate-raw-result-reference"
       ? ["deflate-raw-v1", "result-range-reference-gzip-v1"]
+      : archiveFormat === "brotli-result-reference"
+        ? ["brotli-v1", "result-range-reference-gzip-v1"]
       : archiveFormat === "gzip"
         ? ["gzip-v1", "gzip-v1"]
         : ["identity-v1", "identity-v1"];
@@ -3440,6 +3897,9 @@ async function performArchiveReadback(run, runtime, sessionId) {
   }
   const observations = {
     archive_readback: "PASS",
+    usage_condition: usageCondition,
+    fixture_profile: fixtureProfile,
+    measurement_trial_count_per_method: trialCount,
     catalog_source: "Production Durable Object commitVerifiedResult",
     archive_http_execution: "raw verified HTTPS request to the actual Miniflare Worker listener; direct-handler diagnostics are separate",
     oidc: "RS256, pinned synthetic JWKS, normal verifier and claims checks",
@@ -3549,7 +4009,8 @@ async function performArchiveStorageComparison(run, runtime, sessionId) {
     throw new Error("actual Queue archive objects are missing from the source R2 bucket");
   }
   const usesResultReference = archiveConfig.archive_format === "result-reference" ||
-    archiveConfig.archive_format === "deflate-raw-result-reference";
+    archiveConfig.archive_format === "deflate-raw-result-reference" ||
+    archiveConfig.archive_format === "brotli-result-reference";
   const resultReference = usesResultReference
     ? {
       format: `${presentationHead.customMetadata?.fusou_storage_format}+${resultHead.customMetadata?.fusou_storage_format}`,
@@ -4027,7 +4488,11 @@ async function startAdminServer(run, runtime, token, enableArchiveHttps) {
       }
       if (request.method === "POST" && request.url === "/archive-readback") {
         await enableArchiveHttps();
-        const result = await performArchiveReadback(run, runtime, body.session_id);
+        const result = await performArchiveReadback(run, runtime, body.session_id, {
+          usageCondition: body.usage_condition ?? "both",
+          trialCount: body.trial_count ?? 3,
+          fixtureProfile: body.fixture_profile ?? "unspecified",
+        });
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(result));
         return;
@@ -4980,13 +5445,132 @@ async function releaseBarrier(jobId) {
   process.stdout.write(JSON.stringify({ job_id: jobId, barrier_released: true }) + "\n");
 }
 
-async function archiveReadback(sessionId) {
+async function archiveReadback(
+  sessionId,
+  usageCondition = "both",
+  fixtureProfile = "unspecified",
+  sampleCountArgument = "6",
+  outputPathArgument,
+) {
   const run = runDirectory();
-  const result = await adminRequest(run, "/archive-readback", { session_id: sessionId });
-  if (result.archive_readback !== "PASS" || result.independent_cli !== "VERIFIED") {
+  if (!["both", "result-with-held-presentation", "result-without-presentation"].includes(usageCondition)) {
+    throw new Error("archive-readback usage condition is unsupported");
+  }
+  if (!["repeated", "structured", "lower-compressibility", "unspecified"].includes(fixtureProfile)) {
+    throw new Error("archive-readback fixture profile is unsupported");
+  }
+  const trialCount = Number(sampleCountArgument);
+  if (!Number.isSafeInteger(trialCount) || trialCount < 1 || trialCount > 10) {
+    throw new Error("archive-readback sample count must be between 1 and 10");
+  }
+  if (
+    (usageCondition !== "both" || fixtureProfile !== "unspecified") &&
+    !outputPathArgument
+  ) {
+    throw new Error("profiled archive-readback measurements require a persistent output JSON path");
+  }
+  let inputFixture;
+  if (fixtureProfile !== "unspecified") {
+    const manifest = await readJson(join(run, "responses/manifest.json"));
+    const fixture = Array.isArray(manifest)
+      ? manifest.find((entry) => entry.profile === fixtureProfile)
+      : undefined;
+    if (
+      !fixture ||
+      typeof fixture.wire_sha256 !== "string" ||
+      !Number.isSafeInteger(fixture.wire_bytes) ||
+      !Number.isSafeInteger(fixture.wire_gzip_bytes)
+    ) {
+      throw new Error("synthetic response manifest does not identify the selected fixture profile");
+    }
+    inputFixture = Object.fromEntries([
+      "profile",
+      "wire_bytes",
+      "wire_delta_bytes",
+      "wire_sha256",
+      "wire_gzip_bytes",
+      "json_bytes",
+      "json_gzip_bytes",
+      "chunk_count",
+      "item_count",
+      "transfer_encoding",
+      "content_encoding",
+    ].map((key) => [key, fixture[key]]));
+  }
+  let outputPath;
+  if (outputPathArgument) {
+    outputPath = resolve(outputPathArgument);
+    const outputRelativeToRun = relative(resolve(run), outputPath);
+    if (
+      outputRelativeToRun === "" ||
+      (!outputRelativeToRun.startsWith(`..${sep}`) &&
+        outputRelativeToRun !== ".." &&
+        !outputRelativeToRun.startsWith(sep))
+    ) {
+      throw new Error("archive-readback measurement JSON must be outside the private run directory");
+    }
+    try {
+      await readFile(outputPath);
+      throw new Error("archive-readback measurement JSON path already exists; refusing to overwrite it");
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+  }
+  let result;
+  try {
+    result = await adminRequest(run, "/archive-readback", {
+      session_id: sessionId,
+      usage_condition: usageCondition,
+      fixture_profile: fixtureProfile,
+      trial_count: trialCount,
+    });
+  } catch (error) {
+    if (outputPath) {
+      await writeJsonPrivate(outputPath, {
+        schema_version: 1,
+        status: "FAILED",
+        fixture_profile: fixtureProfile,
+        usage_condition: usageCondition,
+        trial_count_per_method: trialCount,
+        input_fixture: inputFixture ?? null,
+        failure: {
+          stage: "archive-readback-request",
+          error_name: error instanceof Error ? error.name : "UnknownError",
+        },
+      });
+    }
+    throw error;
+  }
+  const comparison = result.archive_http_worker_listener_comparison;
+  const methodsVerified =
+    comparison?.by_method?.canonical_gzip?.all_trials_verified === true &&
+    comparison?.by_method?.result_reference_gzip?.all_trials_verified === true;
+  if (outputPath) {
+    const measurementArtifact = {
+      schema_version: 1,
+      status: methodsVerified && result.archive_readback === "PASS" ? "PASS" : "FAILED",
+      recorded_at_utc: new Date().toISOString(),
+      fixture_profile: fixtureProfile,
+      usage_condition: usageCondition,
+      trial_count_per_method: trialCount,
+      input_fixture: inputFixture ?? null,
+      candidate_source_sha: comparison?.catalog_source_sha ?? null,
+      worker_wasm_sha256: comparison?.worker_wasm_sha256 ?? null,
+      result,
+    };
+    await writeJsonPrivate(outputPath, measurementArtifact);
+  }
+  if (
+    result.archive_readback !== "PASS" ||
+    result.independent_cli !== "VERIFIED" ||
+    !methodsVerified
+  ) {
     throw new Error("local Production Queue archive readback did not complete independent verification");
   }
-  process.stdout.write(JSON.stringify(result) + "\n");
+  process.stdout.write(JSON.stringify({
+    ...result,
+    measurement_json_path: outputPathArgument ? resolve(outputPathArgument) : null,
+  }) + "\n");
 }
 
 async function archiveStorageComparison(sessionId) {
@@ -5007,7 +5591,14 @@ async function archiveStorageComparison(sessionId) {
   process.stdout.write(JSON.stringify(result) + "\n");
 }
 
-const [command, firstArgument, secondArgument, thirdArgument, fourthArgument] = process.argv.slice(2);
+const [
+  command,
+  firstArgument,
+  secondArgument,
+  thirdArgument,
+  fourthArgument,
+  fifthArgument,
+] = process.argv.slice(2);
 try {
   if (command === "configure") {
     await configure();
@@ -5048,11 +5639,11 @@ try {
   } else if (command === "release" && firstArgument) {
     await releaseBarrier(firstArgument);
   } else if (command === "archive-readback" && firstArgument) {
-    await archiveReadback(firstArgument);
+    await archiveReadback(firstArgument, secondArgument, thirdArgument, fourthArgument, fifthArgument);
   } else if (command === "archive-storage-comparison" && firstArgument) {
     await archiveStorageComparison(firstArgument);
   } else {
-    console.error("Usage: local-production-queue-test.mjs <prepare-fixture-credentials|configure|configure-archive-readback SESSION_ID [format [JOB_ID ATTEMPT_ID]]|build-notary|prepare-notary-load-sessions SESSION_ID|issue-session|prepare-fixture [SESSION_ID]|inspect-wasm|diagnostic-tests|serve-web|serve|health|callback-probe|submit SESSION_ID|mismatches JOB_ID processing|mismatches JOB_ID lease|status JOB_ID|redeliver JOB_ID|verify-logs JOB_ID|release JOB_ID|archive-readback SESSION_ID|archive-storage-comparison SESSION_ID>");
+    console.error("Usage: local-production-queue-test.mjs <prepare-fixture-credentials|configure|configure-archive-readback SESSION_ID [format [JOB_ID ATTEMPT_ID]]|build-notary|prepare-notary-load-sessions SESSION_ID|issue-session|prepare-fixture [SESSION_ID]|inspect-wasm|diagnostic-tests|serve-web|serve|health|callback-probe|submit SESSION_ID|mismatches JOB_ID processing|mismatches JOB_ID lease|status JOB_ID|redeliver JOB_ID|verify-logs JOB_ID|release JOB_ID|archive-readback SESSION_ID [both|result-with-held-presentation|result-without-presentation [repeated|structured|lower-compressibility [TRIAL_COUNT [OUTPUT_JSON_PATH]]]]|archive-storage-comparison SESSION_ID>");
     process.exitCode = 2;
   }
 } catch (error) {

@@ -1,4 +1,4 @@
-export type ArchiveStorageFormat = "identity" | "gzip" | "deflate-raw";
+export type ArchiveStorageFormat = "identity" | "gzip" | "deflate-raw" | "brotli";
 export class ArchiveStorageError extends Error {}
 export const MAX_ARCHIVE_CANONICAL_BYTES: number;
 export const MAX_ARCHIVE_STORED_BYTES: number;

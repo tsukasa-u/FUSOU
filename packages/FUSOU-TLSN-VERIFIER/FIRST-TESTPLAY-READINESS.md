@@ -1,6 +1,118 @@
 # First real APP TLSN testplay: current readiness boundary
 
-## 2026-12-12 Clean-commit WASM and Archive closeout — current status
+## 2026-12-12 Same-evidence Archive use cases and readback optimization — current status
+
+The fixed Worker WASM remains the 805,384 B artifact built from clean commit
+`c705fd5af2a1cd89991c69779cc3059486e26a2f`, with
+`source_commit_binding=VERIFIED` and SHA-256/base64url
+`zA3fr5XiNQpTHHJzzGNiY4zm_X7t-8-6oly6eepA9WM`. The verified toolchain is
+Rust 1.98.1, wasm-pack 0.15.1, wasm-bindgen 0.2.128, wasm-opt 133, and Clang
+18.1.3. The actual Worker startup and all three DO catalogs matched this
+digest and source SHA. The latest JavaScript measurement-harness change is
+uncommitted and does not change or rebind the WASM artifact.
+
+The real Worker HTTPS listener was measured for three synthetic, chunked
+`require_info` profiles, using one fixed Presentation, signed Result, and DO
+catalog per profile. Input wire/gzip sizes were repeated 169,966/1,246 B,
+structured 169,960/16,209 B, and lower-compressibility 170,012/24,732 B.
+All nine profile/use-case JSON artifacts contain six
+trials per method (one initial plus five warmed), with the starting method
+alternating between paired rounds, for 108/108
+successful method trials. Each trial checked raw HTTP bodies, exact canonical
+bytes, Result signature, consume receipt, Session/device/challenge binding,
+and one independent CLI. The comparison used persistent HTTPS agents per
+method; the Worker was not restarted between trials. Worker cold start was
+not measured.
+
+| Use case | Profile | HTTP body bytes, canonical → reference | Worker R2 GETs / physical bytes, canonical → reference | First total ms, canonical / reference | Warm median ms, canonical / reference | All-trial max ms, canonical / reference |
+|---|---|---:|---:|---:|---:|---:|
+| Both fetched | repeated | 17,292 → 11,851 | 3 → 2 / 13,007 → 7,209 | 209.35 / 231.78 | 191.75 / 221.45 | 209.35 / 231.78 |
+| Both fetched | structured | 63,300–63,301 → 32,343 | 3 → 2 / 44,585 → 22,995 | 192.96 / 221.11 | 188.27 / 209.93 | 192.96 / 221.11 |
+| Both fetched | lower-compressibility | 83,481 → 41,900 | 3 → 2 / 62,337 → 31,872 | 194.67 / 219.12 | 193.90 / 212.65 | 197.47 / 221.14 |
+| Result only; Presentation held | repeated | 8,909 → 3,469 | 2 → 1 / 7,209 → 1,411 | 168.00 / 197.00 | 167.09 / 194.40 | 173.14 / 206.83 |
+| Result only; Presentation held | structured | 34,419 → 3,461 | 2 → 1 / 22,995 → 1,405 | 158.75 / 187.11 | 159.84 / 183.42 | 160.36 / 187.11 |
+| Result only; Presentation held | lower-compressibility | 45,048–45,049 → 3,468–3,469 | 2 → 1 / 31,872 → 1,407 | 157.46 / 186.17 | 160.74 / 183.95 | 162.46 / 186.51 |
+| Result only; no Presentation held | repeated | 17,292 → 11,852 | 3 → 2 / 13,007 → 7,209 | 262.80 / 218.13 | 264.26 / 226.33 | 268.19 / 231.37 |
+| Result only; no Presentation held | structured | 63,300–63,301 → 32,342–32,343 | 3 → 2 / 44,585 → 22,995 | 252.60 / 215.47 | 256.54 / 214.98 | 259.49 / 229.24 |
+| Result only; no Presentation held | lower-compressibility | 83,481–83,482 → 41,901–41,903 | 3 → 2 / 62,337 → 31,872 | 256.24 / 216.53 | 252.75 / 214.93 | 270.50 / 216.88 |
+
+For both-fetched and no-held cases, each table body total is Presentation plus
+Result; the per-request Presentation and Result sizes, expansion sizes,
+HTTP/R2 timings, restoration, signature/receipt checks, and CLI durations are
+preserved in the trial JSON. The held-Presentation case transfers only Result;
+the Presentation was preloaded and verified outside the measured window. All
+180 HTTPS responses used gzip and had no `Content-Length` header, so the JSON
+records the header comparison as not applicable; wire sizes are measured from
+the raw received body, not inferred from a decompressed client value.
+The held-Presentation preload duration/HTTP/GET/CLI costs are recorded
+separately; its Session/generation/digest binding passed, and four
+different-session/generation/digest/bytes variants were rejected.
+
+Method selection is conditional. When both objects are fetched, Result
+reference saves 31.46–49.81% of wire bytes and one R2 GET, but canonical gzip
+is 19–30 ms faster at the warmed median. With a held Presentation, reference
+saves 61.1–92.3% of Result wire bytes and one GET, while canonical is 23–29 ms
+faster. Without a held Presentation, reference saves 31.45–49.81%, uses one
+fewer GET, and is 38–42 ms faster end-to-end. Use canonical when latency is
+the priority for the first two conditions; use explicit Result reference
+when transfer/GET cost is more important. Result reference is the measured
+winner when the Presentation is not already held. No storage format or product
+default is selected automatically.
+
+The implemented local latency optimization starts the single independent CLI
+asynchronously and overlaps it with Result retrieval for both-fetched and
+held-Presentation trials; the no-held path remains sequential because the CLI
+needs the Presentation. Against earlier serial measurements of the same proof
+bytes, canonical warmed medians improved by 64.9–81.7 ms in both-fetched and
+64.9–73.4 ms in held-Presentation trials. Result-reference changes were small
+and inconsistent, and no comparable improvement is claimed for the no-held
+path. This is harness-side orchestration, not a deployed product
+optimization. The serial baseline is retained at
+`/home/ogu-h/.copilot/session-state/deee4366-638a-41b6-a511-a236be1903ab/files/archive-readback-use-cases-20261212-0734`;
+Presentation, Result, and catalog digests match the final batch.
+`node --check` and the coordinator runtime suite passed 76/76.
+
+The persistent JSONs are in
+`/home/ogu-h/.copilot/session-state/deee4366-638a-41b6-a511-a236be1903ab/files/archive-readback-use-cases-20261212-overlap-v2`
+(nine artifacts, three profiles × three use cases). Aggregate them with:
+
+```sh
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/aggregate-archive-readback-use-cases.mjs \
+  /home/ogu-h/.copilot/session-state/deee4366-638a-41b6-a511-a236be1903ab/files/archive-readback-use-cases-20261212-overlap-v2
+```
+
+For the same saved evidence, configure with its existing job/attempt binding,
+restart the Worker for the profile, then write each condition to a new JSON
+path outside the private run directory:
+
+```sh
+export FUSOU_LOCAL_TEST_RUN_DIR="$RUN"
+export FUSOU_LOCAL_PRESENTATION_FILE="presentations/$PROFILE/presentation.bin"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+  configure-archive-readback "$SESSION_ID" result-reference "$JOB_ID" "$ATTEMPT_ID"
+# Restart `serve` after profile configuration.
+for CONDITION in both result-with-held-presentation result-without-presentation; do
+  node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs \
+    archive-readback "$SESSION_ID" "$CONDITION" "$PROFILE" 6 "$MEASUREMENTS/$PROFILE-$CONDITION.json"
+done
+```
+
+The aggregator verifies the complete matrix, six trials per method,
+candidate/WASM identity, and stable Presentation/Result/catalog digests across
+each profile's three use cases. The artifacts passed a privacy scan.
+Missing-token, wrong-audience, and unsupported-representation requests
+returned no evidence and caused zero R2 GETs; truncated/corrupt gzip and
+decompression-limit cases were rejected. Queue redelivery of the
+lower-compressibility synthetic job left consumed state, catalog/result
+digests, and R2 object count unchanged (6 → 6), with empty backlog and
+signature/receipt/CLI rechecked.
+
+These are local measurements, not hosted latency or billing estimates. Product
+defaults, Sparse acceptance, Complete v2 / Sparse v3, APP behavior, Stage
+A/B/C, and Production acceptance remain unchanged. The earlier three-trial
+actual-listener and handler-level records below are historical.
+
+## Historical 2026-12-12 Clean-commit WASM and Archive closeout (ccad15d)
 
 A fresh 169,994 B synthetic, 18-chunk `require_info` response passed the
 clean-commit Worker Queue path, the Production Durable Object's
@@ -66,7 +178,7 @@ was superseded by the fixed-artifact rerun in the three-profile follow-up below.
 The detailed clean-commit record and rerun commands are at the end of this
 file. The earlier pre-clean-commit record below is retained as history.
 
-## 2026-12-12 Three-profile Result-reference HTTP follow-up — local-only
+## Historical 2026-12-12 Three-profile Result-reference HTTP follow-up — handler-level
 
 The fixed 801,966 B WASM
 `nrNTIvnCikB_42oHGUiGbU8oF039BnpvuWmFXsZf8lY` was rerun on a separate
@@ -116,6 +228,120 @@ per-object transfer sizes, first/warm timings, negative cases, and rerun
 commands are in the [sparse proof experiment README](./experiments/sparse-proof-study/README.md)
 and [implementation plan](../../docs/implementation-plans/tlsn-sparse-first-testplay-follow-up.md).
 Synthetic Auth and local test state were cleaned up after the recorded runs.
+
+## 2026-12-12 Actual Worker HTTPS comparison and fixed-WASM `verify-logs`
+
+### Clean-commit provenance
+
+The local candidate code commit is
+`c705fd5af2a1cd89991c69779cc3059486e26a2f`, with clean source-tree
+provenance. Its Worker artifact is 805,384 B with SHA-256/base64url
+`zA3fr5XiNQpTHHJzzGNiY4zm_X7t-8-6oly6eepA9WM`. The verified toolchain is
+Rust 1.98.1, wasm-pack 0.15.1, wasm-bindgen 0.2.128, wasm-opt 133, and
+Clang 18.1.3. The actual Worker startup and each actual Durable Object
+catalog matched both this digest and source SHA. The old 801,966 B artifact
+from commit `ccad15d70d10f004c90cc21b6b9c8bb231f698b9` is a distinct
+historical artifact.
+
+### Same-evidence measurements through the actual Worker listener
+
+Each deterministic synthetic response used HTTP/1.1 chunked framing,
+identity content coding, 18 chunks, and no filler. The fixed Presentation and
+signed Result for a profile were reused byte-for-byte across the two
+readback methods. Measurements used raw HTTPS requests to the actual
+Miniflare Worker listener, verified TLS certificate/SNI/Host, the normal
+RS256 OIDC verifier and capture grant, and actual Worker R2 operation
+instrumentation. They did not call `handleArchiveHttp` directly.
+
+| Profile | Input wire / gzip | Canonical → reference gzip HTTP pair | Reduction | R2 GETs / physical bytes, canonical → reference | Three-trial total median, canonical → reference |
+|---|---:|---:|---:|---:|---:|
+| repeated | 169,966 / 1,246 B | 17,281 → 11,835 B | 31.50% | 3 → 2 / 12,994 → 7,199 B | 255.086 → 205.542 ms |
+| structured | 169,960 / 16,209 B | 63,215 → 32,254 B | 48.98% | 3 → 2 / 44,547 → 22,976 B | 260.581 → 214.639 ms |
+| lower-compressibility | 170,012 / 24,732 B | 83,438 → 41,863 B | 49.83% | 3 → 2 / 62,347 → 31,874 B | 257.420 → 219.664 ms |
+
+Each of the three alternating samples per method compared the same
+catalog-pinned evidence. Every sample checked the Presentation and restored
+Result against canonical length/digest/bytes, verified the Result signature,
+consume receipt, Session/device/challenge binding, and ran one independent
+`verify_tlsn_require_info` process. The measurement ended only after those
+checks and CLI completion. The summary retained here has the three-trial
+medians but not the raw initial/warmed values or per-method maximum; the
+separate historical handler-level timing table is not a substitute.
+
+The repeated-profile Queue redelivery was acknowledged without changing
+consumed state, catalog or Result digests, or R2 object count (5 before and
+after). On the actual listener, missing-token, wrong-audience, and unsupported
+representation requests returned no evidence and caused zero R2 GETs.
+Truncated/corrupt gzip and decompression-limit cases were rejected.
+
+### Measured optimization and validation
+
+`archive-http.mjs` now negotiates the response encoding before catalog/R2
+reads. The focused GET-count regression verifies that unsupported encoding
+returns 406 with zero R2 GETs (the previous ordering performed a GET before
+rejecting it). `archive-http-contract.mjs` now returns the catalog already
+validated by the HTTP contract, so the listener harness compares the
+validated catalog instead of reparsing or treating an absent helper field as
+a mismatch. This did not weaken catalog checks or change canonical defaults.
+
+Worker and coordinator typechecks passed, as did
+`node --test packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-archive-storage-comparison.test.mjs`.
+The fixed-WASM negative used a separate synthetic Session/job and the
+production-default trust path (no synthetic trust root): `verify-logs`
+reported one actual Queue delivery, 13 controlled deliveries,
+`failure_stage=wasm_verification`, `failure_code=verifier_failed`,
+`wasm_call=inspect_alpha15_server_identity`,
+`exception_kind=wasm_string`, and
+`diagnostic_code=certificate_path_invalid`. The final DO status was
+`not_verified`, Result SHA was absent, successful archive object count was
+zero, and no success catalog was committed.
+
+### Reproduction
+
+Build and verify the clean code commit with the pinned offline toolchain:
+
+```sh
+export FUSOU_RELEASE_SOURCE_SHA=c705fd5af2a1cd89991c69779cc3059486e26a2f
+export FUSOU_RELEASE_ALLOW_WASM_BUILD=1
+export RUSTUP_TOOLCHAIN=1.98.1 CARGO_NET_OFFLINE=true RUSTUP_AUTO_INSTALL=0
+export CC_wasm32_unknown_unknown=clang-18
+export PATH="$HOME/.cache/fusou-wasm-toolchain-20261212/wasm-pack-0.15.1/bin:$HOME/.cache/fusou-wasm-toolchain-20261212/binaryen-133/bin:$PATH"
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run build:wasm
+pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run verify:wasm-provenance
+```
+
+For each positive profile, use a fresh synthetic identity/Session and the
+existing local Queue/DO/OIDC setup. Configure the explicit representation
+before restarting the Worker; save the `archive-readback` JSON privately so
+the individual trial samples are retained:
+
+```sh
+export FUSOU_LOCAL_TEST_RUN_DIR="$RUN"
+export FUSOU_LOCAL_DEVICE_IDENTITY="$RUN/identity-$PROFILE.json"
+export FUSOU_LOCAL_PRESENTATION_FILE="profiles/$PROFILE/presentation.bin"
+export FUSOU_TEST_ORIGIN_RESPONSE_INPUT="synthetic-inputs/response-$PROFILE.http"
+node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/local-trigger-test-client.mjs prepare-user
+node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/local-trigger-test-client.mjs issue-session
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs configure-archive-readback "$SESSION_ID" result-reference
+# Restart `serve` after per-Session configuration, then:
+FUSOU_TEST_MALLOC_TRIM_THRESHOLD=4194304 node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs prepare-fixture "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs submit "$SESSION_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs status "$JOB_ID"
+node --experimental-strip-types packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/scripts/local-production-queue-test.mjs archive-readback "$SESSION_ID" | tee "$RUN/archive-readback-$PROFILE.json"
+```
+
+For the separate WASM-stage failure, omit `configure-archive-readback` so
+the local-CA Presentation is rejected by the production-default trust path.
+Start `serve` with
+`FUSOU_LOCAL_PRODUCTION_QUEUE_LEASE_BARRIER=true`, submit the separate
+synthetic job, then run `mismatches "$JOB_ID" processing`,
+`mismatches "$JOB_ID" lease`, `status "$JOB_ID"`, and `verify-logs "$JOB_ID"`.
+Never commit the private run directory, Auth credentials, JWTs, or
+Presentations.
+
+All evidence is synthetic/local. Complete v2, Sparse v3, APP behavior,
+product archive defaults, Stage A/B/C, and Production acceptance remain
+unchanged.
 
 ## Historical 2026-12-12 pre-clean-commit Archive measurements
 

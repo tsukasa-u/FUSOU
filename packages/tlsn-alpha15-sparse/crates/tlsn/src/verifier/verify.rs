@@ -17,7 +17,11 @@ use tlsn_core::{
 
 use crate::{
     Error, Result,
-    transcript_internal::{TranscriptRefs, auth::verify_plaintext, commit::hash::verify_hash},
+    transcript_internal::{
+        TranscriptRefs,
+        auth::verify_plaintext,
+        commit::hash::{HashCommitWorkspace, verify_hash},
+    },
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -155,6 +159,9 @@ pub(crate) async fn verify<T: Vm<Binary> + Send + Sync>(
             .filter(|commit_config| commit_config.has_hash())
             .map(|commit_config| commit_config.iter_hash().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        transcript_commitments.reserve(hash_inputs.len());
+        let mut hash_workspace =
+            HashCommitWorkspace::with_capacity(batch_size.min(hash_inputs.len()));
 
         vm.execute_all(ctx).await.map_err(|e| {
             Error::internal()
@@ -164,7 +171,8 @@ pub(crate) async fn verify<T: Vm<Binary> + Send + Sync>(
 
         for (batch_index, batch) in hash_inputs.chunks(batch_size).enumerate() {
             measurement_marker(&format!("hash-batch-{batch_index}-start"));
-            let hash_commitments = verify_hash(vm, &transcript_refs, batch.iter().cloned())
+            hash_workspace
+                .prepare_verifier(vm, &transcript_refs, batch.iter().cloned())
                 .map_err(|e| {
                     Error::internal()
                         .with_msg("verification failed during hash commitment setup")
@@ -175,11 +183,12 @@ pub(crate) async fn verify<T: Vm<Binary> + Send + Sync>(
                     .with_msg("verification failed during batched zk execution")
                     .with_source(e)
             })?;
-            for commitment in hash_commitments.try_recv().map_err(|e| {
+            hash_workspace.try_recv().map_err(|e| {
                 Error::internal()
                     .with_msg("verification failed during hash commitment finalization")
                     .with_source(e)
-            })? {
+            })?;
+            for commitment in hash_workspace.verifier_outputs() {
                 transcript_commitments.push(TranscriptCommitment::Hash(commitment));
             }
             measurement_marker(&format!("hash-batch-{batch_index}-complete"));

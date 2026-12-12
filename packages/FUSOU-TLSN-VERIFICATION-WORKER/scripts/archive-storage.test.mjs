@@ -12,6 +12,7 @@ import {
 import { persistAndVerifyPresentationArchive } from "../src/result_archive.ts";
 import {
   ArchiveStorageError,
+  archiveStorageSha256,
   decodeArchiveStorage,
   encodeArchiveStorage,
 } from "../src/archive-storage.mjs";
@@ -98,8 +99,8 @@ async function archiveCatalogFixture(storageFormat) {
   return { presentation, result, record, catalog, keys, objects };
 }
 
-test("identity, gzip, and raw-deflate archive objects read back as the catalog's canonical bytes", async () => {
-  for (const format of ["identity", "gzip", "deflate-raw"]) {
+test("identity, gzip, raw-deflate, and Brotli archive objects read back as the catalog's canonical bytes", async () => {
+  for (const format of ["identity", "gzip", "deflate-raw", "brotli"]) {
     const fixture = await archiveCatalogFixture(format);
     const bucket = fakeR2Bucket(fixture.objects);
     const authority = {
@@ -142,6 +143,31 @@ test("raw-deflate saves physical bytes over gzip and restores the exact canonica
   assert.equal(deflateRaw.metadata.fusou_storage_format, "deflate-raw-v1");
   assert.ok(deflateRaw.bytes.byteLength < gzip.bytes.byteLength);
   assert.deepEqual((await decodeArchiveStorage(deflateRaw.bytes, deflateRaw.metadata)).bytes, canonical);
+});
+
+test("Brotli archive storage round-trips and rejects corruption, truncation, and expansion overflow", async () => {
+  const canonical = new TextEncoder().encode(JSON.stringify({
+    api_result: 1,
+    api_data: { api_basic: { api_member_id: 731204 } },
+    objects: Array.from({ length: 1800 }, (_, index) => ({
+      api_id: index % 17,
+      api_value: `synthetic-value-${index % 31}`,
+    })),
+  }));
+  const encoded = await encodeArchiveStorage(canonical, "brotli");
+
+  assert.equal(encoded.metadata.fusou_storage_format, "brotli-v1");
+  assert.deepEqual((await decodeArchiveStorage(encoded.bytes, encoded.metadata)).bytes, canonical);
+  await assert.rejects(decodeArchiveStorage(encoded.bytes, encoded.metadata, canonical.byteLength - 1), ArchiveStorageError);
+
+  const corrupted = encoded.bytes.slice();
+  corrupted[corrupted.byteLength - 1] ^= 0x01;
+  await assert.rejects(decodeArchiveStorage(corrupted, encoded.metadata), ArchiveStorageError);
+  await assert.rejects(decodeArchiveStorage(encoded.bytes.slice(0, -4), {
+    ...encoded.metadata,
+    fusou_storage_byte_length: String(encoded.bytes.byteLength - 4),
+    fusou_storage_sha256: await archiveStorageSha256(encoded.bytes.slice(0, -4)),
+  }), ArchiveStorageError);
 });
 
 function resultReferenceFixture() {
@@ -366,7 +392,7 @@ test("legacy unmarked identity archives remain readable", async () => {
   assert.deepEqual(decoded.bytes, bytes);
 });
 
-test("corruption, truncation, unknown formats, and expansion overflow are rejected", async () => {
+test("gzip and raw-deflate corruption, truncation, unknown formats, and expansion overflow are rejected", async () => {
   const canonical = new TextEncoder().encode("x".repeat(2048));
   for (const format of ["gzip", "deflate-raw"]) {
     const encoded = await encodeArchiveStorage(canonical, format);

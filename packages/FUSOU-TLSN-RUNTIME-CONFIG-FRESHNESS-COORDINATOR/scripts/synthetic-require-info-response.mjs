@@ -14,12 +14,9 @@ export const SYNTHETIC_RESPONSE_TARGET_BYTES = 169_994;
 export const SYNTHETIC_RESPONSE_CHUNKS = 18;
 export const SYNTHETIC_MEMBER_ID = 16_189_463;
 
-const responseHeaders = Buffer.from(
-  "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
-  "ascii",
-);
 const chunkDelimiter = Buffer.from("\r\n", "ascii");
 const finalChunk = Buffer.from("0\r\n\r\n", "ascii");
+const gzipResponseProfiles = Object.freeze(["structured", "lower-compressibility"]);
 const itemNames = Object.freeze(
   Array.from({ length: 64 }, (_, index) => `synthetic-item-${String(index).padStart(2, "0")}`),
 );
@@ -75,7 +72,13 @@ function jsonBody(profile, itemCount) {
   );
 }
 
-function frameChunkedBody(body) {
+function frameChunkedBody(body, contentEncoding = "identity") {
+  const responseHeaders = Buffer.from(
+    `HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n${
+      contentEncoding === "gzip" ? "Content-Encoding: gzip\r\n" : ""
+    }Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n`,
+    "ascii",
+  );
   const chunkSize = Math.ceil(body.length / SYNTHETIC_RESPONSE_CHUNKS);
   const chunks = [responseHeaders];
   let offset = 0;
@@ -123,6 +126,7 @@ function sha256Base64Url(bytes) {
 export function buildSyntheticRequireInfoResponse(
   profile,
   targetBytes = SYNTHETIC_RESPONSE_TARGET_BYTES,
+  { contentEncoding = "identity" } = {},
 ) {
   if (!SYNTHETIC_RESPONSE_PROFILES.includes(profile)) {
     throw new Error(`unsupported synthetic response profile: ${profile}`);
@@ -130,23 +134,31 @@ export function buildSyntheticRequireInfoResponse(
   if (!Number.isSafeInteger(targetBytes) || targetBytes < 1) {
     throw new Error("target response size must be a positive safe integer");
   }
+  if (!["identity", "gzip"].includes(contentEncoding)) {
+    throw new Error("synthetic response content encoding is unsupported");
+  }
   const itemCount = closestItemCount(profile, targetBytes);
   const body = jsonBody(profile, itemCount);
-  const wire = frameChunkedBody(body);
+  const identityWire = frameChunkedBody(body);
+  const encodedBody = contentEncoding === "gzip" ? gzipSync(body) : body;
+  const wire = contentEncoding === "gzip"
+    ? frameChunkedBody(encodedBody, contentEncoding)
+    : identityWire;
   const metrics = {
     profile,
     target_wire_bytes: targetBytes,
     wire_bytes: wire.length,
-    wire_delta_bytes: wire.length - targetBytes,
+    uncompressed_wire_bytes: identityWire.length,
+    wire_delta_bytes: identityWire.length - targetBytes,
     wire_sha256: sha256Base64Url(wire),
-    wire_gzip_bytes: gzipSync(wire).length,
+    encoded_body_bytes: encodedBody.length,
+    wire_gzip_bytes: gzipSync(identityWire).length,
     json_bytes: body.length,
     json_gzip_bytes: gzipSync(body).length,
     chunk_count: SYNTHETIC_RESPONSE_CHUNKS,
     item_count: itemCount,
-    member_id: SYNTHETIC_MEMBER_ID,
     transfer_encoding: "chunked",
-    content_encoding: "identity",
+    content_encoding: contentEncoding,
   };
   return { wire, metrics };
 }
@@ -171,11 +183,38 @@ export async function writeSyntheticRequireInfoResponses(outputDirectory) {
   return results;
 }
 
+export async function writeSyntheticRequireInfoGzipResponses(outputDirectory) {
+  const directory = resolve(outputDirectory);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await chmod(directory, 0o700);
+  const results = [];
+  for (const profile of gzipResponseProfiles) {
+    const { wire, metrics } = buildSyntheticRequireInfoResponse(
+      profile,
+      SYNTHETIC_RESPONSE_TARGET_BYTES,
+      { contentEncoding: "gzip" },
+    );
+    const filename = `response-${profile}-gzip.http`;
+    await writeFile(resolve(directory, filename), wire, { flag: "wx", mode: 0o600 });
+    results.push({ ...metrics, filename });
+  }
+  const manifestPath = resolve(directory, "manifest-gzip.json");
+  await writeFile(manifestPath, `${JSON.stringify(results, null, 2)}\n`, {
+    flag: "wx",
+    mode: 0o600,
+  });
+  await chmod(manifestPath, 0o600);
+  return results;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const outputDirectory = process.argv[2];
-  if (!outputDirectory || process.argv.length !== 3) {
-    throw new Error("usage: node synthetic-require-info-response.mjs <private-output-directory>");
+  const encoding = process.argv[3] ?? "identity";
+  if (!outputDirectory || process.argv.length > 4 || !["identity", "gzip"].includes(encoding)) {
+    throw new Error("usage: node synthetic-require-info-response.mjs <private-output-directory> [identity|gzip]");
   }
-  const results = await writeSyntheticRequireInfoResponses(outputDirectory);
+  const results = encoding === "gzip"
+    ? await writeSyntheticRequireInfoGzipResponses(outputDirectory)
+    : await writeSyntheticRequireInfoResponses(outputDirectory);
   process.stdout.write(`${JSON.stringify(results)}\n`);
 }
