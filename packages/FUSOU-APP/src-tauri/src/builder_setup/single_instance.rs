@@ -244,7 +244,7 @@ async fn send_sync_completion(
 /// Persists the ID under the Tauri-managed app data directory (`ROAMING_DIR`) so the
 /// same ID is reused on the same machine. Avoid raw `APPDATA`/`HOME` lookups, which
 /// would create files outside the app's data directory.
-fn get_or_create_app_instance_id() -> String {
+pub(crate) fn get_or_create_app_instance_id() -> String {
     let app_data_dir = crate::util::get_ROAMING_DIR();
     let instance_id_path = app_data_dir.join("app_instance_id.txt");
 

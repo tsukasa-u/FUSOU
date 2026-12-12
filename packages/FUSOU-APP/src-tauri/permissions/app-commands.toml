@@ -42,6 +42,7 @@ commands.allow = [
   "get_user_tokens",
   "check_auth_session_health",
   "force_local_sign_out",
+  "create_web_link_code",
   "perform_snapshot_sync",
   "retry_pending_uploads_now",
   "retry_pending_upload_item_now",

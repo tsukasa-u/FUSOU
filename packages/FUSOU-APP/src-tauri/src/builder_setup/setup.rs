@@ -136,6 +136,16 @@ fn configure_autostart(app: &tauri::App, autostart_allowed: bool) {
 }
 
 const MAIN_TRAY_ID: &str = "fusou-main-tray";
+static WEB_LINK_IN_PROGRESS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+struct AtomicFlagResetGuard(&'static std::sync::atomic::AtomicBool);
+
+impl Drop for AtomicFlagResetGuard {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 struct TrayMenuHandles {
     restart: tauri::menu::IconMenuItem<tauri::Wry>,
@@ -216,6 +226,12 @@ fn build_tray_menu(
         tr("セットアップウィザードを開く", "Open Setup Wizard"),
     )
     .icon(tray_icons::wizard())
+    .build(app)?;
+    let link_fusou_web = IconMenuItemBuilder::with_id(
+        "link-fusou-web".to_string(),
+        tr("FUSOU-WEB とアカウント連携", "Link FUSOU-WEB Account"),
+    )
+    .icon(tray_icons::link())
     .build(app)?;
     let open_license = IconMenuItemBuilder::with_id(
         "open-license".to_string(),
@@ -366,6 +382,7 @@ fn build_tray_menu(
         .item(&external_open_close)
         .item(&open_launch_page)
         .item(&open_setup_wizard)
+        .item(&link_fusou_web)
         .item(&open_license)
         .separator()
         .item(&advanced_sub_menu)
@@ -643,6 +660,60 @@ fn setup_tray(
                             crate::events::OPEN_SETUP_WIZARD,
                             (),
                         );
+                    }
+                    "link-fusou-web" => {
+                        if WEB_LINK_IN_PROGRESS
+                            .compare_exchange(
+                                false,
+                                true,
+                                std::sync::atomic::Ordering::SeqCst,
+                                std::sync::atomic::Ordering::SeqCst,
+                            )
+                            .is_err()
+                        {
+                            return;
+                        }
+                        let app_handle = tray.app_handle().clone();
+                        let auth_manager = Arc::clone(
+                            app_handle
+                                .state::<Arc<Mutex<AuthManager<FileStorage>>>>()
+                                .inner(),
+                        );
+                        tauri::async_runtime::spawn(async move {
+                            let in_progress_guard = AtomicFlagResetGuard(&WEB_LINK_IN_PROGRESS);
+                            let result = tauri_cmd::create_web_link_code_internal(
+                                &app_handle,
+                                &auth_manager,
+                            )
+                            .await;
+                            drop(in_progress_guard);
+                            match result {
+                                Ok(res) => {
+                                    if let Err(err) =
+                                        app_handle.opener().open_url(&res.signin_url, None::<&str>)
+                                    {
+                                        notify::show(
+                                            &app_handle,
+                                            tr("FUSOU-WEB 連携エラー", "FUSOU-WEB Link Error"),
+                                            &format!(
+                                                "{}{err}",
+                                                tr(
+                                                    "ブラウザを開けませんでした: ",
+                                                    "Failed to open browser: ",
+                                                )
+                                            ),
+                                        );
+                                    }
+                                }
+                                Err(err) => {
+                                    notify::show(
+                                        &app_handle,
+                                        tr("FUSOU-WEB 連携エラー", "FUSOU-WEB Link Error"),
+                                        &err,
+                                    );
+                                }
+                            }
+                        });
                     }
                     "open-configs" => {
                         let config_path = get_ROAMING_DIR().join("user").join("configs.toml");

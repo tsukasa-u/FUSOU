@@ -161,6 +161,11 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
   const [checkingHealth, setCheckingHealth] = createSignal(false);
   const [signingOut, setSigningOut] = createSignal(false);
   const [confirmSignOut, setConfirmSignOut] = createSignal(false);
+  const [linkingWeb, setLinkingWeb] = createSignal<"open" | "copy" | null>(
+    null,
+  );
+  const [webLinkResult, setWebLinkResult] =
+    createSignal<ActionSummary | null>(null);
   const [syncingSnapshot, setSyncingSnapshot] = createSignal(false);
   const [loadingDataKey, setLoadingDataKey] = createSignal<string | null>(null);
 
@@ -199,6 +204,60 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
       });
     } finally {
       setSyncingSnapshot(false);
+    }
+  };
+
+  const handleLinkWeb = async (mode: "open" | "copy") => {
+    setWebLinkResult(null);
+    if (!requireDesktopRuntime("FUSOU-WEB link", setWebLinkResult)) return;
+    setLinkingWeb(mode);
+    try {
+      const res = await invoke<{
+        link_code: string;
+        signin_url: string;
+        expires_at: string;
+      }>("create_web_link_code");
+      const masked =
+        res.link_code.length >= 12
+          ? `${res.link_code.slice(0, 8)}...${res.link_code.slice(-4)}`
+          : res.link_code;
+      if (mode === "open") {
+        await invoke("open_external_url", { url: res.signin_url });
+        setWebLinkResult({
+          fields: [
+            { label: "Result", value: "Browser Opened", tone: "success" },
+            { label: "Code", value: masked, mono: true },
+            { label: "Detail", value: "Complete linking in browser" },
+            { label: "Updated", value: formatActionTime(), mono: true },
+          ],
+        });
+      } else {
+        await navigator.clipboard.writeText(res.link_code);
+        setWebLinkResult({
+          fields: [
+            { label: "Result", value: "Copied", tone: "success" },
+            { label: "Code", value: masked, mono: true },
+            { label: "Detail", value: "Paste on FUSOU-WEB Sign In (5 min TTL)" },
+            { label: "Updated", value: formatActionTime(), mono: true },
+          ],
+        });
+      }
+    } catch (e) {
+      console.error("Failed to create web link code:", e);
+      setWebLinkResult({
+        fields: [
+          { label: "Result", value: "Failed", tone: "error" },
+          { label: "Target", value: "FUSOU-WEB Link" },
+          {
+            label: "Detail",
+            value: e instanceof Error ? e.message : String(e),
+            truncate: true,
+          },
+          { label: "Updated", value: formatActionTime(), mono: true },
+        ],
+      });
+    } finally {
+      setLinkingWeb(null);
     }
   };
 
@@ -463,6 +522,48 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
             </Show>
           </div>
           <div class="bg-base-100 rounded-box border border-base-300 divide-y divide-base-300">
+            <div class="p-4 space-y-3">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="space-y-0.5 min-w-0">
+                  <h3 class="text-sm font-semibold">
+                    {t("settings.web_link_title")}
+                  </h3>
+                  <p class="text-xs text-base-content/65">
+                    {t("settings.web_link_desc")}
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    class={`btn btn-primary enabled:border-primary-content ${SETTING_ROW_BUTTON_SIZE_CLASS}`}
+                    onClick={() => void handleLinkWeb("open")}
+                    disabled={isStartMode() || linkingWeb() !== null}
+                  >
+                    <Show when={linkingWeb() === "open"}>
+                      <span class="loading loading-spinner loading-xs" />
+                    </Show>
+                    {linkingWeb() === "open"
+                      ? t("settings.web_linking")
+                      : t("settings.web_link_open_btn")}
+                  </button>
+                  <button
+                    type="button"
+                    class={`btn btn-outline ${SETTING_ROW_BUTTON_SIZE_CLASS}`}
+                    onClick={() => void handleLinkWeb("copy")}
+                    disabled={isStartMode() || linkingWeb() !== null}
+                  >
+                    <Show when={linkingWeb() === "copy"}>
+                      <span class="loading loading-spinner loading-xs" />
+                    </Show>
+                    {linkingWeb() === "copy"
+                      ? t("settings.web_linking")
+                      : t("settings.web_link_copy_btn")}
+                  </button>
+                </div>
+              </div>
+              <ActionSummaryGrid summary={webLinkResult()} />
+            </div>
+
             <div class="p-4 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div class="space-y-0.5 min-w-0">

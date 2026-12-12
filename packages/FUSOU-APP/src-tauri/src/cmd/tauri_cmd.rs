@@ -341,6 +341,160 @@ pub async fn force_local_sign_out(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+pub struct WebLinkCodeResponse {
+    pub link_code: String,
+    pub signin_url: String,
+    pub expires_at: String,
+}
+
+#[derive(serde::Deserialize)]
+struct LinkCodeApiResponse {
+    link_code: String,
+    expires_at: String,
+}
+
+fn derive_link_code_urls(complete_endpoint: &str) -> Result<(String, String), String> {
+    let trimmed = complete_endpoint.trim();
+    let without_query = trimmed.split('?').next().unwrap_or(trimmed).trim_end_matches('/');
+    let Some(prefix) = without_query.strip_suffix("/pending/{token}/complete") else {
+        return Err(
+            "Invalid anonymous_sync_v2_complete_endpoint format for link-code derivation"
+                .to_string(),
+        );
+    };
+    let link_code_endpoint = format!("{prefix}/link-code");
+
+    let parsed = reqwest::Url::parse(&link_code_endpoint)
+        .map_err(|e| format!("Invalid link-code endpoint URL: {e}"))?;
+    let is_allowed_scheme = match parsed.scheme() {
+        "https" => true,
+        #[cfg(debug_assertions)]
+        "http" => matches!(parsed.host_str(), Some("localhost" | "127.0.0.1")),
+        _ => false,
+    };
+    if !is_allowed_scheme {
+        return Err("Link-code endpoint URL must use https".to_string());
+    }
+    let origin = parsed.origin().ascii_serialization();
+    if origin == "null" {
+        return Err("Unable to determine FUSOU-WEB origin from link-code endpoint".to_string());
+    }
+    Ok((link_code_endpoint, format!("{origin}/auth/local/signin")))
+}
+
+pub(crate) async fn create_web_link_code_internal(
+    app: &tauri::AppHandle,
+    auth_manager: &Arc<Mutex<AuthManager<FileStorage>>>,
+) -> Result<WebLinkCodeResponse, String> {
+    if !configs::get_user_configs_for_app().auth.get_allow_auth() {
+        return Err(crate::i18n::tr(
+            "設定で認証とクラウド同期が無効になっています。",
+            "Authentication & Cloud Sync is disabled in Settings.",
+        )
+        .to_string());
+    }
+
+    let manager = {
+        let guard = auth_manager
+            .lock()
+            .map_err(|e| format!("auth_manager lock poisoned: {e}"))?;
+        guard.clone()
+    };
+
+    let member_dataset_id = crate::util::resolve_dataset_id_for_current_member(&manager).await;
+    let mut dataset_token = manager
+        .resolve_valid_dataset_token_for_upload(member_dataset_id.as_deref())
+        .await;
+
+    if dataset_token.is_none() {
+        crate::util::try_anonymous_auth(app).await;
+        let refreshed = {
+            let guard = auth_manager
+                .lock()
+                .map_err(|e| format!("auth_manager lock poisoned: {e}"))?;
+            guard.clone()
+        };
+        let member_dataset_id =
+            crate::util::resolve_dataset_id_for_current_member(&refreshed).await;
+        dataset_token = refreshed
+            .resolve_valid_dataset_token_for_upload(member_dataset_id.as_deref())
+            .await;
+    }
+
+    let Some(dataset_token) = dataset_token.filter(|t| !t.token.trim().is_empty()) else {
+        return Err(crate::i18n::tr(
+            "ゲームのデータセットトークンがまだ取得できていません。艦これにログインしてから再度お試しください。",
+            "Dataset token is not available yet. Please log in to KanColle first and try again.",
+        )
+        .to_string());
+    };
+
+    let complete_endpoint = configs::get_user_configs_for_app()
+        .auth
+        .get_anonymous_sync_v2_complete_endpoint()
+        .ok_or_else(|| "anonymous_sync_v2_complete_endpoint is not configured".to_string())?;
+    let (link_code_endpoint, signin_base_url) = derive_link_code_urls(&complete_endpoint)?;
+    let app_instance_id = crate::builder_setup::single_instance::get_or_create_app_instance_id();
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+
+    let response = client
+        .post(&link_code_endpoint)
+        .json(&serde_json::json!({
+            "dataset_token": dataset_token.token,
+            "app_instance_id": app_instance_id,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to request web link code: {e}"))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        let detail = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(String::from))
+            .unwrap_or_else(|| body.trim().chars().take(160).collect());
+        if detail.is_empty() {
+            return Err(format!("Failed to issue link code (HTTP {status})"));
+        }
+        return Err(format!("Failed to issue link code (HTTP {status}: {detail})"));
+    }
+
+    let payload = response
+        .json::<LinkCodeApiResponse>()
+        .await
+        .map_err(|e| format!("Invalid link-code response: {e}"))?;
+    let trimmed_code = payload.link_code.trim();
+    if trimmed_code.is_empty() {
+        return Err("Server returned an empty link code".to_string());
+    }
+
+    let mut signin_url = reqwest::Url::parse(&signin_base_url)
+        .map_err(|e| format!("Invalid signin URL: {e}"))?;
+    signin_url
+        .query_pairs_mut()
+        .append_pair("link_code", trimmed_code);
+    Ok(WebLinkCodeResponse {
+        link_code: trimmed_code.to_string(),
+        signin_url: signin_url.to_string(),
+        expires_at: payload.expires_at,
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn create_web_link_code(
+    app: tauri::AppHandle,
+    auth_manager: tauri::State<'_, Arc<Mutex<AuthManager<FileStorage>>>>,
+) -> Result<WebLinkCodeResponse, String> {
+    create_web_link_code_internal(&app, auth_manager.inner()).await
+}
+
 /// Get the current valid access token from Rust-managed session.
 /// This ensures only Rust handles token refresh, avoiding duplicate refresh loops.
 /// SolidJS should call this instead of maintaining its own Supabase session.

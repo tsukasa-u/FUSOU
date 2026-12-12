@@ -181,6 +181,15 @@ pub fn wizard() -> Image<'static> {
     c.into_image()
 }
 
+/// Link / chain icon for FUSOU-WEB account linking
+pub fn link() -> Image<'static> {
+    let mut c = Canvas::new();
+    c.stroke_round_rect(11.0, 16.0, 5.5, 4.0, 3.5, 1.3, BRAND);
+    c.stroke_round_rect(21.0, 16.0, 5.5, 4.0, 3.5, 1.3, BRAND);
+    c.stroke_line(13.0, 16.0, 19.0, 16.0, 1.35, BRAND);
+    c.into_image()
+}
+
 /// License / info circle icon
 pub fn info() -> Image<'static> {
     let mut c = Canvas::new();
@@ -379,6 +388,7 @@ mod tests {
             game_monitor(),
             launch(),
             wizard(),
+            link(),
             info(),
             sliders(),
             config_file(),

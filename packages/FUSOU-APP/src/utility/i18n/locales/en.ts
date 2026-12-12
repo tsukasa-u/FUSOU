@@ -139,6 +139,12 @@ export const en = {
   "settings.confirm_sign_out_desc":
     "This clears cached local upload tokens on this device; they will be re-issued automatically on your next game login.",
   "settings.confirm_sign_out_btn": "Confirm Sign Out",
+  "settings.web_link_title": "Link FUSOU-WEB Account",
+  "settings.web_link_desc":
+    "Issue a one-time link code (valid for 5 minutes) and open FUSOU-WEB to associate your dataset with your Web account without polling.",
+  "settings.web_link_open_btn": "Open FUSOU-WEB",
+  "settings.web_link_copy_btn": "Copy Link Code",
+  "settings.web_linking": "Issuing...",
   "settings.cached_data_section": "Cached Game Data",
   "settings.load_all_title": "Load All Cached Data",
   "settings.load_all_desc":

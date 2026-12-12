@@ -142,6 +142,12 @@ export const ja: Record<TranslationKey, string> = {
   "settings.confirm_sign_out_desc":
     "この端末のアップロード用トークンを削除します。次回のゲームログイン時に自動で再発行されます。",
   "settings.confirm_sign_out_btn": "削除を実行",
+  "settings.web_link_title": "FUSOU-WEB アカウント連携",
+  "settings.web_link_desc":
+    "使い捨て連携コード（有効期限 5 分）を発行し、ブラウザで FUSOU-WEB を開いてアカウントと関連付けます。",
+  "settings.web_link_open_btn": "FUSOU-WEB を開く",
+  "settings.web_link_copy_btn": "連携コードをコピー",
+  "settings.web_linking": "発行中...",
   "settings.cached_data_section": "キャッシュ済みゲームデータ",
   "settings.load_all_title": "キャッシュデータを一括読込",
   "settings.load_all_desc":

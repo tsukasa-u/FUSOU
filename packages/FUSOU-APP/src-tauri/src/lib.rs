@@ -188,6 +188,7 @@ pub async fn run() {
             cmd::tauri_cmd::get_user_tokens,
             cmd::tauri_cmd::check_auth_session_health,
             cmd::tauri_cmd::force_local_sign_out,
+            cmd::tauri_cmd::create_web_link_code,
             cmd::tauri_cmd::perform_snapshot_sync,
             cmd::tauri_cmd::retry_pending_uploads_now,
             cmd::tauri_cmd::retry_pending_upload_item_now,
