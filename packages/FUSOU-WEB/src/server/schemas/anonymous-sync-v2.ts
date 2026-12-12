@@ -105,6 +105,12 @@ export const PendingSyncCompleteRequestSchema = z
   })
   .strict();
 
+export const LinkCodeClaimRequestSchema = z
+  .object({
+    link_code: z.string().min(1).max(128),
+  })
+  .strict();
+
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 export type RefreshRequest = z.infer<typeof RefreshRequestSchema>;
 export type RevokeRequest = z.infer<typeof RevokeRequestSchema>;

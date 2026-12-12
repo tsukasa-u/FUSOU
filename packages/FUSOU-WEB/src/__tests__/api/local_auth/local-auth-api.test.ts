@@ -429,7 +429,7 @@ describe("local_auth API handlers", () => {
         public_id: "11111111-1111-4111-8111-111111111111",
         updated_at: expect.any(String),
       },
-      { onConflict: "user_id,public_id" },
+      { onConflict: "public_id" },
     );
     expect(mockPendingDelete).toHaveBeenCalledWith(
       "token",
@@ -530,7 +530,7 @@ describe("local_auth API handlers", () => {
     expect(mockPendingMaybeSingle).toHaveBeenCalled();
     expect(mockAssociationUpsert).toHaveBeenCalledWith(
       expect.objectContaining({ user_id: "user-123" }),
-      { onConflict: "user_id,public_id" },
+      { onConflict: "public_id" },
     );
   });
 

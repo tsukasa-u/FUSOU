@@ -73,7 +73,7 @@ async function associatePendingSync(
         public_id: publicId,
         updated_at: new Date().toISOString(),
       },
-      { onConflict: "user_id,public_id" },
+      { onConflict: "public_id" },
     )
     .select("public_id")
     .maybeSingle();
