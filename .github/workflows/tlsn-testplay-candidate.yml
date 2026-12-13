@@ -242,6 +242,33 @@ jobs:
           RUSTUP_AUTO_INSTALL: "0"
           CC_wasm32_unknown_unknown: clang-18
 
+      - name: Report verified Worker WASM artifact digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { appendFile, readFile } from "node:fs/promises";
+          import { createHash } from "node:crypto";
+
+          const path = "packages/FUSOU-TLSN-VERIFICATION-WORKER/src/wasm/fusou_tlsn_verifier_bg.wasm";
+          const bytes = await readFile(path);
+          const sourceSha = process.env.GITHUB_SHA;
+          const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+          if (!sourceSha || !summaryPath) {
+            throw new Error("Missing GitHub source SHA or step summary path");
+          }
+
+          const report = [
+            "### Verified Worker verifier WASM",
+            "",
+            `- Source SHA: \`${sourceSha}\``,
+            `- Bytes: ${bytes.length}`,
+            `- SHA-256 (base64url): \`${createHash("sha256").update(bytes).digest("base64url")}\``,
+          ].join("\n");
+          console.log(report);
+          await appendFile(summaryPath, `${report}\n`);
+          NODE
+
       - name: Verify bounded Worker proof clients and replay collection
         run: |
           pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run typecheck
@@ -618,6 +645,8 @@ jobs:
               --manifest-path "$manifest" --test local_notary_interop -- --list
           )"
           required_tests=(
+            deferred_response_waits_for_origin_close_after_complete_http_write
+            upstream_connection_close_releases_large_response_and_preserves_complete_proof
             concurrent_same_grant_admission_has_one_origin_send_and_one_final_result
             finalized_parent_directory_sync_failure_hides_result_until_same_ledger_reopens
             foreign_live_grant_and_client_acceptance_are_rejected_after_one_origin_send
