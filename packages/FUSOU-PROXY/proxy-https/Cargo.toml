@@ -98,10 +98,6 @@ tokio-rustls = "0.26.4"
 [[example]]
 name = "example"
 
-[[example]]
-name = "separated_mpc_study"
-required-features = ["local-test-notary"]
-
 [[bin]]
 name = "tlsn-origin-probe"
 path = "src/bin/tlsn_origin_probe.rs"
