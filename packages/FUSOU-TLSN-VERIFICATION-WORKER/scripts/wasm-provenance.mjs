@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { lstat, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { basename, dirname, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, delimiter, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicToolEnvironment } from "./app-build-tool-environment.mjs";
 
-export const WASM_PROVENANCE_SCHEMA_VERSION = 3;
+export const WASM_PROVENANCE_SCHEMA_VERSION = 4;
 export const WASM_PROVENANCE_SCOPE = "fusou-tlsn-wasm-build-provenance";
 export const WASM_ARTIFACT_NAMES = Object.freeze([
   "fusou_tlsn_verifier.js",
@@ -45,17 +46,103 @@ function commandOutput(command, args, label, environment = process.env) {
   return result.stdout.trim();
 }
 
+function findExecutableCommandPath(command, environment = process.env) {
+  if (typeof command !== "string" || command.length === 0) throw new Error("executable command is required");
+  const commandHasPath = isAbsolute(command) || command.includes("/") || command.includes("\\");
+  const extensions = process.platform === "win32" && !extname(command)
+    ? (environment.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";")
+    : [""];
+  const candidates = commandHasPath
+    ? extensions.map((extension) => `${command}${extension}`)
+    : (environment.PATH ?? "").split(delimiter).filter(Boolean)
+      .flatMap((directory) => extensions.map((extension) => resolve(directory, `${command}${extension}`)));
+  for (const candidate of candidates) {
+    try {
+      accessSync(candidate, process.platform === "win32" ? undefined : constants.X_OK);
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      continue;
+    }
+  }
+  throw new Error(`executable is unavailable: ${command}`);
+}
+
+export function resolveExecutablePath(command, environment = process.env) {
+  return realpathSync(findExecutableCommandPath(command, environment));
+}
+
+export function wasmBuildContext({
+  workerDirectory = resolve(MODULE_DIRECTORY, ".."),
+  environment = process.env,
+} = {}) {
+  const repositoryRoot = resolve(workerDirectory, "../..");
+  const verifierDirectory = resolve(workerDirectory, "../FUSOU-TLSN-VERIFIER");
+  const homeDirectory = resolve(verifierDirectory, environment.HOME ?? homedir());
+  const cargoHome = resolve(verifierDirectory, environment.CARGO_HOME || resolve(homeDirectory, ".cargo"));
+  const cargoTargetDirectory = resolve(verifierDirectory, environment.CARGO_TARGET_DIR || "target");
+  const rustflags = [`--remap-path-prefix=${cargoHome}=/fusou/cargo-home`];
+  return {
+    repository_root: repositoryRoot,
+    cargo_home: cargoHome,
+    cargo_target_directory: cargoTargetDirectory,
+    rustflags,
+  };
+}
+
+function executableIdentity(path, version, { commandPath } = {}) {
+  const resolvedPath = resolveExecutablePath(path);
+  const identity = {
+    path: resolvedPath,
+    sha256: sha256(readFileSync(resolvedPath)),
+    version,
+  };
+  if (commandPath) {
+    const resolvedCommandPath = resolveExecutablePath(commandPath);
+    identity.command_path = commandPath;
+    identity.command_sha256 = sha256(readFileSync(resolvedCommandPath));
+  }
+  return identity;
+}
+
+function rustToolchainBinaries(environment) {
+  const rustcCommandPath = findExecutableCommandPath("rustc", environment);
+  const cargoCommandPath = findExecutableCommandPath("cargo", environment);
+  const rustcVersion = commandOutput(rustcCommandPath, ["--version", "--verbose"], "rustc", environment);
+  const rustcSysroot = commandOutput(rustcCommandPath, ["--print", "sysroot"], "rustc sysroot", environment);
+  const host = rustcVersion.match(/^host: (.+)$/m)?.[1];
+  if (!host) throw new Error("rustc host triple is unavailable");
+  const rustcPath = resolveExecutablePath(resolve(rustcSysroot, "bin/rustc"), environment);
+  const cargoPath = resolveExecutablePath(resolve(rustcSysroot, "bin/cargo"), environment);
+  const rustLldPath = resolveExecutablePath(resolve(rustcSysroot, "lib/rustlib", host, "bin/rust-lld"), environment);
+  return {
+    rustc: executableIdentity(rustcPath, rustcVersion, { commandPath: rustcCommandPath }),
+    cargo: executableIdentity(cargoPath, commandOutput(cargoCommandPath, ["--version"], "cargo", environment),
+      { commandPath: cargoCommandPath }),
+    rust_lld: executableIdentity(rustLldPath, commandOutput(rustLldPath, ["-flavor", "wasm", "--version"], "rust-lld", environment)),
+    rustc_command_path: rustcCommandPath,
+    cargo_command_path: cargoCommandPath,
+  };
+}
+
 export function findWasmCompiler(environment = process.env) {
-  if (environment.CC_wasm32_unknown_unknown) return environment.CC_wasm32_unknown_unknown;
+  if (environment.CC_wasm32_unknown_unknown) {
+    return resolveExecutablePath(environment.CC_wasm32_unknown_unknown, environment);
+  }
   for (const candidate of ["clang", "clang-18", "clang-17"]) {
-    const result = spawnSync(candidate, ["--version"], { stdio: "ignore", env: publicToolEnvironment(environment) });
-    if (!result.error && result.status === 0) return candidate;
+    try {
+      const path = resolveExecutablePath(candidate, environment);
+      const result = spawnSync(path, ["--version"], { stdio: "ignore", env: publicToolEnvironment(environment) });
+      if (!result.error && result.status === 0) return path;
+    } catch {
+      continue;
+    }
   }
   return undefined;
 }
 
 export function wasmCompilerFlags(compiler, environment = process.env) {
-  const result = spawnSync(compiler, ["-print-resource-dir"], { encoding: "utf8", env: publicToolEnvironment(environment) });
+  const path = resolveExecutablePath(compiler, environment);
+  const result = spawnSync(path, ["-print-resource-dir"], { encoding: "utf8", env: publicToolEnvironment(environment) });
   if (result.error || result.status !== 0) throw new Error("wasm Clang resource directory is unavailable");
   const resourceDirectory = result.stdout.trim();
   const flags = ["--target=wasm32-unknown-unknown"];
@@ -64,9 +151,9 @@ export function wasmCompilerFlags(compiler, environment = process.env) {
   return flags.join(" ").trim();
 }
 
-export function resolveWasmPackCommand(workerDirectory) {
+export function resolveWasmPackCommand(workerDirectory, environment = process.env) {
   const local = resolve(workerDirectory, "../../node_modules/.bin", process.platform === "win32" ? "wasm-pack.cmd" : "wasm-pack");
-  return existsSync(local) ? local : "wasm-pack";
+  return resolveExecutablePath(existsSync(local) ? local : "wasm-pack", environment);
 }
 
 function listTrackedFiles(directory, repositoryRoot) {
@@ -142,25 +229,61 @@ export function collectWasmToolchain({
   environment = process.env,
   effectiveCompilerFlags,
 } = {}) {
-  const wasmPack = resolveWasmPackCommand(workerDirectory);
-  const compiler = findWasmCompiler(environment);
-  if (!compiler) throw new Error("wasm-capable Clang compiler is unavailable");
-  const compilerFlags = effectiveCompilerFlags ?? wasmCompilerFlags(compiler, environment);
+  const buildContext = wasmBuildContext({ workerDirectory, environment });
   const toolEnvironment = {
     ...publicToolEnvironment(environment),
+    CARGO_HOME: buildContext.cargo_home,
+    CARGO_TARGET_DIR: buildContext.cargo_target_directory,
+    CARGO_ENCODED_RUSTFLAGS: buildContext.rustflags.join("\x1f"),
+    CARGO_NET_OFFLINE: "true",
     RUSTUP_TOOLCHAIN: environment.RUSTUP_TOOLCHAIN ?? "1.95.0",
   };
+  const wasmPack = resolveWasmPackCommand(workerDirectory, toolEnvironment);
+  const compiler = findWasmCompiler(environment);
+  if (!compiler) throw new Error("wasm-capable Clang compiler is unavailable");
+  const compilerPath = resolveExecutablePath(compiler, toolEnvironment);
+  const compilerFlags = effectiveCompilerFlags ?? wasmCompilerFlags(compilerPath, toolEnvironment);
+  const rustTools = rustToolchainBinaries(toolEnvironment);
+  const wasmPackVersion = commandOutput(wasmPack, ["--version"], "wasm-pack", toolEnvironment);
+  const wasmBindgenCommandPath = findExecutableCommandPath("wasm-bindgen", toolEnvironment);
+  const wasmOptCommandPath = findExecutableCommandPath("wasm-opt", toolEnvironment);
+  const wasmBindgenPath = resolveExecutablePath(wasmBindgenCommandPath, toolEnvironment);
+  const wasmOptPath = resolveExecutablePath(wasmOptCommandPath, toolEnvironment);
+  const clangVersion = commandOutput(compilerPath, ["--version"], "Clang", toolEnvironment);
+  const nodePath = resolveExecutablePath(process.execPath, toolEnvironment);
   return {
     target: "wasm32-unknown-unknown",
     profile: "release",
     cargo_net_offline: true,
     wasm_pack_arguments: WASM_BUILD_ARGUMENTS,
-    rustc: commandOutput("rustc", ["--version", "--verbose"], "rustc", toolEnvironment),
-    wasm_pack: commandOutput(wasmPack, ["--version"], "wasm-pack", toolEnvironment),
-    wasm_bindgen: commandOutput("wasm-bindgen", ["--version"], "wasm-bindgen", toolEnvironment),
-    wasm_opt: commandOutput("wasm-opt", ["--version"], "wasm-opt", toolEnvironment),
-    clang_name: basename(compiler),
-    clang: commandOutput(compiler, ["--version"], "Clang", toolEnvironment).split("\n")[0],
+    rustup_toolchain: toolEnvironment.RUSTUP_TOOLCHAIN,
+    build_context: {
+      repository_root: buildContext.repository_root,
+      cargo_home: buildContext.cargo_home,
+      cargo_target_directory: buildContext.cargo_target_directory,
+      rustflags: buildContext.rustflags,
+    },
+    tool_binaries: {
+      node: executableIdentity(nodePath, commandOutput(nodePath, ["--version"], "Node.js", toolEnvironment)),
+      cargo: { ...rustTools.cargo, command_path: rustTools.cargo_command_path },
+      rustc: { ...rustTools.rustc, command_path: rustTools.rustc_command_path },
+      rust_lld: rustTools.rust_lld,
+      wasm_pack: executableIdentity(wasmPack, wasmPackVersion),
+      wasm_bindgen: executableIdentity(wasmBindgenPath,
+        commandOutput(wasmBindgenCommandPath, ["--version"], "wasm-bindgen", toolEnvironment),
+        { commandPath: wasmBindgenCommandPath }),
+      wasm_opt: executableIdentity(wasmOptPath,
+        commandOutput(wasmOptCommandPath, ["--version"], "wasm-opt", toolEnvironment),
+        { commandPath: wasmOptCommandPath }),
+      clang: executableIdentity(compilerPath, clangVersion),
+    },
+    rustc: rustTools.rustc.version,
+    wasm_pack: wasmPackVersion,
+    wasm_bindgen: commandOutput(wasmBindgenPath, ["--version"], "wasm-bindgen", toolEnvironment),
+    wasm_opt: commandOutput(wasmOptPath, ["--version"], "wasm-opt", toolEnvironment),
+    clang_name: basename(compilerPath),
+    clang: clangVersion.split("\n")[0],
+    clang_flags: compilerFlags,
     cflags_sha256: sha256(Buffer.from(compilerFlags, "utf8")),
   };
 }

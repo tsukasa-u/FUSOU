@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { publicToolEnvironment } from "./app-build-tool-environment.mjs";
 import { findWasmCompiler, resolveWasmPackCommand, wasmCompilerFlags, collectWasmSourceInputs,
-  writeWasmArtifactProvenance, WASM_BUILD_ARGUMENTS } from "./wasm-provenance.mjs";
+  wasmBuildContext, writeWasmArtifactProvenance, WASM_BUILD_ARGUMENTS } from "./wasm-provenance.mjs";
 
 export async function buildWorkerWasm({
   expectedSourceSha, executionAllowed = false, environment = process.env,
@@ -16,7 +16,11 @@ export async function buildWorkerWasm({
     throw new Error("exact release source SHA and Rust toolchain are required");
   }
   const repositoryRoot = resolve(workerDirectory, "../..");
+  const buildContext = wasmBuildContext({ workerDirectory, environment });
   const cleanEnvironment = { ...publicToolEnvironment(environment), RUSTUP_TOOLCHAIN: environment.RUSTUP_TOOLCHAIN,
+    CARGO_HOME: buildContext.cargo_home,
+    CARGO_TARGET_DIR: buildContext.cargo_target_directory,
+    CARGO_ENCODED_RUSTFLAGS: buildContext.rustflags.join("\x1f"),
     CARGO_NET_OFFLINE: "true", RUSTUP_AUTO_INSTALL: "0" };
   const head = () => {
     const result = run("git", ["rev-parse", "HEAD"], { cwd: repositoryRoot, encoding: "utf8", env: cleanEnvironment });
@@ -26,7 +30,7 @@ export async function buildWorkerWasm({
   };
   head();
   const before = await collectInputs({ workerDirectory });
-  const wasmPack = resolvePack(workerDirectory);
+  const wasmPack = resolvePack(workerDirectory, cleanEnvironment);
   const version = run(wasmPack, ["--version"], { env: cleanEnvironment, stdio: "ignore" });
   if (version.error || version.status !== 0) throw new Error("wasm-pack is unavailable");
   const compiler = findCompiler(environment);

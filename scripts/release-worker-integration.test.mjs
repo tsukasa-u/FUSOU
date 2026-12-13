@@ -111,7 +111,7 @@ test("historical APPROVED marker is not authority without externally supplied ex
   await assert.rejects(resolvePinnedProductionTargets({ ...options, approvalPin: "a".repeat(43) }), /independent pins/);
 });
 
-for (const mutation of ["source", "dirty", "compiler", "flags", "bytes", "missing", "bundle"]) {
+for (const mutation of ["source", "dirty", "compiler", "flags", "tool-binary", "bytes", "missing", "bundle"]) {
   test(`raw WASM proof rejects ${mutation} mismatch without running WASM`, () => {
     const f = wasmFixture(sourceSha), options = { sourceSha, sourceInputs: structuredClone(f.provenance.source_inputs),
       toolchain: structuredClone(f.toolchain), artifactBytes: new Map(f.artifacts), modules: new Map(f.modules) };
@@ -121,6 +121,7 @@ for (const mutation of ["source", "dirty", "compiler", "flags", "bytes", "missin
     if (mutation === "dirty") provenance.source_tree_status = "DIRTY";
     if (mutation === "compiler") options.toolchain.rustc = "foreign compiler";
     if (mutation === "flags") options.toolchain.cflags_sha256 = "b".repeat(43);
+    if (mutation === "tool-binary") options.toolchain.tool_binaries.rustc.sha256 = "b".repeat(43);
     if (mutation === "bytes") options.artifactBytes.set("fusou_tlsn_verifier.js", Buffer.from("modified"));
     if (mutation === "missing") options.artifactBytes.delete("fusou_tlsn_verifier_bg.wasm.d.ts");
     if (mutation === "bundle") options.modules.set("verifier.wasm", Buffer.from("foreign binary"));
@@ -157,6 +158,10 @@ test("mocked WASM recipe records offline locked flags and removes secret-bearing
   const compile = f.calls.find((call) => call.argv[0] === "build");
   assert.deepEqual(compile.argv.slice(-2), ["--", "--locked"]);
   assert.equal(compile.options.env.CARGO_NET_OFFLINE, "true");
+  assert.ok(compile.options.env.CARGO_HOME);
+  assert.ok(compile.options.env.CARGO_TARGET_DIR);
+  assert.equal(compile.options.env.CARGO_ENCODED_RUSTFLAGS,
+    `--remap-path-prefix=${compile.options.env.CARGO_HOME}=/fusou/cargo-home`);
   for (const key of ["GITHUB_TOKEN", "NODE_OPTIONS", "FUSOU_RESULT_PRIVATE_KEY"]) assert.equal(compile.options.env[key], undefined);
 });
 for (const mutation of ["head", "failure", "changed", "dirty"]) {

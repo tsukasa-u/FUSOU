@@ -8,6 +8,7 @@
   "scripts": {
     "build:wasm": "node scripts/build-wasm.mjs",
     "verify:wasm-provenance": "node scripts/verify-wasm-provenance.mjs",
+    "test:wasm-provenance": "node --test scripts/wasm-provenance.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -21,7 +21,8 @@ export function workerSourceFixture() {
   const files = new Map(WORKER_SOURCE_PATHS.map((path) => [path, Buffer.from(`// synthetic source snapshot: ${path}\n`)]));
   files.set("package.json", jsonBytes({ packageManager: "pnpm@10.0.0" }));
   files.set(`${WORKER_ROOT}/package.json`, jsonBytes({ main: "src/index.ts", scripts: { "build:wasm": "node scripts/build-wasm.mjs",
-    "verify:wasm-provenance": "node scripts/verify-wasm-provenance.mjs", typecheck: "tsc --noEmit" },
+    "verify:wasm-provenance": "node scripts/verify-wasm-provenance.mjs",
+    "test:wasm-provenance": "node --test scripts/wasm-provenance.test.mjs", typecheck: "tsc --noEmit" },
     dependencies: { hono: "4.12.34", zod: "3.24.0" }, devDependencies: { wrangler: "4.78.0" } }));
   files.set(`${WORKER_ROOT}/wrangler.toml`, Buffer.from('main = "src/index.ts"\n'));
   return files;
@@ -29,10 +30,28 @@ export function workerSourceFixture() {
 export function wasmFixture(sourceSha) {
   const artifacts = new Map(WASM_ARTIFACT_NAMES.map((name) => [name, name.endsWith(".wasm") ?
     Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]) : Buffer.from(`// synthetic generated ${name}\n`)]));
+  const binaryIdentity = (name, { commandPath = false } = {}) => {
+    const identity = { path: `/synthetic/toolchain/${name}`, sha256: sha256(Buffer.from(name)), version: `synthetic ${name}` };
+    if (commandPath) {
+      identity.command_path = `/synthetic/toolchain/${name}-command`;
+      identity.command_sha256 = identity.sha256;
+    }
+    return identity;
+  };
   const toolchain = { target: "wasm32-unknown-unknown", profile: "release", cargo_net_offline: true,
     wasm_pack_arguments: WASM_BUILD_ARGUMENTS,
+    rustup_toolchain: "1.98.1",
+    build_context: { repository_root: "/synthetic/source", cargo_home: "/synthetic/cargo-home",
+      cargo_target_directory: "/synthetic/target", rustflags: ["--remap-path-prefix=/synthetic/cargo-home=/fusou/cargo-home"] },
+    tool_binaries: { node: binaryIdentity("node"),
+      cargo: binaryIdentity("cargo", { commandPath: true }),
+      rustc: binaryIdentity("rustc", { commandPath: true }),
+      rust_lld: binaryIdentity("rust-lld"), wasm_pack: binaryIdentity("wasm-pack"),
+      wasm_bindgen: binaryIdentity("wasm-bindgen", { commandPath: true }),
+      wasm_opt: binaryIdentity("wasm-opt", { commandPath: true }), clang: binaryIdentity("clang") },
     rustc: "synthetic rustc", wasm_pack: "synthetic wasm-pack", wasm_bindgen: "synthetic wasm-bindgen",
     wasm_opt: "synthetic wasm-opt", clang_name: "synthetic clang", clang: "synthetic compiler version",
+    clang_flags: "--target=wasm32-unknown-unknown",
     cflags_sha256: sha256(Buffer.from("synthetic flags")) };
   const provenance = createWasmArtifactProvenance({ sourceCommitSha: sourceSha, sourceTreeStatus: "CLEAN",
     sourceInputs: [{ path: "packages/FUSOU-TLSN-VERIFIER/Cargo.toml", sha256: sha256(Buffer.from("synthetic verifier manifest")) }],
