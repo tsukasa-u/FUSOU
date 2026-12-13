@@ -22,6 +22,8 @@ export const WORKER_SOURCE_PATHS = Object.freeze([
     "src/production-result-contract.mjs", "src/production-result-contract.d.mts", "src/text-module.d.ts",
     "src/archive-readback.mjs", "src/archive-readback.d.mts",
     "src/archive-catalog.mjs", "src/archive-catalog.d.mts",
+    "src/archive-result-reference.mjs", "src/archive-result-reference.d.mts",
+    "src/archive-storage.mjs", "src/archive-storage.d.mts",
     "src/archive-http-contract.mjs", "src/archive-http.mjs", "src/archive-http.d.mts", "src/archive-oidc.mjs",
     "src/archive-oidc-claims.mjs",
     "scripts/build-wasm.mjs", "scripts/verify-wasm-provenance.mjs", "scripts/wasm-provenance.mjs", "scripts/app-build-tool-environment.mjs",
@@ -31,6 +33,13 @@ const sourcePaths = new Set([...WORKER_SOURCE_PATHS, "packages/FUSOU-APP/src-tau
 export function inspectWorkerImports(files) {
   const codeFiles = Object.fromEntries([...files].filter(([path]) => path.startsWith(`${WORKER_ROOT}/`) &&
     /\.(?:ts|mjs)$/.test(path) && !/\.d\.(?:mts|ts)$/.test(path)).map(([path, bytes]) => [path, Buffer.from(bytes).toString("utf8")]));
+  const configRaw = files.get(`${WORKER_ROOT}/wrangler.toml`);
+  requireRelease(configRaw instanceof Uint8Array, "Worker config missing for import closure");
+  const config = Buffer.from(configRaw).toString("utf8");
+  const compatibilityDate = config.match(/^compatibility_date\s*=\s*"(\d{4}-\d{2}-\d{2})"\s*$/m)?.[1];
+  const compatibilityFlags = config.match(/^compatibility_flags\s*=\s*\[([\s\S]*?)\]/m)?.[1] ?? "";
+  const nodeZlibAvailable = /["']nodejs_compat["']/.test(compatibilityFlags) ||
+    (compatibilityDate !== undefined && compatibilityDate >= "2026-08-04");
   const parsed = spawnSync(process.execPath, ["--no-warnings", "--experimental-vm-modules",
     fileURLToPath(new URL("./release-worker-imports.mjs", import.meta.url))], {
     input: JSON.stringify(codeFiles), encoding: "utf8", timeout: 15_000, maxBuffer: 256 * 1024,
@@ -41,8 +50,10 @@ export function inspectWorkerImports(files) {
   const generated = new Set([`${WORKER_ROOT}/src/wasm/fusou_tlsn_verifier.js`, `${WORKER_ROOT}/src/wasm/fusou_tlsn_verifier_bg.wasm`]);
   for (const [path, imports] of Object.entries(dependencies)) for (const specifier of imports) {
     if (!specifier.startsWith(".")) {
+      const supportedWorkerNodeImport = path.startsWith(`${WORKER_ROOT}/src/`) &&
+        specifier === "node:zlib" && nodeZlibAvailable;
       requireRelease(specifier === "cloudflare:workers" || path.startsWith(`${WORKER_ROOT}/scripts/`) && specifier.startsWith("node:") ||
-        Object.hasOwn(pkg.dependencies, specifier), "undeclared Worker runtime package");
+        supportedWorkerNodeImport || Object.hasOwn(pkg.dependencies, specifier), "undeclared Worker runtime package");
       continue;
     }
     const target = posix.normalize(posix.join(posix.dirname(path), specifier));

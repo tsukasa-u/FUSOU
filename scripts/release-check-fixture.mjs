@@ -24,7 +24,7 @@ export function workerSourceFixture() {
     "verify:wasm-provenance": "node scripts/verify-wasm-provenance.mjs",
     "test:wasm-provenance": "node --test scripts/wasm-provenance.test.mjs", typecheck: "tsc --noEmit" },
     dependencies: { hono: "4.12.34", zod: "3.24.0" }, devDependencies: { wrangler: "4.78.0" } }));
-  files.set(`${WORKER_ROOT}/wrangler.toml`, Buffer.from('main = "src/index.ts"\n'));
+  files.set(`${WORKER_ROOT}/wrangler.toml`, Buffer.from('main = "src/index.ts"\ncompatibility_date = "2026-09-07"\n'));
   return files;
 }
 export function wasmFixture(sourceSha) {

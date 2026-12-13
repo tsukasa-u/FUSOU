@@ -40,7 +40,7 @@ test("restored actual source has a parse-only closed import graph; semantics and
     files.set(path, bytes);
   }
   assert.deepEqual(Object.keys(JSON.parse(files.get(`${WORKER_ROOT}/package.json`)).scripts).sort(),
-    ["build:wasm", "typecheck", "verify:wasm-provenance"]);
+    ["build:wasm", "test:wasm-provenance", "typecheck", "verify:wasm-provenance"]);
   files.delete(`${WORKER_ROOT}/src/binding_authority.ts`);
   assert.deepEqual(inspectWorkerSource(files, sourceSha).missing_paths, [`${WORKER_ROOT}/src/binding_authority.ts`]);
 });
@@ -209,29 +209,36 @@ async function archiveFunctions() {
   const path = `${WORKER_ROOT}/src/result_archive.ts`;
   const source = stripTypeScriptTypes((await read(path)).toString(), { mode: "strip" })
     .replace('"./archive-readback.mjs"', JSON.stringify(new URL(`${WORKER_ROOT}/src/archive-readback.mjs`, root).href))
-    .replace('"./archive-catalog.mjs"', JSON.stringify(new URL(`${WORKER_ROOT}/src/archive-catalog.mjs`, root).href));
+    .replace('"./archive-catalog.mjs"', JSON.stringify(new URL(`${WORKER_ROOT}/src/archive-catalog.mjs`, root).href))
+    .replace('"./archive-result-reference.mjs"', JSON.stringify(new URL(`${WORKER_ROOT}/src/archive-result-reference.mjs`, root).href))
+    .replace('"./archive-storage.mjs"', JSON.stringify(new URL(`${WORKER_ROOT}/src/archive-storage.mjs`, root).href));
   return import("data:text/javascript," + encodeURIComponent(source));
 }
-test("archive persistence checks actual readback generation, authority metadata, bytes and explicit cleanup failures", async () => {
+test("archive persistence checks readback identity and never deletes an unreconciled generation", async () => {
   const { persistAndVerifyResultArchive: persist } = await archiveFunctions(), bytes = Buffer.from("synthetic result");
-  for (const mutation of ["none", "version", "metadata", "bytes", "cleanup"]) {
-    let deletes = 0;
+  for (const mutation of ["none", "version", "metadata", "bytes"]) {
+    let deletes = 0, writtenMetadata;
     const metadata = archiveCustomMetadata("result", archiveContext);
     const bucket = { put: async (key, raw, options) => {
-      assert.deepEqual(options.customMetadata, metadata); assert.deepEqual(raw, bytes);
+      assert.deepEqual(Object.fromEntries(Object.keys(metadata).map((name) => [name, options.customMetadata[name]])), metadata);
+      assert.deepEqual(raw, bytes);
+      writtenMetadata = options.customMetadata;
       return { version: "written" };
-    }, get: async () => ({ version: mutation === "version" ? "foreign" : "written",
-      customMetadata: mutation === "metadata" ? {} : metadata,
-      arrayBuffer: async () => mutation === "bytes" || mutation === "cleanup" ? Buffer.from("corrupt") : bytes }),
+    }, get: async () => {
+      const readback = mutation === "bytes" ? Buffer.from("corrupt") : bytes;
+      return { version: mutation === "version" ? "foreign" : "written", size: readback.byteLength,
+        customMetadata: mutation === "metadata" ? {} : writtenMetadata, arrayBuffer: async () => readback };
+    },
     delete: async () => { deletes++; if (mutation === "cleanup") throw new Error("cleanup failed"); } };
     const call = () => persist(bucket, `tlsn-verification/${archiveContext.verification_attempt_id}/result.json`, bytes, sha256(bytes), archiveContext);
     if (mutation === "none") await call();
-    else await assert.rejects(call(), (error) => mutation === "cleanup" ? error instanceof AggregateError && error.errors.length === 2 :
-      /archive verification failed/.test(error.message));
-    assert.equal(deletes, ["none", "version"].includes(mutation) ? 0 : 1);
+    else await assert.rejects(call(), /archive verification failed/);
+    assert.equal(deletes, 0);
   }
   let deleted = false;
-  await persist({ put: async () => undefined, get: async () => ({ arrayBuffer: async () => bytes }), delete: async () => { deleted = true; } },
+  await persist({ put: async () => undefined,
+    get: async () => ({ size: bytes.byteLength, arrayBuffer: async () => bytes }),
+    delete: async () => { deleted = true; } },
     "legacy-object", bytes, sha256(bytes));
   assert.equal(deleted, false);
 });
@@ -239,7 +246,8 @@ test("R2 readback adapter uses observed metadata and independent capture resolve
   let calls = 0, seen;
   const bytes = Buffer.from("synthetic readback"), metadata = archiveCustomMetadata("result", archiveContext);
   const adapter = createR2ArchiveReadbackBackend({ backendId: "synthetic-r2",
-    bucket: { get: async () => { calls++; return { version: "actual-version", customMetadata: metadata, arrayBuffer: async () => bytes }; } },
+    bucket: { get: async () => { calls++; return { version: "actual-version", size: bytes.byteLength, customMetadata: metadata,
+      arrayBuffer: async () => bytes }; } },
     resolveCapture: async (identity) => { seen = identity; return "independent-capture"; } });
   const observed = await adapter.get({ object_key: "actual-key", session_id: "candidate-self-claim", version_id: "candidate-version" });
   assert.equal(calls, 1); assert.equal(observed.session_id, archiveContext.session_id);

@@ -1255,77 +1255,21 @@ mod tests {
                 &session_authority_public_key,
             )
             .unwrap();
-        let sparse_authenticated = sparse_transcript
-            .verify_require_info_sparse_with_session_extension(&profile, &ParserLimits::default())
-            .unwrap();
-        assert_eq!(sparse_authenticated.verified_member_id(), "16189463");
-        assert!(sparse_authenticated.response_transcript_sha256().is_none());
-        let session_context = sparse_authenticated
-            .session_context()
-            .expect("Notary-authenticated Session context");
-        assert_eq!(
-            session_context.grant,
-            fusou_tlsn_verifier::session_context::SessionContextGrant::parse(
-                &expected_session_context_grant
+        let sparse_verification = sparse_transcript
+            .verify_require_info_sparse_with_session_extension(&profile, &ParserLimits::default());
+        assert!(matches!(
+            sparse_verification,
+            Err(
+                fusou_tlsn_verifier::tlsn_alpha15::Alpha15AdapterError::Parser(
+                    fusou_tlsn_verifier::VerifierError::SparseProfileUnsupported(
+                        "TLSN range disclosures cannot prove an undisclosed JSON value"
+                    )
+                )
             )
-            .unwrap()
-        );
-        assert_eq!(
-            session_context.acceptance.policy_id(),
-            fusou_tlsn_verifier::session_context::NOTARY_SESSION_CONTEXT_POLICY_ID
-        );
-        assert!(
-            session_context.acceptance.validated_at_ms() >= session_context.grant.issued_at_ms()
-        );
-        assert!(
-            session_context.acceptance.validated_at_ms() < session_context.grant.expires_at_ms()
-        );
-        assert!(
-            sparse_authenticated
-                .revealed_response_ranges()
-                .iter()
-                .map(|range| range.length)
-                .sum::<u64>()
-                < sparse_authenticated.response_transcript_size()
-        );
-        let sparse_presentation_sha256 =
-            fusou_tlsn_verifier::sparse_result::presentation_sha256(sparse_presentation);
-        let mut sparse_result =
-            fusou_tlsn_verifier::sparse_result::SparseVerifierResult::from_authenticated(
-                &sparse_authenticated,
-                [0x55; 32],
-                "synthetic-verifier-v1".to_owned(),
-                "synthetic-notary-v1".to_owned(),
-                *sparse_transcript.notary_key_sha256(),
-                sparse_presentation_sha256,
-                None,
-                None,
-                "11111111-1111-4111-8111-111111111111".to_owned(),
-                SYNTHETIC_DEVICE_ID.to_owned(),
-                *session_context.grant.device_challenge(),
-                [0; 64],
-            )
-            .unwrap();
-        let result_key_pair = Ed25519KeyPair::from_seed_unchecked(&[0x61; 32]).unwrap();
-        let result_signature = result_key_pair.sign(&sparse_result.signing_bytes().unwrap());
-        sparse_result
-            .signature
-            .copy_from_slice(result_signature.as_ref());
-        let parsed_sparse_result =
-            fusou_tlsn_verifier::sparse_result::parse_sparse_verifier_result(
-                sparse_result.canonical_json().unwrap().as_bytes(),
-                &ParserLimits::default(),
-            )
-            .unwrap();
-        ring::signature::UnparsedPublicKey::new(
-            &ring::signature::ED25519,
-            result_key_pair.public_key().as_ref(),
-        )
-        .verify(
-            &parsed_sparse_result.signing_bytes().unwrap(),
-            &parsed_sparse_result.signature,
-        )
-        .unwrap();
+        ));
+        if sparse_mode {
+            return;
+        }
 
         if !sparse_mode {
             let complete_presentation = evidence
@@ -1342,11 +1286,18 @@ mod tests {
             let complete_authenticated = complete_transcript
                 .verify_require_info_with_session_extension(&profile, &ParserLimits::default())
                 .unwrap();
-            let complete_device_challenge = *complete_authenticated
+            let complete_session_context = complete_authenticated
                 .session_context()
-                .expect("Notary-authenticated Session context")
-                .grant
-                .device_challenge();
+                .expect("Notary-authenticated Session context");
+            assert_eq!(
+                complete_session_context.grant,
+                fusou_tlsn_verifier::session_context::SessionContextGrant::parse(
+                    &expected_session_context_grant
+                )
+                .unwrap()
+            );
+            let complete_device_challenge = *complete_session_context.grant.device_challenge();
+            let result_key_pair = Ed25519KeyPair::from_seed_unchecked(&[0x61; 32]).unwrap();
             let mut complete_result = complete_authenticated
                 .into_verifier_result(
                     [0x55; 32],

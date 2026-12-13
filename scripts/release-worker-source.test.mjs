@@ -25,6 +25,18 @@ test("source presence is not runtime semantics or a generated bundle", () => {
   f.args.sourceFiles.delete(`${WORKER_ROOT}/src/index.ts`);
   assert.deepEqual(inspectWorkerSource(f.args.sourceFiles, sourceSha).missing_paths, [`${WORKER_ROOT}/src/index.ts`]);
 });
+test("Worker zlib import requires a compatibility date or flag that enables Node.js APIs", () => {
+  const f = setup(), path = `${WORKER_ROOT}/src/archive-storage.mjs`;
+  f.args.sourceFiles.set(path, Buffer.from('import { createBrotliCompress } from "node:zlib";\n'));
+  const configPath = `${WORKER_ROOT}/wrangler.toml`;
+  f.args.sourceFiles.set(configPath, Buffer.from('main = "src/index.ts"\ncompatibility_date = "2026-09-07"\n'));
+  assert.equal(inspectWorkerSource(f.args.sourceFiles, sourceSha).status, "SOURCE_INPUTS_PRESENT");
+  f.args.sourceFiles.set(configPath, Buffer.from('main = "src/index.ts"\ncompatibility_date = "2026-08-03"\n'));
+  assert.throws(() => inspectWorkerSource(f.args.sourceFiles, sourceSha), /undeclared Worker runtime package/);
+  f.args.sourceFiles.set(configPath, Buffer.from(
+    'main = "src/index.ts"\ncompatibility_date = "2026-08-03"\ncompatibility_flags = ["nodejs_compat"]\n'));
+  assert.equal(inspectWorkerSource(f.args.sourceFiles, sourceSha).status, "SOURCE_INPUTS_PRESENT");
+});
 test("missing source and absent execution authorization never call the executor", async () => {
   const f = setup(); let called = false;
   const executeRecipe = async () => { called = true; throw new Error("must not execute"); };

@@ -467,7 +467,7 @@ jobs:
           RUSTUP_TOOLCHAIN: "1.98.1"
           RUSTUP_AUTO_INSTALL: "0"
 
-      - name: Run required synthetic TLSN, handler, and persistent Notary tests
+      - name: Run synthetic TLSN, sparse fail-closed, handler, and persistent Notary tests
         shell: bash
         run: |
           set -euo pipefail
