@@ -486,7 +486,7 @@ async function loadProductionWorkerReferenceInputs({ cfg, fromConfig, cloudflare
 
 async function buildProductionCandidate({
   cfg, fromConfig, cloudflare, transport, trustedSigner, current, predecessor,
-  nextEpoch, now,
+  nextEpoch, now, mode,
 }) {
   const referenceInputs = await loadProductionWorkerReferenceInputs({
     cfg,
@@ -496,6 +496,7 @@ async function buildProductionCandidate({
   });
   const { environment, publicManifest } = referenceInputs;
   const approved = approvedProductionRelease(environment, undefined, publicManifest, referenceInputs);
+  assertRuntimeConfigReleaseScope(mode, approved.context);
   if (approved.context.git_commit_sha !== authority.sourceSha) throw new Error("Verification Worker source differs from the approved testplay release");
   const reference = await acquireAppWorkerReference(referenceInputs);
   const manifestAuthorityDelegationRaw = await readFile(fromConfig("manifestDelegation"));
@@ -546,6 +547,12 @@ async function buildProductionCandidate({
       approvedConfigurationSha256,
     },
   };
+}
+
+export function assertRuntimeConfigReleaseScope(mode, releaseContext) {
+  if (mode !== "--check" && releaseContext?.deployment_method === "operator-wrangler-v2") {
+    throw new Error("Worker-only cross-revision evidence cannot authorize Runtime Config preparation or application");
+  }
 }
 
 async function createProductionSignerProvider(candidate, fromConfig) {
@@ -981,6 +988,14 @@ async function applyPreparedMigration({
       now,
       { approvalAuthority: dependencies.approvalAuthority ?? authority },
     );
+    const workerReferenceRaw = savedInfo.independentInputs.worker_reference_raw;
+    let workerReference;
+    try {
+      workerReference = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(workerReferenceRaw)));
+    } catch {
+      throw new Error("Prepared Worker reference is not valid UTF-8 JSON");
+    }
+    assertRuntimeConfigReleaseScope("--apply", workerReference.release_context);
     await verifyWorkerReference(savedInfo.independentInputs);
     await verifyCandidate({
       envelopeRaw: savedInfo.manifest,
@@ -1165,6 +1180,7 @@ async function refreshRuntimeConfigCore(configPath, mode, {
     },
     nextEpoch,
     now,
+    mode,
   });
   candidate.trustedSigner = trustedSigner;
   verifyTlsnRuntimeConfigManifestDelegation({

@@ -7,7 +7,7 @@
 | 用途 | 名前・接続先 | 設定方針 |
 | --- | --- | --- |
 | WEB・端末proof | `fusou-tlsn-testplay-web`、`https://tlsn-web.fusou.dev` | 専用Supabaseへの既存配備を使う。 |
-| 検証 | `fusou-tlsn-verification-production`、`https://tlsn-verify.fusou.dev` | 選択済みWorkerのCustom Domain。今後の配備では[専用設定例](../wrangler.first-testplay.example.toml)を使い、既存の対応と稼働版を照合する。 |
+| 検証 | `fusou-tlsn-verification-production`、`https://tlsn-verify.fusou.dev` | 選択済みWorkerのCustom Domain。[専用設定例](../wrangler.first-testplay.example.toml)はwiring-onlyであり、配備証拠には使わない。 |
 | 非同期検証 | Queue `fusou-tlsn-verification-production` | 同じ検証Workerをproducerとconsumerに設定。 |
 | 検証アーカイブ | R2 `fusou-tlsn-verification-production` | 検証Workerの `TLSN_PRESENTATIONS`。バケットは非公開。 |
 | 設定配信 | `fusou-tlsn-runtime-config-freshness-gateway`、`https://tlsn-config.fusou.dev` | 専用HTTPSホストへの割り当てと、epoch 2の署名付き応答を実測済み。 |
@@ -31,7 +31,7 @@
 
 ## 2. Verification Workerを組み立てる
 
-[専用設定例](../wrangler.first-testplay.example.toml)はroot設定です。通常の `wrangler.toml` や `--env production` に切り替えると別設定が選ばれるため、この例を元にした承認済み設定を `--config` で明示します。例にはQueueのproducer/consumer、R2、DO、version metadata、専用WEBへの二つのproof URLが入っています。1バッチ1件は初回試験用の設定です。
+[専用設定例](../wrangler.first-testplay.example.toml)はwiring-onlyのroot設定です。通常の `wrangler.toml` や `--env production` に切り替えると別設定が選ばれるため、実配備には選択済みWorker、Cloudflare account、production bindings、専用domainを固定した追跡済み設定を用意し、`--config` で明示します。例にはQueueのproducer/consumer、R2、DO、version metadata、専用WEBへの二つのproof URLが入っています。1バッチ1件は初回試験用の設定です。例や過去のdry-runは実配備設定の証拠になりません。
 
 公開前に、次を専用設定またはSecretsに補います。正確な型と追加項目は[検証Workerの `Bindings`](../src/index.ts)および[実配備の照合契約](production-evidence-operator-runbook.md#approved-release--active-deployment--app-handoff)に従います。
 
@@ -67,6 +67,20 @@ WRANGLER_LOG_PATH="$setup_dir/wrangler.log" WRANGLER_SEND_METRICS=false \
 - Wranglerで配備した場合は、`TLSN_OPERATOR_DEPLOYMENT_RECORD_PATH` に [operator-wrangler-v1の記録](../scripts/app-worker-operator-context.mjs)を、`TLSN_OPERATOR_DEPLOYMENT_APPROVED_SHA256` に同じ運用者が別途固定した記録のexact-byte SHA-256をunpadded base64urlで指定します。記録には選択済みGit SHA・repository、同一SHAで成功した候補CIのrun ID・attempt・workflow path、Cloudflare account・Worker名・実deployment ID・active version ID・論理deployment ID、Verifier鍵ID、ビルド時のWASM digest、承認済み公開マニフェストのexact-byte digestを入れます。候補CIのrunはソースの検証結果として記録し、Wranglerの配備はCloudflareの配備記録で照合します。WASM digestは配備時に使ったビルド出力の記録です。
 
 両経路とも `TLSN_PUBLIC_MANIFEST_PATH` に公開マニフェスト、`TLSN_APP_WORKER_REFERENCE_PATH` に新規の出力先を指定します。取得時にCloudflare側の有効バージョン・公開binding・専用ドメインとWorkerの対応を検査します。一致した場合に生成したreferenceのexact bytesとdigestを初回Manifestの入力にします。Manifest更新を準備するときも、署名前に同じ配備証跡でCloudflareの現行設定を再照合します。
+
+### 候補の配備前ゲート
+
+通常のv1候補では、製品SHAとHosted CIの `head_sha` を一致させます。クリーンな候補checkoutで次を実行します。
+
+```bash
+corepack pnpm tlsn:testplay:candidate-preflight \
+  --product-root /absolute/path/to/clean-candidate \
+  --product-sha "$PRODUCT_SHA"
+```
+
+このコマンドは製品checkoutだけでなく検証コードcheckoutのSHAとclean状態も固定し、ProxyとVerifierのlockfile・Cargo metadata・`fetch --locked`、Worker import closure、Node回帰を独立して実行します。失敗があっても残りの検査結果を集めます。GitHub Actionsから同じSHAの最新attempt、必須job、Worker WASM artifactのAPI metadata/digest/実bytesを読み戻し、artifactのWASMとprovenanceを候補checkoutから再検証します。`TLSN_GITHUB_READ_TOKEN` は保護された環境変数からだけ読み、引数・出力には含めません。Worker WASMとLinux APPは別成果物として記録し、このコマンドはAPP artifactとNotary evidenceを独立検証しないためfull product releaseをreadyにしません。preflightがBlockedなら次に直す検査名を使い、SHAの選び直しや別SHAのCI転用をしません。
+
+固定 `a109` を別の検証revisionで調べる `operator-wrangler-v2` は例外的なWorker-only経路です。Hosted `workflow_dispatch` の専用入力は環境変数経由で形式検査し、選択済み製品SHAとは別に検証revisionを固定します。production設定パス、SHA-256、Git blob、account、Worker/domain、binding inventoryを検証reportに結び、実設定を `wrangler deploy --dry-run --config ... --env production` に渡します。operator recordの独立承認digestはこのconfig identityも含めます。配備先のpin/configが欠けていても、transportの診断だけを目的にしたdispatchはBLOCKED reportを生成・読戻しできますが、独立受理器はWorker predeploy証跡として拒否します。v2はWorker referenceの検証だけを許可し、APP build handoffおよびRuntime Config `--prepare`/`--apply` には使えません。read-only `--check` は許可します。Proxy Cargoが失敗する場合もFAILのまま残し、Worker-only結果をAPP/Notaryを含むfull releaseの合格に転用しません。
 
 専用ドメインを既存の稼働版に追加するときは、対象名のDNSレコードとCustom Domainの有無、Worker Routesの競合を管理APIで確認します。割り当て後は公開HTTPSの証明書、`/health` の選択SHAと版ID、Session・検証APIの認証なし拒否も照合します。既存の参照ファイルを使う場合も、Manifest発行時には新しい観測で期限条件を満たします。
 

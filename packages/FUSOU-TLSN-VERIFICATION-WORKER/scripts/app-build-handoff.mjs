@@ -159,6 +159,9 @@ export function entryInputSha256(inputs) {
 export function assertBuildReference(reference, expectedWorkerSha) {
   exactFields(reference, ["schema_version", "scope", "authority", "observed_at", "release_context",
     "disclosure_mode", "endpoint_mapping", "cloudflare", "compile_inputs"], "APP Worker reference");
+  if (reference.release_context?.deployment_method === "operator-wrangler-v2") {
+    throw new Error("Worker-only cross-revision evidence cannot authorize an APP build");
+  }
   entryInputSha256(reference.compile_inputs);
   const inputs = reference.compile_inputs;
   const cf = reference.cloudflare;

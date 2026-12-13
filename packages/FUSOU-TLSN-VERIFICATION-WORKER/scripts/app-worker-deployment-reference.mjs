@@ -3,7 +3,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { FORBIDDEN_PRODUCTION_INPUTS } from "./deployment-contract.mjs";
 import { assertWorkerEndpointMapping, observeWorkerEndpointMapping } from "./app-worker-endpoint-mapping.mjs";
-import { assertAppWorkerReleaseContext, operatorWranglerRelease } from "./app-worker-operator-context.mjs";
+import {
+  assertAppWorkerReleaseContext,
+  operatorCrossRevisionRelease,
+  operatorWranglerRelease,
+} from "./app-worker-operator-context.mjs";
+import { verifyCrossRevisionCandidateAttestation } from "./candidate-validation-attestation.mjs";
 import {
   assertProvenanceEvidence,
   workflowContextFromEnvironment,
@@ -30,6 +35,18 @@ function versionId(value, label) {
   return value;
 }
 
+function operatorRecordValue(recordRaw) {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(recordRaw)));
+  } catch {
+    throw new Error("operator deployment record must be UTF-8 JSON");
+  }
+}
+
+function operatorRecordVersion(recordRaw) {
+  return operatorRecordValue(recordRaw).schema_version;
+}
+
 export function activeDeployment(payload) {
   if (payload?.success !== true || !Array.isArray(payload.result?.deployments)) {
     throw new Error("Cloudflare active deployment response is invalid");
@@ -50,7 +67,7 @@ export function activeDeployment(payload) {
 }
 
 export function approvedProductionRelease(environment, provenance, publicManifest, {
-  operatorDeploymentRaw, publicManifestRaw,
+  operatorDeploymentRaw, publicManifestRaw, crossRevisionProof,
 } = {}) {
   if (environment.TLSN_DEPLOYMENT_ROLE !== "production") {
     throw new Error("Production APP handoff cannot use a Canary release identity");
@@ -62,7 +79,9 @@ export function approvedProductionRelease(environment, provenance, publicManifes
   const operator = operatorDeploymentRaw !== undefined ||
     environment.TLSN_OPERATOR_DEPLOYMENT_APPROVED_SHA256 !== undefined;
   if (operator && provenance != null) throw new Error("choose one Production deployment provenance source");
-  const operatorRelease = operator ? operatorWranglerRelease(environment, operatorDeploymentRaw, publicManifestRaw) : null;
+  const operatorRelease = operator ? (operatorDeploymentRaw !== undefined && operatorRecordVersion(operatorDeploymentRaw) === 2
+    ? operatorCrossRevisionRelease(environment, operatorDeploymentRaw, publicManifestRaw, crossRevisionProof)
+    : operatorWranglerRelease(environment, operatorDeploymentRaw, publicManifestRaw)) : null;
   const context = operatorRelease?.context ?? workflowContextFromEnvironment(environment, "production");
   if (operator) {
     // Compare the original independently pinned file with the object used below.
@@ -233,7 +252,16 @@ export async function acquireAppWorkerReference({
   environment, provenance, publicManifest, operatorDeploymentRaw, publicManifestRaw, fetchImpl = fetch,
 }) {
   // Build the approved release before making any observation; health is never an input.
-  const release = approvedProductionRelease(environment, provenance, publicManifest, { operatorDeploymentRaw, publicManifestRaw });
+  let crossRevisionProof;
+  if (operatorDeploymentRaw !== undefined && operatorRecordVersion(operatorDeploymentRaw) === 2) {
+    crossRevisionProof = await verifyCrossRevisionCandidateAttestation({
+      candidateValidation: operatorRecordValue(operatorDeploymentRaw).candidate_validation,
+      token: required(environment, "TLSN_GITHUB_READ_TOKEN"),
+      fetchImpl,
+    });
+  }
+  const release = approvedProductionRelease(environment, provenance, publicManifest,
+    { operatorDeploymentRaw, publicManifestRaw, crossRevisionProof });
   const accountId = required(environment, "CLOUDFLARE_ACCOUNT_ID");
   if (!/^[0-9a-f]{32}$/.test(accountId)) throw new Error("Cloudflare account ID is invalid");
   const token = required(environment, "CLOUDFLARE_API_TOKEN");

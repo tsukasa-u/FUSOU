@@ -10,6 +10,7 @@ import {
 } from "../../FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR/tests/runtime/fixtures.mjs";
 import { version2 } from "./app-worker-reference-fixture.mjs";
 import {
+  assertRuntimeConfigReleaseScope,
   assertInstalledResponse,
   migrationApprovalPathForConfig,
   parseMigrationApproval,
@@ -44,6 +45,18 @@ const payloadOfEnvelope = (raw) => {
 const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
 const privateWrite = (path, value) =>
   writeFile(path, value, { mode: 0o600, flag: "wx" });
+
+test("Worker-only cross-revision evidence is read-only for Runtime Config", () => {
+  const workerOnly = { deployment_method: "operator-wrangler-v2" };
+  assert.doesNotThrow(() => assertRuntimeConfigReleaseScope("--check", workerOnly));
+  assert.throws(() => assertRuntimeConfigReleaseScope("--prepare", workerOnly),
+    /Worker-only cross-revision evidence cannot authorize Runtime Config/u);
+  assert.throws(() => assertRuntimeConfigReleaseScope("--apply", workerOnly),
+    /Worker-only cross-revision evidence cannot authorize Runtime Config/u);
+  assert.doesNotThrow(() => assertRuntimeConfigReleaseScope("--prepare", {
+    deployment_method: "operator-wrangler-v1",
+  }));
+});
 
 async function migrationFixture({ now = () => Date.now(), changedCandidate, candidateOptions = {} } = {}) {
   const oldFixture = await makeSignedCurrentStateFixture({

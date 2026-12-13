@@ -6,6 +6,37 @@ on:
       - tlsn-first-testplay-candidate
   pull_request:
   workflow_dispatch:
+    inputs:
+      cross_revision_worker_validation:
+        description: Run the fixed-product Worker-only cross-revision validation
+        required: true
+        type: boolean
+        default: false
+      product_sha:
+        description: Exact product source commit to inspect
+        required: false
+        type: string
+        default: a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6
+      worker_name:
+        description: Production Worker name from the approved deployment target
+        required: false
+        type: string
+        default: fusou-tlsn-verification-production
+      logical_deployment_id:
+        description: Logical deployment identity from the approved deployment record
+        required: false
+        type: string
+        default: ""
+      public_manifest_sha256:
+        description: SHA-256 base64url digest of the approved public Manifest
+        required: false
+        type: string
+        default: ""
+      worker_wrangler_config_path:
+        description: Tracked production Wrangler config path inside the product checkout
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -269,6 +300,51 @@ jobs:
           await appendFile(summaryPath, `${report}\n`);
           NODE
 
+      - name: Package verified Worker WASM candidate
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from "node:crypto";
+          import { mkdir, readFile, writeFile } from "node:fs/promises";
+          import { resolve } from "node:path";
+          import { encodeReleaseTransport } from "./scripts/release-transport.mjs";
+          import { WASM_ARTIFACT_NAMES } from "./packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/wasm-provenance.mjs";
+          import { canonicalJson } from "./packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/production-trust-contract.mjs";
+
+          const workerDirectory = "packages/FUSOU-TLSN-VERIFICATION-WORKER/src/wasm";
+          const files = new Map();
+          const artifactFiles = [];
+          for (const name of WASM_ARTIFACT_NAMES) {
+            const bytes = await readFile(resolve(workerDirectory, name));
+            files.set(`worker-${name}`, bytes);
+            artifactFiles.push({
+              name,
+              byte_length: bytes.byteLength,
+              sha256: createHash("sha256").update(bytes).digest("base64url"),
+            });
+          }
+          const provenanceRaw = await readFile(resolve(workerDirectory, "wasm-provenance.json"));
+          files.set("worker-wasm-provenance.json", provenanceRaw);
+          files.set("release-report.json", Buffer.from(`${canonicalJson({
+            schema_version: 1,
+            scope: "fusou-worker-wasm-candidate-v1",
+            source_sha: process.env.GITHUB_SHA,
+            provenance_sha256_hex: createHash("sha256").update(provenanceRaw).digest("hex"),
+            artifact_files: artifactFiles,
+          })}\n`));
+          const outputDirectory = resolve(process.env.RUNNER_TEMP, "fusou-worker-wasm");
+          await mkdir(outputDirectory, { recursive: true, mode: 0o700 });
+          await writeFile(resolve(outputDirectory, "release-transport.json"),
+            encodeReleaseTransport(files), { flag: "wx", mode: 0o600 });
+          NODE
+
+      - name: Upload verified Worker WASM candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: fusou-worker-wasm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusou-worker-wasm/release-transport.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Verify bounded Worker proof clients and replay collection
         run: |
           pnpm --dir packages/FUSOU-TLSN-VERIFICATION-WORKER run typecheck
@@ -364,6 +440,9 @@ jobs:
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-profile.test.mjs \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-game-egress.test.mjs \
             packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.test.mjs
+          node --test \
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-preflight.test.mjs \
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/cross-revision-release.test.mjs
 
   rust-tlsn-preflight:
     runs-on: ubuntu-24.04
@@ -908,3 +987,149 @@ jobs:
           path: ${{ runner.temp }}/fusou-linux-verification-artifact/
           if-no-files-found: error
           retention-days: 30
+
+  cross-revision-worker-validation:
+    if: github.event_name == 'workflow_dispatch' && inputs.cross_revision_worker_validation
+    needs:
+      - node-contract-tests
+      - rust-tlsn-preflight
+      - proxy-capture-source-unit-tests
+      - linux-verification-app-artifact
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Validate cross-revision dispatch inputs
+        id: validate-inputs
+        shell: bash
+        env:
+          PRODUCT_SHA: ${{ inputs.product_sha }}
+          WORKER_NAME: ${{ inputs.worker_name }}
+          LOGICAL_DEPLOYMENT_ID: ${{ inputs.logical_deployment_id }}
+          PUBLIC_MANIFEST_SHA256: ${{ inputs.public_manifest_sha256 }}
+          WORKER_CONFIG_PATH: ${{ inputs.worker_wrangler_config_path }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$PRODUCT_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "Invalid product SHA input" >&2
+            exit 2
+          fi
+          if [[ ! "$WORKER_NAME" =~ ^[a-z][a-z0-9-]{1,62}[a-z0-9]$ ]]; then
+            echo "Invalid Worker name input" >&2
+            exit 2
+          fi
+          if [[ -n "$LOGICAL_DEPLOYMENT_ID" &&
+                ! "$LOGICAL_DEPLOYMENT_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ]]; then
+            echo "Invalid logical deployment identity input" >&2
+            exit 2
+          fi
+          if [[ -n "$PUBLIC_MANIFEST_SHA256" &&
+                ! "$PUBLIC_MANIFEST_SHA256" =~ ^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$ ]]; then
+            echo "Invalid public Manifest digest input" >&2
+            exit 2
+          fi
+          if [[ -n "$WORKER_CONFIG_PATH" &&
+                ( ! "$WORKER_CONFIG_PATH" =~ ^packages/FUSOU-TLSN-VERIFICATION-WORKER/[A-Za-z0-9_./-]+\.toml$ ||
+                "$WORKER_CONFIG_PATH" == *..* ) ]]; then
+            echo "Invalid production Wrangler config path input" >&2
+            exit 2
+          fi
+          target_mode=worker-predeploy
+          if [[ -z "$LOGICAL_DEPLOYMENT_ID" || -z "$PUBLIC_MANIFEST_SHA256" || -z "$WORKER_CONFIG_PATH" ]]; then
+            target_mode=blocked-report-only
+          fi
+          printf 'product_sha=%s\n' "$PRODUCT_SHA" >> "$GITHUB_OUTPUT"
+          printf 'worker_name=%s\n' "$WORKER_NAME" >> "$GITHUB_OUTPUT"
+          printf 'logical_deployment_id=%s\n' "$LOGICAL_DEPLOYMENT_ID" >> "$GITHUB_OUTPUT"
+          printf 'public_manifest_sha256=%s\n' "$PUBLIC_MANIFEST_SHA256" >> "$GITHUB_OUTPUT"
+          printf 'worker_config_path=%s\n' "$WORKER_CONFIG_PATH" >> "$GITHUB_OUTPUT"
+          printf 'target_mode=%s\n' "$target_mode" >> "$GITHUB_OUTPUT"
+          if [[ "$target_mode" == blocked-report-only ]]; then
+            printf '%s\n' \
+              'Cross-revision report-only run: deployment target pins/config are incomplete; independent acceptance must reject the blocked report.' \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+          cache: pnpm
+
+      - name: Install validation tooling
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Download and independently verify same-run Worker WASM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: fusou-worker-wasm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/downloaded-worker-wasm
+
+      - name: Verify same-run Worker WASM bytes and provenance
+        run: |
+          node --experimental-strip-types \
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-preflight.mjs \
+            --verify-worker-wasm-transport "$RUNNER_TEMP/downloaded-worker-wasm/release-transport.json" \
+            --product-root "$GITHUB_WORKSPACE" \
+            --product-sha "$GITHUB_SHA"
+
+      - name: Checkout selected product source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.validate-inputs.outputs.product_sha }}
+          path: product-source
+
+      - name: Install selected product JavaScript dependencies
+        run: pnpm --dir product-source install --frozen-lockfile --ignore-scripts
+
+      - name: Inspect selected product source and package cross-revision evidence
+        id: inspect-cross-revision
+        continue-on-error: true
+        env:
+          PRODUCT_SHA: ${{ steps.validate-inputs.outputs.product_sha }}
+          WORKER_NAME: ${{ steps.validate-inputs.outputs.worker_name }}
+          LOGICAL_DEPLOYMENT_ID: ${{ steps.validate-inputs.outputs.logical_deployment_id }}
+          PUBLIC_MANIFEST_SHA256: ${{ steps.validate-inputs.outputs.public_manifest_sha256 }}
+          WORKER_CONFIG_PATH: ${{ steps.validate-inputs.outputs.worker_config_path }}
+        run: |
+          node --experimental-strip-types \
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-validation.mjs \
+            --product-root "$GITHUB_WORKSPACE/product-source" \
+            --product-sha "$PRODUCT_SHA" \
+            --worker-name "$WORKER_NAME" \
+            --logical-deployment-id "$LOGICAL_DEPLOYMENT_ID" \
+            --public-manifest-sha256 "$PUBLIC_MANIFEST_SHA256" \
+            --worker-wrangler-config "$WORKER_CONFIG_PATH" \
+            --output-dir "$RUNNER_TEMP/cross-revision-candidate"
+
+      - name: Upload cross-revision candidate evidence
+        id: upload-cross-revision
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fusou-cross-revision-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cross-revision-candidate/release-transport.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Download cross-revision candidate evidence
+        if: steps.upload-cross-revision.outcome == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: fusou-cross-revision-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/downloaded-cross-revision-candidate
+
+      - name: Read back and verify uploaded cross-revision evidence
+        if: steps.upload-cross-revision.outcome == 'success'
+        env:
+          PRODUCT_SHA: ${{ steps.validate-inputs.outputs.product_sha }}
+        run: |
+          node --experimental-strip-types \
+            packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-validation.mjs \
+            --verify-transport "$RUNNER_TEMP/downloaded-cross-revision-candidate/release-transport.json" \
+            --expected-report "$RUNNER_TEMP/cross-revision-candidate/candidate-validation.json" \
+            --product-root "$GITHUB_WORKSPACE/product-source"

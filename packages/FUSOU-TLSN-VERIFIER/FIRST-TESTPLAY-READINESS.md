@@ -1,5 +1,44 @@
 # First real APP TLSN testplay: current readiness boundary
 
+## 2026-12-14 Fixed a109 cross-revision validation — local status
+
+The selected product remains `a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6`;
+the fixed Worker WASM is 805,136 B with SHA-256/base64url
+`jIgJtJbtIKg6ib5Ma9KII6XNQj350D589HNiG0lIrNs`. The validation changes are
+based on `e5e6d1caa6903c28ac273026fdec886d0c06cde2`; neither the product source
+nor the fixed artifact was rewritten.
+
+The generic same-source preflight was run against a separate clean detached
+`a109` checkout. It confirmed the product checkout stayed clean, Verifier
+`cargo fetch --locked` and the Worker import closure passed, while Proxy Cargo
+failed because `examples/separated_mpc_study.rs` is absent. The source Node
+suite was 33/36: it detected the missing `archive-result-reference.mjs`
+import, the Archive test's unresolved relative import, and the R2 readback
+fixture's invalid physical-size value. No GitHub Actions read credential was
+available to this command, so same-SHA Hosted CI and actual artifact-byte
+readback remain unverified; this preflight is `BLOCKED`, not ready.
+
+The cross-revision inspection independently verified the fixed WASM bytes and
+source binding. Product checkout start/end, Verifier Cargo, Worker import
+closure, and validation-source Node regressions passed. Worker predeployment
+remains `BLOCKED`: the selected product revision has no production Wrangler
+config with the required account/domain/bindings, no explicit deployment
+target pins were supplied, and the local validation checkout is not a Hosted
+workflow checkout. The sample Wrangler config was not used. A separate local
+process verified the 7-file blocked evidence transport and returned
+`VERIFIED_BLOCKED_REPORT_READBACK`; that is transport integrity only, not
+deployable evidence acceptance. The full product release remains blocked by
+Proxy Cargo, APP artifact, and Notary evidence.
+
+Local regression results: candidate/preflight, cross-revision attestation,
+and Runtime Config tests passed 39/39; Worker source/import-closure CI tests
+passed 77/77; APP handoff and Worker-reference compatibility tests passed
+57/57. The workflow YAML and dispatch-input validation passed local parsing
+and shell checks. Hosted CI for this validation revision and independent
+acceptance of a real Hosted artifact are pending. No Worker deployment,
+Runtime Config publication, Stage update, or Production acceptance update
+was performed.
+
 ## 2026-12-12 Same-evidence Archive use cases and readback optimization — current status
 
 The fixed Worker WASM remains the 805,384 B artifact built from clean commit
