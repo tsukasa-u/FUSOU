@@ -9,7 +9,6 @@ import {
   CROSS_REVISION_REQUIRED_JOB,
   WORKER_REQUIRED_CHECKS,
 } from "./candidate-validation-policy.mjs";
-import { validateWorkerWranglerConfig } from "./candidate-validation.mjs";
 import { assertReleaseWasmProof } from "../../../scripts/release-wasm-proof.mjs";
 import { downloadGithubArtifact, MAX_ARCHIVE_BYTES, readTransportZip } from "../../../scripts/release-transport.mjs";
 import { WASM_ARTIFACT_NAMES } from "./wasm-provenance.mjs";
@@ -331,6 +330,7 @@ async function readRunEvidence({ runId, runAttempt, validationSha, productSha, t
   const configContent = configFile.content.replaceAll("\n", "");
   const configRaw = Buffer.from(configContent, "base64");
   const configBlobSha1 = gitBlobSha1(configRaw);
+  const { validateWorkerWranglerConfig } = await import("./candidate-validation.mjs");
   const verifiedWorkerConfig = {
     ...validateWorkerWranglerConfig(configRaw, {
       path: configPath,

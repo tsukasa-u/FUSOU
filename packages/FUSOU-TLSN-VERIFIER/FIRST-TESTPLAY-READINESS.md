@@ -34,10 +34,27 @@ Local regression results: candidate/preflight, cross-revision attestation,
 and Runtime Config tests passed 39/39; Worker source/import-closure CI tests
 passed 77/77; APP handoff and Worker-reference compatibility tests passed
 57/57. The workflow YAML and dispatch-input validation passed local parsing
-and shell checks. Hosted CI for this validation revision and independent
-acceptance of a real Hosted artifact are pending. No Worker deployment,
-Runtime Config publication, Stage update, or Production acceptance update
-was performed.
+and shell checks.
+
+Hosted run [#162](https://github.com/tsukasa-u/FUSOU/actions/runs/49178935637)
+for validation source `ba47c62bdbf1429299a1ccdd8ac567a5956a4584` completed
+with failure. `node-contract-tests` and `rust-tlsn-preflight` passed; the
+Proxy job failed in `Build and verify the normal Notary release candidate`.
+Its Notary interop test launched
+`notary-operational-preflight.test.mjs`, whose import chain eagerly loaded
+`candidate-validation.mjs` and failed with
+`ERR_MODULE_NOT_FOUND: Cannot find package 'smol-toml'`. The Proxy job does not
+install the root JavaScript dependencies. The attestation module now defers
+that validator import until cross-revision config verification actually runs;
+the affected Notary and cross-revision Node tests pass 17/17 locally. The
+scoped review hook also passed from the linked worktree. The rerun is pending.
+The cross-revision job and APP-artifact job were skipped in #162 because this
+was a push run, not the manual cross-revision dispatch. The browser workflow
+page did not expose a `Run workflow` control after sign-in, so no dispatch or
+cross-revision Hosted artifact readback has occurred. The separate Worker WASM
+artifact from #162 is built from the validation revision and is not evidence
+for the fixed a109 product artifact. No Worker deployment, Runtime Config
+publication, Stage update, or Production acceptance update was performed.
 
 ## 2026-12-12 Same-evidence Archive use cases and readback optimization — current status
 
