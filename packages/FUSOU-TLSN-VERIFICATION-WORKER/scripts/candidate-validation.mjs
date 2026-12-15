@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
@@ -15,6 +15,9 @@ import {
   CANDIDATE_REQUIRED_CHECKS,
   CANDIDATE_REQUIRED_JOBS,
   CANDIDATE_WORKFLOW_PATH,
+  CANDIDATE_BRANCH,
+  CROSS_REVISION_CONFIG_PATH,
+  isCrossRevisionRunEvent,
   WORKER_REQUIRED_CHECKS,
 } from "./candidate-validation-policy.mjs";
 export {
@@ -266,7 +269,7 @@ async function runNodeRegressions(productRoot, productSha) {
   };
 }
 
-function workflowSnapshot() {
+function workflowSnapshot(configPath) {
   const validation = checkoutSnapshot(validationRoot);
   const workflowBlobSha1 = gitOutput(validationRoot, ["hash-object", CANDIDATE_WORKFLOW_PATH]);
   const runId = process.env.GITHUB_RUN_ID ?? "";
@@ -277,8 +280,8 @@ function workflowSnapshot() {
     githubSha === validation.head && workflowSha === validation.head &&
     process.env.GITHUB_REPOSITORY === "tsukasa-u/FUSOU" &&
     /^[1-9][0-9]*$/u.test(runId) && /^[1-9][0-9]*$/u.test(runAttempt) &&
-    process.env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
-    process.env.GITHUB_REF === "refs/heads/tlsn-first-testplay-candidate";
+    isCrossRevisionRunEvent(process.env.GITHUB_EVENT_NAME, configPath) &&
+    process.env.GITHUB_REF === `refs/heads/${CANDIDATE_BRANCH}`;
   return {
     status: bound ? "PASS" : "FAIL",
     repository: process.env.GITHUB_REPOSITORY ?? "tsukasa-u/FUSOU",
@@ -354,6 +357,12 @@ export function validateWorkerWranglerConfig(raw, { path, target }) {
       (config.main ?? production.main) !== "src/index.ts") {
     throw new Error("Worker Wrangler config does not pin the expected production Worker, account and entrypoint");
   }
+  if (path === CROSS_REVISION_CONFIG_PATH &&
+      (production.vars?.TLSN_PRODUCTION_DEPLOYMENT_ID !== target.logical_deployment_id ||
+       production.vars?.TLSN_GIT_COMMIT_SHA !== A109_CROSS_REVISION_POLICY.product_sha ||
+       config.keep_vars !== true)) {
+    throw new Error("Fixed Worker config does not bind the selected source and logical deployment while retaining live vars");
+  }
   const doBindings = configEntries(production.durable_objects?.bindings);
   const doMatches = doBindings.filter((binding) =>
     binding?.name === "TLSN_BINDINGS" && binding.class_name === "TlsnBindingAuthorityDurableObject");
@@ -407,7 +416,7 @@ async function inspectWorkerWranglerConfig(productRoot, configPath, target) {
   if (typeof configPath !== "string" || !configPath.trim()) {
     throw new Error("an explicit dedicated Production Wrangler config path is required");
   }
-  const root = resolve(productRoot);
+  const root = configPath === CROSS_REVISION_CONFIG_PATH ? validationRoot : resolve(productRoot);
   const absolutePath = resolve(root, configPath);
   const relativePath = relative(root, absolutePath);
   if (isAbsolute(relativePath) || relativePath.startsWith("..") ||
@@ -421,7 +430,10 @@ async function inspectWorkerWranglerConfig(productRoot, configPath, target) {
   const raw = await readFile(absolutePath);
   const config = validateWorkerWranglerConfig(raw, { path: relativePath, target });
   const blobSha1 = gitOutput(root, ["hash-object", "--no-filters", "--", relativePath]);
-  return { config: { ...config, blob_sha1: blobSha1 }, absolutePath };
+  if (gitOutput(root, ["rev-parse", `HEAD:${relativePath}`]) !== blobSha1) {
+    throw new Error("Worker Wrangler config bytes do not match the committed Git blob");
+  }
+  return { config: { ...config, blob_sha1: blobSha1 }, absolutePath, raw };
 }
 
 async function bundleWasmArtifacts(directory) {
@@ -454,7 +466,7 @@ export async function inspectCandidate({
   const root = resolve(productRoot);
   if (!/^[a-f0-9]{40}$/u.test(productSha ?? "")) throw new Error("product source SHA must be a full Git commit SHA");
   const { initial, checks } = await sourceSnapshot(root, productSha);
-  const validation = workflowSnapshot();
+  const validation = workflowSnapshot(workerWranglerConfigPath);
   checks.validation = validation;
   checks["validation-checkout"] = { status: validation.status, head: validation.validation_source_sha,
     clean: validation.validation_tree_clean, changed_paths: validation.changed_paths };
@@ -502,10 +514,16 @@ export async function inspectCandidate({
   if (wasmResult && workerConfigResult) {
     try {
       const cleanup = await stageFixedWasmInputs(root, wasmResult.artifact_bytes, wasmResult.original_provenance_raw);
+      let stagedConfig;
       try {
+        if (workerConfigResult.config.path === CROSS_REVISION_CONFIG_PATH) {
+          const stagedPath = resolve(root, WORKER_ROOT, `.testplay-${randomUUID()}.toml`);
+          await writeFile(stagedPath, workerConfigResult.raw, { flag: "wx", mode: 0o600 });
+          stagedConfig = stagedPath;
+        }
         const outDirectory = resolve(outputDirectory, "worker-dry-run");
         const dryRun = command("corepack", ["pnpm", "--dir", resolve(root, WORKER_ROOT), "exec", "wrangler",
-          "deploy", "--dry-run", "--config", workerConfigResult.absolutePath, "--env", "production",
+          "deploy", "--dry-run", "--config", stagedConfig ?? workerConfigResult.absolutePath, "--env", "production",
           "--outdir", outDirectory, "--metafile", resolve(outDirectory, "bundle-meta.json")],
         { cwd: root, env: publicEnvironment({ FUSOU_RELEASE_SOURCE_SHA: productSha }), timeout: 600_000 });
         const bundleArtifacts = dryRun.exit_code === 0 && !dryRun.spawn_error
@@ -526,7 +544,11 @@ export async function inspectCandidate({
           bundle_artifacts: bundleArtifacts,
         };
       } finally {
-        await cleanup();
+        try {
+          if (stagedConfig) await unlink(stagedConfig);
+        } finally {
+          await cleanup();
+        }
       }
     } catch (error) {
       checks["worker-wrangler-dry-run"] = {

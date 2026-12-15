@@ -33,7 +33,7 @@ on:
         type: string
         default: ""
       worker_wrangler_config_path:
-        description: Tracked production Wrangler config path inside the product checkout
+        description: Tracked production Wrangler config in the product checkout or fixed candidate path
         required: false
         type: string
         default: ""
@@ -989,7 +989,9 @@ jobs:
           retention-days: 30
 
   cross-revision-worker-validation:
-    if: github.event_name == 'workflow_dispatch' && inputs.cross_revision_worker_validation
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.cross_revision_worker_validation) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/tlsn-first-testplay-candidate' && github.repository == 'tsukasa-u/FUSOU')
     needs:
       - node-contract-tests
       - rust-tlsn-preflight
@@ -1004,11 +1006,11 @@ jobs:
         id: validate-inputs
         shell: bash
         env:
-          PRODUCT_SHA: ${{ inputs.product_sha }}
-          WORKER_NAME: ${{ inputs.worker_name }}
-          LOGICAL_DEPLOYMENT_ID: ${{ inputs.logical_deployment_id }}
-          PUBLIC_MANIFEST_SHA256: ${{ inputs.public_manifest_sha256 }}
-          WORKER_CONFIG_PATH: ${{ inputs.worker_wrangler_config_path }}
+          PRODUCT_SHA: ${{ github.event_name == 'push' && 'a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6' || inputs.product_sha }}
+          WORKER_NAME: ${{ github.event_name == 'push' && 'fusou-tlsn-verification-production' || inputs.worker_name }}
+          LOGICAL_DEPLOYMENT_ID: ${{ github.event_name == 'push' && 'first-testplay-a109fd4c' || inputs.logical_deployment_id }}
+          PUBLIC_MANIFEST_SHA256: ${{ github.event_name == 'push' && 'O9A0yPHz7ZpV97YtvUQtblW2JPYBraDCfVNIvIT3GkY' || inputs.public_manifest_sha256 }}
+          WORKER_CONFIG_PATH: ${{ github.event_name == 'push' && 'packages/FUSOU-TLSN-VERIFICATION-WORKER/wrangler.fixed-testplay.toml' || inputs.worker_wrangler_config_path }}
         run: |
           set -euo pipefail
           if [[ ! "$PRODUCT_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -1060,6 +1062,10 @@ jobs:
           node-version: 22.16.0
           cache: pnpm
 
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+
       - name: Install validation tooling
         run: pnpm install --frozen-lockfile --ignore-scripts
 
@@ -1082,9 +1088,13 @@ jobs:
         with:
           ref: ${{ steps.validate-inputs.outputs.product_sha }}
           path: product-source
+          persist-credentials: false
+
+      - name: Isolate selected product checkout from the validation checkout
+        run: mv -- "$GITHUB_WORKSPACE/product-source" "$RUNNER_TEMP/product-source"
 
       - name: Install selected product JavaScript dependencies
-        run: pnpm --dir product-source install --frozen-lockfile --ignore-scripts
+        run: pnpm --dir "$RUNNER_TEMP/product-source" install --frozen-lockfile --ignore-scripts
 
       - name: Inspect selected product source and package cross-revision evidence
         id: inspect-cross-revision
@@ -1098,7 +1108,7 @@ jobs:
         run: |
           node --experimental-strip-types \
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-validation.mjs \
-            --product-root "$GITHUB_WORKSPACE/product-source" \
+            --product-root "$RUNNER_TEMP/product-source" \
             --product-sha "$PRODUCT_SHA" \
             --worker-name "$WORKER_NAME" \
             --logical-deployment-id "$LOGICAL_DEPLOYMENT_ID" \
@@ -1132,4 +1142,4 @@ jobs:
             packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-validation.mjs \
             --verify-transport "$RUNNER_TEMP/downloaded-cross-revision-candidate/release-transport.json" \
             --expected-report "$RUNNER_TEMP/cross-revision-candidate/candidate-validation.json" \
-            --product-root "$GITHUB_WORKSPACE/product-source"
+            --product-root "$RUNNER_TEMP/product-source"

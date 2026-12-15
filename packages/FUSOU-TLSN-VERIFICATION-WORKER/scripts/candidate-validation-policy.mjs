@@ -15,6 +15,14 @@ export const CANDIDATE_REQUIRED_JOBS = Object.freeze([
   "proxy-capture-source-unit-tests",
   "Linux verification APP artifact",
 ]);
+export const CANDIDATE_BRANCH = "tlsn-first-testplay-candidate";
+export const CROSS_REVISION_CONFIG_PATH = "packages/FUSOU-TLSN-VERIFICATION-WORKER/wrangler.fixed-testplay.toml";
+
+export function isCrossRevisionRunEvent(event, configPath) {
+  return event === "workflow_dispatch" ||
+    (event === "push" && configPath === CROSS_REVISION_CONFIG_PATH);
+}
+
 export const CROSS_REVISION_REQUIRED_JOB = "cross-revision-worker-validation";
 export const WORKER_REQUIRED_CHECKS = Object.freeze([
   "product-checkout-start",

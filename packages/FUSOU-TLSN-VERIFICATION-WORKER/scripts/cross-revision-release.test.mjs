@@ -12,6 +12,7 @@ import {
   CANDIDATE_REQUIRED_JOBS,
   CANDIDATE_WORKFLOW_PATH,
   CROSS_REVISION_REQUIRED_JOB,
+  CROSS_REVISION_CONFIG_PATH,
   WORKER_REQUIRED_CHECKS,
 } from "./candidate-validation-policy.mjs";
 import {
@@ -171,6 +172,8 @@ async function createFixture({
   runAttempt: reportedAttempt = runAttempt,
   target: suppliedTarget,
   workerConfigAccountId = "1234567890abcdef1234567890abcdef",
+  event = "workflow_dispatch",
+  validationConfig = false,
 } = {}) {
   const workflowBytes = await readFile(new URL("../../../.github/workflows/tlsn-testplay-candidate.yml", import.meta.url));
   const workflowBlobSha1 = gitBlobSha1(workflowBytes);
@@ -179,8 +182,12 @@ async function createFixture({
     logical_deployment_id: "cross-revision-deployment-test",
     public_manifest_sha256: base64UrlSha256(Buffer.from("public manifest")),
   };
-  const configPath = "packages/FUSOU-TLSN-VERIFICATION-WORKER/wrangler.production.toml";
-  const configRaw = workerConfigBytes(target.worker_name, workerConfigAccountId);
+  const configPath = validationConfig ? CROSS_REVISION_CONFIG_PATH :
+    "packages/FUSOU-TLSN-VERIFICATION-WORKER/wrangler.production.toml";
+  const baseConfigRaw = workerConfigBytes(target.worker_name, workerConfigAccountId);
+  const configRaw = validationConfig ? Buffer.from(`keep_vars = true\n${baseConfigRaw}` +
+    `TLSN_PRODUCTION_DEPLOYMENT_ID = "${target.logical_deployment_id}"\n` +
+    `TLSN_GIT_COMMIT_SHA = "${A109_CROSS_REVISION_POLICY.product_sha}"\n`) : baseConfigRaw;
   const workerConfig = {
     ...validateWorkerWranglerConfig(configRaw, {
       path: configPath,
@@ -212,7 +219,7 @@ async function createFixture({
       workflow_sha: validationSha,
       run_id: runId,
       run_attempt: reportedAttempt,
-      event: "workflow_dispatch",
+      event,
       ref: `refs/heads/${workflowBranch}`,
       required_jobs: CANDIDATE_REQUIRED_JOBS,
     },
@@ -296,7 +303,7 @@ async function createFixture({
     run_attempt: Number(runAttempt),
     status: "completed",
     conclusion: "success",
-    event: "workflow_dispatch",
+    event,
     head_sha: validationSha,
     head_branch: workflowBranch,
     workflow_id: 812,
@@ -338,6 +345,7 @@ async function createFixture({
       if (url.pathname === `/repos/tsukasa-u/FUSOU/actions/workflows/812`) return Response.json(workflow);
       if (url.pathname === `/repos/tsukasa-u/FUSOU/contents/${CANDIDATE_WORKFLOW_PATH}`) return Response.json(contents);
       if (url.pathname === `/repos/tsukasa-u/FUSOU/contents/${configPath}`) {
+        assert.equal(url.searchParams.get("ref"), validationConfig ? validationSha : A109_CROSS_REVISION_POLICY.product_sha);
         return Response.json({
           type: "file",
           encoding: "base64",
@@ -416,6 +424,30 @@ test("cross-revision evidence binds GitHub run, workflow, required jobs, artifac
   assert.equal(fixture.report.worker_predeploy.status, "WORKER_PREDEPLOY_PASSED");
   assert.equal(fixture.report.readiness.status, "BLOCKED");
   assert.equal(fixture.report.readiness.scope, "full-product-release");
+});
+
+test("candidate push accepts only the validation revision's fixed config and the hosted event", async () => {
+  const accepted = await createFixture({ event: "push", validationConfig: true });
+  const proof = await verifyCrossRevisionCandidateAttestation({
+    candidateValidation: accepted.candidateValidation,
+    token: readToken,
+    fetchImpl: accepted.fetchImpl,
+  });
+  assertVerifiedCrossRevisionCandidateProof(proof, accepted.candidateValidation);
+
+  for (const fixture of [
+    await createFixture({ event: "push" }),
+    await createFixture({ event: "push", validationConfig: true, changeReport(report) {
+      report.workflow.event = "workflow_dispatch";
+      return report;
+    } }),
+  ]) {
+    await assert.rejects(verifyCrossRevisionCandidateAttestation({
+      candidateValidation: fixture.candidateValidation,
+      token: readToken,
+      fetchImpl: fixture.fetchImpl,
+    }), /fixed approval-scoped Wrangler config|not bound to the GitHub workflow run/u);
+  }
 });
 
 test("cross-revision attestation rejects source, artifact, provenance, workflow, run, attempt and target changes", async () => {

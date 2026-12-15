@@ -82,6 +82,9 @@ corepack pnpm tlsn:testplay:candidate-preflight \
 
 固定 `a109` を別の検証revisionで調べる `operator-wrangler-v2` は例外的なWorker-only経路です。Hosted `workflow_dispatch` の専用入力は環境変数経由で形式検査し、選択済み製品SHAとは別に検証revisionを固定します。production設定パス、SHA-256、Git blob、account、Worker/domain、binding inventoryを検証reportに結び、実設定を `wrangler deploy --dry-run --config ... --env production` に渡します。operator recordの独立承認digestはこのconfig identityも含めます。配備先のpin/configが欠けていても、transportの診断だけを目的にしたdispatchはBLOCKED reportを生成・読戻しできますが、独立受理器はWorker predeploy証跡として拒否します。v2はWorker referenceの検証だけを許可し、APP build handoffおよびRuntime Config `--prepare`/`--apply` には使えません。read-only `--check` は許可します。Proxy Cargoが失敗する場合もFAILのまま残し、Worker-only結果をAPP/Notaryを含むfull releaseの合格に転用しません。
 
+固定a109の検証では、公式リポジトリの `tlsn-first-testplay-candidate` へpushすると専用ジョブを実行します。`wrangler.fixed-testplay.toml` は検証revisionのtracked fileとして照合し、entrypointには固定a109のソースを使います。ジョブが行うのは配備用bundleのdry-runと証跡の保存・読戻しです。独立受理器はGitHub APIのrun・attempt・push eventとArtifactを照合し、設定を同じ検証revisionから取得します。既存の `workflow_dispatch` も引き続き使用できます。
+
+
 専用ドメインを既存の稼働版に追加するときは、対象名のDNSレコードとCustom Domainの有無、Worker Routesの競合を管理APIで確認します。割り当て後は公開HTTPSの証明書、`/health` の選択SHAと版ID、Session・検証APIの認証なし拒否も照合します。既存の参照ファイルを使う場合も、Manifest発行時には新しい観測で期限条件を満たします。
 
 ## 3. Runtime ConfigとFreshnessを初期化する

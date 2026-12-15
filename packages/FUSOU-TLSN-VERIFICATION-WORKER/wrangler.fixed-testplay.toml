@@ -1,0 +1,56 @@
+name = "fusou-tlsn-verification-production"
+account_id = "4251ceba7e6cde5576e39c207a13d720"
+main = "src/index.ts"
+compatibility_date = "2026-09-07"
+workers_dev = false
+preview_urls = false
+keep_vars = true
+
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = true
+
+[[rules]]
+type = "Text"
+globs = ["**/tlsn-origin-inventory.json.txt", "**/tlsn-target-approval.json.txt"]
+fallthrough = true
+
+[env.production]
+name = "fusou-tlsn-verification-production"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "tlsn-verify.fusou.dev", custom_domain = true }]
+
+[env.production.vars]
+TLSN_ENVIRONMENT = "production"
+TLSN_DEPLOYMENT_ROLE = "production"
+TLSN_PRODUCTION_EXECUTION_MODE = "queue"
+TLSN_PRODUCTION_WORKER_NAME = "fusou-tlsn-verification-production"
+TLSN_PRODUCTION_DEPLOYMENT_ID = "first-testplay-a109fd4c"
+TLSN_GIT_COMMIT_SHA = "a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6"
+
+[env.production.version_metadata]
+binding = "CF_VERSION_METADATA"
+
+[[env.production.durable_objects.bindings]]
+name = "TLSN_BINDINGS"
+class_name = "TlsnBindingAuthorityDurableObject"
+
+[[env.production.migrations]]
+tag = "v1"
+new_sqlite_classes = ["TlsnBindingAuthorityDurableObject"]
+
+[[env.production.r2_buckets]]
+binding = "TLSN_PRESENTATIONS"
+bucket_name = "fusou-tlsn-verification-production"
+
+[[env.production.queues.producers]]
+binding = "TLSN_VERIFICATION_QUEUE"
+queue = "fusou-tlsn-verification-production"
+
+[[env.production.queues.consumers]]
+queue = "fusou-tlsn-verification-production"
+max_batch_size = 1
+max_batch_timeout = 5
+max_retries = 3

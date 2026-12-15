@@ -6,6 +6,9 @@ import {
   CANDIDATE_REQUIRED_CHECKS,
   CANDIDATE_REQUIRED_JOBS,
   CANDIDATE_WORKFLOW_PATH,
+  CANDIDATE_BRANCH,
+  CROSS_REVISION_CONFIG_PATH,
+  isCrossRevisionRunEvent,
   CROSS_REVISION_REQUIRED_JOB,
   WORKER_REQUIRED_CHECKS,
 } from "./candidate-validation-policy.mjs";
@@ -14,7 +17,6 @@ import { downloadGithubArtifact, MAX_ARCHIVE_BYTES, readTransportZip } from "../
 import { WASM_ARTIFACT_NAMES } from "./wasm-provenance.mjs";
 
 const REPOSITORY = "tsukasa-u/FUSOU";
-const WORKFLOW_BRANCH = "tlsn-first-testplay-candidate";
 const ARTIFACT_PREFIX = "fusou-cross-revision-candidate";
 const HEX_SHA256 = /^sha256:([a-f0-9]{64})$/u;
 const BASE64URL_SHA256 = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u;
@@ -139,8 +141,8 @@ function validateReport(reportRaw, record, target) {
       report.workflow?.run_attempt !== record.run_attempt ||
       report.workflow?.blob_sha1 !== record.workflow_blob_sha1 ||
       report.workflow?.workflow_sha !== record.validation_source_sha ||
-      report.workflow?.event !== "workflow_dispatch" ||
-      report.workflow?.ref !== `refs/heads/${WORKFLOW_BRANCH}` ||
+      !isCrossRevisionRunEvent(report.workflow?.event, record.worker_config.path) ||
+      report.workflow?.ref !== `refs/heads/${CANDIDATE_BRANCH}` ||
       canonicalJson(report.workflow?.required_jobs) !== canonicalJson(CANDIDATE_REQUIRED_JOBS) ||
       report.target?.status !== "PASS" ||
       report.target?.worker_name !== target.worker_name ||
@@ -234,8 +236,9 @@ async function verifyFiles(files, record, target) {
 async function readRunEvidence({ runId, runAttempt, validationSha, productSha, target, token, fetchImpl }) {
   const run = await githubJson(`/actions/runs/${runId}`, token, fetchImpl);
   if (run.id !== Number(runId) || run.run_attempt !== Number(runAttempt) ||
-      run.status !== "completed" || run.conclusion !== "success" || run.event !== "workflow_dispatch" ||
-      run.head_sha !== validationSha || run.head_branch !== WORKFLOW_BRANCH ||
+      run.status !== "completed" || run.conclusion !== "success" ||
+      !["workflow_dispatch", "push"].includes(run.event) ||
+      run.head_sha !== validationSha || run.head_branch !== CANDIDATE_BRANCH ||
       run.repository?.full_name !== REPOSITORY || run.head_repository?.full_name !== REPOSITORY) {
     throw new Error("GitHub workflow run identity, branch, conclusion or repository does not match approval");
   }
@@ -274,7 +277,7 @@ async function readRunEvidence({ runId, runAttempt, validationSha, productSha, t
   const digest = HEX_SHA256.exec(artifact.digest ?? "")?.[0] ? artifact.digest : null;
   if (!Number.isSafeInteger(artifact.id) || artifact.id < 1 || artifact.expired !== false ||
       artifact.workflow_run?.id !== Number(runId) || artifact.workflow_run?.head_sha !== validationSha ||
-      artifact.workflow_run?.head_branch !== WORKFLOW_BRANCH ||
+      artifact.workflow_run?.head_branch !== CANDIDATE_BRANCH ||
       artifact.workflow_run?.repository_id !== run.repository?.id ||
       artifact.workflow_run?.head_repository_id !== run.head_repository?.id ||
       artifact.name !== name || !Number.isSafeInteger(artifact.size_in_bytes) ||
@@ -322,7 +325,11 @@ async function readRunEvidence({ runId, runAttempt, validationSha, productSha, t
   if (!(reportRaw instanceof Uint8Array)) throw new Error("candidate report is absent from downloaded artifact");
   requireRecord(candidateRecord);
   const configPath = candidateRecord.worker_config.path;
-  const configFile = await githubJson(`/contents/${configPath}?ref=${productSha}`, token, fetchImpl);
+  if (!isCrossRevisionRunEvent(run.event, configPath)) {
+    throw new Error("candidate push requires the fixed approval-scoped Wrangler config");
+  }
+  const configRevision = configPath === CROSS_REVISION_CONFIG_PATH ? validationSha : productSha;
+  const configFile = await githubJson(`/contents/${configPath}?ref=${configRevision}`, token, fetchImpl);
   if (configFile.type !== "file" || configFile.encoding !== "base64" ||
       typeof configFile.content !== "string" || configFile.sha !== candidateRecord.worker_config.blob_sha1) {
     throw new Error("selected product Wrangler config could not be read from its pinned Git revision");
@@ -347,6 +354,7 @@ async function readRunEvidence({ runId, runAttempt, validationSha, productSha, t
   const checked = await verifyFiles(files, candidateRecord, target);
   if (checked.report.workflow?.blob_sha1 !== workflowFile.sha ||
       checked.report.workflow?.run_id !== runId || checked.report.workflow?.run_attempt !== runAttempt ||
+      checked.report.workflow?.event !== run.event ||
       checked.report.product_source_sha !== productSha ||
       checked.report.validation_source_sha !== validationSha) {
     throw new Error("candidate evidence report is not bound to the GitHub workflow run");
