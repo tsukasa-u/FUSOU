@@ -530,7 +530,7 @@ async function buildProductionCandidate({
     transport,
     launchPath,
   });
-  const { approvedRelease: approved, reference } = await observeApprovedAppWorker(referenceInputs);
+  const { approvedRelease: approved, reference, crossRevisionProof } = await observeApprovedAppWorker(referenceInputs);
   const proof = mode !== "--check" && mode !== "--preview" &&
     approved.context.deployment_method === "operator-wrangler-v2"
     ? await referenceInputs.verifyReleaseComposition?.()
@@ -577,7 +577,10 @@ async function buildProductionCandidate({
   });
   return {
     prepared, manifestAuthorityDelegationRaw, manifestDelegation, policy, releaseContext: approved.context,
-    independentInputs, workerReferenceRevalidation: referenceInputs,
+    independentInputs,
+    // Re-observe Cloudflare before admission. The immutable CI proof is reused
+    // only within this operation and remains checked against the operator record.
+    workerReferenceRevalidation: { ...referenceInputs, crossRevisionProof },
     summary: {
       previousEpoch: current.epoch, nextEpoch,
       workerReferenceUntil: iso(Date.parse(reference.observed_at) + 600_000), manifestExpiresAt: iso(expiresAt),

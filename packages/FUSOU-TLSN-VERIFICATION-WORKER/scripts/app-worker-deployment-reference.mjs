@@ -250,11 +250,10 @@ export function createAppWorkerReference(release, deploymentPayload, versionPayl
 
 export async function observeApprovedAppWorker({
   environment, provenance, publicManifest, operatorDeploymentRaw, publicManifestRaw,
-  candidateArtifactArchivePath, fetchImpl = fetch,
+  candidateArtifactArchivePath, crossRevisionProof, fetchImpl = fetch,
 }) {
   // Build the approved release before making any observation; health is never an input.
-  let crossRevisionProof;
-  if (operatorDeploymentRaw !== undefined && operatorRecordVersion(operatorDeploymentRaw) === 2) {
+  if (!crossRevisionProof && operatorDeploymentRaw !== undefined && operatorRecordVersion(operatorDeploymentRaw) === 2) {
     crossRevisionProof = await verifyCrossRevisionCandidateAttestation({
       candidateValidation: operatorRecordValue(operatorDeploymentRaw).candidate_validation,
       token: environment.TLSN_GITHUB_READ_TOKEN,
@@ -306,7 +305,7 @@ export async function observeApprovedAppWorker({
   if (JSON.stringify(await observeWorkerEndpointMapping(mappingInputs)) !== JSON.stringify(endpointMapping)) {
     throw new Error("Cloudflare endpoint/script mapping changed during APP handoff");
   }
-  return { approvedRelease: release, reference };
+  return { approvedRelease: release, reference, crossRevisionProof };
 }
 
 export async function acquireAppWorkerReference(inputs) {
