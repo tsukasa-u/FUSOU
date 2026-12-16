@@ -9,6 +9,7 @@ const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_CAPTURE_BYTES = 256 * 1024 * 1024;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const MANIFEST_NAME = "preservation-manifest.json";
+const RESULT_DELIVERY_DIRECTORY = "results";
 const KNOWN_CANDIDATE_FILES = Object.freeze([
   "candidate-manifest.json",
   "candidate-identity.json",
@@ -171,6 +172,28 @@ function parseCandidateManifest(bytes) {
   }
 }
 
+async function verifyDuplicateResultDelivery(directory, candidates, budget) {
+  await privateDirectory(directory, "testplay Result delivery directory");
+  const expected = new Map();
+  for (const candidate of candidates) {
+    const file = candidate.files.find((file) => file.name === "result-exact.bin");
+    if (file) {
+      // The APP names the delivery using hex_identifier(result.sha256()).
+      const name = `${sha256(Buffer.from(file.sha256, "hex"))}.json`;
+      expected.set(name, candidate.sourceFiles.get(file.name));
+    }
+  }
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (!entry.isFile() || entry.isSymbolicLink() || !/^[a-f0-9]{64}\.json$/u.test(entry.name)) {
+      throw new Error("Testplay Result delivery contains an unsafe or unsupported file");
+    }
+    const counterpart = expected.get(entry.name);
+    if (!counterpart) throw new Error("Testplay Result delivery has no matching candidate");
+    const delivered = await readPrivateFile(join(directory, entry.name), "testplay delivered Result", budget);
+    if (!delivered.equals(counterpart)) throw new Error("Testplay Result delivery differs from its candidate");
+  }
+}
+
 async function collectCandidateInventory(profileDirectory) {
   if (!isAbsolute(profileDirectory)) {
     throw new Error("Testplay evidence source profile must be an absolute path");
@@ -192,7 +215,9 @@ async function collectCandidateInventory(profileDirectory) {
 
   const budget = { remaining: MAX_CAPTURE_BYTES };
   const candidates = [];
+  const hasResultDelivery = candidateEntries.some((entry) => entry.name === RESULT_DELIVERY_DIRECTORY);
   for (const entry of candidateEntries.sort((left, right) => left.name.localeCompare(right.name))) {
+    if (entry.name === RESULT_DELIVERY_DIRECTORY) continue;
     if (!entry.isDirectory() || entry.isSymbolicLink() || !safePresentationId(entry.name)) {
       throw new Error("Testplay candidate root contains an unsafe capture entry");
     }
@@ -265,6 +290,9 @@ async function collectCandidateInventory(profileDirectory) {
       files,
       sourceFiles,
     });
+  }
+  if (hasResultDelivery) {
+    await verifyDuplicateResultDelivery(join(artifactRoot, RESULT_DELIVERY_DIRECTORY), candidates, budget);
   }
   return candidates;
 }
@@ -422,6 +450,11 @@ async function recoverFinalizedEvidencePartials(paths, runId, sourceCandidates, 
     ...sourceCandidates.map((candidate) => candidate.presentationId),
   ]);
   for (const entry of await readdir(paths.evidenceDirectory, { withFileTypes: true })) {
+    if (entry.name === "independent" && !entry.isSymbolicLink() && entry.isDirectory()) {
+      await privateDirectory(join(paths.evidenceDirectory, entry.name), "independent testplay evidence directory");
+      expectedRootNames.add(entry.name);
+      continue;
+    }
     if (!expectedRootNames.has(entry.name) || entry.isSymbolicLink() ||
         (entry.name === MANIFEST_NAME || entry.name === partialFileName(MANIFEST_NAME)
           ? !entry.isFile()
@@ -505,11 +538,15 @@ export async function verifyPersistedTestplayEvidence({
   launchConfigPath,
   runId,
   profileDirectory,
+  allowEmptySource = false,
 } = {}) {
   const paths = launchPaths(launchConfigPath, runId);
   await privateDirectory(paths.configDirectory, "testplay configuration directory");
   const configInfo = await lstat(paths.launchPath);
   assertPrivate(configInfo, "testplay launch config");
+  if (allowEmptySource && profileDirectory && (await collectCandidateInventory(profileDirectory)).length === 0) {
+    return null;
+  }
   await privateDirectory(paths.evidenceRoot, "testplay evidence root");
   await privateDirectory(paths.evidenceDirectory, "testplay evidence run directory");
   const manifestInfo = await existingPrivateFile(
@@ -525,6 +562,15 @@ export async function verifyPersistedTestplayEvidence({
   const expectedRootNames = new Set([MANIFEST_NAME]);
   const seenPresentationIds = new Set();
   const budget = { remaining: MAX_CAPTURE_BYTES };
+  const independentPath = join(paths.evidenceDirectory, "independent");
+  const independentInfo = await lstat(independentPath).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (independentInfo) {
+    await privateDirectory(independentPath, "independent testplay evidence directory");
+    expectedRootNames.add("independent");
+  }
   for (const candidate of manifest.candidates) {
     if (!safePresentationId(candidate.presentationId) || seenPresentationIds.has(candidate.presentationId) ||
         !Array.isArray(candidate.files) || candidate.files.length === 0) {

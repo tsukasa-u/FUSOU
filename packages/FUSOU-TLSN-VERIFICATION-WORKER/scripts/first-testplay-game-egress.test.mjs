@@ -9,14 +9,17 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  BROWSER_HTTPS_HOSTS,
   assertRuntimeConfigCurrent,
   browserNamespaceFenceRules,
   buildApprovedGameHostsFile,
   createAppProxyBridge,
   createBrowserProxyRelay,
+  createHostBrowserHttpsEgressBroker,
   createGameLoopbackRelay,
   createHostGameEgressBroker,
   getAppProxyPortFromPac,
+  sendHostBrowserHttpsEgressCommand,
   sendHostGameEgressCommand,
 } from "./first-testplay-game-egress.mjs";
 
@@ -56,6 +59,14 @@ async function connect(host, port) {
   });
 }
 
+async function connectPath(pathname) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(pathname);
+    socket.once("error", reject);
+    socket.once("connect", () => resolve(socket));
+  });
+}
+
 async function readHeaders(socket) {
   return new Promise((resolve, reject) => {
     let data = Buffer.alloc(0);
@@ -74,7 +85,7 @@ async function readHeaders(socket) {
   });
 }
 
-async function connectThroughProxy(proxyPort, target, certificate) {
+async function connectThroughProxy(proxyPort, target, hostname, certificate, path = "/probe") {
   const socket = await connect("127.0.0.1", proxyPort);
   socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`);
   const connectResponse = await readHeaders(socket);
@@ -85,7 +96,7 @@ async function connectThroughProxy(proxyPort, target, certificate) {
   socket.resume();
   const secure = tls.connect({
     socket,
-    servername: "tlsn-dummy.test",
+    servername: hostname,
     ca: certificate,
     rejectUnauthorized: true,
     ALPNProtocols: ["http/1.1"],
@@ -100,24 +111,27 @@ async function connectThroughProxy(proxyPort, target, certificate) {
     secure.once("error", reject);
     secure.once("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
   });
-  secure.write(`GET /probe HTTP/1.1\r\nHost: ${target}\r\nConnection: close\r\n\r\n`);
+  secure.write(`GET ${path} HTTP/1.1\r\nHost: ${target}\r\nConnection: close\r\n\r\n`);
   return response;
 }
 
-test("start gate keeps DNS and origin closed until explicit authorization and relays one raw TLS request", async (t) => {
+test("isolated HTTPS routes split approved entrance hosts from the APP Proxy game target", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "fusou-testplay-egress-"));
   let origin;
   let appProxy;
   let broker;
+  let browserHttpsBroker;
   let gameRelay;
   let appProxyBridge;
   let browserRelay;
   t.after(async () => {
     await broker?.disable();
+    await browserHttpsBroker?.disable();
     await browserRelay?.close();
     await appProxyBridge?.close();
     await gameRelay?.close();
     await broker?.close();
+    await browserHttpsBroker?.close();
     await close(appProxy);
     await close(origin);
     await rm(directory, { recursive: true, force: true });
@@ -128,22 +142,34 @@ test("start gate keeps DNS and origin closed until explicit authorization and re
     "req", "-x509", "-newkey", "rsa:2048", "-nodes",
     "-keyout", keyPath, "-out", certPath, "-days", "1",
     "-subj", "/CN=tlsn-dummy.test",
-    "-addext", "subjectAltName=DNS:tlsn-dummy.test",
+    "-addext", "subjectAltName=DNS:tlsn-dummy.test,DNS:www.dmm.com,DNS:play.games.dmm.com",
   ], { encoding: "utf8", timeout: 10_000 });
   assert.equal(certificateResult.status, 0, "OpenSSL must create the disposable HTTPS origin identity");
   const [key, certificate] = await Promise.all([readFile(keyPath), readFile(certPath)]);
   assert.equal((await stat(keyPath)).mode & 0o077, 0);
 
   let originRequests = 0;
-  let receivedRequest;
+  const receivedRequests = [];
   origin = tls.createServer({ key, cert: certificate }, (socket) => {
     let request = "";
+    let handled = false;
     socket.on("data", (chunk) => {
       request += chunk.toString("utf8");
-      if (!request.includes("\r\n\r\n") || receivedRequest) return;
-      receivedRequest = request;
+      if (handled || !request.includes("\r\n\r\n")) return;
+      handled = true;
+      receivedRequests.push(request);
       originRequests += 1;
-      socket.end("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ndummy-ok");
+      const requestHost = /^Host:\s*([^\r\n]+)/imu.exec(request)?.[1]?.split(":")[0].toLowerCase();
+      const requestPath = /^GET\s+(\S+)/u.exec(request)?.[1];
+      if (requestHost === "www.dmm.com") {
+        socket.end("HTTP/1.1 302 Found\r\nLocation: https://play.games.dmm.com/landing\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      } else if (requestHost === "play.games.dmm.com" && requestPath === "/asset.js") {
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nasset-loaded!");
+      } else if (requestHost === "play.games.dmm.com") {
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nentry-loaded-ok");
+      } else {
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ndummy-ok");
+      }
     });
   });
   const originPort = await listen(origin, { host: "127.0.0.1", port: 0 });
@@ -164,11 +190,28 @@ test("start gate keeps DNS and origin closed until explicit authorization and re
       return [{ address: "127.0.0.1", family: 4 }];
     },
   });
+  const browserHttpsToken = "c".repeat(64);
+  const browserHttpsResolutionHosts = [];
+  browserHttpsBroker = await createHostBrowserHttpsEgressBroker({
+    socketDirectory: directory,
+    token: browserHttpsToken,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    remotePort: originPort,
+    allowLoopbackForTest: true,
+    resolver: async (hostname, options) => {
+      browserHttpsResolutionHosts.push(hostname);
+      assert.equal(BROWSER_HTTPS_HOSTS.includes(hostname), true);
+      assert.deepEqual(options, { all: true, verbatim: true });
+      return [{ address: "127.0.0.1", family: 4 }];
+    },
+  });
 
   const proxyPort = await freePort();
   const browserPort = await freePort();
   const expectedConnect = `CONNECT tlsn-dummy.test:${originPort} HTTP/1.1`;
+  let appProxyConnections = 0;
   appProxy = createServer((client) => {
+    appProxyConnections += 1;
     let pending = Buffer.alloc(0);
     const parseConnect = (chunk) => {
       pending = Buffer.concat([pending, chunk]);
@@ -196,12 +239,31 @@ test("start gate keeps DNS and origin closed until explicit authorization and re
   await listen(appProxy, { host: "127.0.0.1", port: proxyPort });
 
   assert.equal(resolverCalls, 0);
+  assert.deepEqual(browserHttpsResolutionHosts, []);
   assert.equal(originRequests, 0);
   await assert.rejects(connect("127.0.0.1", browserPort));
+
+  browserRelay = await createBrowserProxyRelay({
+    appProxySocket: join(directory, "app-proxy.sock"),
+    browserHttpsTunnelSocket: browserHttpsBroker.tunnelPath,
+    target: "tlsn-dummy.test",
+    targetPort: originPort,
+    port: browserPort,
+    onDenied: (diagnostic) => assert.deepEqual(Object.keys(diagnostic).sort(), ["host", "reason"]),
+  });
+  const beforeStart = await connectThroughProxy(
+    browserPort, "www.dmm.com:443", "www.dmm.com", certificate,
+  );
+  assert.match(beforeStart, /HTTP\/1\.1 403 Forbidden/u);
+  assert.deepEqual(browserHttpsResolutionHosts, [], "the entrance is not resolved before START");
 
   await sendHostGameEgressCommand(broker.controlPath, directoryToken, "START");
   assert.equal(resolverCalls, 1);
   assert.equal(originRequests, 0, "START resolves the approved target but does not connect to it");
+  await sendHostBrowserHttpsEgressCommand(
+    browserHttpsBroker.controlPath, browserHttpsToken, "START",
+  );
+  assert.deepEqual(browserHttpsResolutionHosts, [], "opening the HTTPS route does not resolve its hosts");
   await assert.rejects(
     sendHostGameEgressCommand(broker.controlPath, directoryToken, "START"),
     /Approved target egress was not enabled/u,
@@ -211,36 +273,97 @@ test("start gate keeps DNS and origin closed until explicit authorization and re
   appProxyBridge = await createAppProxyBridge({
     socketPath: join(directory, "app-proxy.sock"),
     proxyPort,
+    target: "tlsn-dummy.test",
+    targetPort: originPort,
   });
+  await browserRelay.close();
   browserRelay = await createBrowserProxyRelay({
     appProxySocket: appProxyBridge.socketPath,
+    browserHttpsTunnelSocket: browserHttpsBroker.tunnelPath,
+    target: "tlsn-dummy.test",
+    targetPort: originPort,
     port: browserPort,
   });
+  const background = await connect("127.0.0.1", browserPort);
+  const backgroundResponse = readHeaders(background);
+  background.write("GET http://other-dummy.test/time HTTP/1.1\r\nHost: other-dummy.test\r\n\r\n");
+  assert.match(await backgroundResponse, /HTTP\/1\.1 403 Forbidden/u);
+  background.destroy();
+  const rejected = await connectThroughProxy(
+    browserPort, `other-dummy.test:${originPort}`, "other-dummy.test", certificate,
+  );
+  assert.match(rejected, /HTTP\/1\.1 403 Forbidden/u);
+  const wrongPort = await connectThroughProxy(
+    browserPort, "www.dmm.com:8443", "www.dmm.com", certificate,
+  );
+  assert.match(wrongPort, /HTTP\/1\.1 403 Forbidden/u);
+  for (const [authority, hostname] of [
+    ["cdnjs.cloudflare.com:8443", "cdnjs.cloudflare.com"],
+    ["hermes-play.games.dmm.com:80", "hermes-play.games.dmm.com"],
+    ["hermes-play.games.dmm.com.unapproved.test:443", "hermes-play.games.dmm.com.unapproved.test"],
+  ]) {
+    const response = await connectThroughProxy(browserPort, authority, hostname, certificate);
+    assert.match(response, /HTTP\/1\.1 403 Forbidden/u);
+  }
+  assert.equal(appProxyConnections, 0);
+  assert.equal(originRequests, 0);
+  assert.deepEqual(browserHttpsResolutionHosts, []);
+
+  const entranceResponse = await connectThroughProxy(
+    browserPort, "www.dmm.com:443", "www.dmm.com", certificate, "/",
+  );
+  assert.match(entranceResponse, /HTTP\/1\.1 302 Found/u);
+  assert.match(entranceResponse, /Location: https:\/\/play\.games\.dmm\.com\/landing/u);
+  assert.equal(appProxyConnections, 0, "entrance HTTPS bypasses the APP Proxy");
+  assert.deepEqual(browserHttpsResolutionHosts, ["www.dmm.com"]);
+  const landingResponse = await connectThroughProxy(
+    browserPort, "play.games.dmm.com:443", "play.games.dmm.com", certificate, "/landing",
+  );
+  assert.match(landingResponse, /entry-loaded-ok/u);
+  const assetResponse = await connectThroughProxy(
+    browserPort, "play.games.dmm.com:443", "play.games.dmm.com", certificate, "/asset.js",
+  );
+  assert.match(assetResponse, /asset-loaded!/u);
+  assert.equal(appProxyConnections, 0, "approved entrance and asset traffic bypass APP Proxy/TLSN");
+  assert.deepEqual(browserHttpsResolutionHosts, [
+    "www.dmm.com", "play.games.dmm.com", "play.games.dmm.com",
+  ]);
+
   const response = await connectThroughProxy(
-    browserPort, `tlsn-dummy.test:${originPort}`, certificate,
+    browserPort, `tlsn-dummy.test:${originPort}`, "tlsn-dummy.test", certificate,
   );
   assert.match(response, /HTTP\/1\.1 200 OK/u);
   assert.match(response, /dummy-ok/u);
-  assert.equal(originRequests, 1);
-  assert.match(receivedRequest, /^GET \/probe HTTP\/1\.1\r\n/u);
-  const originHeaders = Object.fromEntries(receivedRequest.split("\r\n").slice(1)
+  assert.equal(originRequests, 4);
+  const gameRequest = receivedRequests.find((request) => request.includes("Host: tlsn-dummy.test:"));
+  assert.match(gameRequest, /^GET \/probe HTTP\/1\.1\r\n/u);
+  const originHeaders = Object.fromEntries(gameRequest.split("\r\n").slice(1)
     .filter(Boolean).map((header) => {
       const separator = header.indexOf(":");
       return [header.slice(0, separator).toLowerCase(), header.slice(separator + 1).trim()];
     }));
   assert.deepEqual(originHeaders, { host: `tlsn-dummy.test:${originPort}`, connection: "close" });
-  assert.equal(receivedRequest.includes("Cookie:"), false);
-  assert.equal(receivedRequest.includes("X-TLSN"), false);
+  assert.equal(gameRequest.includes("Cookie:"), false);
+  assert.equal(gameRequest.includes("X-TLSN"), false);
 
-  const rejected = await connectThroughProxy(
-    browserPort, `other-dummy.test:${originPort}`, certificate,
-  );
-  assert.match(rejected, /HTTP\/1\.1 403 Forbidden/u);
-  assert.equal(originRequests, 1);
+  assert.equal(appProxyConnections, 1);
+  assert.equal(originRequests, 4);
   assert.equal(resolverCalls, 1);
 
   await sendHostGameEgressCommand(broker.controlPath, directoryToken, "DISABLE");
-  assert.equal(originRequests, 1);
+  await sendHostBrowserHttpsEgressCommand(
+    browserHttpsBroker.controlPath, browserHttpsToken, "DISABLE",
+  );
+  const afterEnd = await connectThroughProxy(
+    browserPort, "www.dmm.com:443", "www.dmm.com", certificate,
+  );
+  assert.match(afterEnd, /HTTP\/1\.1 403 Forbidden/u);
+  await assert.rejects(
+    sendHostBrowserHttpsEgressCommand(browserHttpsBroker.controlPath, browserHttpsToken, "START"),
+    /Approved browser HTTPS egress was not enabled/u,
+  );
+  assert.equal(originRequests, 4);
+  assert.equal(browserHttpsResolutionHosts.length, 3);
   await browserRelay.close();
   browserRelay = undefined;
   await appProxyBridge.close();
@@ -248,8 +371,40 @@ test("start gate keeps DNS and origin closed until explicit authorization and re
   await gameRelay.close();
   gameRelay = undefined;
   await broker.close();
+  await browserHttpsBroker.close();
   assert.equal(await lstat(broker.controlPath).then(() => true, () => false), false);
   await assert.rejects(connect("127.0.0.6", originPort));
+});
+
+test("browser HTTPS expiry closes the route and permanently rejects a restart", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "fusou-browser-https-expiry-"));
+  const token = "d".repeat(64);
+  let resolverCalls = 0;
+  const broker = await createHostBrowserHttpsEgressBroker({
+    socketDirectory: directory,
+    token,
+    expiresAt: new Date(Date.now() + 1500).toISOString(),
+    resolver: async () => {
+      resolverCalls += 1;
+      return [{ address: "203.0.113.8", family: 4 }];
+    },
+  });
+  t.after(async () => {
+    await broker.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await sendHostBrowserHttpsEgressCommand(broker.controlPath, token, "START");
+  await new Promise((resolve) => setTimeout(resolve, 1600));
+  const client = await connectPath(broker.tunnelPath);
+  client.write("CONNECT www.dmm.com:443 HTTP/1.1\r\nHost: www.dmm.com:443\r\n\r\n");
+  assert.match(await readHeaders(client), /HTTP\/1\.1 403 Forbidden/u);
+  client.destroy();
+  assert.equal(resolverCalls, 0);
+  await assert.rejects(
+    sendHostBrowserHttpsEgressCommand(broker.controlPath, token, "START"),
+    /Approved browser HTTPS egress was not enabled/u,
+  );
+  assert.equal(resolverCalls, 0);
 });
 
 async function createPendingStart(t, expiryOffsetMs = 60_000) {
@@ -354,10 +509,14 @@ test("browser network fence denies direct game loopback and allows only its prox
 });
 
 test("isolated browser network namespace enforces proxy-only egress in the kernel", (t) => {
-  const result = spawnSync("unshare", [
+  const result = spawnSync("/usr/bin/unshare", [
     "--user", "--map-root-user", "--net", "--",
     process.execPath, "--experimental-strip-types", helper, "--browser-fence-probe",
-  ], { encoding: "utf8", timeout: 8_000 });
+  ], {
+    encoding: "utf8",
+    timeout: 8_000,
+    env: { ...process.env, PATH: "/usr/bin:/bin", LC_ALL: "C" },
+  });
   if (result.error?.code === "ENOENT") {
     t.skip("unshare is not installed on this host");
     return;

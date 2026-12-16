@@ -6,10 +6,11 @@ import { createConnection, createServer } from "node:net";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import tls from "node:tls";
+import { createBrowserRequestObserver } from "./first-testplay-browser-diagnostics.mjs";
 import {
   acquireCurrentRouteResource,
   acceptOperatorCommand,
@@ -20,6 +21,7 @@ import {
   buildTestplayAuthDeviceEnvironment,
   buildTestplayChildEnvironment,
   createAppShutdownController,
+  cleanupHostEgressSockets,
   createRouteStartGuard,
   createTestplayAppCaMounts,
   createTestplaySessionDirectory,
@@ -41,8 +43,10 @@ import {
 import {
   createAppProxyBridge,
   createBrowserProxyRelay,
+  createHostBrowserHttpsEgressBroker,
   createGameLoopbackRelay,
   createHostGameEgressBroker,
+  sendHostBrowserHttpsEgressCommand,
   sendHostGameEgressCommand,
 } from "./first-testplay-game-egress.mjs";
 
@@ -50,6 +54,32 @@ const launcher = fileURLToPath(new URL("./first-testplay-launch.mjs", import.met
 const execute = (...args) => spawnSync(process.execPath, ["--experimental-strip-types", launcher, ...args], {
   encoding: "utf8",
   timeout: 5_000,
+});
+
+test("host egress socket cleanup waits until its broker has exited", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-host-egress-cleanup-"));
+  const path = join(root, "verify.sock");
+  const server = createServer();
+  try {
+    await new Promise((resolveListen, rejectListen) => {
+      server.once("error", rejectListen);
+      server.listen(path, resolveListen);
+    });
+    await chmod(path, 0o600);
+    const running = { child: { exitCode: null, signalCode: null } };
+    await assert.rejects(cleanupHostEgressSockets(running, root), /while the broker is running/u);
+    await new Promise((resolveClose, rejectClose) => {
+      server.close((error) => error ? rejectClose(error) : resolveClose());
+    });
+    running.child.exitCode = 0;
+    await cleanupHostEgressSockets(running, root);
+    await assert.rejects(lstat(path), { code: "ENOENT" });
+  } finally {
+    if (server.listening) {
+      await new Promise((resolveClose) => server.close(resolveClose));
+    }
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 function deferred() {
@@ -179,10 +209,12 @@ test("the management credential is not inherited by Auth helpers, APP, or Notary
   assert.equal(isolatedEnvironment.SUPABASE_DB_PASSWORD, undefined);
   assert.equal(isolatedEnvironment.FUSOU_TESTPLAY_SUPABASE_ACCESS_TOKEN_FILE, undefined);
 
+  let helperArguments;
   let helperEnvironment;
   runTestplayAuthDeviceAction("/canonical/.tlsn-testplay/launch.json", "--ensure", {
     environment: source,
-    spawnSyncImpl(_binary, _args, options) {
+    spawnSyncImpl(_binary, args, options) {
+      helperArguments = args;
       helperEnvironment = options.env;
       return {
         status: 0,
@@ -190,6 +222,8 @@ test("the management credential is not inherited by Auth helpers, APP, or Notary
       };
     },
   });
+  assert.equal(helperArguments[0], "--experimental-strip-types");
+  assert.equal(helperArguments[2], "--ensure");
   assert.equal(helperEnvironment.SUPABASE_ACCESS_TOKEN, undefined);
   assert.equal(helperEnvironment.SUPABASE_DB_PASSWORD, undefined);
   assert.equal(
@@ -225,6 +259,7 @@ test("one-command testplay preserves candidates after END/PAC and before profile
   const configPath = "/canonical/.tlsn-testplay/launch.json";
   const actions = [];
   const result = await launchTestplayOneCommand(configPath, {
+    async checkSigningDelegations() { actions.push("delegations"); },
     async prepareIsolation(path) {
       assert.equal(path, configPath);
       actions.push("isolation");
@@ -268,16 +303,294 @@ test("one-command testplay preserves candidates after END/PAC and before profile
   });
   assert.equal(result, 0);
   assert.deepEqual(actions, [
-    "isolation", "host-ready", "--preflight", "--ensure",
-    "launch-ended-pac-restored", "read-shutdown-state", "--cleanup",
-    "preserve-evidence", "remove-profile",
+    "isolation", "host-ready", "delegations", "--preflight", "--ensure",
+    "launch-ended-pac-restored", "read-shutdown-state", "preserve-evidence",
+    "--cleanup", "remove-profile",
   ]);
+});
+
+test("one-command testplay collects and reads independent materials before Auth cleanup", async () => {
+  const actions = [];
+  await launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+    async prepareIsolation() { return {}; },
+    assertHostPrerequisites() {},
+    async checkSigningDelegations() {},
+    async runAuthAction(_path, action) { actions.push(action); },
+    async launch() { actions.push("END-PAC-confirmed"); return 0; },
+    async readRunProfile() {
+      return {
+        stage: "ended",
+        runId: "00000000-0000-4000-8000-000000000608",
+        profileDirectory: "/tmp/fusou-tp-independent",
+      };
+    },
+    async persistEvidence() {
+      actions.push("preserve-candidate");
+      return { state: "TESTPLAY_EVIDENCE_PRESERVED_UNVERIFIED", candidateCount: 1 };
+    },
+    async collectIndependentEvidence() {
+      actions.push("collect-independent");
+      return { state: "TESTPLAY_INDEPENDENT_EVIDENCE_SAVED" };
+    },
+    async verifyIndependentEvidence() {
+      actions.push("verify-independent");
+      return {
+        state: "TESTPLAY_INDEPENDENT_EVIDENCE_READBACK_VERIFIED",
+        materialCount: 3,
+      };
+    },
+    async verifyEvidence() { actions.push("verify-candidate"); return { runId: "run", state: "verified" }; },
+    async cleanupIsolation() { actions.push("remove-profile"); },
+  });
+  assert.ok(actions.indexOf("END-PAC-confirmed") < actions.indexOf("preserve-candidate"));
+  assert.ok(actions.indexOf("preserve-candidate") < actions.indexOf("collect-independent"));
+  assert.ok(actions.indexOf("collect-independent") < actions.indexOf("verify-independent"));
+  assert.ok(actions.indexOf("verify-independent") < actions.indexOf("--cleanup"));
+  assert.ok(actions.indexOf("--cleanup") < actions.indexOf("remove-profile"));
+  assert.equal(actions.filter((action) => action === "verify-independent").length, 3);
+});
+
+test("independent collection failure still cleans Auth and retains the profile", async () => {
+  const actions = [];
+  await assert.rejects(launchTestplayOneCommand(
+    "/canonical/.tlsn-testplay/launch.json",
+    {
+      async prepareIsolation() { return {}; },
+      assertHostPrerequisites() {},
+      async checkSigningDelegations() {},
+      async runAuthAction(_path, action) { actions.push(action); },
+      async launch() { actions.push("END-PAC-confirmed"); return 0; },
+      async readRunProfile() {
+        return {
+          stage: "ended",
+          runId: "00000000-0000-4000-8000-000000000609",
+          profileDirectory: "/tmp/fusou-tp-independent-retained",
+        };
+      },
+      async persistEvidence() {
+        actions.push("preserve-candidate");
+        return { state: "TESTPLAY_EVIDENCE_PRESERVED_UNVERIFIED", candidateCount: 1 };
+      },
+      async collectIndependentEvidence() {
+        actions.push("collect-independent");
+        throw new Error("synthetic replay observation unavailable");
+      },
+      async cleanupIsolation() { actions.push("remove-profile"); },
+    },
+  ), /synthetic replay observation unavailable/u);
+  assert.ok(actions.indexOf("preserve-candidate") < actions.indexOf("collect-independent"));
+  assert.ok(actions.indexOf("collect-independent") < actions.indexOf("--cleanup"));
+  assert.equal(actions.includes("remove-profile"), false);
+});
+
+test("browser diagnostics distinguish request IDs across frames and keep only safe failure fields", () => {
+  const hostname = "chosen-game.test";
+  const secret = "synthetic-credential";
+  const events = [];
+  const observe = createBrowserRequestObserver({
+    target: hostname, targetPort: 443, report: (entry) => events.push(entry),
+  });
+  const requestId = "same-chrome-id";
+  const request = {
+    url: `https://${hostname}/kcsapi/api_get_member/require_info?api_token=${secret}`,
+    method: "POST",
+    headers: { Authorization: secret },
+    postData: secret,
+  };
+  const requestEvent = (sessionId, value) => ({
+    method: "Network.requestWillBeSent", sessionId,
+    params: { requestId, request: value, timestamp: 11, wallTime: Date.now() / 1000 },
+  });
+  observe(requestEvent("ignored-frame", { ...request, url: `https://other-game.test/?a=${secret}` }));
+  observe(requestEvent("frame-a", request));
+  observe(requestEvent("frame-b", request));
+  observe({
+    method: "Network.loadingFailed", sessionId: "frame-a", params: {
+      requestId, timestamp: 19, canceled: true, errorText: "net::ERR_ABORTED",
+    },
+  });
+  observe({
+    method: "Network.loadingFailed", sessionId: "frame-b", params: {
+      requestId, timestamp: 12, canceled: false, errorText: secret, blockedReason: "csp",
+      corsErrorStatus: { failedParameter: secret },
+    },
+  });
+  assert.deepEqual(events.map(({ browserRequest, phase, error, cancelled, elapsedMs, blocked, cors }) =>
+    [browserRequest, phase, error, cancelled, elapsedMs, blocked, cors]), [
+    [1, "started", undefined, undefined, undefined, undefined, undefined],
+    [2, "started", undefined, undefined, undefined, undefined, undefined],
+    [1, "failed", "ERR_ABORTED", true, 8000, undefined, undefined],
+    [2, "failed", "other", false, 1000, "csp", true],
+  ]);
+  assert.doesNotMatch(JSON.stringify(events), /synthetic-credential|api_token|chosen-game|same-chrome-id/u);
+});
+
+test("one-command diagnostics survive profile deletion even when the capture has no candidate", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-diagnostics-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const configDirectory = join(root, ".tlsn-testplay");
+  await mkdir(configDirectory, { mode: 0o700 });
+  const profileDirectory = join(root, "profile");
+  const appData = join(profileDirectory, "xdg-data", "fusou");
+  await mkdir(appData, { recursive: true, mode: 0o700 });
+  const runId = "00000000-0000-4000-8000-000000000604";
+  const configPath = join(configDirectory, "launch.json");
+  const attemptId = "a".repeat(64);
+  const secret = "synthetic-token-never-copy";
+  const runtimePrefix = "2026-12-06T06:56:51.650950+09:00  INFO proxy:process_connect:serve_stream:proxy:handle_request: ";
+  const ctx = ` version: HTTP/1.1, uri: https://demo.invalid/path?api_token=${secret}`;
+  const journal = [
+    { schema_version: 1, event: "send_intent", attempt_id: attemptId, request_sha256: "b".repeat(64), target: "demo.invalid" },
+    { schema_version: 1, event: "outcome", attempt_id: attemptId, outcome: "response_received" },
+  ].map((line) => JSON.stringify(line) + "\n").join("");
+  await writeFile(join(appData, "tlsn-origin-send-journal.jsonl"), journal, { mode: 0o600 });
+
+  const status = await launchTestplayOneCommand(configPath, {
+    async prepareIsolation() { return { runId }; },
+    assertHostPrerequisites() {},
+    async checkSigningDelegations() {},
+    async runAuthAction() {},
+    async launch(_path, _checkOnly, { diagnostics }) {
+      const child = { stdout: new PassThrough(), stderr: new PassThrough() };
+      const drained = diagnostics.observeOutput(child);
+      const request = runtimePrefix + "proxy_https::proxy_server_https: " +
+        "method: POST, uri: /kcsapi/api_get_member/require_info, content_type: application/x-www-form-urlencoded";
+      child.stdout.write(request.slice(0, 37));
+      child.stdout.write(request.slice(37) + ctx + "\n");
+      child.stdout.write(runtimePrefix +
+        "proxy_https::experimental_tlsn: TLSN proof pipeline completed, connection_id: 1" + ctx + "\n");
+      const stamp = "2026-12-06T06:56:51.650950+09:00  INFO ";
+      const stage = (name, outcome, elapsed) =>
+        `${stamp}fusou_tlsn_capture: TLSN capture stage, exchange_sequence: 7, capture_stage: "${name}", capture_outcome: "${outcome}", elapsed_ms: ${elapsed}${ctx}\n`;
+      child.stdout.write(stage("notary_admission", "completed", 11));
+      child.stdout.write(stage("game_tls_handshake", "started", 0));
+      const sdkStage = (message) => stamp + "proxy:process_connect:serve_stream:proxy:handle_request:capture_exchange: " +
+        `fusou_tlsn_capture: ${message}${ctx} exchange_sequence: 7\n`;
+      child.stdout.write(sdkStage("TLSN MPC handshake completed"));
+      child.stdout.write(stage("game_response_read", "started", 0));
+      child.stdout.write(sdkStage("TLSN first origin application record deferred"));
+      child.stdout.write(sdkStage("TLSN origin TCP read reached EOF"));
+      child.stdout.write(sdkStage("TLSN deferred response decryption started"));
+      child.stdout.write(sdkStage("TLSN deferred response decryption completed"));
+      child.stdout.write(stage("http_first_plaintext", "completed", 37));
+      child.stdout.write(stage("http_headers_complete", "completed", 38));
+      child.stdout.write(stage("game_response_read", "interrupted", 120_000));
+      child.stdout.write(stage("token_url", "completed", 0));
+      child.stdout.write(runtimePrefix + "proxy_https::proxy_server_https: " +
+        "Experimental TLSN capture failed after origin outcome became ambiguous; no origin retry was attempted, " +
+        "error: TLSN absolute exchange deadline exceeded; no upstream retry" + ctx + "\n");
+      child.stdout.write(request + ctx + "\n");
+      child.stdout.write(runtimePrefix + "proxy_https::experimental_tlsn: " +
+        "TLSN capture unavailable while a prior capture is active; using ordinary proxy, connection_id: 1" +
+        ctx + "\n");
+      child.stdout.write(runtimePrefix +
+        "proxy_https::proxy_server_https: status: 200 OK, uri: /kcsapi/api_get_member/require_info, content_type: text/plain" +
+        ctx + "\n");
+      child.stdout.write("Runtime Config validity ended; the approved game route is closed.\n");
+      child.stdout.write(JSON.stringify({
+        event: "testplay_browser_observer", state: "ready",
+      }) + "\n");
+      child.stdout.write(JSON.stringify({
+        event: "testplay_browser_request", route: "require_info", phase: "started",
+        browserRequest: 1, url: `https://demo.invalid/?api_token=${secret}`,
+      }) + "\n");
+      child.stdout.write(JSON.stringify({
+        event: "testplay_browser_request", route: "require_info", phase: "failed",
+        browserRequest: 1, elapsedMs: 8000, error: "ERR_ABORTED", cancelled: true, body: secret,
+      }) + "\n");
+      child.stdout.write(JSON.stringify({
+        event: "testplay_game_tunnel", layer: "browser_game_relay", tunnelSequence: 1,
+        phase: "first_end", elapsedMs: 8001, side: "client", signal: "end",
+        address: secret,
+      }) + "\n");
+      child.stderr.end(`untrusted token: ${secret}\n`);
+      child.stdout.write(runtimePrefix +
+        "proxy_https::experimental_tlsn: TLSN capture finished after origin response, connection_id: 1, capture_execution_state: worker_verification_failed" + ctx + "\n");
+      child.stdout.end('{"event":"testplay_browser_observer","state":"pipe_closed"}');
+      await drained;
+      return 0;
+    },
+    async readRunProfile() { return { stage: "ended", runId, profileDirectory }; },
+    async persistEvidence() { return { state: "NO_CANDIDATE_ARTIFACTS", candidateCount: 0 }; },
+    async cleanupIsolation() { await rm(profileDirectory, { recursive: true }); },
+  });
+  assert.equal(status, 0);
+  await assert.rejects(lstat(profileDirectory), { code: "ENOENT" });
+  const directory = join(configDirectory, "diagnostics", runId);
+  const eventsPath = join(directory, "capture-events.jsonl");
+  const summaryPath = join(directory, "summary.json");
+  for (const file of [eventsPath, summaryPath]) assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const [eventsRaw, summaryRaw] = await Promise.all([readFile(eventsPath, "utf8"), readFile(summaryPath, "utf8")]);
+  for (const string of [secret, attemptId, "demo.invalid", "api_token"]) {
+    assert.ok(!(eventsRaw + summaryRaw).includes(string));
+  }
+  const events = eventsRaw.trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(events.filter(({ event }) => event === "require_info_post_observed").length, 2);
+  assert.equal(events.find(({ event }) => event === "require_info_response_observed")?.status, 200);
+  const summary = JSON.parse(summaryRaw);
+  assert.equal(summary.streamState, "drained");
+  assert.equal(summary.logState, "complete");
+  assert.equal(summary.lastCaptureState, "worker_verification_failed");
+  assert.deepEqual(summary.transportExchanges, [{
+    exchangeSequence: 7,
+    stages: {
+      notary_admission: { outcome: "completed", at: "2026-12-06T06:56:51.650950+09:00", elapsedMs: 11 },
+      game_tls_handshake: { outcome: "completed", at: "2026-12-06T06:56:51.650950+09:00" },
+      first_encrypted_response_deferred: { outcome: "completed", at: "2026-12-06T06:56:51.650950+09:00" },
+      origin_tcp_read_eof: { outcome: "completed", at: "2026-12-06T06:56:51.650950+09:00" },
+      deferred_response_decryption: { outcome: "completed", at: "2026-12-06T06:56:51.650950+09:00" },
+      http_first_plaintext: { outcome: "completed", at: "2026-12-06T06:56:51.650950+09:00", elapsedMs: 37 },
+      http_headers_complete: { outcome: "completed", at: "2026-12-06T06:56:51.650950+09:00", elapsedMs: 38 },
+      game_response_read: { outcome: "interrupted", at: "2026-12-06T06:56:51.650950+09:00", elapsedMs: 120_000 },
+    },
+  }]);
+  assert.equal(summary.counts.capture_transport_stage, 11);
+  assert.equal(summary.lastFailureReason, "exchange_deadline");
+  assert.equal(summary.counts.game_route_expired, 1);
+  assert.equal(summary.counts.capture_busy, 1);
+  assert.deepEqual(summary.browserObserverStates, ["ready", "pipe_closed"]);
+  assert.equal(summary.browserRequests[0].error, "ERR_ABORTED");
+  assert.equal(summary.browserRequests[0].elapsedMs, 8000);
+  assert.equal(summary.tunnelEnds[0].side, "client");
+  assert.equal(summary.tunnelEnds[0].signal, "end");
+  assert.equal(summary.candidateCount, 0);
+  assert.equal(summary.authCleanup, "confirmed");
+  assert.equal(summary.pacRecovery, "confirmed");
+  assert.equal(summary.profileCleanup, "confirmed");
+  assert.deepEqual(summary.originJournal, {
+    state: "observed", intentCount: 1,
+    outcomes: { send_started: 0, not_sent: 0, unknown: 0, response_received: 1 },
+  });
+});
+
+test("one-command diagnostics retain a partial timeline when PAC recovery is required", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-diagnostics-interrupted-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, ".tlsn-testplay");
+  await mkdir(directory, { mode: 0o700 });
+  const runId = "00000000-0000-4000-8000-000000000605";
+  await assert.rejects(launchTestplayOneCommand(join(directory, "launch.json"), {
+    async prepareIsolation() { return { runId }; },
+    assertHostPrerequisites() {},
+    async checkSigningDelegations() {},
+    async runAuthAction(_path, action) { assert.notEqual(action, "--cleanup"); },
+    async launch() { throw new Error("simulated failure"); },
+    async readRunProfile() { return { stage: "recovery_required", runId }; },
+    async cleanupIsolation() { assert.fail("must preserve isolation for PAC recovery"); },
+  }), /deferred until APP PAC recovery is confirmed/u);
+  const summary = JSON.parse(await readFile(join(directory, "diagnostics", runId, "summary.json"), "utf8"));
+  assert.equal(summary.commandOutcome, "failed");
+  assert.equal(summary.pacRecovery, "unconfirmed");
+  assert.equal(summary.candidateCount, null);
+  assert.equal(summary.profileCleanup, "not_checked");
+  assert.equal(summary.counts.runtime_failed, 1);
 });
 
 test("one-command cleanup still deletes Auth after evidence saving fails and retains the profile", async () => {
   const actions = [];
   await assert.rejects(
     launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+      async checkSigningDelegations() {},
       async prepareIsolation() {
         return { networkPolicySha256: "a".repeat(64), serviceCaBundleSha256: "b".repeat(64) };
       },
@@ -299,8 +612,8 @@ test("one-command cleanup still deletes Auth after evidence saving fails and ret
     }),
     /evidence destination write failed/u,
   );
-  assert.ok(actions.indexOf("END-PAC-confirmed") < actions.indexOf("--cleanup"));
-  assert.ok(actions.indexOf("--cleanup") < actions.indexOf("save-failed"));
+  assert.ok(actions.indexOf("END-PAC-confirmed") < actions.indexOf("save-failed"));
+  assert.ok(actions.indexOf("save-failed") < actions.indexOf("--cleanup"));
   assert.equal(actions.includes("profile-removed"), false);
 });
 
@@ -353,13 +666,26 @@ test("same-run evidence recovery requires Auth cleanup and PAC confirmation", as
         candidateCount: 1,
       };
     },
+    async verifyIndependentEvidence() {
+      actions.push(actions.includes("remove-profile")
+        ? "independent-readback-after-profile-removal"
+        : "independent-readback-before-profile-removal");
+      return {
+        state: "TESTPLAY_INDEPENDENT_EVIDENCE_READBACK_VERIFIED",
+        runId,
+        candidateCount: 1,
+        materialCount: 3,
+      };
+    },
   });
   assert.equal(result.state, "TESTPLAY_EVIDENCE_READBACK_VERIFIED");
   assert.equal(result.preRemovalReadback.state, "TESTPLAY_EVIDENCE_READBACK_VERIFIED");
   assert.equal(result.readback.state, "TESTPLAY_EVIDENCE_READBACK_VERIFIED");
+  assert.equal(result.independentReadback.state, "TESTPLAY_INDEPENDENT_EVIDENCE_READBACK_VERIFIED");
   assert.deepEqual(actions, [
     "auth-cleanup-receipt", "pac-absent", "save-evidence",
-    "readback-before-profile-removal", "remove-profile", "readback-after-profile-removal",
+    "readback-before-profile-removal", "independent-readback-before-profile-removal",
+    "remove-profile", "readback-after-profile-removal", "independent-readback-after-profile-removal",
   ]);
 });
 
@@ -409,6 +735,7 @@ test("one-command testplay does not prepare Auth when isolation fails or PAC rec
   let authCalls = 0;
   await assert.rejects(
     launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+      async checkSigningDelegations() {},
       async prepareIsolation() { throw new Error("CA digest mismatch"); },
       async runAuthAction() { authCalls += 1; },
     }),
@@ -419,6 +746,7 @@ test("one-command testplay does not prepare Auth when isolation fails or PAC rec
   const actions = [];
   await assert.rejects(
     launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+      async checkSigningDelegations() {},
       async prepareIsolation() {
         return { networkPolicySha256: "a".repeat(64), serviceCaBundleSha256: "b".repeat(64) };
       },
@@ -432,10 +760,27 @@ test("one-command testplay does not prepare Auth when isolation fails or PAC rec
   assert.deepEqual(actions, ["--preflight", "--ensure"]);
 });
 
+test("one-command testplay checks signing authority before Auth and releases the unused profile", async () => {
+  const configPath = "/canonical/.tlsn-testplay/launch.json";
+  let cleaned = false;
+  await assert.rejects(launchTestplayOneCommand(configPath, {
+    async prepareIsolation() { return {}; },
+    assertHostPrerequisites() {},
+    async cleanupIsolation(path) { assert.equal(path, configPath); cleaned = true; },
+    async checkSigningDelegations(path) {
+      assert.equal(path, configPath);
+      throw new Error("Expired signing delegation");
+    },
+    async runAuthAction() { assert.fail("Expired authority must not use trial Auth"); },
+  }), /Expired signing delegation/u);
+  assert.ok(cleaned);
+});
+
 test("one-command testplay removes an unused profile when management preflight fails", async () => {
   const actions = [];
   await assert.rejects(
     launchTestplayOneCommand("/canonical/.tlsn-testplay/launch.json", {
+      async checkSigningDelegations() {},
       async prepareIsolation() {
         return { networkPolicySha256: "a".repeat(64), serviceCaBundleSha256: "b".repeat(64) };
       },
@@ -526,31 +871,77 @@ test("a route resource returned after cancellation is closed instead of being re
   assert.throws(() => guard.begin(), /no longer startable/u);
 });
 
-test("the APP trust updater receives private writable copies and no host CA inputs or hooks", async (t) => {
+test("private APP trust includes the approved game origin CA before and after trust updates", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fusou-app-ca-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const certificates = join(root, "sealed-bundle");
   const localAnchors = join(root, "sealed-anchors");
   await mkdir(certificates);
   await mkdir(localAnchors);
-  await writeFile(join(certificates, "ca-certificates.crt"), "approved roots");
-  await writeFile(join(localAnchors, "approved.crt"), "approved root");
-  const mounts = await createTestplayAppCaMounts({
+  const openssl = (...args) => {
+    const result = spawnSync("/usr/bin/openssl", args, { encoding: "utf8", timeout: 10_000 });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const createCa = (name, path) => openssl(
+    "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+    "-subj", `/CN=${name}`, "-addext", "basicConstraints=critical,CA:TRUE",
+    "-days", "1", "-keyout", join(root, `${name}.key`), "-out", path,
+  );
+  const serviceBundlePath = join(certificates, "ca-certificates.crt");
+  const serviceAnchorPath = join(localAnchors, "approved-service.crt");
+  const originPemPath = join(root, "game-origin.pem");
+  const originDerPath = join(root, "game-origin.der");
+  createCa("service-ca", serviceAnchorPath);
+  createCa("game-origin-ca", originPemPath);
+  openssl("x509", "-in", originPemPath, "-outform", "DER", "-out", originDerPath);
+  const hostname = "approved-game.invalid";
+  const serverCsr = join(root, "game-server.csr");
+  const serverPemPath = join(root, "game-server.pem");
+  const extensions = join(root, "game-server.ext");
+  openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+    "-subj", `/CN=${hostname}`, "-keyout", join(root, "game-server.key"), "-out", serverCsr);
+  await writeFile(extensions, `subjectAltName=DNS:${hostname}\nextendedKeyUsage=serverAuth\n`);
+  openssl("x509", "-req", "-in", serverCsr, "-CA", originPemPath,
+    "-CAkey", join(root, "game-origin-ca.key"), "-CAcreateserial", "-days", "1",
+    "-extfile", extensions, "-out", serverPemPath);
+  const servicePem = await readFile(serviceAnchorPath, "utf8");
+  const originPem = await readFile(originPemPath, "utf8");
+  await writeFile(serviceBundlePath, servicePem, { mode: 0o400 });
+  assert.notEqual(spawnSync("/usr/bin/openssl", [
+    "verify", "-verify_hostname", hostname, "-CAfile", serviceBundlePath, serverPemPath,
+  ]).status, 0);
+
+  const network = {
     trustOverlayCertificates: certificates,
     trustOverlayLocalCertificates: localAnchors,
-  }, root);
+  };
+  await assert.rejects(createTestplayAppCaMounts(network, root, {
+    path: originDerPath, sha256: "0".repeat(64),
+  }), /differs from the approved Notary anchor SHA-256/u);
+  const mounts = await createTestplayAppCaMounts(network, root, {
+    path: originDerPath, sha256: await hashFile(originDerPath),
+  });
   assert.deepEqual(mounts.map(([, target]) => target), [
     "/etc/ssl/certs", "/usr/local/share/ca-certificates",
     "/etc/ca-certificates.conf", "/etc/ca-certificates/update.d",
   ]);
   for (const [source] of mounts) assert.ok(source.startsWith(join(root, "app-ca") + "/"));
   const [[bundle], [anchors], [config], [hooks]] = mounts;
-  assert.equal(await readFile(join(bundle, "ca-certificates.crt"), "utf8"), "approved roots");
-  assert.equal(await readFile(join(anchors, "approved.crt"), "utf8"), "approved root");
+  const runtimeBundle = join(bundle, "ca-certificates.crt");
+  openssl("verify", "-CAfile", runtimeBundle, serviceAnchorPath);
+  openssl("verify", "-verify_hostname", hostname, "-CAfile", runtimeBundle, serverPemPath);
+  assert.equal(await readFile(join(anchors, "approved-service.crt"), "utf8"), servicePem);
+  assert.equal(await readFile(join(anchors, "approved-game-origin-ca.crt"), "utf8"), originPem);
   assert.match(await readFile(config, "utf8"), /^#[^\n]+\n$/u);
   assert.deepEqual(await readdir(hooks), []);
-  await writeFile(join(bundle, "ca-certificates.crt"), "runtime roots");
-  assert.equal(await readFile(join(certificates, "ca-certificates.crt"), "utf8"), "approved roots");
+  const rebuild = spawnSync("/usr/sbin/update-ca-certificates", [
+    "--fresh", "--certsconf", config, "--certsdir", certificates,
+    "--localcertsdir", anchors, "--etccertsdir", bundle, "--hooksdir", hooks,
+  ], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(rebuild.status, 0, rebuild.stderr);
+  openssl("verify", "-CAfile", runtimeBundle, serviceAnchorPath);
+  openssl("verify", "-verify_hostname", hostname, "-CAfile", runtimeBundle, serverPemPath);
+  assert.equal(await readFile(serviceBundlePath, "utf8"), servicePem);
 });
 
 test("runtime executable hashes and the private execution record are verified", async (t) => {
@@ -924,19 +1315,21 @@ test("long-profile testplay session paths fit private egress sockets without res
   await assert.rejects(lstat(join(sessionDirectory, "game-tunnel.sock")));
 });
 
-test("launchTestplay carries one session token through broker, handoff, READY, START, BROWSER, and END", async (t) => {
+test("launchTestplay carries one session token through broker, handoff, READY, START, and END", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fusou-launch-orchestration-"));
   const cleanupRoot = () => rm(root, { recursive: true, force: true });
   t.after(cleanupRoot);
   let origin;
   let appProxy;
   let broker;
+  let browserHttpsBroker;
   let gameRelay;
   let appProxyBridge;
   let browserRelay;
   let controlServer;
   t.after(async () => {
     await broker?.close();
+    await browserHttpsBroker?.close();
     await browserRelay?.close();
     await appProxyBridge?.close();
     await gameRelay?.close();
@@ -1072,8 +1465,7 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     workerReferenceUntil: expiry,
     manifestExpiresAt: expiry,
   };
-  const commands = ["READY", "START", "/usr/bin/chromium", "END"];
-  let browserPromptCount = 0;
+  const commands = ["READY", "START", "END"];
   const output = [];
   const originalLog = console.log;
   console.log = (...values) => output.push(values.join(" "));
@@ -1112,6 +1504,9 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
               } else if (request.action === "START") {
                 assert.equal(fakePhase, "READY");
                 await sendHostGameEgressCommand(handoff.gameControlPath, handoff.token, "START");
+                await sendHostBrowserHttpsEgressCommand(
+                  handoff.browserHttpsControlPath, handoff.browserHttpsToken, "START",
+                );
                 gameRelay = await createGameLoopbackRelay({
                   gameSocket: handoff.gameTunnelPath,
                   port: originPort,
@@ -1119,17 +1514,21 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
                 appProxyBridge = await createAppProxyBridge({
                   socketPath: join(sessionDirectory, "app-proxy.sock"),
                   proxyPort,
+                  target,
+                  targetPort: originPort,
                 });
                 browserRelay = await createBrowserProxyRelay({
                   appProxySocket: appProxyBridge.socketPath,
+                  browserHttpsTunnelSocket: handoff.browserHttpsTunnelPath,
+                  target,
+                  targetPort: originPort,
                   port: browserPort,
                 });
                 assert.equal(resolverCalls, 1);
                 assert.equal(originRequests, 0);
                 fakePhase = "ACTIVE";
-                result = { state: "ACTIVE" };
-              } else if (request.action === "BROWSER") {
-                assert.equal(fakePhase, "ACTIVE");
+                assert.equal(Object.hasOwn(request, "binary"), false);
+                assert.equal(Object.hasOwn(request, "url"), false);
                 const response = await connectThroughProxy(
                   browserPort, `${target}:${originPort}`, target, certificate,
                 );
@@ -1141,6 +1540,9 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
                 assert.equal(fakePhase, "ACTIVE");
                 fakePhase = "ENDED";
                 await sendHostGameEgressCommand(handoff.gameControlPath, handoff.token, "DISABLE");
+                await sendHostBrowserHttpsEgressCommand(
+                  handoff.browserHttpsControlPath, handoff.browserHttpsToken, "DISABLE",
+                );
                 await browserRelay.close();
                 browserRelay = undefined;
                 await appProxyBridge.close();
@@ -1236,6 +1638,13 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
       });
       return broker;
     },
+    async createHostBrowserHttpsEgressBroker(options) {
+      browserHttpsBroker = await createHostBrowserHttpsEgressBroker({
+        ...options,
+        resolver: async () => [{ address: "203.0.113.8", family: 4 }],
+      });
+      return browserHttpsBroker;
+    },
     startProcess(binary, args) {
       if (args[0] === input.network.hostBrokerScript) {
         return { child: { pid: 98764, exitCode: null, signalCode: null }, done: new Promise(() => {}) };
@@ -1251,14 +1660,14 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
       } else if (prompt.includes("Type START")) {
         assert.equal(resolverCalls, 0);
         assert.equal(originRequests, 0);
-      } else if (prompt.includes("BROWSER")) {
-        browserPromptCount += 1;
+      } else {
+        assert.match(prompt, /^Type END/u);
         assert.equal(resolverCalls, 1);
-        assert.equal(originRequests, browserPromptCount === 1 ? 0 : 1);
+        assert.equal(originRequests, 1);
       }
       const next = commands.shift();
       assert.equal(typeof next, "string", "operator command sequence was exhausted");
-      return next === "/usr/bin/chromium" ? "BROWSER /usr/bin/chromium" : next;
+      return next;
     },
     stopProcess() {},
   };
@@ -1275,6 +1684,7 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
   } finally {
     console.log = originalLog;
     await broker?.close();
+    await browserHttpsBroker?.close();
     await closeServer(controlServer);
     await closeServer(appProxy);
     await closeServer(origin);

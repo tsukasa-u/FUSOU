@@ -111,11 +111,13 @@ async function createLifecycleFixture(t, {
   anonymousSession = false,
   mismatchDeviceOwner = false,
   mismatchDeviceKey = false,
+  independentEvidenceCollector,
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "tlsn-testplay-auth-lifecycle-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const profile = {
     profile: root,
+    launchPath: path.join(root, "launch.json"),
     runId: "00000000-0000-4000-8000-000000000401",
     appData: path.join(root, "xdg-data", "fusou"),
     pendingPath: path.join(root, "identity.pending.json"),
@@ -143,6 +145,7 @@ async function createLifecycleFixture(t, {
       canonical_user_id: otherUserId,
       public_id: otherPublicId,
       device_pubkey: `\\x${"ab".repeat(32)}`,
+      pubkey_algo: "ed25519",
       revoked_at: null,
     }],
     nonceDeviceIds: [otherDeviceId],
@@ -167,6 +170,7 @@ async function createLifecycleFixture(t, {
       path: `${url.pathname}${url.search}`,
       method: options.method ?? "GET",
       apikey: options.headers.apikey,
+      authorization: options.headers.Authorization,
     });
     assert.equal(url.origin, dedicatedSupabaseOrigin);
     assert.equal(options.headers.apikey, "server-only-test-fixture");
@@ -229,6 +233,7 @@ async function createLifecycleFixture(t, {
           canonical_user_id: mismatchDeviceOwner ? otherUserId : trialUserId,
           public_id: body.p_public_id,
           device_pubkey: `\\x${mismatchDeviceKey ? "cd".repeat(32) : body.p_device_pubkey_hex}`,
+          pubkey_algo: "ed25519",
           revoked_at: null,
         };
         state.devices.push(row);
@@ -294,6 +299,7 @@ async function createLifecycleFixture(t, {
     fetchImpl,
     databaseQuery,
     profile,
+    independentEvidenceCollector,
   });
   return { manager, profile, state };
 }
@@ -534,6 +540,36 @@ test("rejects modified generated APP config and non-dedicated Supabase targets",
 test("prepare resumes one dedicated non-anonymous owner/device and cleanup deletes only that run", async (t) => {
   const { manager, profile, state } = await createLifecycleFixture(t, {
     failFirstDeviceReadback: true,
+  });
+
+  test("independent identity reads use the original user's authenticated bearer", async (t) => {
+    const { manager, state } = await createLifecycleFixture(t, {
+      independentEvidenceCollector: async ({
+        accessToken,
+        readAuthenticatedUser,
+        readDeviceRows,
+      }) => {
+        await readAuthenticatedUser(accessToken, trialUserId);
+        await readDeviceRows(accessToken, {
+          canonicalUserId: trialUserId,
+          deviceId: trialDeviceId,
+        });
+        return { state: "TESTPLAY_INDEPENDENT_EVIDENCE_SAVED" };
+      },
+    });
+    await manager.prepare();
+    const result = await manager.collectIndependentEvidence();
+    assert.equal(result.state, "TESTPLAY_INDEPENDENT_EVIDENCE_SAVED");
+    const authenticatedUserCall = state.calls.find((call) =>
+      call.path === "/auth/v1/user" && call.authorization === "Bearer fixture-access-token");
+    const deviceCall = state.calls.find((call) =>
+      call.path.startsWith("/rest/v1/user_devices?") &&
+      call.path.includes(`device_id=eq.${trialDeviceId}`) &&
+      call.authorization === "Bearer fixture-access-token");
+    assert.ok(authenticatedUserCall);
+    assert.ok(deviceCall);
+    assert.equal(deviceCall.path.includes(`canonical_user_id=eq.${trialUserId}`), true);
+    assert.ok(state.calls.every((call) => call.apikey === "server-only-test-fixture"));
   });
   await assert.rejects(manager.prepare(), /Testplay device readback failed \(HTTP 503\)/u);
   const pendingBeforeResume = JSON.parse(await readFile(profile.pendingPath, "utf8"));

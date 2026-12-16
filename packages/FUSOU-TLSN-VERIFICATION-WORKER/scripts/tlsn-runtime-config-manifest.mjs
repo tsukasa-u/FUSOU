@@ -551,6 +551,7 @@ function verifyManifestAuthorityDelegation(raw, trustedSigner, {
   nowMs,
   maxClockSkewSeconds,
   payload,
+  approvedConfigurationSha256,
 }) {
   assertTrustedSigner(trustedSigner);
   if (!(typeof raw === "string" || raw instanceof Uint8Array)) {
@@ -662,10 +663,11 @@ function verifyManifestAuthorityDelegation(raw, trustedSigner, {
   ) {
     throw new Error("Manifest authority delegation is outside its root-issued validity");
   }
-  if (
-    delegation.approved_config_sha256 !==
-    tlsnRuntimeConfigApprovedConfigurationSha256(payload, manifestUrl)
-  ) {
+  const expectedConfiguration = payload === undefined
+    ? approvedConfigurationSha256
+    : tlsnRuntimeConfigApprovedConfigurationSha256(payload, manifestUrl);
+  assertDigest(expectedConfiguration, "expected approved configuration digest");
+  if (delegation.approved_config_sha256 !== expectedConfiguration) {
     throw new Error("Manifest is outside the root-approved configuration");
   }
 
@@ -731,6 +733,7 @@ export function verifyTlsnRuntimeConfigManifestDelegation(options) {
     nowMs: options.nowMs,
     maxClockSkewSeconds: options.maxClockSkewSeconds,
     payload: options.payload,
+    approvedConfigurationSha256: options.approvedConfigurationSha256,
   });
 }
 

@@ -134,8 +134,62 @@ test("persists separate candidates and reads exact bytes after profile removal",
   assert.equal(readback.candidateCount, 2);
 });
 
+test("preserves the candidate without copying its duplicate APP Result delivery", async (t) => {
+  const fixture = await createEvidenceFixture(t, [{ id: "capture-with-delivery" }]);
+  const delivered = fixture.sources.get("capture-with-delivery").get("result-exact.bin");
+  const deliveryDir = join(fixture.artifactRoot, "results");
+  await mkdir(deliveryDir, { mode: 0o700 });
+  const name = `${hash(Buffer.from(hash(delivered), "hex"))}.json`;
+  await writeFile(join(deliveryDir, name), delivered, { mode: 0o600 });
+
+  const result = await persistTestplayEvidence({
+    launchConfigPath: fixture.launchConfigPath, profileDirectory: fixture.profileDirectory, runId,
+  });
+  assert.equal(result.candidateCount, 1);
+  const evidence = join(fixture.configDirectory, "evidence", runId);
+  assert.deepEqual((await readdir(evidence)).sort(), ["capture-with-delivery", "preservation-manifest.json"]);
+  assert.deepEqual(await readFile(join(evidence, "capture-with-delivery", "result-exact.bin")), delivered);
+  await rm(fixture.profileDirectory, { recursive: true });
+  const readback = await verifyPersistedTestplayEvidence({ launchConfigPath: fixture.launchConfigPath, runId });
+  assert.equal(readback.state, "TESTPLAY_EVIDENCE_READBACK_VERIFIED");
+  assert.equal(readback.manifestSha256, result.manifestSha256);
+});
+
+test("rejects unsafe, unmatched, or changed APP Result delivery before preserving or removing anything", async (t) => {
+  const checks = [
+    { state: "symlink", error: /testplay Result delivery directory/u },
+    { state: "unmatched", error: /no matching candidate/u },
+    { state: "changed", error: /differs from its candidate/u },
+  ];
+  for (const { state, error } of checks) {
+    await t.test(state, async (t) => {
+      const fixture = await createEvidenceFixture(t, [{ id: "capture-with-delivery" }]);
+      const expected = fixture.sources.get("capture-with-delivery").get("result-exact.bin");
+      const deliveryDir = join(fixture.artifactRoot, "results");
+      if (state === "symlink") {
+        await symlink(fixture.root, deliveryDir);
+      } else {
+        await mkdir(deliveryDir, { mode: 0o700 });
+        const changed = Buffer.from("different synthetic delivered Result");
+        const named = state === "unmatched" ? changed : expected;
+        await writeFile(join(deliveryDir, `${hash(Buffer.from(hash(named), "hex"))}.json`), changed, { mode: 0o600 });
+      }
+      await assert.rejects(persistTestplayEvidence({
+        launchConfigPath: fixture.launchConfigPath, profileDirectory: fixture.profileDirectory, runId,
+      }), error);
+      assert.equal((await lstat(deliveryDir)).isSymbolicLink(), state === "symlink");
+      await assert.rejects(stat(join(fixture.configDirectory, "evidence", runId)), { code: "ENOENT" });
+    });
+  }
+});
+
 test("zero-candidate END cleanup does not create an evidence directory", async (t) => {
   const fixture = await createEvidenceFixture(t);
+  await mkdir(join(fixture.artifactRoot, "results"), { mode: 0o700 });
+  assert.equal(await verifyPersistedTestplayEvidence({
+    launchConfigPath: fixture.launchConfigPath, profileDirectory: fixture.profileDirectory,
+    runId, allowEmptySource: true,
+  }), null);
   const result = await persistTestplayEvidence({
     launchConfigPath: fixture.launchConfigPath,
     profileDirectory: fixture.profileDirectory,

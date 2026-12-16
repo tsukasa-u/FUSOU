@@ -11,6 +11,10 @@ import {
   readTestplayRunProfile,
   writeTestplayAuthCleanupReceiptForProfile,
 } from "../../FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-profile.mjs";
+import {
+  collectTestplayIndependentEvidence,
+  inspectTestplayCompleteCandidates,
+} from "../../FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-independent-evidence.mjs";
 
 const PROJECT_REF = "yakmlupdjpgsbxfopjja";
 const SUPABASE_URL = `https://${PROJECT_REF}.supabase.co`;
@@ -336,6 +340,7 @@ export function createTestplayAuthDeviceManager({
   fetchImpl = fetch,
   databaseQuery,
   profile,
+  independentEvidenceCollector = collectTestplayIndependentEvidence,
 }) {
   if (!profile?.profile || !profile?.appData) {
     throw new Error("A validated isolated APP profile is required");
@@ -411,13 +416,13 @@ export function createTestplayAuthDeviceManager({
     }
   }
 
-  async function getDeviceRows({ deviceId, publicId, userId } = {}) {
+  async function getDeviceRows({ deviceId, publicId, userId, bearer } = {}) {
     const filter = deviceId
-      ? `device_id=eq.${deviceId}`
+      ? `device_id=eq.${deviceId}${userId ? `&canonical_user_id=eq.${userId}` : ""}`
       : `public_id=eq.${publicId}&canonical_user_id=eq.${userId}`;
     return required(
-      `/rest/v1/user_devices?select=device_id,canonical_user_id,public_id,device_pubkey,revoked_at&${filter}&limit=2`,
-      undefined,
+      `/rest/v1/user_devices?select=device_id,canonical_user_id,public_id,device_pubkey,pubkey_algo,revoked_at&${filter}&limit=2`,
+      bearer ? { bearer } : undefined,
       "Testplay device readback",
     );
   }
@@ -428,6 +433,38 @@ export function createTestplayAuthDeviceManager({
       throw new Error("APP Auth session does not belong to the non-anonymous test user");
     }
     return user;
+  }
+
+  async function collectIndependentEvidence() {
+    const session = await privateJson(profile.sessionPath, "dedicated APP Auth session");
+    const device = await privateJson(profile.devicePath, "registered APP device key");
+    const publicKeyBytes = Buffer.from(device.public_key ?? "", "base64");
+    if (publicKeyBytes.length !== 32 ||
+        publicKeyBytes.toString("base64") !== device.public_key) {
+      throw new Error("Registered APP device public key is invalid");
+    }
+    if (typeof session.access_token !== "string" ||
+        !session.access_token || session.access_token.length > 8192 ||
+        /[\r\n]/u.test(session.access_token)) {
+      throw new Error("Dedicated APP Auth session has no valid access token");
+    }
+    return independentEvidenceCollector({
+      launchConfigPath: profile.launchPath,
+      runId: profile.runId,
+      accessToken: session.access_token,
+      expectedDeviceId: device.device_id,
+      expectedDevicePublicKey: publicKeyBytes.toString("base64url"),
+      readAuthenticatedUser: async (accessToken, expectedUserId) => {
+        const user = await authUserForSession(accessToken, expectedUserId);
+        return { id: user.id, is_anonymous: user.is_anonymous };
+      },
+      readDeviceRows: (accessToken, { canonicalUserId, deviceId }) =>
+        getDeviceRows({
+          deviceId,
+          userId: canonicalUserId,
+          bearer: accessToken,
+        }),
+    });
   }
 
   async function signIn(intent) {
@@ -867,7 +904,7 @@ $cleanup$;
       : prepare();
   }
 
-  return { prepare, resume, cleanup, ensure };
+  return { prepare, resume, cleanup, ensure, collectIndependentEvidence };
 }
 
 function managedSupabaseEnvironment(accessToken, source = process.env) {
@@ -1026,7 +1063,7 @@ export async function runTestplayAuthActionWithPreflight(action, {
 } = {}) {
   const authority = await preflight();
   if (action === "--preflight") return authority;
-  if (!["--prepare", "--resume", "--ensure", "--cleanup"].includes(action)) {
+  if (!["--prepare", "--resume", "--ensure", "--cleanup", "--collect-independent-evidence"].includes(action)) {
     throw new Error("Invalid testplay Auth/device action");
   }
   return operation(action);
@@ -1034,8 +1071,8 @@ export async function runTestplayAuthActionWithPreflight(action, {
 
 async function main(args) {
   const action = args[0];
-  if (!["--preflight", "--prepare", "--resume", "--ensure", "--cleanup"].includes(action)) {
-    throw new Error("Usage: node tlsn-testplay-auth-device.mjs --preflight|--prepare|--resume|--ensure|--cleanup --launch-config <absolute-path>");
+  if (!["--preflight", "--prepare", "--resume", "--ensure", "--cleanup", "--collect-independent-evidence"].includes(action)) {
+    throw new Error("Usage: node --experimental-strip-types tlsn-testplay-auth-device.mjs --preflight|--prepare|--resume|--ensure|--cleanup|--collect-independent-evidence --launch-config <absolute-path>");
   }
   const index = args.indexOf("--launch-config");
   const launchPath = index >= 0 ? args[index + 1] : null;
@@ -1047,6 +1084,20 @@ async function main(args) {
     throw new Error("The testplay Auth/device CLI requires the original .tlsn-testplay/launch.json");
   }
   const profile = await resolveTestplayProfile(launchPath);
+  if (action === "--collect-independent-evidence") {
+    const inspection = await inspectTestplayCompleteCandidates({
+      launchConfigPath: profile.launchPath,
+      runId: profile.runId,
+    });
+    if (inspection.completeCandidateCount === 0) {
+      console.log(JSON.stringify({
+        state: "NO_COMPLETE_CANDIDATES",
+        runId: profile.runId,
+        candidateCount: 0,
+      }, null, 2));
+      return;
+    }
+  }
   let authority;
   const result = await runTestplayAuthActionWithPreflight(action, {
     async preflight() {
@@ -1066,7 +1117,9 @@ async function main(args) {
           ? manager.resume()
           : selectedAction === "--ensure"
             ? manager.ensure()
-            : manager.cleanup();
+            : selectedAction === "--cleanup"
+              ? manager.cleanup()
+              : manager.collectIndependentEvidence();
     },
   });
   if (action === "--preflight") {

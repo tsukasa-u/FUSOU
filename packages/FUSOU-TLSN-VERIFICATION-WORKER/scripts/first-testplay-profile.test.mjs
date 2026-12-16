@@ -29,6 +29,7 @@ import { persistTestplayEvidence, verifyPersistedTestplayEvidence } from "./firs
 async function createLaunchFixture(t, {
   omitCa = false,
   wrongCaDigest = false,
+  targetHostname,
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "fusou-testplay-profile-test-"));
   const launchDirectory = join(root, ".tlsn-testplay");
@@ -60,7 +61,10 @@ async function createLaunchFixture(t, {
         serviceCaBundleSha256: caBundleSha256,
       }),
     },
-    app: { profileDirectory: "/tmp/removed-profile-from-previous-run" },
+    app: {
+      profileDirectory: "/tmp/removed-profile-from-previous-run",
+      targetHostname,
+    },
   };
   await writeFile(launchPath, `${JSON.stringify(launchConfig, null, 2)}\n`, { mode: 0o600 });
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -107,6 +111,32 @@ test("recreates two short-lived profiles after the old profile path is gone", as
   assert.notEqual(second.runId, first.runId);
   assert.notEqual(second.profileDirectory, first.profileDirectory);
   await removeTestplayRunProfile(launchPath, second.runId);
+});
+
+test("uses the explicit approved hostname for Auto Listen and the sealed profile", async (t) => {
+  const targetHostname = "w16s.kancolle-server.com";
+  const { launchPath } = await createLaunchFixture(t, { targetHostname });
+  const run = await createTestplayRunProfile(launchPath);
+  try {
+    const config = parse(await readFile(join(run.appData, "user", "configs.toml"), "utf8"));
+    assert.equal(config.app.connect_kc_server.kc_server_name, targetHostname);
+    assert.equal(run.manifest.targetSha256, createHash("sha256").update(targetHostname).digest("hex"));
+    assert.doesNotMatch(await readFile(join(run.profileDirectory, "netns/etc/hosts"), "utf8"),
+      /w16s\.kancolle-server\.com/u);
+  } finally {
+    await removeTestplayRunProfile(launchPath, run.runId);
+  }
+});
+
+test("rejects an invalid explicit hostname instead of choosing another server", async (t) => {
+  for (const targetHostname of ["w00g.kancolle-server.com", "w16s.kancolle-server.com:443", "", null]) {
+    const { launchPath } = await createLaunchFixture(t, { targetHostname });
+    await assert.rejects(
+      createTestplayRunProfile(launchPath),
+      /app\.targetHostname must match a canonical APP server approved for HTTPS on port 443/u,
+    );
+    assert.equal(await findTestplayRunProfile(launchPath), null);
+  }
 });
 
 test("isolated controller reopens the host profile with its profile-local TMPDIR", async (t) => {

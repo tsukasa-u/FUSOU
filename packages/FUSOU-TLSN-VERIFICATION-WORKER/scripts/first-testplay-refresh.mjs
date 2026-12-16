@@ -56,6 +56,38 @@ function decodePayload(envelopeBytes) {
   return JSON.parse(Buffer.from(JSON.parse(envelopeBytes).payload_base64url, "base64url"));
 }
 
+export async function verifyFirstTestplaySigningDelegations(configPath, nowMs = Date.now()) {
+  const config = await json(configPath);
+  const fromConfig = (field) => resolve(dirname(configPath), config[field]);
+  const trustedSigner = await json(fromConfig("trustedSigner"));
+  const manifest = await readFile(fromConfig("manifestDelegation"));
+  try {
+    verifyTlsnRuntimeConfigManifestDelegation({
+      raw: manifest,
+      trustedSigner,
+      approvedConfigurationSha256: config.approvedConfigurationSha256,
+      manifestUrl: authority.manifestUrl,
+      nowMs,
+      maxClockSkewSeconds: 0,
+    });
+  } catch (error) {
+    throw new Error(`Manifest signing delegation: ${error.message}`, { cause: error });
+  }
+  for (const [field, purpose, audience] of [
+    ["releaseDelegation", "release-commit-record-v1", `${runtimeConfigFreshnessWire.releaseAudiencePrefix}production`],
+    ["freshnessDelegation", "freshness-response-v1", await runtimeConfigManifestAudienceSha256(authority.manifestUrl)],
+  ]) {
+    try {
+      await verifyRuntimeConfigDelegation({
+        raw: await readFile(fromConfig(field)), rootSigner: trustedSigner, expectedPurpose: purpose,
+        expectedEnvironment: "production", expectedAudience: audience, signerNowMs: nowMs,
+      });
+    } catch (error) {
+      throw new Error(`${purpose} signing delegation: ${error.message}`, { cause: error });
+    }
+  }
+}
+
 async function publicManifestBytes(url = authority.manifestUrl) {
   const response = await fetch(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000) });
   if (response.status !== 200) throw new Error(`Manifest read returned HTTP ${response.status}`);

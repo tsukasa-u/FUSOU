@@ -9914,3 +9914,34 @@ and [experiment rerun record](experiments/sparse-proof-study/README.md).
 
 No product defaults, production settings, existing archives, Sparse
 acceptance, or Stage A/B/C status changed.
+
+
+## CI #167の固定Workerを専用環境へ配備 — 2026-12-17 JST
+
+- [Hosted CI #167](https://github.com/tsukasa-u/FUSOU/actions/runs/49792700341) attempt 1は
+  5/5ジョブ成功。Worker predeploy Artifact ID 17001035730、ZIP 495,064 B、
+  SHA-256 `98c1828133624a51947bbb50961ad638dcbb6a26df7e9dd3399e8f6790918ebf`。
+  GitHubのrun/workflow/job/step/Artifactメタデータと7ファイルを独立照合した。
+  配備対象はWorker source `a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6`、
+  WASM 805,136 B / `jIgJtJbtIKg6ib5Ma9KII6XNQj350D589HNiG0lIrNs`。
+  元のa109同一SHA CIのCargo失敗は履歴として維持する。CIの検証専用APPは配備対象外。
+- a109 Worker、承認済みAPP `a69d9874b6cc06e0933b475abe4be8d8a4ae1c2d80df3985f60e2e969d5e307a`、
+  署名済みリリースを照合したNotary `08e6c163f6c07e3b92ecf4b0aff1e8802c0b7fb531a6e4fc030f8271e379e789`
+  のcompositionを署名した。composition SHA-256は
+  `422f53237f8ecc5eaacdce784c689881b253b6a7d97fe13b38235882291339cc`。
+- 専用Worker `fusou-tlsn-verification-production` のversion
+  `aa3273f3-5f93-4d49-b532-389617710a9b` を実配備
+  `b6bc4233-ce81-498a-8352-54ec0ff3fa56` として100%へ切り替えた。
+  実versionのWASM bytesと既存バインディングを独立照合し、`/health` はHTTP 200、source a109、
+  `trust_contract_valid=true`。戻し先versionは `27aa63dd-3cd3-45e3-b61c-326edbc359c1`。
+  Manifest署名委任は新構成用generation 8。既存Notary台帳を再利用した。
+- Runtime Config epoch 47を設置しFreshnessを確認。通常デスクトップ起動でepoch 48を発行し、
+  専用4サービスのTLS、Authの事前検査・準備、APP／Notaryの実行時digestを確認した。
+  初回は `Open App` をオフにしたため、画面の `Overall: ready` は観測していない。
+  `END` は終了コード0で、試験Auth・端末は削除、profileとactive-runの不在を確認した。
+  終了時にD-Busの警告が1件あった。利用者のゲーム開始 `START` は未入力。
+- ブラウザー経路、候補保存、独立資料の収集と読戻しを候補ブランチへ移植。
+  ローカル回帰252/252、ネットワーク分離した実ChromeのダミーHTTPS回帰1/1。
+  保存済みの過去runで候補1件のSHA-256を再照合した。
+  a109での実ゲームの `require_info`、R2読戻し、実データの独立検証は、利用者が開始する
+  新しいrunで確認する。Stage A/B/CとProduction acceptanceは従来の判定を維持する。

@@ -285,7 +285,7 @@ corepack pnpm tlsn:testplay "$LAUNCH_JSON"
 
 起動直後のAPPネットワークは専用サービスの固定allowlistに限られ、
 承認対象への名前解決・接続経路は閉じています。APPで **Auto Listen**、
-**Run Proxy Server** オン、**Open KanColle** オフを確認して **Start** を押し、
+**Run Proxy Server** と **Open App** をオン、**Open KanColle** をオフにして、APP画面で **Start** を押し、
 **TLSN readiness** を開きます。画面上で `Overall: ready` を確認したら、
 ランチャー端末に戻って `READY` と入力します。これは利用者による画面確認であり、
 ランチャーがreadinessを自動観測・検証したという意味ではありません。
@@ -297,15 +297,44 @@ ManifestとWorker参照の期限、専用PAC状態を再照合します。一致
 `START` と入力した場合に限り、承認済み対象だけを名前解決し、APP Proxy経由の
 接続を許可します。別のホストを指定する入力や任意宛先の中継はありません。
 
-経路が開いた後も、ブラウザーやURLは自動で起動しません。端末で
-`BROWSER /absolute/path/to/chromium` と入力すると、ChromiumをAPP Proxyの
-loopbackポートだけへ接続できる別network namespaceで起動します。サイトは利用者が
-ブラウザー内で手動操作してください。対象外へのProxy接続は拒否され、直接接続、
-DNS、Proxy迂回用の外部経路はありません。
+端末で `START` を入力すると、システムにインストールされたChrome／Chromiumを
+隔離network namespaceで起動し、ゲーム入口を表示します。対象ゲームサーバーは
+APP Proxyを通り、ログインとページ表示に用いる固定のHTTPSホストは専用のトンネルを
+通ります。対象外の接続は名前解決の前に拒否されます。ブラウザーからの直接接続や
+通常のDNSは許可されません。ログインとゲーム操作は利用者が行います。
+
+`START` 前に隔離ブラウザー経路だけを試す場合は、LinuxでChrome／Chromium、
+Xvfb、OpenSSL、`ip`、`nft`、`certutil`（Ubuntuでは `libnss3-tools`）を用意し、
+外部経路のないnetwork namespaceでローカルのダミー試験を実行できます。
+
+```sh
+unshare --map-root-user --net -- bash -c 'ip link set lo up && corepack pnpm tlsn:testplay:test-browser'
+```
+
+専用の `certutil` を使う場合は、所有者専用の実行ファイルの絶対パスを
+`FUSOU_TESTPLAY_TEST_CERTUTIL` に指定します。この試験は隔離環境内のHTTPSサーバーだけを使用します。
 
 終了するには端末で `END` と入力します。APPのQuit、期限切れ、Ctrl+C、
 途中のEOF・取消・失敗でも、ゲーム向け経路を閉じてからプロセスを終了し、
 専用PAC状態の復元を確認します。非対話実行では公開前に停止します。
+
+`require_info` の試験では、画面の応答とAPPのResult完了を確認してから
+`END` を入力します。ランチャーは同じrun IDで候補を保存し、完了候補に対応する
+認証ユーザー、端末、既存proofのWEB側のreplay拒否を記録してから試験Authと端末を
+削除します。WEB側の照合は同じproofを扱い、ゲームへのリクエストは送りません。
+保存先は正規起動設定に隣接する `evidence/<runId>/`、秘匿値を除いた診断は
+`diagnostics/<runId>/summary.json` です。保存先をprofile削除前後に読み戻し、
+送出用の重複Resultも完全一致した場合だけ受け付けます。
+異常終了後の復旧は同じrun IDで `pnpm tlsn:testplay "$LAUNCH_JSON" --resume-evidence`
+を使用します。保存に失敗した場合は候補元を保持します。
+
+暗号検証とR2照合は
+[Evidence運用手順](production-evidence-operator-runbook.md#6-archive-retrieval-and-ordered-evidence-checks)
+の手順で、当該runの承認済み公開資料と署名済み実行receiptを使用します。
+R2から取得した `presentation.bin` と外側の正確なResultを保全候補と照合し、
+別プロセスの検証CLIで署名・Session・端末・対象データの結合を確認します。
+候補が0件の場合は独立検証が未実施です。
+
 
 `--check` は事前照合専用です。Runtime Configの公開、Notary・APP起動、
 ゲーム向け通信許可は行いません。ローカル入力の不足時は通常起動も公開前に停止します。

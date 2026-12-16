@@ -158,7 +158,7 @@ async function readApprovedServiceCaBundle(launchPath, networkConfig) {
   return { path: caBundlePath, raw, sha256: approvedSha256, certificates };
 }
 
-function selectApprovedTarget(config, inventoryRaw, approvalRaw) {
+function selectApprovedTarget(config, inventoryRaw, approvalRaw, targetHostname) {
   const inventory = parseOriginInventory(inventoryRaw.toString("utf8"));
   const approval = parseTargetApproval(
     approvalRaw.toString("utf8"),
@@ -169,13 +169,19 @@ function selectApprovedTarget(config, inventoryRaw, approvalRaw) {
   if (!serverList || typeof serverList !== "object") {
     throw new Error("Canonical APP config has no server list for Auto Listen");
   }
+  const configuredHosts = Object.values(serverList);
+  const isApproved = (host) => typeof host === "string" && approval.targets.includes(host);
+  if (targetHostname !== undefined) {
+    if (!isApproved(targetHostname) || !configuredHosts.includes(targetHostname)) {
+      throw new Error("Testplay app.targetHostname must match a canonical APP server approved for HTTPS on port 443");
+    }
+    return targetHostname;
+  }
   const selected = config.app.connect_kc_server.kc_server_name;
-  if (typeof selected === "string" && approval.targets.includes(selected) &&
-      Object.values(serverList).includes(selected)) {
+  if (isApproved(selected) && configuredHosts.includes(selected)) {
     return selected;
   }
-  const target = Object.values(serverList).find((candidate) =>
-    typeof candidate === "string" && approval.targets.includes(candidate));
+  const target = configuredHosts.find(isApproved);
   if (!target) {
     throw new Error("Canonical APP server list has no entry in the approved Target Approval");
   }
@@ -205,9 +211,9 @@ function rewriteDedicatedUrls(value) {
   return value;
 }
 
-function buildIsolatedAppConfig(templateText, profilePath, inventoryRaw, approvalRaw) {
+function buildIsolatedAppConfig(templateText, profilePath, inventoryRaw, approvalRaw, targetHostname) {
   const config = parse(templateText);
-  const target = selectApprovedTarget(config, inventoryRaw, approvalRaw);
+  const target = selectApprovedTarget(config, inventoryRaw, approvalRaw, targetHostname);
   const appData = join(profilePath, "xdg-data/fusou");
   const captureDirectory = join(profilePath, "captures");
   const artifactDirectory = join(profilePath, "tlsn-artifacts");
@@ -518,13 +524,16 @@ export async function createTestplayRunProfile(launchConfigPath) {
       "home/Documents", "tmp", "runtime", "xdg-config/dconf/profile", "xdg-data/fusou/user",
       "xdg-data/fusou/certificates", "xdg-cache", "xdg-state", "captures",
       "tlsn-artifacts", "screenshots", "netns/etc", "trust-overlay/etc-ssl-certs",
-      "trust-overlay/usr-local-share-ca-certificates", ".testplay-records",
+      "netns/relay-sockets", "trust-overlay/usr-local-share-ca-certificates",
+      ".testplay-records",
     ];
     for (const directory of directories) {
       await ensurePrivateDirectory(join(profilePath, directory), "isolated APP profile subdirectory");
     }
 
-    const appConfig = buildIsolatedAppConfig(templateText, profilePath, inventoryRaw, approvalRaw);
+    const appConfig = buildIsolatedAppConfig(
+      templateText, profilePath, inventoryRaw, approvalRaw, config.app.targetHostname,
+    );
     const appConfigPath = join(profilePath, APP_CONFIG_PATH);
     await writePrivate(appConfigPath, appConfig.text);
     await writePrivate(
@@ -744,21 +753,12 @@ export async function removeTestplayRunProfile(launchConfigPath, runId) {
       throw new Error("Testplay profile still contains PAC or Auth recovery state");
     }
   }
-  const artifactRoot = join(run.profileDirectory, "tlsn-artifacts");
-  const artifactRootInfo = await lstat(artifactRoot).catch((error) => {
-    if (error.code === "ENOENT") return null;
-    throw error;
+  await verifyPersistedTestplayEvidence({
+    launchConfigPath: run.launchPath,
+    runId: run.runId,
+    profileDirectory: run.profileDirectory,
+    allowEmptySource: true,
   });
-  if (artifactRootInfo) {
-    await privateDirectory(artifactRoot, "testplay candidate root");
-    if ((await readdir(artifactRoot)).length) {
-      await verifyPersistedTestplayEvidence({
-        launchConfigPath: run.launchPath,
-        runId: run.runId,
-        profileDirectory: run.profileDirectory,
-      });
-    }
-  }
   const entries = await readdir(run.profileDirectory);
   if (entries.some((entry) => entry.startsWith(".testplay-") &&
     entry !== ".testplay-records")) {

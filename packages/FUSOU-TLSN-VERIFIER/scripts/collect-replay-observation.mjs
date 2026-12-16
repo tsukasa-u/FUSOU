@@ -89,8 +89,12 @@ async function readRegularFile(root, name, maximum, budget) {
   return bytes;
 }
 
-async function readCandidate(candidateDirectory) {
-  const root = await realpath(candidateDirectory);
+export async function readReplayCandidate(candidateDirectory) {
+  const expectedRoot = resolve(candidateDirectory);
+  const root = await realpath(expectedRoot);
+  if (root !== expectedRoot) {
+    throw new ReplayCollectionError("candidate directory must not use symlinks");
+  }
   const budget = { remaining: MAX_INPUT_BYTES };
   const manifestBytes = await readRegularFile(root, "candidate-manifest.json", MAX_FILE_BYTES, budget);
   const manifest = parseJson(manifestBytes, "candidate manifest");
@@ -205,10 +209,12 @@ async function readCandidate(candidateDirectory) {
 
   return {
     proof,
+    signingBytes,
     result,
     session,
     consumeReceipt,
     presentationId: consumeReceipt.presentation_id,
+    presentationSha256: sha256(presentationBytes).toString("base64url"),
     challengeBytes,
     proofDigest,
     proofDigestHex,
@@ -274,7 +280,7 @@ export async function collectReplayObservation(
     throw new ReplayCollectionError("an explicit bounded owner bearer token is required");
   }
   const url = validateEndpoint(endpoint);
-  const candidate = await readCandidate(candidateDirectory);
+  const candidate = await readReplayCandidate(candidateDirectory);
   let response;
   try {
     response = await fetcher(url, {
