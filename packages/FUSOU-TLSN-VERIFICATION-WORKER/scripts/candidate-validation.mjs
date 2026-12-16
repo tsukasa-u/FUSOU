@@ -421,12 +421,12 @@ async function inspectWorkerWranglerConfig(productRoot, configPath, target) {
   const relativePath = relative(root, absolutePath);
   if (isAbsolute(relativePath) || relativePath.startsWith("..") ||
       !relativePath.startsWith(`${WORKER_ROOT}/`)) {
-    throw new Error("Worker Wrangler config must be inside the selected product checkout");
+    throw new Error("Worker Wrangler config must be inside its pinned checkout");
   }
   const stats = await lstat(absolutePath);
   if (!stats.isFile() || stats.isSymbolicLink()) throw new Error("Worker Wrangler config must be a regular tracked file");
   const tracked = command("git", ["ls-files", "--error-unmatch", "--", relativePath], { cwd: root, timeout: 15_000 });
-  if (tracked.exit_code !== 0) throw new Error("Worker Wrangler config must be tracked by the selected product revision");
+  if (tracked.exit_code !== 0) throw new Error("Worker Wrangler config must be tracked by its pinned revision");
   const raw = await readFile(absolutePath);
   const config = validateWorkerWranglerConfig(raw, { path: relativePath, target });
   const blobSha1 = gitOutput(root, ["hash-object", "--no-filters", "--", relativePath]);
@@ -705,16 +705,8 @@ export async function verifyCandidateTransport({ transportPath, expectedReportPa
   if (report.worker_predeploy?.status !== "WORKER_PREDEPLOY_PASSED") {
     return { status: "VERIFIED_BLOCKED_REPORT_READBACK", file_count: files.size };
   }
-  const configRaw = await readFile(resolve(productRoot, report.worker_config.path));
-  const configResult = validateWorkerWranglerConfig(configRaw, {
-    path: report.worker_config.path,
-    target: report.target,
-  });
-  if (configResult.sha256 !== report.worker_config.sha256 ||
-      configResult.account_id !== report.worker_config.account_id ||
-      configResult.worker_name !== report.worker_config.worker_name ||
-      gitOutput(resolve(productRoot), ["hash-object", "--no-filters", "--", report.worker_config.path]) !==
-        report.worker_config.blob_sha1) {
+  const { config } = await inspectWorkerWranglerConfig(productRoot, report.worker_config.path, report.target);
+  if (canonicalJson(config) !== canonicalJson(report.worker_config)) {
     throw new Error("retrieved Worker Wrangler config differs from the attested config identity");
   }
   return { status: "VERIFIED_WORKER_PREDEPLOY_READBACK", file_count: files.size };
