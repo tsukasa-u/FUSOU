@@ -55,7 +55,7 @@ corepack pnpm tlsn:runtime-config:composition --sign \
   "$app_evidence" "$notary_evidence" "$signed_release"
 ```
 
-切替処理は、署名に束ねられたWorkerと配備記録、`launch.json` のAPP・Notaryのピン、現物のSHA-256を照合します。Worker証跡の生成には公開鍵側の照合が必要です。 `operator-wrangler-v2` の独立GitHub検証では、Actions・Contentsを読み取れる `TLSN_GITHUB_READ_TOKEN` を既存の保護された経路から渡します。
+切替処理は、署名に束ねられたWorkerと配備記録、`launch.json` のAPP・Notaryのピン、現物のSHA-256を照合します。Worker証跡の生成には公開鍵側の照合が必要です。 `operator-wrangler-v2` の独立GitHub検証では、Actions・Contentsを読み取れる `TLSN_GITHUB_READ_TOKEN` を既存の保護された経路から渡します。公開リポジトリでは、認証済み経路でダウンロードした元のZIPを候補設定の `candidateArtifactArchive` に、operator record採取時は `--artifact-zip` に指定できます。どちらの場合も、GitHubのrun・job・設定blob・Artifact digestを公開APIから読み直し、ZIPと照合します。
 
 ## 3. 専用環境で次epochを準備して適用する
 

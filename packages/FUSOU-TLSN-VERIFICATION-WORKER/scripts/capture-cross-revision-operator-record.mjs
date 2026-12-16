@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { captureCrossRevisionCandidateAttestation } from "./candidate-validation-attestation.mjs";
+import { captureCrossRevisionCandidateAttestation, readCandidateArtifactArchive } from "./candidate-validation-attestation.mjs";
 import { A109_CROSS_REVISION_POLICY, CANDIDATE_WORKFLOW_PATH } from "./candidate-validation-policy.mjs";
 import { assertAppWorkerReleaseContext } from "./app-worker-operator-context.mjs";
 
@@ -120,12 +120,13 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 2) {
     const key = argv[index], value = argv[index + 1];
     if (!key?.startsWith("--") || value === undefined || values.has(key)) {
-      throw new Error("usage: capture-cross-revision-operator-record.mjs --template FILE --public-manifest FILE --run-id ID --output FILE");
+      throw new Error("usage: capture-cross-revision-operator-record.mjs --template FILE --public-manifest FILE --run-id ID --output FILE [--artifact-zip ZIP]");
     }
     values.set(key, value);
   }
   const expected = ["--template", "--public-manifest", "--run-id", "--output"];
-  if (values.size !== expected.length || expected.some((name) => !values.has(name))) {
+  if ([...values.keys()].some((name) => name !== "--artifact-zip" && !expected.includes(name)) ||
+      expected.some((name) => !values.has(name))) {
     throw new Error("template, public Manifest, run ID and output path are required");
   }
   return values;
@@ -136,6 +137,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const args = parseArgs(process.argv.slice(2));
     const template = parseCrossRevisionOperatorTemplate(await readFile(args.get("--template")));
     const publicManifestRaw = await readFile(args.get("--public-manifest"));
+    const archivePath = args.get("--artifact-zip");
     const candidateValidation = await captureCrossRevisionCandidateAttestation({
       runId: args.get("--run-id"),
       productSourceSha: template.product_source_sha,
@@ -145,6 +147,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         public_manifest_sha256: template.public_manifest_sha256,
       },
       token: process.env.TLSN_GITHUB_READ_TOKEN,
+      archiveBytes: archivePath === undefined ? undefined : await readCandidateArtifactArchive(archivePath),
     });
     const prepared = prepareCrossRevisionOperatorRecord({ template, publicManifestRaw, candidateValidation });
     const written = await writeCrossRevisionOperatorRecord(args.get("--output"), prepared);

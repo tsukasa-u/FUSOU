@@ -8,7 +8,7 @@ import {
   operatorCrossRevisionRelease,
   operatorWranglerRelease,
 } from "./app-worker-operator-context.mjs";
-import { verifyCrossRevisionCandidateAttestation } from "./candidate-validation-attestation.mjs";
+import { readCandidateArtifactArchive, verifyCrossRevisionCandidateAttestation } from "./candidate-validation-attestation.mjs";
 import {
   assertProvenanceEvidence,
   workflowContextFromEnvironment,
@@ -249,14 +249,18 @@ export function createAppWorkerReference(release, deploymentPayload, versionPayl
 }
 
 export async function observeApprovedAppWorker({
-  environment, provenance, publicManifest, operatorDeploymentRaw, publicManifestRaw, fetchImpl = fetch,
+  environment, provenance, publicManifest, operatorDeploymentRaw, publicManifestRaw,
+  candidateArtifactArchivePath, fetchImpl = fetch,
 }) {
   // Build the approved release before making any observation; health is never an input.
   let crossRevisionProof;
   if (operatorDeploymentRaw !== undefined && operatorRecordVersion(operatorDeploymentRaw) === 2) {
     crossRevisionProof = await verifyCrossRevisionCandidateAttestation({
       candidateValidation: operatorRecordValue(operatorDeploymentRaw).candidate_validation,
-      token: required(environment, "TLSN_GITHUB_READ_TOKEN"),
+      token: environment.TLSN_GITHUB_READ_TOKEN,
+      archiveBytes: candidateArtifactArchivePath === undefined
+        ? undefined
+        : await readCandidateArtifactArchive(candidateArtifactArchivePath),
       fetchImpl,
     });
   }

@@ -510,6 +510,9 @@ async function loadProductionWorkerReferenceInputs({ cfg, fromConfig, cloudflare
   };
   return {
     environment, publicManifest, operatorDeploymentRaw, publicManifestRaw,
+    candidateArtifactArchivePath: cfg.candidateArtifactArchive === undefined
+      ? undefined
+      : fromConfig("candidateArtifactArchive"),
     verifyReleaseComposition: cfg.releaseComposition && launchPath
       ? () => verifyTestplayReleaseComposition({ recordPath: fromConfig("releaseComposition"), launchPath })
       : undefined,

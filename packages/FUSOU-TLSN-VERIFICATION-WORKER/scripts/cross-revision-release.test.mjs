@@ -174,6 +174,7 @@ async function createFixture({
   workerConfigAccountId = "1234567890abcdef1234567890abcdef",
   event = "workflow_dispatch",
   validationConfig = false,
+  publicMetadata = false,
 } = {}) {
   const workflowBytes = await readFile(new URL("../../../.github/workflows/tlsn-testplay-candidate.yml", import.meta.url));
   const workflowBlobSha1 = gitBlobSha1(workflowBytes);
@@ -340,7 +341,7 @@ async function createFixture({
   const fetchImpl = async (input, options = {}) => {
     const url = new URL(String(input));
     if (url.hostname === "api.github.com") {
-      assert.equal(options.headers?.Authorization, `Bearer ${readToken}`);
+      assert.equal(options.headers?.Authorization, publicMetadata ? undefined : `Bearer ${readToken}`);
       if (url.pathname === `/repos/tsukasa-u/FUSOU/actions/runs/${runId}`) return Response.json(run);
       if (url.pathname === `/repos/tsukasa-u/FUSOU/actions/workflows/812`) return Response.json(workflow);
       if (url.pathname === `/repos/tsukasa-u/FUSOU/contents/${CANDIDATE_WORKFLOW_PATH}`) return Response.json(contents);
@@ -361,6 +362,7 @@ async function createFixture({
       }
       if (url.pathname === `/repos/tsukasa-u/FUSOU/actions/artifacts/${artifactId}`) return Response.json(artifact);
       if (url.pathname === `/repos/tsukasa-u/FUSOU/actions/artifacts/${artifactId}/zip`) {
+        assert.equal(publicMetadata, false, "a saved ZIP must not reach the download endpoint");
         return new Response(null, { status: 302, headers: { location: "https://artifact-storage.example.test/archive" } });
       }
       throw new Error(`unexpected GitHub API request: ${url.pathname}`);
@@ -372,7 +374,7 @@ async function createFixture({
     throw new Error(`unexpected mock request host: ${url.hostname}`);
   };
 
-  return { target, artifact, candidateValidation, fetchImpl, report, reportRaw, workflowBlobSha1 };
+  return { target, artifact, archive, candidateValidation, fetchImpl, report, reportRaw, workflowBlobSha1 };
 }
 
 test("production Wrangler identity rejects config substitution and secret-bearing settings", () => {
@@ -424,6 +426,17 @@ test("cross-revision evidence binds GitHub run, workflow, required jobs, artifac
   assert.equal(fixture.report.worker_predeploy.status, "WORKER_PREDEPLOY_PASSED");
   assert.equal(fixture.report.readiness.status, "BLOCKED");
   assert.equal(fixture.report.readiness.scope, "full-product-release");
+});
+
+test("saved candidate ZIP is admitted only against public GitHub metadata and exact bytes", async () => {
+  const fixture = await createFixture({ publicMetadata: true });
+  const inputs = { candidateValidation: fixture.candidateValidation, fetchImpl: fixture.fetchImpl };
+  const proof = await verifyCrossRevisionCandidateAttestation({ ...inputs, archiveBytes: fixture.archive });
+  assertVerifiedCrossRevisionCandidateProof(proof, fixture.candidateValidation);
+  const changed = Buffer.from(fixture.archive);
+  changed[0] ^= 1;
+  await assert.rejects(verifyCrossRevisionCandidateAttestation({ ...inputs, archiveBytes: changed }), /ZIP size\/digest mismatch/u);
+  await assert.rejects(verifyCrossRevisionCandidateAttestation(inputs), /read token or a downloaded Artifact ZIP/u);
 });
 
 test("candidate push accepts only the validation revision's fixed config and the hosted event", async () => {

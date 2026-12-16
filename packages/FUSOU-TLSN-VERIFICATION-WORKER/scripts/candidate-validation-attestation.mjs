@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile } from "node:fs/promises";
 import { canonicalJson } from "./production-trust-contract.mjs";
 import {
   A109_CROSS_REVISION_POLICY,
@@ -79,15 +80,41 @@ function requireRecord(record) {
   }
 }
 
-async function githubJson(path, token, fetchImpl) {
-  if (typeof token !== "string" || token.length === 0) {
-    throw new Error("GitHub candidate evidence read token is required");
+export async function readCandidateArtifactArchive(path) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size < 1 || info.size > MAX_ARCHIVE_BYTES) {
+      throw new Error("Candidate Artifact archive must be a bounded regular file");
+    }
+    const archive = Buffer.alloc(info.size);
+    const { bytesRead } = await handle.read(archive, 0, archive.length, 0);
+    if (bytesRead !== archive.length || (await handle.stat()).size !== info.size) {
+      throw new Error("Candidate Artifact archive changed during read");
+    }
+    return archive;
+  } finally {
+    await handle.close();
   }
+}
+
+function requireEvidenceSource(token, archiveBytes) {
+  if (archiveBytes !== undefined &&
+      (!(archiveBytes instanceof Uint8Array) || archiveBytes.byteLength < 1 ||
+        archiveBytes.byteLength > MAX_ARCHIVE_BYTES)) {
+    throw new Error("Candidate Artifact archive must be bounded");
+  }
+  if ((typeof token !== "string" || !token) && archiveBytes === undefined) {
+    throw new Error("GitHub candidate evidence requires a read token or a downloaded Artifact ZIP");
+  }
+}
+
+async function githubJson(path, token, fetchImpl) {
   const url = `${apiRoot}${path}`;
   let response;
   try {
     response = await fetchImpl(url, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json",
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28" },
       redirect: "error", signal: AbortSignal.timeout(30_000),
     });
@@ -233,7 +260,7 @@ async function verifyFiles(files, record, target) {
   return { report, reportRaw, artifactBytes, originalProvenanceRaw };
 }
 
-async function readRunEvidence({ runId, runAttempt, validationSha, productSha, target, token, fetchImpl }) {
+async function readRunEvidence({ runId, runAttempt, validationSha, productSha, target, token, archiveBytes, fetchImpl }) {
   const run = await githubJson(`/actions/runs/${runId}`, token, fetchImpl);
   if (run.id !== Number(runId) || run.run_attempt !== Number(runAttempt) ||
       run.status !== "completed" || run.conclusion !== "success" ||
@@ -284,7 +311,11 @@ async function readRunEvidence({ runId, runAttempt, validationSha, productSha, t
       artifact.size_in_bytes < 1 || artifact.size_in_bytes > MAX_ARCHIVE_BYTES || !digest) {
     throw new Error("GitHub candidate artifact metadata/run association is invalid");
   }
-  const archive = await downloadGithubArtifact({ artifactId: artifact.id, token, fetchImpl });
+  // The ZIP can come from a separate authenticated download. GitHub's live
+  // digest and run metadata remain the authority for its bytes and origin.
+  const archive = archiveBytes === undefined
+    ? await downloadGithubArtifact({ artifactId: artifact.id, token, fetchImpl })
+    : Buffer.from(archiveBytes);
   const archiveDigest = `sha256:${sha256Hex(archive)}`;
   if (archive.length !== artifact.size_in_bytes || archiveDigest !== artifact.digest) {
     throw new Error("downloaded candidate artifact ZIP size/digest mismatch");
@@ -292,7 +323,7 @@ async function readRunEvidence({ runId, runAttempt, validationSha, productSha, t
   const files = await readTransportZip(archive);
   const latestArtifact = await githubJson(`/actions/artifacts/${artifact.id}`, token, fetchImpl);
   if (canonicalJson(latestArtifact) !== canonicalJson(artifact)) {
-    throw new Error("candidate artifact metadata changed during authenticated readback");
+    throw new Error("candidate artifact metadata changed during independent readback");
   }
   const candidateRecord = {
     workflow_path: CANDIDATE_WORKFLOW_PATH,
@@ -369,8 +400,10 @@ export async function captureCrossRevisionCandidateAttestation({
   productSourceSha = A109_CROSS_REVISION_POLICY.product_sha,
   target,
   token,
+  archiveBytes,
   fetchImpl = fetch,
 }) {
+  requireEvidenceSource(token, archiveBytes);
   if (!POSITIVE_INTEGER.test(runId ?? "") ||
       runAttempt !== undefined && !POSITIVE_INTEGER.test(runAttempt) ||
       validationSourceSha !== undefined && !GIT_SHA.test(validationSourceSha) ||
@@ -386,7 +419,7 @@ export async function captureCrossRevisionCandidateAttestation({
     }
   }
   const evidence = await readRunEvidence({
-    runId, runAttempt, validationSha: validationSourceSha, productSha: productSourceSha, target, token, fetchImpl,
+    runId, runAttempt, validationSha: validationSourceSha, productSha: productSourceSha, target, token, archiveBytes, fetchImpl,
   });
   return evidence.candidateRecord;
 }
@@ -394,8 +427,10 @@ export async function captureCrossRevisionCandidateAttestation({
 export async function verifyCrossRevisionCandidateAttestation({
   candidateValidation,
   token,
+  archiveBytes,
   fetchImpl = fetch,
 }) {
+  requireEvidenceSource(token, archiveBytes);
   requireRecord(candidateValidation);
   const evidence = await readRunEvidence({
     runId: candidateValidation.run_id,
@@ -404,6 +439,7 @@ export async function verifyCrossRevisionCandidateAttestation({
     productSha: candidateValidation.product_source_sha,
     target: candidateValidation.target,
     token,
+    archiveBytes,
     fetchImpl,
   });
   if (canonicalJson(evidence.candidateRecord) !== canonicalJson(candidateValidation)) {
