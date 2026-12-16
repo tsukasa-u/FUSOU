@@ -1,0 +1,107 @@
+# TLSNのリリース切替と再現手順
+
+## 1. リポジトリだけで切替を検証する
+
+候補ブランチの検証対象commitをcleanなcheckoutで開きます。GitHub Actionsと同じNode 22.16.0を使い、pnpmはリポジトリの `packageManager` に従います。次のコマンドは合成データとテスト鍵を使います。Cloudflare、Supabase、ゲームのアカウントや資格情報は不要です。
+
+```sh
+corepack pnpm install --frozen-lockfile --ignore-scripts
+corepack pnpm tlsn:release:test
+corepack pnpm tlsn:egress:test
+corepack pnpm --dir packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR test:runtime
+```
+
+1本目のテストは候補CIも同じスクリプトを使います。旧Workerから別SHAのWorkerへ切り替え、次epochを設置した後に通常更新を検査します。公開前に止まるpreview、古い承認や古い配備の再利用、偽の署名者、WorkerとAPP・Notaryの差し替え、通信結果不明時の同一operationの復旧も検査します。CoordinatorのテストはローカルのWorkerランタイム、DO、R2の挙動を検査します。Rust・WASMの成果物検証は候補CIの別ジョブにあります。
+
+結果を共有するときは、候補commit、CIのrunとattempt、検査環境、コマンド、結果を記録します。合成試験、専用環境、実ゲーム、製品の受入はそれぞれの結果を記録します。
+
+## 2. 切替前に採用する成果物を確定する
+
+- Workerのsource SHA、WASMのdigestとprovenance、CIのrunとattempt、配備設定のGit blobを照合します。普通の候補では同一sourceのCIを使います。旧版a109を保存した検証では、Worker専用証跡として選択したa109と検証側commitをそれぞれ記録します。
+- APPとNotaryは各source SHA、実行ファイルのSHA-256、試験・配布の証跡を個別に照合します。既存成果物を再利用する場合は同じbytesを指定し、その組み合わせでAPP BootstrapとNotaryの登録・公開設定が適合することを検査します。実機側の保管先はGit除外の正規 `launch.json` で参照します。
+- 専用環境に設定を反映する前に、ドメイン、account、Queue、DO、R2、公開Verification Manifest、現在のWorker versionと戻し先を照合します。配備後のWorker参照はCloudflareの管理APIで稼働版を確認して取得します。 `--preview` もこの稼働版の読戻しを行うため、配備前のdry-runと役割が異なります。
+
+Worker専用の `operator-wrangler-v2` 記録を使用する場合は、別経路で確認したAPP・Notaryの証跡と配備記録を承認鍵で束ねます。次の形のレビュー済みJSONを所有者専用ファイルに作ります。各 `evidence_sha256` は、承認者が照合した正本の証跡ファイルのSHA-256です。合成テストでは一時鍵を生成し、実機で承認された証跡を代用しません。
+
+```json
+{
+  "schema_version": 1,
+  "scope": "fusou-testplay-release-composition-v1",
+  "authority_key_id": "<固定された承認鍵ID>",
+  "manifest_url": "<固定された専用Manifest URL>",
+  "worker": {
+    "source_sha": "<Worker source SHA>",
+    "wasm_sha256": "<SHA-256 base64url>",
+    "operator_record_sha256": "<配備記録のSHA-256 base64url>"
+  },
+  "app": {
+    "source_sha": "<APP source SHA>",
+    "binary_sha256": "<SHA-256 hex>",
+    "evidence_sha256": "<SHA-256 hex>"
+  },
+  "notary": {
+    "source_sha": "<Notary source SHA>",
+    "binary_sha256": "<SHA-256 hex>",
+    "evidence_sha256": "<SHA-256 hex>"
+  }
+}
+```
+
+承認者は専用環境の固定承認鍵で署名します。コマンドは指定された配備記録と証跡ファイルを読み、レビュー済みJSONのdigestと照合します。出力ファイルを候補Runtime Configの `releaseComposition` に指定します。
+
+```sh
+corepack pnpm tlsn:runtime-config:composition --sign \
+  "$reviewed_release" "$offline_approval_key" "$operator_record" \
+  "$app_evidence" "$notary_evidence" "$signed_release"
+```
+
+切替処理は、署名に束ねられたWorkerと配備記録、`launch.json` のAPP・Notaryのピン、現物のSHA-256を照合します。Worker証跡の生成には公開鍵側の照合が必要です。 `operator-wrangler-v2` の独立GitHub検証では、Actions・Contentsを読み取れる `TLSN_GITHUB_READ_TOKEN` を既存の保護された経路から渡します。
+
+## 3. 専用環境で次epochを準備して適用する
+
+[クラウド設定手順](first-testplay-cloud-setup.md)に沿って専用環境と正規設定を用意します。候補Runtime Configは、現行版と同じ承認済みBootstrap起点とCoordinator状態ディレクトリを参照します。まず `--preview` を使って署名や公開を伴わずに次epochの構成digestを取得し、候補設定の `approvedConfigurationSha256` に記録します。
+
+```sh
+corepack pnpm tlsn:runtime-config:refresh "$candidate_config" --preview
+
+corepack pnpm tlsn:runtime-config:migration --approve \
+  --launch-config "$launch_config" --runtime-config "$candidate_config"
+corepack pnpm tlsn:runtime-config:migration --prepare \
+  --launch-config "$launch_config" --runtime-config "$candidate_config"
+```
+
+`--approve` は設置済みの旧Manifestと構成、次epoch、新しいWorkerと構成、Bootstrap起点、Manifest委任を署名で束ねます。 `--prepare` はNotaryのオフライン事前検査を行い、公開前の候補bytesを保存します。署名・成果物・配備の確認が揃った段階で、同じ候補設定を指定して一度だけ `--apply` を実行します。
+
+```sh
+corepack pnpm tlsn:runtime-config:migration --apply \
+  --launch-config "$launch_config" --runtime-config "$candidate_config"
+corepack pnpm tlsn:runtime-config:migration --status \
+  --launch-config "$launch_config" --runtime-config "$candidate_config"
+```
+
+設置とFreshnessを確認し、正規の `launch.json` が採用した候補設定を参照するよう切り替えます。結果が不明なときは同じ設定で `--status`、必要に応じて同じoperationの `--resume` を実行します。Worker側の版を戻す場合も、設置済みManifestの状態を読み戻し、戻し先の稼働版を指す新しい署名済み移行と次epochで整合させます。
+
+## 4. 実機でテストプレイを確認する
+
+正規のゲーム対象は設定と署名済みInventoryから取得します。Linuxデスクトップ、Xephyr、xauth、専用Supabase、承認済みCA、egress brokerとrelayについて、[専用環境の前提](first-testplay-cloud-setup.md)を確認します。brokerとrelayのソースは `scripts/testplay-egress/` にあります。既存の承認済みhelperを使うか、新しい環境では下の手順でビルドしたhelperを確認し、正規 `launch.json` に各パスと実測SHA-256を登録します。brokerと同じディレクトリの `allowed-egress` は所有者専用にします。既存のピンを更新する際は、新しい現物の採用をリリース記録に含めます。
+
+```sh
+corepack pnpm tlsn:egress:test --namespace
+
+helper_source=packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/testplay-egress
+install -d -m 700 "$helper_install_dir" "$helper_install_dir/allowed-egress"
+install -m 400 "$helper_source/allowed-egress.mjs" "$helper_install_dir/allowed-egress.mjs"
+rustc +1.98.1 --edition 2024 -O "$helper_source/relay-app-net.rs" \
+  -o "$helper_install_dir/relay-app-net"
+chmod 500 "$helper_install_dir/relay-app-net"
+sha256sum "$helper_install_dir/allowed-egress.mjs" "$helper_install_dir/relay-app-net"
+```
+
+`--namespace` はLinuxのユーザー・ネットワーク名前空間を使い、外部DNSや実サービスへ接続せずに固定4経路をダミーサービスへ接続します。
+
+```sh
+corepack pnpm tlsn:testplay:desktop --check-host
+corepack pnpm tlsn:testplay:desktop "$launch_config"
+```
+
+実APPのStartで `Overall: ready` を観測し、端末の `READY` は画面確認後に送ります。利用者が実ゲーム試験を開始するときだけ端末の `START` を使います。一件の `require_info` について署名・保存・読み戻し・独立CLI検証を照合します。 `END` 後はPAC、試験Auth／端末、保存した証跡を確認します。実際に実行したAPPとNotaryのdigest、稼働Workerの版、Runtime Configのepoch、後片付け結果を記録してから製品の受入に進みます。

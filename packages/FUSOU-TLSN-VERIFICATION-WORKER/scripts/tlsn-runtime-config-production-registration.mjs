@@ -10,8 +10,8 @@ export const RUNTIME_CONFIG_PRODUCTION_SIGNING_REGISTRATION = Object.freeze({
   production_publish_allowed: false,
 });
 
-// Initial dedicated testplay. The pin is trusted tooling configuration, not
-// part of the approval document, CLI environment, or Manifest signer input.
+// The approval key and endpoint are trusted tooling configuration. The source
+// below is used only for genesis and verification of legacy successor approvals.
 export const FIRST_TESTPLAY_MANIFEST_APPROVAL_AUTHORITY = Object.freeze({
   keyId: "fusou-first-testplay-manifest-approval-c25f1b71e",
   publicKeySpki: "MCowBQYDK2VwAyEAtLynZRF0Y3WfAN6Bu2Tbl-oya6JqMHfNHY6BfHa3CYw",
@@ -19,17 +19,21 @@ export const FIRST_TESTPLAY_MANIFEST_APPROVAL_AUTHORITY = Object.freeze({
   manifestUrl: "https://tlsn-config.fusou.dev/tlsn/runtime-config/v2/manifest.json",
 });
 
+const successorScope = "fusou-tlsn-successor-manifest-signing-approval-v3";
+
 export function manifestSigningApprovalBytes({
   authority, prepared, trustedSigner, manifestAuthorityDelegationRaw, predecessor,
+  legacySuccessor = false,
 }) {
+  const currentSuccessor = Boolean(predecessor) && !legacySuccessor;
   return Buffer.from(canonicalJson({
-    schema_version: 1,
-    scope: predecessor
+    schema_version: currentSuccessor ? 2 : 1,
+    scope: currentSuccessor ? successorScope : predecessor
       ? "fusou-tlsn-successor-manifest-signing-approval-v2"
       : "fusou-tlsn-initial-manifest-signing-approval-v1",
     authority_key_id: authority.keyId,
     manifest_url: authority.manifestUrl,
-    source_sha: authority.sourceSha,
+    source_sha: currentSuccessor ? prepared.payload.source.worker_git_commit_sha : authority.sourceSha,
     bootstrap_root_key_id: trustedSigner.key_id,
     bootstrap_root_public_key_spki: trustedSigner.public_key_spki,
     manifest_delegation_sha256: createHash("sha256").update(manifestAuthorityDelegationRaw).digest("base64url"),
@@ -46,12 +50,12 @@ export function manifestSigningApprovalBytes({
 }
 
 export function manifestSigningApprovalMessage(approvalBytes, successor = false) {
-  return Buffer.concat([
-    Buffer.from(successor
-      ? "FUSOU-TLSN-SUCCESSOR-MANIFEST-SIGNING-APPROVAL-V2\0"
-      : "FUSOU-TLSN-INITIAL-MANIFEST-SIGNING-APPROVAL-V1\0", "ascii"),
-    approvalBytes,
-  ]);
+  const context = successor
+    ? JSON.parse(Buffer.from(approvalBytes)).scope === successorScope
+      ? "FUSOU-TLSN-SUCCESSOR-MANIFEST-SIGNING-APPROVAL-V3"
+      : "FUSOU-TLSN-SUCCESSOR-MANIFEST-SIGNING-APPROVAL-V2"
+    : "FUSOU-TLSN-INITIAL-MANIFEST-SIGNING-APPROVAL-V1";
+  return Buffer.concat([Buffer.from(context + "\0", "ascii"), approvalBytes]);
 }
 
 export function assertInitialManifestSigningApproval(options, authority) {
@@ -87,9 +91,20 @@ function assertManifestSigningApproval(options, authority, predecessor) {
       approvalBytes.byteLength > 4096 || !(signatureBytes instanceof Uint8Array) ||
       signatureBytes.byteLength !== 64 || !(manifestAuthorityDelegationRaw instanceof Uint8Array) ||
       !trustedSigner || policy?.manifest_url !== authority.manifestUrl ||
-      prepared?.payload?.source?.worker_git_commit_sha !== authority.sourceSha ||
+      !/^[a-f0-9]{40}$/u.test(prepared?.payload?.source?.worker_git_commit_sha ?? "") ||
       (!predecessor && prepared.payload.epoch !== "1")) {
-    throw new Error("Production Manifest requires a valid independently signed approval for the fixed release");
+    throw new Error("Production Manifest requires a valid independently signed approval");
+  }
+  let legacySuccessor = false;
+  if (predecessor) {
+    try {
+      legacySuccessor = JSON.parse(Buffer.from(approvalBytes)).scope !== successorScope;
+    } catch {
+      throw new Error("Production Manifest approval signature or format is invalid");
+    }
+  }
+  if ((!predecessor || legacySuccessor) && prepared.payload.source.worker_git_commit_sha !== authority.sourceSha) {
+    throw new Error("Production Manifest approval for genesis or legacy successor requires the original source");
   }
   const approvalKey = createPublicKey({
     key: Buffer.from(authority.publicKeySpki, "base64url"), type: "spki", format: "der",
@@ -100,7 +115,9 @@ function assertManifestSigningApproval(options, authority, predecessor) {
       !verify(null, manifestSigningApprovalMessage(approvalBytes, Boolean(predecessor)), approvalKey, signatureBytes)) {
     throw new Error("Production Manifest approval signature or authority is invalid");
   }
-  const expected = manifestSigningApprovalBytes({ authority, prepared, trustedSigner, manifestAuthorityDelegationRaw, predecessor });
+  const expected = manifestSigningApprovalBytes({
+    authority, prepared, trustedSigner, manifestAuthorityDelegationRaw, predecessor, legacySuccessor,
+  });
   if (!expected.equals(approvalBytes)) {
     throw new Error("Production Manifest approval does not match the Bootstrap root, delegation, configuration or predecessor");
   }

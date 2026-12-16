@@ -13,7 +13,7 @@ import {
   verifyRuntimeConfigFreshnessResponse,
   verifyRuntimeConfigManifestEpochPointer,
 } from "../../FUSOU-TLSN-RUNTIME-CONFIG-DOMAIN/src/domain.ts";
-import { acquireAppWorkerReference, approvedProductionRelease } from "./app-worker-deployment-reference.mjs";
+import { observeApprovedAppWorker } from "./app-worker-deployment-reference.mjs";
 import {
   createTlsnRuntimeConfigPublicationObjects,
   prepareTlsnRuntimeConfigManifest,
@@ -38,6 +38,7 @@ import {
   migrationPreflightInputs,
 } from "./first-testplay-migration-context.mjs";
 import { checkNotaryOperationalPreflight } from "./notary-operational-preflight.mjs";
+import { assertTestplayReleaseComposition, verifyTestplayReleaseComposition } from "./testplay-release-composition.mjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const verificationOrigin = "https://tlsn-verify.fusou.dev/";
@@ -415,19 +416,44 @@ function assertGitExcluded(path) {
   }
 }
 
+function migrationApprovalPath(stateDirectory, current, successorDigest) {
+  return join(
+    stateDirectory,
+    "migration-approvals",
+    `${current.epoch}-${current.manifestSha256}${successorDigest ? `-${successorDigest}` : ""}.json`,
+  );
+}
+
 export async function migrationApprovalPathForConfig(configPath) {
   const config = await json(configPath);
   const stateDirectory = resolve(dirname(configPath), config.stateDirectory);
   const current = await json(join(stateDirectory, "current.json"));
   if (!/^[1-9][0-9]{0,19}$/u.test(current.epoch ?? "") ||
-      !digestPattern.test(current.manifestSha256 ?? "")) {
-    throw new Error("Current Release is not suitable for a migration approval");
+      !digestPattern.test(current.manifestSha256 ?? "") ||
+      !digestPattern.test(config.approvedConfigurationSha256 ?? "")) {
+    throw new Error("Current Release or successor configuration is not suitable for a migration approval");
   }
-  return join(
-    stateDirectory,
-    "migration-approvals",
-    `${current.epoch}-${current.manifestSha256}.json`,
-  );
+  const path = migrationApprovalPath(stateDirectory, current, config.approvedConfigurationSha256);
+  try {
+    await lstat(path);
+    return path;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  // Route older approvals to their original file only for the same successor.
+  // The signing and publish paths still enforce ownership and verify the signature.
+  const legacyPath = migrationApprovalPath(stateDirectory, current);
+  try {
+    const info = await lstat(legacyPath);
+    if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077)) return path;
+    const legacy = parseMigrationApproval(await readFile(legacyPath));
+    return legacy.successor.approved_configuration_sha256 === config.approvedConfigurationSha256
+      ? legacyPath
+      : path;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return path;
+  }
 }
 
 function preparedMigrationPath(stateDirectory, approvalSha256) {
@@ -468,7 +494,7 @@ async function verifyFreshness(raw, trustedSigner) {
   return checked.releaseCommit.digest;
 }
 
-async function loadProductionWorkerReferenceInputs({ cfg, fromConfig, cloudflare, transport }) {
+async function loadProductionWorkerReferenceInputs({ cfg, fromConfig, cloudflare, transport, launchPath }) {
   const cloudflareConfig = fromConfig("cloudflareConfig");
   const operatorDeploymentRaw = await readFile(fromConfig("operatorDeployment"));
   const publicManifestRaw = await readFile(fromConfig("publicVerificationManifest"));
@@ -478,27 +504,35 @@ async function loadProductionWorkerReferenceInputs({ cfg, fromConfig, cloudflare
     CLOUDFLARE_ACCOUNT_ID: transport.accountId,
     CLOUDFLARE_API_TOKEN: wranglerToken(cloudflareConfig),
     TLSN_OPERATOR_DEPLOYMENT_APPROVED_SHA256: cfg.operatorDeploymentSha256,
+    TLSN_GITHUB_READ_TOKEN: process.env.TLSN_GITHUB_READ_TOKEN,
     TLSN_REPOSITORY: "tsukasa-u/FUSOU",
     TLSN_VERIFY_WORKER_URL: verificationOrigin,
   };
-  return { environment, publicManifest, operatorDeploymentRaw, publicManifestRaw };
+  return {
+    environment, publicManifest, operatorDeploymentRaw, publicManifestRaw,
+    verifyReleaseComposition: cfg.releaseComposition && launchPath
+      ? () => verifyTestplayReleaseComposition({ recordPath: fromConfig("releaseComposition"), launchPath })
+      : undefined,
+  };
 }
 
 async function buildProductionCandidate({
   cfg, fromConfig, cloudflare, transport, trustedSigner, current, predecessor,
-  nextEpoch, now, mode,
+  nextEpoch, now, mode, launchPath,
 }) {
   const referenceInputs = await loadProductionWorkerReferenceInputs({
     cfg,
     fromConfig,
     cloudflare,
     transport,
+    launchPath,
   });
-  const { environment, publicManifest } = referenceInputs;
-  const approved = approvedProductionRelease(environment, undefined, publicManifest, referenceInputs);
-  assertRuntimeConfigReleaseScope(mode, approved.context);
-  if (approved.context.git_commit_sha !== authority.sourceSha) throw new Error("Verification Worker source differs from the approved testplay release");
-  const reference = await acquireAppWorkerReference(referenceInputs);
+  const { approvedRelease: approved, reference } = await observeApprovedAppWorker(referenceInputs);
+  const proof = mode !== "--check" && mode !== "--preview" &&
+    approved.context.deployment_method === "operator-wrangler-v2"
+    ? await referenceInputs.verifyReleaseComposition?.()
+    : undefined;
+  assertRuntimeConfigReleaseScope(mode, approved.context, proof);
   const manifestAuthorityDelegationRaw = await readFile(fromConfig("manifestDelegation"));
   const manifestDelegation = decodePayload(manifestAuthorityDelegationRaw);
   const leadTimes = await Promise.all([
@@ -519,7 +553,7 @@ async function buildProductionCandidate({
     issuedAt: iso(now), notBefore: iso(now), expiresAt: iso(expiresAt),
   });
   const approvedConfigurationSha256 = tlsnRuntimeConfigApprovedConfigurationSha256(prepared.payload, authority.manifestUrl);
-  if (approvedConfigurationSha256 !== cfg.approvedConfigurationSha256) {
+  if (mode !== "--preview" && approvedConfigurationSha256 !== cfg.approvedConfigurationSha256) {
     throw new Error("Candidate differs from the configured approved configuration");
   }
   const independentInputs = { worker_reference_raw: workerReferenceRaw };
@@ -539,7 +573,7 @@ async function buildProductionCandidate({
     manifestUrl: authority.manifestUrl, nowMs: now, maxClockSkewSeconds: 30,
   });
   return {
-    prepared, manifestAuthorityDelegationRaw, manifestDelegation, policy,
+    prepared, manifestAuthorityDelegationRaw, manifestDelegation, policy, releaseContext: approved.context,
     independentInputs, workerReferenceRevalidation: referenceInputs,
     summary: {
       previousEpoch: current.epoch, nextEpoch,
@@ -549,9 +583,9 @@ async function buildProductionCandidate({
   };
 }
 
-export function assertRuntimeConfigReleaseScope(mode, releaseContext) {
-  if (mode !== "--check" && releaseContext?.deployment_method === "operator-wrangler-v2") {
-    throw new Error("Worker-only cross-revision evidence cannot authorize Runtime Config preparation or application");
+export function assertRuntimeConfigReleaseScope(mode, releaseContext, proof) {
+  if (mode !== "--check" && mode !== "--preview") {
+    assertTestplayReleaseComposition(releaseContext, proof);
   }
 }
 
@@ -693,6 +727,8 @@ async function createMigrationApprovalCore(configPath, {
     },
     nextEpoch,
     now,
+    mode: "--approve",
+    launchPath: context.launchPath,
   });
   candidate.trustedSigner = trustedSigner;
   verifyTlsnRuntimeConfigManifestDelegation({
@@ -789,11 +825,7 @@ async function createMigrationApprovalCore(configPath, {
     successorManifestSigningApproval: parsed.successorManifestSigningApproval,
   }, approvalAuthority);
 
-  const outputPath = join(
-    stateDirectory,
-    "migration-approvals",
-    `${current.epoch}-${current.manifestSha256}.json`,
-  );
+  const outputPath = migrationApprovalPath(stateDirectory, current, nextApprovedConfigurationSha256);
   (dependencies.assertGitExcluded ?? assertGitExcluded)(outputPath);
   await ensurePrivateDirectory(dirname(outputPath), "Migration approval output directory");
   try {
@@ -856,6 +888,11 @@ async function inspectPendingOperation({
       savedInfo = await verifySavedOperation(savedRaw, outstanding, trustedSigner, now, {
         approvalAuthority: dependencies.approvalAuthority ?? authority,
       });
+      const reference = JSON.parse(Buffer.from(savedInfo.independentInputs.worker_reference_raw));
+      if (reference.release_context?.deployment_method === "operator-wrangler-v2" &&
+          (!verifyCandidate || !verifyWorkerReference)) {
+        throw new Error("Cross-revision resume requires Notary preflight and release composition revalidation");
+      }
       await verifyWorkerReference?.(savedInfo.independentInputs);
       await verifyCandidate?.({
         envelopeRaw: savedInfo.manifest,
@@ -988,14 +1025,6 @@ async function applyPreparedMigration({
       now,
       { approvalAuthority: dependencies.approvalAuthority ?? authority },
     );
-    const workerReferenceRaw = savedInfo.independentInputs.worker_reference_raw;
-    let workerReference;
-    try {
-      workerReference = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(workerReferenceRaw)));
-    } catch {
-      throw new Error("Prepared Worker reference is not valid UTF-8 JSON");
-    }
-    assertRuntimeConfigReleaseScope("--apply", workerReference.release_context);
     await verifyWorkerReference(savedInfo.independentInputs);
     await verifyCandidate({
       envelopeRaw: savedInfo.manifest,
@@ -1049,6 +1078,7 @@ async function refreshRuntimeConfigCore(configPath, mode, {
   migrationApprovalPath,
   verifyCandidate,
   verifyWorkerReference,
+  launchPath,
 }, dependencies) {
   process.env.WRANGLER_SEND_METRICS = "false";
   process.env.CLOUDFLARE_CF_FETCH_ENABLED = "false";
@@ -1065,7 +1095,7 @@ async function refreshRuntimeConfigCore(configPath, mode, {
   });
   const cloudflare = await json(fromConfig("cloudflareConfig"));
   const trustedSigner = await json(fromConfig("trustedSigner"));
-  if (!digestPattern.test(cfg.approvedConfigurationSha256 ?? "")) {
+  if (mode !== "--preview" && !digestPattern.test(cfg.approvedConfigurationSha256 ?? "")) {
     throw new Error("Invalid configured approved-configuration digest");
   }
   const transport = { accountId: cloudflare.account_id, capabilityPath: fromConfig("releaseCapability") };
@@ -1121,7 +1151,7 @@ async function refreshRuntimeConfigCore(configPath, mode, {
   if (isMigration && ["--prepare", "--apply"].includes(mode) && !verifyCandidate) {
     throw new Error("Runtime Config migration requires Notary operational preflight");
   }
-  if (!isMigration && cfg.approvedConfigurationSha256 !== previousApprovedConfigurationSha256) {
+  if (!isMigration && mode !== "--preview" && cfg.approvedConfigurationSha256 !== previousApprovedConfigurationSha256) {
     throw new Error("Refresh would change the approved configuration; a signed migration approval is required");
   }
   const nextEpoch = (BigInt(current.epoch) + 1n).toString();
@@ -1181,6 +1211,7 @@ async function refreshRuntimeConfigCore(configPath, mode, {
     nextEpoch,
     now,
     mode,
+    launchPath,
   });
   candidate.trustedSigner = trustedSigner;
   verifyTlsnRuntimeConfigManifestDelegation({
@@ -1195,6 +1226,20 @@ async function refreshRuntimeConfigCore(configPath, mode, {
     throw new Error("Candidate epoch is not the next installed epoch");
   }
   const nextApprovedConfigurationSha256 = tlsnRuntimeConfigApprovedConfigurationSha256(candidate.prepared.payload, authority.manifestUrl);
+  if (mode === "--preview") {
+    return {
+      state: "CANDIDATE_PREVIEW_NO_PUBLICATION",
+      previousEpoch: current.epoch,
+      previousManifestSha256: current.manifestSha256,
+      previousApprovedConfigurationSha256,
+      nextEpoch,
+      source: candidate.prepared.payload.source,
+      approvedConfigurationSha256: nextApprovedConfigurationSha256,
+    };
+  }
+  if (mode !== "--check" && candidate.releaseContext?.deployment_method === "operator-wrangler-v2" && !verifyCandidate) {
+    throw new Error("Cross-revision Manifest signing requires Notary operational preflight");
+  }
   if (nextApprovedConfigurationSha256 !== cfg.approvedConfigurationSha256) {
     throw new Error("Candidate differs from the configured approved configuration");
   }
@@ -1414,7 +1459,7 @@ function createNotaryPreflightVerifier(context) {
   };
 }
 
-async function createWorkerReferenceVerifier(configPath, cloudflare, transport) {
+async function createWorkerReferenceVerifier(configPath, cloudflare, transport, launchPath) {
   const config = await json(configPath);
   const fromConfig = (field) => resolve(dirname(configPath), config[field]);
   return async (independentInputs) => {
@@ -1423,6 +1468,7 @@ async function createWorkerReferenceVerifier(configPath, cloudflare, transport) 
       fromConfig,
       cloudflare,
       transport,
+      launchPath,
     });
     await verifyFreshApprovedWorkerReference(workerInputs, independentInputs);
   };
@@ -1431,7 +1477,10 @@ async function createWorkerReferenceVerifier(configPath, cloudflare, transport) 
 export async function refreshRuntimeConfig(configPath, mode, options = {}) {
   const context = options.migrationContext ??
     (options.migrationApprovalPath
-      ? await loadFirstTestplayMigrationContext()
+      ? await loadFirstTestplayMigrationContext({
+        launchPath: options.launchPath,
+        candidateRuntimeConfigPath: configPath,
+      })
       : null);
   if (context && resolve(configPath) !== context.runtimeConfigPath) {
     throw new Error("Migration must use the prepared v2 Runtime Config operator configuration");
@@ -1442,19 +1491,21 @@ export async function refreshRuntimeConfig(configPath, mode, options = {}) {
   const verifyCandidate = options.verifyCandidate ??
     (context ? createNotaryPreflightVerifier(context) : undefined);
   let verifyWorkerReference = options.verifyWorkerReference;
-  if (context && !verifyWorkerReference) {
+  const launchPath = context?.launchPath ?? options.launchPath;
+  if ((context || mode === "--resume") && !verifyWorkerReference) {
     const config = await json(configPath);
     const fromConfig = (field) => resolve(dirname(configPath), config[field]);
     const cloudflare = await json(fromConfig("cloudflareConfig"));
     verifyWorkerReference = await createWorkerReferenceVerifier(configPath, cloudflare, {
       accountId: cloudflare.account_id,
       capabilityPath: fromConfig("releaseCapability"),
-    });
+    }, launchPath);
   }
   return refreshRuntimeConfigCore(configPath, mode, {
     ...options,
     verifyCandidate,
     verifyWorkerReference,
+    launchPath,
   }, productionDependencies);
 }
 
@@ -1480,10 +1531,11 @@ export async function refreshRuntimeConfigForTest(configPath, mode, options) {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const args = process.argv.slice(2);
-  const modes = new Set(["--apply", "--check", "--prepare", "--status", "--resume"]);
+  const modes = new Set(["--apply", "--check", "--prepare", "--preview", "--status", "--resume"]);
   const selectedModes = args.filter((arg) => modes.has(arg));
   const mode = selectedModes[0] ?? "--check";
   let migrationApprovalPath;
+  let launchPath;
   const positional = [];
   let invalid = selectedModes.length > 1;
   for (let index = 0; index < args.length; index += 1) {
@@ -1493,17 +1545,20 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       if (migrationApprovalPath !== undefined || typeof args[index + 1] !== "string" ||
           args[index + 1].startsWith("--")) invalid = true;
       else migrationApprovalPath = args[++index];
+    } else if (arg === "--launch-config" && launchPath === undefined &&
+        args[index + 1] && !args[index + 1].startsWith("--")) {
+      launchPath = resolve(args[++index]);
     } else if (arg.startsWith("--")) invalid = true;
     else positional.push(arg);
   }
   const path = positional.shift() ?? process.env.FUSOU_TESTPLAY_REFRESH_CONFIG;
   if (!path || positional.length || invalid ||
       (migrationApprovalPath !== undefined && !["--prepare", "--apply"].includes(mode))) {
-    console.error("Usage: pnpm tlsn:runtime-config:refresh CONFIG_JSON [--migration APPROVAL_JSON] [--check|--prepare|--apply|--status|--resume]");
+    console.error("Usage: pnpm tlsn:runtime-config:refresh CONFIG_JSON [--migration APPROVAL_JSON] [--launch-config LAUNCH_JSON] [--check|--preview|--prepare|--apply|--status|--resume]");
     process.exitCode = 2;
   } else {
     try {
-      console.log(JSON.stringify(await refreshRuntimeConfig(resolve(path), mode, { migrationApprovalPath }), null, 2));
+      console.log(JSON.stringify(await refreshRuntimeConfig(resolve(path), mode, { migrationApprovalPath, launchPath }), null, 2));
     }
     catch (error) { console.error(error instanceof Error ? error.message : "Refresh failed"); process.exitCode = 1; }
   }

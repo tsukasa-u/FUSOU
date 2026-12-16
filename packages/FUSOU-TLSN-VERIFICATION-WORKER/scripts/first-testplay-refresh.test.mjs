@@ -50,9 +50,9 @@ test("Worker-only cross-revision evidence is read-only for Runtime Config", () =
   const workerOnly = { deployment_method: "operator-wrangler-v2" };
   assert.doesNotThrow(() => assertRuntimeConfigReleaseScope("--check", workerOnly));
   assert.throws(() => assertRuntimeConfigReleaseScope("--prepare", workerOnly),
-    /Worker-only cross-revision evidence cannot authorize Runtime Config/u);
+    /Worker-only cross-revision evidence requires a matching signed/u);
   assert.throws(() => assertRuntimeConfigReleaseScope("--apply", workerOnly),
-    /Worker-only cross-revision evidence cannot authorize Runtime Config/u);
+    /Worker-only cross-revision evidence requires a matching signed/u);
   assert.doesNotThrow(() => assertRuntimeConfigReleaseScope("--prepare", {
     deployment_method: "operator-wrangler-v1",
   }));
@@ -81,7 +81,7 @@ async function migrationFixture({ now = () => Date.now(), changedCandidate, cand
   const approvalAuthority = {
     keyId: "local-testplay-migration-approval",
     publicKeySpki: keyPair.publicKey.export({ type: "spki", format: "der" }).toString("base64url"),
-    sourceSha: successor.prepared.payload.source.worker_git_commit_sha,
+    sourceSha: oldPayload.source.worker_git_commit_sha,
     manifestUrl,
   };
   const migrationRaw = migrationApprovalBytes({
@@ -451,6 +451,12 @@ test("migration context resolves the v2 Runtime Config separately from the v2 No
     assert.equal(context.notaryOperatorConfigPath, entry.notaryOperatorPath);
     assert.equal(context.runtimeConfig.approvedConfigurationSha256, fixture.nextConfigurationSha256);
     assert.equal(context.notaryPublicConfig.notary_id, v2NotaryScope.notaryId);
+    const candidateRuntimeConfigPath = join(fixture.root, "next-release.json");
+    await privateWrite(candidateRuntimeConfigPath, JSON.stringify(context.runtimeConfig));
+    const next = await loadFirstTestplayMigrationContext({ ...entry, candidateRuntimeConfigPath });
+    assert.equal(next.runtimeConfigPath, candidateRuntimeConfigPath);
+    assert.equal(next.scopeRecordPath, context.scopeRecordPath);
+    assert.deepEqual(next.registrationRaw, context.registrationRaw);
   } finally {
     await fixture.close();
   }
@@ -671,7 +677,8 @@ test("explicit migration approval generation signs the installed predecessor and
 });
 
 test("migration apply installs the exact next epoch and normal refresh uses the new configuration", async () => {
-  const fixture = await migrationFixture();
+  const workerSourceSha = "a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6";
+  const fixture = await migrationFixture({ candidateOptions: { workerSourceSha } });
   try {
     const entry = await writeMigrationLaunch(fixture);
     const approval = await runFirstTestplayMigrationForTest("--approve", {
@@ -699,6 +706,8 @@ test("migration apply installs the exact next epoch and normal refresh uses the 
     });
     assert.equal(result.state, "INSTALLED_AND_FRESHNESS_VERIFIED");
     assert.equal(result.epoch, "8");
+    assert.notEqual(fixture.dependencies.approvalAuthority.sourceSha, workerSourceSha);
+    assert.equal(payloadFrom(fixture.getPublishedManifest()).source.worker_git_commit_sha, workerSourceSha);
     assert.equal(result.approvedConfigurationSha256, fixture.nextConfigurationSha256);
     assert.equal(result.releaseRecordSha256, sha256("test freshness record"));
     assert.equal(fixture.posts.length, 1);
@@ -719,6 +728,7 @@ test("migration apply installs the exact next epoch and normal refresh uses the 
     const nextFixture = await makeSignedCloudflareOperatorReleaseUpdateFixture(fixture.successorFixture, {
       manifestUrl,
       activeVersionId: version2,
+      workerSourceSha,
       notaryScope: {
         ...v2NotaryScope,
         notaryVerifyingKey: fixture.successor.prepared.payload.compile_inputs.FUSOU_TLSN_NOTARY_VERIFYING_KEY,
@@ -1043,4 +1053,53 @@ test("lost install response is recovered by status without resending; mismatched
       await fixture.close();
     }
   });
+});
+
+test("preview reports a changed candidate without signing or publishing it", async () => {
+  const workerSourceSha = "a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6";
+  const fixture = await migrationFixture({ candidateOptions: { workerSourceSha } });
+  try {
+    const config = JSON.parse(await readFile(fixture.configPath, "utf8"));
+    delete config.approvedConfigurationSha256;
+    await writeFile(fixture.configPath, JSON.stringify(config));
+    const preview = await refreshRuntimeConfigForTest(fixture.configPath, "--preview", {
+      dependencies: {
+        ...fixture.dependencies,
+        createSuccessorApproval: () => assert.fail("preview reached the approval signer"),
+        prepareReleaseUpdate: () => assert.fail("preview prepared a signed Manifest"),
+      },
+    });
+    assert.equal(preview.state, "CANDIDATE_PREVIEW_NO_PUBLICATION");
+    assert.equal(preview.source.worker_git_commit_sha, workerSourceSha);
+    assert.equal(preview.approvedConfigurationSha256, fixture.nextConfigurationSha256);
+    assert.equal(fixture.posts.length, 0);
+    assert.equal(await fixture.readPending(), null);
+    assert.deepEqual(await fixture.readCurrent(), fixture.current);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("migration approvals are addressed by installed predecessor and selected successor", async () => {
+  const fixture = await migrationFixture();
+  try {
+    const selected = await migrationApprovalPathForConfig(fixture.configPath);
+    assert.ok(selected.endsWith(`-${fixture.nextConfigurationSha256}.json`));
+    const alternativeDigest = sha256("another candidate");
+    const config = JSON.parse(await readFile(fixture.configPath, "utf8"));
+    await writeFile(fixture.configPath, JSON.stringify({ ...config, approvedConfigurationSha256: alternativeDigest }));
+    const alternative = await migrationApprovalPathForConfig(fixture.configPath);
+    assert.ok(alternative.endsWith(`-${alternativeDigest}.json`));
+    assert.notEqual(alternative, selected);
+
+    const legacy = join(fixture.stateDirectory, "migration-approvals",
+      `${fixture.current.epoch}-${fixture.current.manifestSha256}.json`);
+    await mkdir(join(fixture.stateDirectory, "migration-approvals"), { mode: 0o700 });
+    await privateWrite(legacy, fixture.migrationRaw);
+    assert.equal(await migrationApprovalPathForConfig(fixture.configPath), alternative);
+    await writeFile(fixture.configPath, JSON.stringify(config));
+    assert.equal(await migrationApprovalPathForConfig(fixture.configPath), legacy);
+  } finally {
+    await fixture.close();
+  }
 });

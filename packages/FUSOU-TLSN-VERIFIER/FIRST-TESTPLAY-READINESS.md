@@ -1,5 +1,12 @@
 # First real APP TLSN testplay: current readiness boundary
 
+## 2026-12-16 JST リリース切替と検証の再現経路
+
+- 初回・旧承認で使うsource pinと、新しい次epoch承認を分離しました。次epoch承認は現行Manifestと構成、新しいWorkerと構成を署名で結びます。Worker単独の候補証跡を使用する場合は、配備記録とAPP／Notaryの現物・証跡を束ねた別の署名済み構成を検証します。適用前は稼働WorkerとNotary事前検査を再確認します。
+- 公開しない `--preview`、候補別の承認保存先、既存Notary登録のまま別候補設定を選べる `--runtime-config` を追加しました。稼働中のc25設定では、epoch 46に対する `CANDIDATE_PREVIEW_NO_PUBLICATION` と `CHECKED_NO_PUBLICATION` が成功しました。
+- [リリース切替と再現手順](../FUSOU-TLSN-VERIFICATION-WORKER/docs/testplay-release-verification.md)を追加しました。共通のNode回帰229/229、Coordinatorローカルランタイム76/76、追跡したrelayの半閉じ回帰、Linux名前空間でのダミー4経路と対象外拒否が通過しました。デスクトップランチャーの `--check-host` も通過しました。
+- 固定a109の実配備、組み合わせ承認の実署名、次epochの公開、実APP／実ゲームは未実施です。再ビルドしたrelayはテスト専用出力で、実機の承認済みhelperと入れ替えていません。
+
 ## 2026-12-14 Fixed a109 cross-revision validation — local status
 
 The selected product remains `a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6`;

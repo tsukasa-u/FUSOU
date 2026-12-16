@@ -248,7 +248,7 @@ export function createAppWorkerReference(release, deploymentPayload, versionPayl
   };
 }
 
-export async function acquireAppWorkerReference({
+export async function observeApprovedAppWorker({
   environment, provenance, publicManifest, operatorDeploymentRaw, publicManifestRaw, fetchImpl = fetch,
 }) {
   // Build the approved release before making any observation; health is never an input.
@@ -302,7 +302,11 @@ export async function acquireAppWorkerReference({
   if (JSON.stringify(await observeWorkerEndpointMapping(mappingInputs)) !== JSON.stringify(endpointMapping)) {
     throw new Error("Cloudflare endpoint/script mapping changed during APP handoff");
   }
-  return reference;
+  return { approvedRelease: release, reference };
+}
+
+export async function acquireAppWorkerReference(inputs) {
+  return (await observeApprovedAppWorker(inputs)).reference;
 }
 
 export async function writeAppWorkerReference(environment) {

@@ -12,6 +12,7 @@ import {
 } from "./tlsn-runtime-config-manifest.mjs";
 import { canonicalJson } from "./production-trust-contract.mjs";
 import { acquireAppWorkerReference } from "./app-worker-deployment-reference.mjs";
+import { assertTestplayReleaseComposition } from "./testplay-release-composition.mjs";
 import {
   RuntimeConfigPointerConflictError,
   RuntimeConfigPointerIntegrityError,
@@ -244,6 +245,10 @@ export async function verifyFreshApprovedWorkerReference(
   const latestReference = await acquireAppWorkerReference(
     workerReferenceRevalidation,
   );
+  if (latestReference.release_context?.deployment_method === "operator-wrangler-v2") {
+    const proof = await workerReferenceRevalidation.verifyReleaseComposition?.();
+    assertTestplayReleaseComposition(latestReference.release_context, proof);
+  }
   const latestReferenceRaw = Buffer.from(
     `${JSON.stringify(latestReference, null, 2)}\n`,
   );

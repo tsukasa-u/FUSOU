@@ -95,6 +95,7 @@ function assertRegistrationMatchesScope(registration, publicConfig, sessionRegis
 
 export async function loadFirstTestplayMigrationContext({
   launchPath = defaultLaunchPath,
+  candidateRuntimeConfigPath,
   exportPublic = exportNotaryPublic,
 } = {}) {
   const resolvedLaunchPath = resolve(launchPath);
@@ -141,7 +142,9 @@ export async function loadFirstTestplayMigrationContext({
   const proposalBase = dirname(proposalPath);
   const fromProposal = (key) => resolve(proposalBase, requiredPath(prepared[key], key));
   const notaryOperatorConfigPath = fromProposal("operatorConfigPath");
-  const runtimeConfigPath = fromProposal("runtimeConfigPath");
+  const runtimeConfigPath = candidateRuntimeConfigPath === undefined
+    ? fromProposal("runtimeConfigPath")
+    : resolve(requiredPath(candidateRuntimeConfigPath, "candidate Runtime Config operator"));
   if (runtimeConfigPath === notaryOperatorConfigPath) {
     throw new Error("Prepared v2 Runtime Config and Notary operator settings must be separate files");
   }

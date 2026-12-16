@@ -1263,6 +1263,28 @@ test("initial Manifest approval binds the authoritative source, URL, root, and e
     },
   };
   assert.doesNotThrow(() => assertSuccessorManifestSigningApproval(signedSuccessor, authority));
+  const legacyBytes = manifestSigningApprovalBytes({
+    ...successorOptions, authority, predecessor, legacySuccessor: true,
+  });
+  const legacyApproval = {
+    ...successorOptions,
+    successorManifestSigningApproval: {
+      approvalBytes: legacyBytes,
+      signatureBytes: sign(null, manifestSigningApprovalMessage(legacyBytes, true), approvalKey.privateKey),
+    },
+  };
+  assert.doesNotThrow(() => assertSuccessorManifestSigningApproval(legacyApproval, authority));
+  const differentSource = {
+    ...successor,
+    payload: {
+      ...successor.payload,
+      source: { ...successor.payload.source, worker_git_commit_sha: "b".repeat(40) },
+    },
+  };
+  assert.throws(() => assertSuccessorManifestSigningApproval({ ...legacyApproval, prepared: differentSource }, authority),
+    /requires the original source/u);
+  assert.throws(() => assertSuccessorManifestSigningApproval({ ...signedSuccessor, prepared: differentSource }, authority),
+    /approval does not match/u);
   assert.throws(() => assertSuccessorManifestSigningApproval({
     ...signedSuccessor,
     policy: {

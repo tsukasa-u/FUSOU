@@ -1836,8 +1836,10 @@ async function launchIsolatedRuntime(handoffPath) {
       XDG_CACHE_HOME: input.appEnv.XDG_CACHE_HOME,
       XDG_STATE_HOME: input.appEnv.XDG_STATE_HOME,
     });
-    relay = startProcess(input.network.loopbackRelayBinary, [],
-      serviceEnv);
+    relay = startProcess(input.network.loopbackRelayBinary, [], {
+      ...serviceEnv,
+      FUSOU_TESTPLAY_EGRESS_SOCKET_DIRECTORY: input.network.hostSocketDirectory,
+    });
     await waitForLoopbackRelay(relay);
     if (interrupted) throw new Error("Testplay launch interrupted before Notary start");
     notary = startProcess(input.notaryBinary, ["serve", input.notaryConfig], serviceEnv);
@@ -2072,7 +2074,7 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
       if (status.state !== "INSTALLED_READBACK_VERIFIED" ||
           typeof status.workerReferenceUntil !== "string") {
         const resumed = await dependencies.refreshRuntimeConfig(
-          input.runtimeConfig, "--resume", { verifyCandidate },
+          input.runtimeConfig, "--resume", { verifyCandidate, launchPath: configPath },
         );
         if (resumed.state !== "INSTALLED_NO_FRESHNESS_VERIFIED") {
           throw new Error(
@@ -2093,7 +2095,7 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     }
     publication = await dependencies.refreshRuntimeConfig(
       input.runtimeConfig, checkOnly ? "--prepare" : "--apply",
-      { verifyCandidate },
+      { verifyCandidate, launchPath: configPath },
     );
     if (checkOnly) {
       console.log(JSON.stringify({ ...publication, notary: "OFFLINE_PREFLIGHT_VERIFIED" }));

@@ -698,6 +698,13 @@ export async function makeSignedCloudflareOperatorReleaseUpdateFixture(
     ).toString("utf8"),
   );
   const compileInputs = { ...priorPayload.compile_inputs };
+  if (options.workerSourceSha !== undefined) {
+    const source = options.workerSourceSha;
+    workerReference.release_context.git_commit_sha = source;
+    workerReference.cloudflare.checked_public_bindings.TLSN_GIT_COMMIT_SHA = source;
+    workerReference.compile_inputs.FUSOU_TLSN_EXPECTED_GIT_COMMIT_SHA = source;
+    compileInputs.FUSOU_TLSN_EXPECTED_GIT_COMMIT_SHA = source;
+  }
   const independentInputs = {
     ...Object.fromEntries(
       Object.entries(manifestVector.inputs_base64url).map(([name, value]) => [
