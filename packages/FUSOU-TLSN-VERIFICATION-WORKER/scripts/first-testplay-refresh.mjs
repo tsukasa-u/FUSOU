@@ -536,6 +536,13 @@ async function buildProductionCandidate({
     ? await referenceInputs.verifyReleaseComposition?.()
     : undefined;
   assertRuntimeConfigReleaseScope(mode, approved.context, proof);
+  const workerReferenceRaw = Buffer.from(`${JSON.stringify(reference, null, 2)}\n`);
+  if (mode === "--preview") {
+    return { prepared: prepareTlsnRuntimeConfigManifest({
+      workerReferenceRaw, approvedRelease: approved, epoch: nextEpoch,
+      issuedAt: iso(now), notBefore: iso(now), expiresAt: iso(now + 30 * 60_000),
+    }) };
+  }
   const manifestAuthorityDelegationRaw = await readFile(fromConfig("manifestDelegation"));
   const manifestDelegation = decodePayload(manifestAuthorityDelegationRaw);
   const leadTimes = await Promise.all([
@@ -550,7 +557,6 @@ async function buildProductionCandidate({
   }));
   const expiresAt = Math.min(now + 30 * 60_000, Date.parse(manifestDelegation.not_after), ...leadTimes);
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= now) throw new Error("The dedicated signing delegation has expired and must be renewed");
-  const workerReferenceRaw = Buffer.from(`${JSON.stringify(reference, null, 2)}\n`);
   const prepared = prepareTlsnRuntimeConfigManifest({
     workerReferenceRaw, approvedRelease: approved, epoch: nextEpoch,
     issuedAt: iso(now), notBefore: iso(now), expiresAt: iso(expiresAt),
@@ -1219,15 +1225,6 @@ async function refreshRuntimeConfigCore(configPath, mode, {
     mode,
     launchPath,
   });
-  candidate.trustedSigner = trustedSigner;
-  verifyTlsnRuntimeConfigManifestDelegation({
-    raw: candidate.manifestAuthorityDelegationRaw,
-    trustedSigner,
-    payload: candidate.prepared.payload,
-    manifestUrl: authority.manifestUrl,
-    nowMs: now,
-    maxClockSkewSeconds: 30,
-  });
   if (candidate.prepared.payload.epoch !== nextEpoch) {
     throw new Error("Candidate epoch is not the next installed epoch");
   }
@@ -1243,6 +1240,15 @@ async function refreshRuntimeConfigCore(configPath, mode, {
       approvedConfigurationSha256: nextApprovedConfigurationSha256,
     };
   }
+  candidate.trustedSigner = trustedSigner;
+  verifyTlsnRuntimeConfigManifestDelegation({
+    raw: candidate.manifestAuthorityDelegationRaw,
+    trustedSigner,
+    payload: candidate.prepared.payload,
+    manifestUrl: authority.manifestUrl,
+    nowMs: now,
+    maxClockSkewSeconds: 30,
+  });
   if (mode !== "--check" && candidate.releaseContext?.deployment_method === "operator-wrangler-v2" && !verifyCandidate) {
     throw new Error("Cross-revision Manifest signing requires Notary operational preflight");
   }

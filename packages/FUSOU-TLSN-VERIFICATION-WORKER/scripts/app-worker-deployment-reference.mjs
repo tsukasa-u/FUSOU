@@ -21,6 +21,7 @@ import {
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sha256 = (value) => createHash("sha256").update(value).digest("base64url");
+let recentCandidateArchive;
 
 function required(environment, name) {
   const value = environment[name];
@@ -254,14 +255,25 @@ export async function observeApprovedAppWorker({
 }) {
   // Build the approved release before making any observation; health is never an input.
   if (!crossRevisionProof && operatorDeploymentRaw !== undefined && operatorRecordVersion(operatorDeploymentRaw) === 2) {
-    crossRevisionProof = await verifyCrossRevisionCandidateAttestation({
-      candidateValidation: operatorRecordValue(operatorDeploymentRaw).candidate_validation,
-      token: environment.TLSN_GITHUB_READ_TOKEN,
-      archiveBytes: candidateArtifactArchivePath === undefined
-        ? undefined
-        : await readCandidateArtifactArchive(candidateArtifactArchivePath),
-      fetchImpl,
-    });
+    const archiveBytes = candidateArtifactArchivePath === undefined
+      ? undefined
+      : await readCandidateArtifactArchive(candidateArtifactArchivePath);
+    const cacheKey = archiveBytes && fetchImpl === fetch
+      ? `${sha256(operatorDeploymentRaw)}:${sha256(archiveBytes)}`
+      : undefined;
+    // A single operator process can approve, prepare and apply the same CI
+    // evidence. Every observation still reads the live Cloudflare deployment.
+    if (cacheKey && recentCandidateArchive?.key === cacheKey && Date.now() < recentCandidateArchive.expiresAt) {
+      crossRevisionProof = recentCandidateArchive.proof;
+    } else {
+      crossRevisionProof = await verifyCrossRevisionCandidateAttestation({
+        candidateValidation: operatorRecordValue(operatorDeploymentRaw).candidate_validation,
+        token: environment.TLSN_GITHUB_READ_TOKEN,
+        archiveBytes,
+        fetchImpl,
+      });
+      if (cacheKey) recentCandidateArchive = { key: cacheKey, proof: crossRevisionProof, expiresAt: Date.now() + 90_000 };
+    }
   }
   const release = approvedProductionRelease(environment, provenance, publicManifest,
     { operatorDeploymentRaw, publicManifestRaw, crossRevisionProof });

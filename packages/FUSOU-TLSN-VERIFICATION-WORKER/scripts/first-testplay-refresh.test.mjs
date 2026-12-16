@@ -1065,6 +1065,7 @@ test("preview reports a changed candidate without signing or publishing it", asy
     const preview = await refreshRuntimeConfigForTest(fixture.configPath, "--preview", {
       dependencies: {
         ...fixture.dependencies,
+        buildCandidate: () => ({ prepared: fixture.successor.prepared }),
         createSuccessorApproval: () => assert.fail("preview reached the approval signer"),
         prepareReleaseUpdate: () => assert.fail("preview prepared a signed Manifest"),
       },
