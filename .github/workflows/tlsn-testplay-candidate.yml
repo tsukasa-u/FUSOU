@@ -1128,10 +1128,43 @@ jobs:
 
       - name: Download cross-revision candidate evidence
         if: steps.upload-cross-revision.outcome == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: fusou-cross-revision-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/downloaded-cross-revision-candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ARTIFACT_ID: ${{ steps.upload-cross-revision.outputs.artifact-id }}
+          CANDIDATE_ARTIFACT_DIGEST: ${{ steps.upload-cross-revision.outputs.artifact-digest }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { createHash } from "node:crypto";
+          import { mkdir, writeFile } from "node:fs/promises";
+          import { join } from "node:path";
+          import { setTimeout } from "node:timers/promises";
+          import { downloadGithubArtifact, encodeReleaseTransport, readTransportZip } from "./scripts/release-transport.mjs";
+
+          const { GH_TOKEN, CANDIDATE_ARTIFACT_ID, CANDIDATE_ARTIFACT_DIGEST, RUNNER_TEMP } = process.env;
+          const artifactId = Number(CANDIDATE_ARTIFACT_ID);
+          if (!Number.isSafeInteger(artifactId) || artifactId < 1 ||
+              !/^[a-f0-9]{64}$/.test(CANDIDATE_ARTIFACT_DIGEST ?? "")) {
+            throw new Error("Upload did not return a valid Artifact ID and digest");
+          }
+
+          let archive;
+          for (const delay of [0, 1000, 4000]) {
+            await setTimeout(delay);
+            try {
+              archive = await downloadGithubArtifact({ artifactId, token: GH_TOKEN });
+              break;
+            } catch {
+              console.error("Artifact readback is temporarily unavailable");
+            }
+          }
+          if (!archive || createHash("sha256").update(archive).digest("hex") !== CANDIDATE_ARTIFACT_DIGEST) {
+            throw new Error("Downloaded candidate Artifact ZIP is unavailable or its digest differs");
+          }
+          const transport = encodeReleaseTransport(await readTransportZip(archive));
+          const directory = join(RUNNER_TEMP, "downloaded-cross-revision-candidate");
+          await mkdir(directory, { mode: 0o700 });
+          await writeFile(join(directory, "release-transport.json"), transport, { flag: "wx", mode: 0o600 });
+          NODE
 
       - name: Read back and verify uploaded cross-revision evidence
         if: steps.upload-cross-revision.outcome == 'success'
