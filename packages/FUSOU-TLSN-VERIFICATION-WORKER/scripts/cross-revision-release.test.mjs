@@ -38,7 +38,7 @@ import {
   release as baseRelease,
   version1,
 } from "./app-worker-reference-fixture.mjs";
-import { assertBuildReference } from "./app-build-handoff.mjs";
+import { assertBuildReference, assertWorkerReference } from "./app-build-handoff.mjs";
 import { WASM_ARTIFACT_NAMES } from "./wasm-provenance.mjs";
 import { validateWorkerWranglerConfig } from "./candidate-validation.mjs";
 import { canonicalJson } from "./production-trust-contract.mjs";
@@ -637,6 +637,8 @@ test("operator-wrangler-v2 accepts verified distinct validation and product SHAs
     fetchImpl,
   });
   assert.equal(reference.release_context.deployment_method, "operator-wrangler-v2");
+  assert.equal(assertWorkerReference(reference, A109_CROSS_REVISION_POLICY.product_sha), reference);
+
   assert.throws(() => assertBuildReference(reference, A109_CROSS_REVISION_POLICY.product_sha),
     /Worker-only cross-revision evidence cannot authorize an APP build/u);
 });

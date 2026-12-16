@@ -1,6 +1,6 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { TextDecoder } from "node:util";
-import { ENTRY_INPUT_CONTRACT, assertBuildReference } from "./app-build-handoff.mjs";
+import { ENTRY_INPUT_CONTRACT, assertWorkerReference } from "./app-build-handoff.mjs";
 import { canonicalJson } from "./production-trust-contract.mjs";
 import { assertResultSigningIdentity } from "./production-trust-contract.mjs";
 import { verifyTlsnRuntimeConfigIndependentInputs } from "./tlsn-runtime-config-independent-verification.mjs";
@@ -757,7 +757,7 @@ export function prepareTlsnRuntimeConfigManifest({
   ) {
     throw new Error("approved Worker reference bytes are not in the captured canonical format");
   }
-  assertBuildReference(reference, reference.compile_inputs?.FUSOU_TLSN_EXPECTED_GIT_COMMIT_SHA);
+  assertWorkerReference(reference, reference.compile_inputs?.FUSOU_TLSN_EXPECTED_GIT_COMMIT_SHA);
   assertExactKeys(
     approvedRelease,
     ["context", "publicBindings", "disclosureMode", "production_authority_pins", "compile_inputs"],
