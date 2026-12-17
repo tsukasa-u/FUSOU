@@ -1,6 +1,7 @@
 import { fn } from "storybook/test";
 import type { MstUseItemMetas, MstUseItems } from "@ipc-bindings/get_data";
 import type { Materials } from "@ipc-bindings/port";
+import type { UseItems } from "@ipc-bindings/require_info";
 
 import { MaterialsComponent } from "../../components/materials/materials.tsx";
 import {
@@ -11,6 +12,7 @@ import {
   MstSlotItemsContext,
   SlotItemsContext,
   MaterialsContext,
+  UseItemsContext,
 } from "../../utility/provider.tsx";
 
 import { ships } from "@fusou-testdata-ipc/ships.ts";
@@ -29,6 +31,7 @@ const mstUseItems: MstUseItems = {
   ),
 };
 const mstUseItemMetas: MstUseItemMetas = { mst_use_item_metas: {} };
+const storyUseItems: UseItems = { use_items: {} };
 const storyMaterials: Materials = {
   ...materials,
   furniture_coin: 12000,
@@ -53,13 +56,15 @@ export const WithDecorator = {
               <ShipsContext.Provider value={[ships]}>
                 <MstShipsContext.Provider value={[mst_ships]}>
                   <MaterialsContext.Provider value={[storyMaterials]}>
-                    <MstUseItemsContext.Provider value={[mstUseItems]}>
-                      <MstUseItemMetasContext.Provider
-                        value={[mstUseItemMetas]}
-                      >
-                        <Story {...context.args} />
-                      </MstUseItemMetasContext.Provider>
-                    </MstUseItemsContext.Provider>
+                    <UseItemsContext.Provider value={[storyUseItems]}>
+                      <MstUseItemsContext.Provider value={[mstUseItems]}>
+                        <MstUseItemMetasContext.Provider
+                          value={[mstUseItemMetas]}
+                        >
+                          <Story {...context.args} />
+                        </MstUseItemMetasContext.Provider>
+                      </MstUseItemsContext.Provider>
+                    </UseItemsContext.Provider>
                   </MaterialsContext.Provider>
                 </MstShipsContext.Provider>
               </ShipsContext.Provider>

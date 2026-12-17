@@ -198,11 +198,22 @@ export function getMaterialIconShelfRows(
   ownedUseItemIds: readonly number[] = [],
 ) {
   const occupiedCells = getOccupiedMaterialIconCells(tableId, ownedUseItemIds);
+  const hasOnlyLimitedH3 =
+    tableId === 1 &&
+    ownedUseItemIds.includes(68) &&
+    !ownedUseItemIds.includes(97);
 
   return material_icon_rows.map((row) =>
     columns.map((column) => {
       const cell = `${column}${row}`;
-      return createMaterialIconShelfCell(cell, occupiedCells.has(cell));
+      const shelfCell = createMaterialIconShelfCell(
+        cell,
+        occupiedCells.has(cell),
+      );
+      if (hasOnlyLimitedH3 && cell === "H3" && shelfCell.occupied) {
+        return { ...shelfCell, label: "LT" };
+      }
+      return shelfCell;
     }),
   );
 }
@@ -304,6 +315,7 @@ export function getMaterialIconExpansionShelfRows(
 export function getMaterialIconShelfCell(itemNumber: number) {
   const { cell, tableId } = getMaterialIconLocation(itemNumber);
 
+  if (tableId === 1 && cell === "LT" && itemNumber === 68) return "H3";
   if (tableId === 2 && cell === "LT" && itemNumber === 96) return "A1";
   if (tableId === 4 && /^[A-D]0$/.test(cell)) return cell;
   if (tableId === 1 && /^[A-H][1-4]$/.test(cell)) return cell;

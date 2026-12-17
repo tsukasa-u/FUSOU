@@ -470,6 +470,8 @@ save_file_location = ""
     open_special = true
     show_purchased = true
     open_purchased = true
+    show_resources = true
+    open_resources = true
     show_furniture = true
     open_furniture = true
 

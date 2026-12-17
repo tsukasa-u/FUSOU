@@ -211,6 +211,8 @@ const JA_FIELD_TEXT: Record<string, LocalizedText> = {
   "app.ui.items.open_special": { label: "特別アイテムを初期展開" },
   "app.ui.items.show_purchased": { label: "購入済みアイテムを表示" },
   "app.ui.items.open_purchased": { label: "購入済みアイテムを初期展開" },
+  "app.ui.items.show_resources": { label: "資源を表示" },
+  "app.ui.items.open_resources": { label: "資源を初期展開" },
   "app.ui.items.show_furniture": { label: "家具屋さんを表示" },
   "app.ui.items.open_furniture": { label: "家具屋さんを初期展開" },
   "app.ui.quests.show_quests": { label: "任務一覧を表示" },

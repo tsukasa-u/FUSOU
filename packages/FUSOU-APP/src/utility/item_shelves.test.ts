@@ -15,6 +15,8 @@ describe("classifyUseItemShelf", () => {
     expect(classifyUseItemShelf(89)).toBe("special");
     expect(classifyUseItemShelf(95)).toBe("normal");
     expect(classifyUseItemShelf(97)).toBe("normal");
+    expect(classifyUseItemShelf(31)).toBe("resources");
+    expect(classifyUseItemShelf(34)).toBe("resources");
     expect(classifyUseItemShelf(53)).toBe("purchased");
     expect(classifyUseItemShelf(44)).toBe("furniture");
   });
@@ -158,7 +160,7 @@ describe("buildItemShelves", () => {
     expect(result.special[0].count).toBe(1);
   });
 
-  it("keeps owned-item shelf materials and excludes only resource-shelf materials", () => {
+  it("keeps owned-item shelf materials and routes resource-shelf materials to resources", () => {
     const result = buildItemShelves({
       useItems: {
         use_items: {
@@ -258,6 +260,12 @@ describe("buildItemShelves", () => {
       iconNumber: 95,
       name: "潜水艦補給物資",
     });
+    expect(result.resources.map((i) => [i.id, i.name, i.count])).toEqual([
+      [31, "燃料", 50000],
+      [32, "弾薬", 40000],
+      [33, "鋼材", 30000],
+      [34, "ボーキサイト", 20000],
+    ]);
     expect(result.furniture.map((i) => i.id)).toEqual([44]);
     expect(result.furniture[0]).toMatchObject({
       iconNumber: 44,

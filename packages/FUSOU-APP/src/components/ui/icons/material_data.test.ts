@@ -20,6 +20,10 @@ describe("getMaterialIconItemNumbersAtCell", () => {
     expect(getMaterialIconItemNumbersAtCell(1, "D3", [49])).toEqual([49]);
     expect(getMaterialIconItemNumbersAtCell(1, "C1", [4])).toEqual([4]);
     expect(getMaterialIconItemNumbersAtCell(4, "A0", [31])).toEqual([31]);
+    expect(getMaterialIconItemNumbersAtCell(1, "H3", [68])).toEqual([68]);
+    expect(getMaterialIconItemNumbersAtCell(1, "H3", [68, 97])).toEqual([
+      68, 97,
+    ]);
     expect(getMaterialIconItemNumbersAtCell(2, "A1", [96])).toEqual([96]);
     expect(getMaterialIconItemNumbersAtCell(1, "A1", [57])).toEqual([]);
   });
@@ -93,6 +97,27 @@ describe("getMaterialIconLocation", () => {
     expect(shelfRows[2][3].occupied).toBe(true);
     expect(shelfRows[3][7].cell).toBe("H4");
     expect(shelfRows[2][7].occupied).toBe(false);
+
+    const sauryOnlyRows = getMaterialIconShelfRows(1, undefined, [68]);
+    expect(sauryOnlyRows[2][7]).toMatchObject({
+      cell: "H3",
+      present: true,
+      occupied: true,
+      label: "LT",
+    });
+    expect(getMaterialIconShelfCell(68)).toBe("H3");
+
+    const sauryAndTeruteruRows = getMaterialIconShelfRows(
+      1,
+      undefined,
+      [68, 97],
+    );
+    expect(sauryAndTeruteruRows[2][7]).toMatchObject({
+      cell: "H3",
+      present: true,
+      occupied: true,
+    });
+    expect(sauryAndTeruteruRows[2][7]).not.toHaveProperty("label");
   });
 
   it("orders the resource shelf as a two-by-two layout", () => {

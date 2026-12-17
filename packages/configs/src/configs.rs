@@ -1188,6 +1188,8 @@ pub struct ConfigsAppUiItems {
     open_special: Option<bool>,
     show_purchased: Option<bool>,
     open_purchased: Option<bool>,
+    show_resources: Option<bool>,
+    open_resources: Option<bool>,
     show_furniture: Option<bool>,
     open_furniture: Option<bool>,
 }
@@ -1270,6 +1272,26 @@ impl ConfigsAppUiItems {
                 .ui
                 .items
                 .open_purchased
+                .unwrap_or(true)
+        })
+    }
+    pub fn get_show_resources(&self) -> bool {
+        self.show_resources.unwrap_or_else(|| {
+            get_default_configs()
+                .app
+                .ui
+                .items
+                .show_resources
+                .unwrap_or(true)
+        })
+    }
+    pub fn get_open_resources(&self) -> bool {
+        self.open_resources.unwrap_or_else(|| {
+            get_default_configs()
+                .app
+                .ui
+                .items
+                .open_resources
                 .unwrap_or(true)
         })
     }
