@@ -10,6 +10,7 @@ import { QuestsComponent } from "./../components/quests/quests.tsx";
 import {
   AirBasesPortsProvider,
   AirBasesBattlesProvider,
+  CacheHydrationProvider,
   CellsContextProvider,
   DeckPortsProvider,
   DeckBattlesProvider,
@@ -69,45 +70,47 @@ const TAB_DEFINITIONS: TabDefinition[] = [
 
 function AppProviders(props: { children: JSX.Element }) {
   return (
-    <MaterialsProvider>
-      <MstSlotItemsProvider>
-        <SlotItemsProvider>
-          <ShipsProvider>
-            <MstShipsProvider>
-              <MstStypesProvider>
-                <MstSlotItemEquipTypesProvider>
-                  <MstUseItemsProvider>
-                    <MstUseItemMetasProvider>
-                      <UseItemsProvider>
-                        <PayItemsProvider>
-                          <DeckPortsProvider>
-                            <NDocksProvider>
-                              <MstMissionsProvider>
-                                <AirBasesPortsProvider>
-                                  <DeckBattlesProvider>
-                                    <AirBasesBattlesProvider>
-                                      <CellsContextProvider>
-                                        <QuestsProvider>
-                                          {props.children}
-                                        </QuestsProvider>
-                                      </CellsContextProvider>
-                                    </AirBasesBattlesProvider>
-                                  </DeckBattlesProvider>
-                                </AirBasesPortsProvider>
-                              </MstMissionsProvider>
-                            </NDocksProvider>
-                          </DeckPortsProvider>
-                        </PayItemsProvider>
-                      </UseItemsProvider>
-                    </MstUseItemMetasProvider>
-                  </MstUseItemsProvider>
-                </MstSlotItemEquipTypesProvider>
-              </MstStypesProvider>
-            </MstShipsProvider>
-          </ShipsProvider>
-        </SlotItemsProvider>
-      </MstSlotItemsProvider>
-    </MaterialsProvider>
+    <CacheHydrationProvider>
+      <MaterialsProvider>
+        <MstSlotItemsProvider>
+          <SlotItemsProvider>
+            <ShipsProvider>
+              <MstShipsProvider>
+                <MstStypesProvider>
+                  <MstSlotItemEquipTypesProvider>
+                    <MstUseItemsProvider>
+                      <MstUseItemMetasProvider>
+                        <UseItemsProvider>
+                          <PayItemsProvider>
+                            <DeckPortsProvider>
+                              <NDocksProvider>
+                                <MstMissionsProvider>
+                                  <AirBasesPortsProvider>
+                                    <DeckBattlesProvider>
+                                      <AirBasesBattlesProvider>
+                                        <CellsContextProvider>
+                                          <QuestsProvider>
+                                            {props.children}
+                                          </QuestsProvider>
+                                        </CellsContextProvider>
+                                      </AirBasesBattlesProvider>
+                                    </DeckBattlesProvider>
+                                  </AirBasesPortsProvider>
+                                </MstMissionsProvider>
+                              </NDocksProvider>
+                            </DeckPortsProvider>
+                          </PayItemsProvider>
+                        </UseItemsProvider>
+                      </MstUseItemMetasProvider>
+                    </MstUseItemsProvider>
+                  </MstSlotItemEquipTypesProvider>
+                </MstStypesProvider>
+              </MstShipsProvider>
+            </ShipsProvider>
+          </SlotItemsProvider>
+        </MstSlotItemsProvider>
+      </MaterialsProvider>
+    </CacheHydrationProvider>
   );
 }
 

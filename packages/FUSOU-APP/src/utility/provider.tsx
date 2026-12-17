@@ -4,12 +4,14 @@ import {
   createEffect,
   createSignal,
   onCleanup,
+  onMount,
   useContext,
 } from "solid-js";
 import type { Part, SetStoreFunction } from "solid-js/store";
 import { createStore, reconcile, unwrap } from "solid-js/store";
-import { safeTauriInvoke, safeTauriListen } from "./tauri";
-import { APP_EVENTS } from "./app_events";
+import { isTauri, safeTauriInvoke, safeTauriListen } from "./tauri";
+import { APP_EVENTS, type AppEventName } from "./app_events";
+import { cacheHydrationCoordinator } from "./cache_loader";
 import type { QuestCacheState } from "./quest_cache";
 import {
   applyQuestEventToState,
@@ -120,6 +122,75 @@ function createShallowMasterStore<T extends object>(
   return [proxy, setter];
 }
 
+const CacheHydrationContext = createContext<boolean>(false);
+
+/**
+ * Coordinates initial cached dataset hydration across all child providers in
+ * strict dependency order (masters -> owned items -> owned ships -> compositions),
+ * waiting for each stage's SolidJS store updates before starting the next stage.
+ */
+export function CacheHydrationProvider(props: { children: JSX.Element }) {
+  onMount(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void cacheHydrationCoordinator
+        .waitForRegisteredListenersReady()
+        .then(() => {
+          if (cancelled) return;
+          return cacheHydrationCoordinator.loadAllDatasets({
+            onlyRegisteredListeners: true,
+          });
+        })
+        .catch((err) => {
+          if (import.meta.env.DEV) {
+            console.warn("Failed staged cache hydration:", err);
+          }
+        });
+    });
+    onCleanup(() => {
+      cancelled = true;
+    });
+  });
+
+  return (
+    <CacheHydrationContext.Provider value={true}>
+      {props.children}
+    </CacheHydrationContext.Provider>
+  );
+}
+
+function useCachedEventSubscription<T>(
+  event: AppEventName,
+  fallbackCmd: string,
+  onPayload: (payload: T) => void,
+) {
+  const isCoordinated = useContext(CacheHydrationContext);
+
+  createEffect(() => {
+    const handle = cacheHydrationCoordinator.registerListener(event);
+    const unlisten = safeTauriListen<T>(
+      event,
+      (e) => {
+        if (import.meta.env.DEV) console.log(event);
+        onPayload(e.payload);
+        handle.notifyApplied();
+      },
+      () => {
+        handle.markReady();
+        if (!isCoordinated) {
+          void safeTauriInvoke(fallbackCmd);
+        }
+      },
+    );
+    onCleanup(() => {
+      handle.unregister();
+      unlisten();
+    });
+  });
+}
+
 export const ShipsContext =
   createContext<(Ships | SetStoreFunction<Ships>)[]>();
 
@@ -127,17 +198,15 @@ export function ShipsProvider(props: { children: JSX.Element }) {
   const [data, setData] = createStore<Ships>(cloneDefault(default_ships));
   const setter = [data, setData];
 
+  useCachedEventSubscription<Ships>(
+    APP_EVENTS.SetKcsShips,
+    "get_ships",
+    (payload) => {
+      setData(reconcile(payload));
+    },
+  );
+
   createEffect(() => {
-    const unlisten_set = safeTauriListen<Ships>(
-      APP_EVENTS.SetKcsShips,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsShips);
-        setData(reconcile(event.payload));
-      },
-      () => {
-        void safeTauriInvoke("get_ships");
-      },
-    );
     const unlisten_add = safeTauriListen<Ships>(
       APP_EVENTS.AddKcsShips,
       (event) => {
@@ -159,7 +228,6 @@ export function ShipsProvider(props: { children: JSX.Element }) {
       },
     );
     onCleanup(() => {
-      unlisten_set();
       unlisten_add();
     });
   });
@@ -186,19 +254,13 @@ export function MstShipsProvider(props: { children: JSX.Element }) {
   const [data, setData] = createShallowMasterStore<MstShips>(default_mst_ships);
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstShips>(
-      APP_EVENTS.SetKcsMstShips,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstShips);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_ships");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstShips>(
+    APP_EVENTS.SetKcsMstShips,
+    "get_mst_ships",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstShipsContext.Provider value={setter}>
@@ -224,19 +286,13 @@ export function SlotItemsProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<SlotItems>(
-      APP_EVENTS.SetKcsSlotItems,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsSlotItems);
-        setData(reconcile(event.payload));
-      },
-      () => {
-        void safeTauriInvoke("get_slot_items");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<SlotItems>(
+    APP_EVENTS.SetKcsSlotItems,
+    "get_slot_items",
+    (payload) => {
+      setData(reconcile(payload));
+    },
+  );
 
   return (
     <SlotItemsContext.Provider value={setter}>
@@ -262,19 +318,13 @@ export function MstSlotItemsProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstSlotItems>(
-      APP_EVENTS.SetKcsMstSlotItems,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstSlotItems);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_slot_items");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstSlotItems>(
+    APP_EVENTS.SetKcsMstSlotItems,
+    "get_mst_slot_items",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstSlotItemsContext.Provider value={setter}>
@@ -302,20 +352,13 @@ export function MstEquipExslotShipsProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstEquipExslotShips>(
-      APP_EVENTS.SetKcsMstEquipExslotShips,
-      (event) => {
-        if (import.meta.env.DEV)
-          console.log(APP_EVENTS.SetKcsMstEquipExslotShips);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_equip_exslot_ships");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstEquipExslotShips>(
+    APP_EVENTS.SetKcsMstEquipExslotShips,
+    "get_mst_equip_exslot_ships",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstEquipExslotShipsContext.Provider value={setter}>
@@ -350,20 +393,13 @@ export function MstSlotItemEquipTypesProvider(props: {
   );
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstSlotItemEquipTypes>(
-      APP_EVENTS.SetKcsMstSlotItemEquipTypes,
-      (event) => {
-        if (import.meta.env.DEV)
-          console.log(APP_EVENTS.SetKcsMstSlotItemEquipTypes);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_slotitem_equip_types");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstSlotItemEquipTypes>(
+    APP_EVENTS.SetKcsMstSlotItemEquipTypes,
+    "get_mst_slotitem_equip_types",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstSlotItemEquipTypesContext.Provider value={setter}>
@@ -395,19 +431,13 @@ export function MstEquipShipsProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstEquipShips>(
-      APP_EVENTS.SetKcsMstEquipShips,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstEquipShips);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_equip_ships");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstEquipShips>(
+    APP_EVENTS.SetKcsMstEquipShips,
+    "get_mst_equip_ships",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstEquipShipsContext.Provider value={setter}>
@@ -432,19 +462,13 @@ export function MstStypesProvider(props: { children: JSX.Element }) {
     createShallowMasterStore<MstStypes>(default_mst_stypes);
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstStypes>(
-      APP_EVENTS.SetKcsMstStypes,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstStypes);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_stypes");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstStypes>(
+    APP_EVENTS.SetKcsMstStypes,
+    "get_mst_stypes",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstStypesContext.Provider value={setter}>
@@ -469,19 +493,13 @@ export function MstUseItemsProvider(props: { children: JSX.Element }) {
     createShallowMasterStore<MstUseItems>(default_mst_useitems);
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstUseItems>(
-      APP_EVENTS.SetKcsMstUseItems,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstUseItems);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_useitems");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstUseItems>(
+    APP_EVENTS.SetKcsMstUseItems,
+    "get_mst_useitems",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstUseItemsContext.Provider value={setter}>
@@ -507,19 +525,13 @@ export function MstUseItemMetasProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstUseItemMetas>(
-      APP_EVENTS.SetKcsMstUseItemMetas,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstUseItemMetas);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_useitem_metas");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstUseItemMetas>(
+    APP_EVENTS.SetKcsMstUseItemMetas,
+    "get_mst_useitem_metas",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstUseItemMetasContext.Provider value={setter}>
@@ -543,19 +555,13 @@ export function UseItemsProvider(props: { children: JSX.Element }) {
   const [data, setData] = createStore<UseItems>(cloneDefault(default_useitems));
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<UseItems>(
-      APP_EVENTS.SetKcsUseItems,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsUseItems);
-        setData(reconcile(event.payload));
-      },
-      () => {
-        void safeTauriInvoke("get_use_items");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<UseItems>(
+    APP_EVENTS.SetKcsUseItems,
+    "get_use_items",
+    (payload) => {
+      setData(reconcile(payload));
+    },
+  );
 
   return (
     <UseItemsContext.Provider value={setter}>
@@ -579,19 +585,13 @@ export function PayItemsProvider(props: { children: JSX.Element }) {
   const [data, setData] = createStore<PayItems>(cloneDefault(default_payitems));
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<PayItems>(
-      APP_EVENTS.SetKcsPayItems,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsPayItems);
-        setData(reconcile(event.payload));
-      },
-      () => {
-        void safeTauriInvoke("get_pay_items");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<PayItems>(
+    APP_EVENTS.SetKcsPayItems,
+    "get_pay_items",
+    (payload) => {
+      setData(reconcile(payload));
+    },
+  );
 
   return (
     <PayItemsContext.Provider value={setter}>
@@ -617,17 +617,15 @@ export function MaterialsProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
+  useCachedEventSubscription<Materials>(
+    APP_EVENTS.SetKcsMaterials,
+    "get_materials",
+    (payload) => {
+      setData(reconcile(payload));
+    },
+  );
+
   createEffect(() => {
-    const unlisten_data_set = safeTauriListen<Materials>(
-      APP_EVENTS.SetKcsMaterials,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMaterials);
-        setData(reconcile(event.payload));
-      },
-      () => {
-        void safeTauriInvoke("get_materials");
-      },
-    );
     const unlisten_data_add = safeTauriListen<Materials>(
       APP_EVENTS.AddKcsMaterials,
       (event) => {
@@ -641,7 +639,6 @@ export function MaterialsProvider(props: { children: JSX.Element }) {
     );
 
     onCleanup(() => {
-      unlisten_data_set();
       unlisten_data_add();
     });
   });
@@ -670,17 +667,15 @@ export function QuestsProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
+  useCachedEventSubscription<Quests>(
+    APP_EVENTS.SetKcsQuests,
+    "get_quests",
+    (payload) => {
+      setData(reconcile(mergeQuestState(unwrap(data), payload)));
+    },
+  );
+
   createEffect(() => {
-    const unlistenSet = safeTauriListen<Quests>(
-      APP_EVENTS.SetKcsQuests,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsQuests);
-        setData(reconcile(mergeQuestState(unwrap(data), event.payload)));
-      },
-      () => {
-        void safeTauriInvoke("get_quests");
-      },
-    );
     const unlistenEvent = safeTauriListen<QuestEvent>(
       APP_EVENTS.AddKcsQuestEvent,
       (event) => {
@@ -689,7 +684,6 @@ export function QuestsProvider(props: { children: JSX.Element }) {
       },
     );
     onCleanup(() => {
-      unlistenSet();
       unlistenEvent();
     });
   });
@@ -718,19 +712,13 @@ export function DeckPortsProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<DeckPorts>(
-      APP_EVENTS.SetKcsDeckPorts,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsDeckPorts);
-        setData(reconcile(event.payload));
-      },
-      () => {
-        void safeTauriInvoke("get_deck_ports");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<DeckPorts>(
+    APP_EVENTS.SetKcsDeckPorts,
+    "get_deck_ports",
+    (payload) => {
+      setData(reconcile(payload));
+    },
+  );
 
   return (
     <DeckPortsContext.Provider value={setter}>
@@ -754,19 +742,13 @@ export function NDocksProvider(props: { children: JSX.Element }) {
   const [data, setData] = createStore<NDocks>(cloneDefault(default_nDock));
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<NDocks>(
-      APP_EVENTS.SetKcsNDocks,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsNDocks);
-        setData(reconcile(event.payload));
-      },
-      () => {
-        void safeTauriInvoke("get_n_docks");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<NDocks>(
+    APP_EVENTS.SetKcsNDocks,
+    "get_n_docks",
+    (payload) => {
+      setData(reconcile(payload));
+    },
+  );
 
   return (
     <NDocksContext.Provider value={setter}>
@@ -791,19 +773,13 @@ export function MstMissionsProvider(props: { children: JSX.Element }) {
     createShallowMasterStore<MstMissions>(default_mst_missions);
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<MstMissions>(
-      APP_EVENTS.SetKcsMstMissions,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsMstMissions);
-        setData(event.payload);
-      },
-      () => {
-        void safeTauriInvoke("get_mst_missions");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<MstMissions>(
+    APP_EVENTS.SetKcsMstMissions,
+    "get_mst_missions",
+    (payload) => {
+      setData(payload);
+    },
+  );
 
   return (
     <MstMissionsContext.Provider value={setter}>
@@ -928,19 +904,13 @@ export function AirBasesPortsProvider(props: { children: JSX.Element }) {
   );
   const setter = [data, setData];
 
-  createEffect(() => {
-    const unlisten = safeTauriListen<AirBases>(
-      APP_EVENTS.SetKcsAirBasesPorts,
-      (event) => {
-        if (import.meta.env.DEV) console.log(APP_EVENTS.SetKcsAirBasesPorts);
-        setData(reconcile(event.payload));
-      },
-      () => {
-        void safeTauriInvoke("get_air_bases_ports");
-      },
-    );
-    onCleanup(unlisten);
-  });
+  useCachedEventSubscription<AirBases>(
+    APP_EVENTS.SetKcsAirBasesPorts,
+    "get_air_bases_ports",
+    (payload) => {
+      setData(reconcile(payload));
+    },
+  );
 
   return (
     <AirBasesPortsContext.Provider value={setter}>

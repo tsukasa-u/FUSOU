@@ -59,40 +59,31 @@ export function DeckComponent(props: DeckPortProps) {
     return parseDeckMission(deck?.mission, mst_missions.mst_missions);
   });
 
-  const ship_list = createMemo<Ship[]>(() => {
-    const mst_ship_list: Ship[] = [];
-    if (deck_ports.deck_ports[props.deck_id]) {
-      if (deck_ports.deck_ports[props.deck_id]!.ship) {
-        deck_ports.deck_ports[props.deck_id]!.ship!.forEach((id) => {
-          const tmp = ships.ships[id];
-          if (tmp) mst_ship_list.push(tmp);
-        });
-      }
-    }
-    return mst_ship_list;
-  });
+  const get_deck_ship = () => {
+    const tmp = deck_ports.deck_ports[props.deck_id];
+    return tmp ? (tmp.ship ?? []) : [];
+  };
 
-  const mst_ship_list = createMemo<MstShip[]>(() => {
-    const mst_ship_list: MstShip[] = [];
-    ship_list().forEach((ship) => {
-      if (ship.ship_id) {
-        const tmp = mst_ships.mst_ships[ship.ship_id];
-        if (tmp) mst_ship_list.push(tmp);
-      }
-    });
-    return mst_ship_list;
-  });
+  const ship_list = createMemo<(Ship | undefined)[]>(() =>
+    get_deck_ship().map((id) => (id > 0 ? ships.ships[id] : undefined)),
+  );
+
+  const mst_ship_list = createMemo<(MstShip | undefined)[]>(() =>
+    ship_list().map((ship) =>
+      ship?.ship_id != null ? mst_ships.mst_ships[ship.ship_id] : undefined,
+    ),
+  );
 
   const slot_items_list = createMemo<SlotItems[]>(() => {
-    const slot_items_list = ship_list().map((ship) => {
+    return ship_list().map((ship) => {
       const slot_item_dict: { [key: number]: SlotItem } = {};
-      if (ship.slot) {
+      if (ship?.slot) {
         ship.slot.forEach((id) => {
           const tmp = slot_items.slot_items[id];
           if (tmp) slot_item_dict[id] = tmp;
         });
       }
-      if (ship.slot_ex) {
+      if (ship?.slot_ex) {
         const tmp = slot_items.slot_items[ship.slot_ex];
         if (tmp) slot_item_dict[ship.slot_ex] = tmp;
       }
@@ -100,7 +91,6 @@ export function DeckComponent(props: DeckPortProps) {
         slot_items: slot_item_dict,
       } as SlotItems;
     });
-    return slot_items_list;
   });
 
   const mst_slot_itmes_list = createMemo<MstSlotItems[]>(() => {
@@ -169,11 +159,9 @@ export function DeckComponent(props: DeckPortProps) {
       return cond_state;
     };
 
-    const states: JSX.Element[] = [];
-    ship_list().forEach((ship) => {
-      states.push(set_cond_state(ship.cond ?? 0));
-    });
-    return states;
+    return ship_list().map((ship) =>
+      ship ? set_cond_state(ship.cond ?? 0) : <></>,
+    );
   });
 
   const hp_state = createMemo<JSX.Element[]>(() => {
@@ -201,12 +189,9 @@ export function DeckComponent(props: DeckPortProps) {
       return hp_state;
     };
 
-    const states: JSX.Element[] = [];
-    ship_list().forEach((ship) => {
-      states.push(set_hp_state(ship.nowhp ?? 0, ship.maxhp ?? 0));
-    });
-
-    return states;
+    return ship_list().map((ship) =>
+      ship ? set_hp_state(ship.nowhp ?? 0, ship.maxhp ?? 0) : <></>,
+    );
   });
 
   const fuel_bullet_state = createMemo<JSX.Element[]>(() => {
@@ -240,33 +225,22 @@ export function DeckComponent(props: DeckPortProps) {
       return fuel_bullet_state;
     };
 
-    const states: JSX.Element[] = [];
-    ship_list().forEach((ship) => {
+    return ship_list().map((ship) => {
       const mst_ship =
-        ship.ship_id != null ? mst_ships.mst_ships[ship.ship_id] : undefined;
-      if (mst_ship) {
-        states.push(
-          set_fuel_bullet_state(
-            ship.fuel ?? 0,
-            mst_ship.fuel_max ?? 0,
-            ship.bull ?? 0,
-            mst_ship.bull_max ?? 0,
-          ),
-        );
-      }
+        ship?.ship_id != null ? mst_ships.mst_ships[ship.ship_id] : undefined;
+      if (!ship || !mst_ship) return <></>;
+      return set_fuel_bullet_state(
+        ship.fuel ?? 0,
+        mst_ship.fuel_max ?? 0,
+        ship.bull ?? 0,
+        mst_ship.bull_max ?? 0,
+      );
     });
-
-    return states;
   });
 
   const get_deck_name = () => {
     const tmp = deck_ports.deck_ports[props.deck_id];
     return tmp ? tmp.name : "";
-  };
-
-  const get_deck_ship = () => {
-    const tmp = deck_ports.deck_ports[props.deck_id];
-    return tmp ? (tmp.ship ?? []) : [];
   };
 
   const get_slot_item = (
@@ -337,12 +311,11 @@ export function DeckComponent(props: DeckPortProps) {
             </Show>
             <span class="flex-auto" />
           </summary>
-          <ul class="pl-0">
+          <div class="pl-0 flex flex-col">
             <For each={get_deck_ship()}>
               {(shipId, ship_index) => (
                 <Show when={shipId > 0}>
-                  <li class="h-auto ">
-                    <a class="justify-start gap-x-0 gap-y-1 flex flex-wrap">
+                  <div class="px-2 py-1 justify-start gap-x-0 gap-y-1 flex flex-wrap">
                       <div class="justify-start gap-0 flex">
                         <div class="pl-2 pr-1 flex items-center gap-1.5 flex-none w-[180px]">
                           <div class="min-w-0 flex-1 h-max">
@@ -379,7 +352,7 @@ export function DeckComponent(props: DeckPortProps) {
                             </div>
                             <div class="badge badge-md border-base-300 w-9 tabular-nums">
                               {uiConfig.fleets.show_condition_value
-                                ? (ship_list()[ship_index()].cond ?? 0)
+                                ? (ship_list()[ship_index()]?.cond ?? 0)
                                 : "--"}
                             </div>
                           </div>
@@ -391,8 +364,8 @@ export function DeckComponent(props: DeckPortProps) {
                           </div>
                           <div class="w-16 text-xs">
                             <ComponentColorBarLabel
-                              v_max={ship_list()[ship_index()].maxhp ?? 0}
-                              v_now={ship_list()[ship_index()].nowhp ?? 0}
+                              v_max={ship_list()[ship_index()]?.maxhp ?? 0}
+                              v_now={ship_list()[ship_index()]?.nowhp ?? 0}
                               size="xs"
                             />
                           </div>
@@ -440,18 +413,18 @@ export function DeckComponent(props: DeckPortProps) {
                               /> */}
                               <div class="w-8 text-xs">
                                 <ComponentColorBar
-                                  v_now={ship_list()[ship_index()].fuel ?? 0}
+                                  v_now={ship_list()[ship_index()]?.fuel ?? 0}
                                   v_max={
-                                    mst_ship_list()[ship_index()].fuel_max ?? 0
+                                    mst_ship_list()[ship_index()]?.fuel_max ?? 0
                                   }
                                   size="xs"
                                 />
                               </div>
                               <div class="w-8 text-xs">
                                 <ComponentColorBar
-                                  v_now={ship_list()[ship_index()].bull ?? 0}
+                                  v_now={ship_list()[ship_index()]?.bull ?? 0}
                                   v_max={
-                                    mst_ship_list()[ship_index()].bull_max ?? 0
+                                    mst_ship_list()[ship_index()]?.bull_max ?? 0
                                   }
                                   size="xs"
                                 />
@@ -505,7 +478,10 @@ export function DeckComponent(props: DeckPortProps) {
                           <For
                             each={[
                               ...Array(
-                                5 - (ships.ships[shipId]?.slotnum ?? 0),
+                                Math.max(
+                                  0,
+                                  5 - (ships.ships[shipId]?.slotnum ?? 0),
+                                ),
                               ).keys(),
                             ]}
                           >
@@ -516,12 +492,12 @@ export function DeckComponent(props: DeckPortProps) {
                         </div>
                         <div class="divider divider-horizontal mr-0 ml-0" />
                         <div
-                          class={`content-center ${ship_list()[ship_index()].slot_ex ? "" : "back_slash_color bg-[size:16px_16px] bg-top-left bg-[image:repeating-linear-gradient(45deg,currentColor_0,currentColor_0.5px,transparent_0,transparent_50%)]"}`}
+                          class={`content-center ${ship_list()[ship_index()]?.slot_ex ? "" : "back_slash_color bg-[size:16px_16px] bg-top-left bg-[image:repeating-linear-gradient(45deg,currentColor_0,currentColor_0.5px,transparent_0,transparent_50%)]"}`}
                         >
                           <div class="text-base flex justify-center w-8">
                             <Show
                               when={
-                                (ship_list()[ship_index()].slot_ex ?? 0) > 0
+                                (ship_list()[ship_index()]?.slot_ex ?? 0) > 0
                               }
                             >
                               <ComponentEquipmentModal
@@ -531,11 +507,11 @@ export function DeckComponent(props: DeckPortProps) {
                                 attr_onslot={undefined}
                                 slot_item={get_slot_item(
                                   ship_index(),
-                                  ship_list()[ship_index()].slot_ex ?? 0,
+                                  ship_list()[ship_index()]?.slot_ex ?? 0,
                                 )}
                                 mst_slot_item={get_mst_slot_item(
                                   ship_index(),
-                                  ship_list()[ship_index()].slot_ex ?? 0,
+                                  ship_list()[ship_index()]?.slot_ex ?? 0,
                                 )}
                                 ex_flag={true}
                               />
@@ -544,12 +520,11 @@ export function DeckComponent(props: DeckPortProps) {
                         </div>
                         {/* <div class="divider divider-horizontal mr-0 ml-0 h-auto" /> */}
                       </div>
-                    </a>
-                  </li>
+                  </div>
                 </Show>
               )}
             </For>
-          </ul>
+          </div>
         </details>
       </li>
     </>
