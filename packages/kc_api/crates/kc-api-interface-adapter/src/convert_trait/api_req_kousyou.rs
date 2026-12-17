@@ -5,6 +5,7 @@ use kc_api_interface::remodel::{
 };
 use kc_api_interface::deck_port::DeckPorts;
 use kc_api_interface::ship::Ships;
+use kc_api_interface::slot_item::SlotItems;
 
 use kc_api_dto::endpoints::api_req_kousyou::*;
 
@@ -76,7 +77,7 @@ impl TraitForConvert for remodel_slotlist::Res {
             .map(|d| RemodelSlotListEntry {
                 remodel_id: d.api_id,
                 remodel_step_id: d.api_id,
-                remodel_level: None,
+                remodel_level: Some(0),
                 slotitem_master_id: d.api_slot_id,
                 sp_type: d.api_sp_type,
                 req_fuel: d.api_req_fuel,
@@ -121,16 +122,24 @@ impl TraitForConvert for remodel_slotlist_detail::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
         let ctx = PENDING_DETAIL_REQ.lock().unwrap().pop_front();
-        let Some((master_id, step_id)) = ctx else {
+        let Some((slot_instance_id, step_id)) = ctx else {
             eprintln!("remodel_slotlist_detail: Req context not found (spawn race); skip");
             return Some(vec![]);
         };
+        let slot_items = SlotItems::load();
+        let Some(slot_item) = slot_items.slot_items.get(&slot_instance_id) else {
+            eprintln!(
+                "remodel_slotlist_detail: slot instance id={slot_instance_id} not found in SlotItems; skip"
+            );
+            return Some(vec![]);
+        };
+        let remodel_level = slot_item.level.clamp(0, 10);
         let d = self.api_data.as_ref()?;
         let detail = RemodelDetail {
-            slotitem_master_id: master_id,
+            slotitem_master_id: slot_item.slotitem_id,
             remodel_id: step_id,
             remodel_step_id: step_id,
-            remodel_level: None,
+            remodel_level: Some(remodel_level),
             certain_buildkit: d.api_certain_buildkit,
             certain_remodelkit: d.api_certain_remodelkit,
             req_slot_id: d.api_req_slot_id,
@@ -142,5 +151,87 @@ impl TraitForConvert for remodel_slotlist_detail::Res {
             req_useitem_num2: d.api_req_useitem_num2,
         };
         Some(vec![EmitData::Set(Set::RemodelDetail(detail))])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kc_api_interface::slot_item::SlotItem;
+    use std::collections::HashMap;
+
+    fn sample_detail_res() -> remodel_slotlist_detail::Res {
+        serde_json::from_str(
+            r#"{
+                "api_result": 1,
+                "api_result_msg": "成功",
+                "api_data": {
+                    "api_req_buildkit": 20,
+                    "api_req_remodelkit": 9,
+                    "api_certain_buildkit": 28,
+                    "api_certain_remodelkit": 12,
+                    "api_req_slot_id": 22,
+                    "api_req_slot_num": 3,
+                    "api_change_flag": 0
+                }
+            }"#,
+        )
+        .expect("sample detail response should deserialize")
+    }
+
+    #[test]
+    fn remodel_detail_resolves_master_id_and_level_from_slot_items() {
+        let mut slot_items_map = HashMap::new();
+        slot_items_map.insert(
+            27805,
+            SlotItem {
+                id: 27805,
+                slotitem_id: 546,
+                locked: 1,
+                level: 6,
+                alv: None,
+            },
+        );
+        SlotItems {
+            slot_items: slot_items_map,
+        }
+        .restore();
+
+        {
+            let mut q = PENDING_DETAIL_REQ.lock().unwrap();
+            q.clear();
+            q.push_back((27805, 765));
+        }
+
+        let res = sample_detail_res();
+        let emitted = res.convert().expect("should emit");
+        assert_eq!(emitted.len(), 1);
+        match &emitted[0] {
+            EmitData::Set(Set::RemodelDetail(detail)) => {
+                assert_eq!(detail.slotitem_master_id, 546);
+                assert_eq!(detail.remodel_id, 765);
+                assert_eq!(detail.remodel_step_id, 765);
+                assert_eq!(detail.remodel_level, Some(6));
+            }
+            other => panic!("unexpected emit: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn remodel_detail_skips_when_slot_instance_missing() {
+        SlotItems {
+            slot_items: HashMap::new(),
+        }
+        .restore();
+
+        {
+            let mut q = PENDING_DETAIL_REQ.lock().unwrap();
+            q.clear();
+            q.push_back((999999, 765));
+        }
+
+        let res = sample_detail_res();
+        let emitted = res.convert().expect("should return empty vec");
+        assert!(emitted.is_empty());
     }
 }

@@ -116,7 +116,12 @@ impl RemodelSender {
                 format!("slotlist:{}:{}", v.secretary_ship_master_id, v.weekday_jst)
             }
             RemodelPacket::Detail(d) => {
-                format!("detail:{}:{}", d.slotitem_master_id, d.remodel_id)
+                format!(
+                    "detail:{}:{}:{}",
+                    d.slotitem_master_id,
+                    d.remodel_id,
+                    d.remodel_level.unwrap_or(-1)
+                )
             }
         }
     }
@@ -236,6 +241,16 @@ impl RemodelSender {
         .await
     }
 
+    fn has_valid_remodel_levels(packet: &RemodelPacket) -> bool {
+        match packet {
+            RemodelPacket::SlotList(v) => v
+                .entries
+                .iter()
+                .all(|e| matches!(e.remodel_level, Some(0..=10))),
+            RemodelPacket::Detail(d) => matches!(d.remodel_level, Some(0..=10)),
+        }
+    }
+
     async fn send_remote_if_new(
         &self,
         packet: &RemodelPacket,
@@ -247,6 +262,15 @@ impl RemodelSender {
         let Some(ingest_endpoint) = &self.ingest_endpoint else {
             return Ok(());
         };
+
+        if !Self::has_valid_remodel_levels(packet) {
+            tracing::warn!(
+                event_type = evt,
+                key = p_key,
+                "remodel_sender: skipping remote upload because remodel_level is missing or out of range (0..=10)"
+            );
+            return Ok(());
+        }
 
         let Some(period_tag) = crate::auth::period_tag::get_period_tag().await else {
             tracing::warn!("remodel_sender: kc-period tag is unavailable; skipping upload to protect data integrity");
@@ -318,6 +342,11 @@ impl RemodelSender {
         {
             Ok(_) => {
                 self.request_cache.mark_processed(p_key, p_hash.to_string());
+                tracing::info!(
+                    event_type = evt,
+                    key = p_key,
+                    "remodel_sender uploaded packet to remote"
+                );
                 Ok(())
             }
             Err(e) => {
