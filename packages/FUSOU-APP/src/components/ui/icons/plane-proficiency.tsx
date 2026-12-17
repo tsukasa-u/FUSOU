@@ -1,5 +1,5 @@
-import type { Component } from "solid-js";
-import { Match, Switch } from "solid-js";
+import type { Component, JSX } from "solid-js";
+import { For, Show } from "solid-js";
 
 export interface IconPlaneProficiencyProps {
   level: number;
@@ -8,272 +8,87 @@ export interface IconPlaneProficiencyProps {
   classList?: any;
 }
 
-const class_size = {
-  xs: "h-6",
-  sm: "h-[27px]",
-  md: "h-[30px]",
-  lg: "h-[35px]",
-  xl: "h-11",
-  full: "h-full",
-  none: "",
+const PROFICIENCY_SYMBOLS = [
+  "",
+  "|",
+  "||",
+  "|||",
+  "\\",
+  "\\\\",
+  "\\\\\\",
+  ">>",
+] as const;
+
+const PROFICIENCY_CHAR_OFFSETS: Record<number, string> = {
+  2: "-0.22em",
+  3: "-0.28em",
+  5: "-0.24em",
+  6: "-0.28em",
+  7: "-0.18em",
 };
+
+const class_size = {
+  xs: "h-6 w-5 text-xs",
+  sm: "h-[27px] w-6 text-sm",
+  md: "h-[30px] w-7 text-base",
+  lg: "h-[35px] w-8 text-lg",
+  xl: "h-11 w-10 text-xl",
+  full: "h-full w-4 text-[10px]",
+  none: "text-xs",
+};
+
+function getProficiencyColorClass(level: number): string {
+  if (level <= 3) return "text-blue-500 font-bold";
+  if (level <= 6) return "text-amber-500 font-bold";
+  return "text-orange-500 font-extrabold";
+}
+
+function getCharStyle(level: number, index: number): JSX.CSSProperties | undefined {
+  if (index === 0) return undefined;
+  const offset = PROFICIENCY_CHAR_OFFSETS[level];
+  return offset ? { "margin-left": offset } : undefined;
+}
 
 export const IconPlaneProficiency: Component<IconPlaneProficiencyProps> = (
   props,
 ) => {
   const size = () => props.size ?? "xs";
-  const svgClass = () =>
-    ["stroke-base-content aspect-square", class_size[size()], props.class]
+  const clampedLevel = () =>
+    props.level >= 1 ? Math.min(7, Math.floor(props.level)) : 0;
+  const symbol = () => PROFICIENCY_SYMBOLS[clampedLevel()] ?? "";
+  const chars = () => Array.from(symbol());
+
+  const containerClass = () =>
+    [
+      "inline-flex items-center justify-center shrink-0 select-none font-mono leading-none whitespace-nowrap",
+      class_size[size()],
+      getProficiencyColorClass(clampedLevel()),
+      props.class,
+    ]
       .filter(Boolean)
       .join(" ");
 
   return (
-    <Switch fallback={<></>}>
-      <Match when={props.level == 1}>
-        <svg
-          stroke-width="4"
-          stroke="currentColor"
-          viewBox="0 0 378 378"
-          xmlns="http://www.w3.org/2000/svg"
-          xmlns:xlink="http://www.w3.org/1999/xlink"
-          overflow="hidden"
-          class={svgClass()}
-        >
-          <g>
-            <rect
-              x="38"
-              y="38"
-              width="75"
-              height="302"
-              stroke-miterlimit="8"
-              fill="none"
-            />
-            <rect
-              x="151"
-              y="38"
-              width="76"
-              height="302"
-              stroke-miterlimit="8"
-              fill="none"
-            />
-            <rect
-              x="262"
-              y="38"
-              width="76"
-              height="302"
-              stroke-miterlimit="8"
-              fill="#9DC3E6"
-            />
-          </g>
-        </svg>
-      </Match>
-      <Match when={props.level == 2}>
-        <svg
-          stroke-width="4"
-          stroke="currentColor"
-          viewBox="0 0 378 378"
-          xmlns="http://www.w3.org/2000/svg"
-          xmlns:xlink="http://www.w3.org/1999/xlink"
-          overflow="hidden"
-          class={svgClass()}
-        >
-          <g>
-            <rect
-              x="38"
-              y="38"
-              width="75"
-              height="302"
-              stroke-miterlimit="8"
-              fill="none"
-            />
-            <rect
-              x="151"
-              y="38"
-              width="76"
-              height="302"
-              stroke-miterlimit="8"
-              fill="#9DC3E6"
-            />
-            <rect
-              x="262"
-              y="38"
-              width="76"
-              height="302"
-              stroke-miterlimit="8"
-              fill="#9DC3E6"
-            />
-          </g>
-        </svg>
-      </Match>
-      <Match when={props.level == 3}>
-        <svg
-          stroke-width="4"
-          stroke="currentColor"
-          viewBox="0 0 378 378"
-          xmlns="http://www.w3.org/2000/svg"
-          xmlns:xlink="http://www.w3.org/1999/xlink"
-          overflow="hidden"
-          class={svgClass()}
-        >
-          <g>
-            <rect
-              x="38"
-              y="38"
-              width="75"
-              height="302"
-              stroke-miterlimit="8"
-              fill="#9DC3E6"
-            />
-            <rect
-              x="151"
-              y="38"
-              width="76"
-              height="302"
-              stroke-miterlimit="8"
-              fill="#9DC3E6"
-            />
-            <rect
-              x="262"
-              y="38"
-              width="76"
-              height="302"
-              stroke-miterlimit="8"
-              fill="#9DC3E6"
-            />
-          </g>
-        </svg>
-      </Match>
-      <Match when={props.level == 4}>
-        <svg
-          stroke-width="4"
-          stroke="currentColor"
-          viewBox="0 0 378 378"
-          xmlns="http://www.w3.org/2000/svg"
-          xmlns:xlink="http://www.w3.org/1999/xlink"
-          overflow="hidden"
-          class={svgClass()}
-        >
-          <g>
-            <path
-              d="M0 302 28.25 0 114 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="none"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 246 38)"
-            />
-            <path
-              d="M0 302 28.25 0 113 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="none"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 132 38)"
-            />
-            <path
-              d="M0 302 28.25 0 113 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="#FFD966"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 359 38)"
-            />
-          </g>
-        </svg>
-      </Match>
-      <Match when={props.level == 5}>
-        <svg
-          stroke-width="4"
-          stroke="currentColor"
-          viewBox="0 0 378 378"
-          xmlns="http://www.w3.org/2000/svg"
-          xmlns:xlink="http://www.w3.org/1999/xlink"
-          overflow="hidden"
-          class={svgClass()}
-        >
-          <g>
-            <path
-              d="M0 302 28.25 0 114 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="none"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 246 38)"
-            />
-            <path
-              d="M0 302 28.25 0 113 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="#FFD966"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 132 38)"
-            />
-            <path
-              d="M0 302 28.25 0 113 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="#FFD966"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 359 38)"
-            />
-          </g>
-        </svg>
-      </Match>
-      <Match when={props.level == 6}>
-        <svg
-          stroke-width="4"
-          stroke="currentColor"
-          viewBox="0 0 378 378"
-          xmlns="http://www.w3.org/2000/svg"
-          xmlns:xlink="http://www.w3.org/1999/xlink"
-          overflow="hidden"
-          class={svgClass()}
-        >
-          <g>
-            <path
-              d="M0 302 28.25 0 114 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="#FFD966"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 246 38)"
-            />
-            <path
-              d="M0 302 28.25 0 113 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="#FFD966"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 132 38)"
-            />
-            <path
-              d="M0 302 28.25 0 113 0 84.75 302Z"
-              stroke-miterlimit="8"
-              fill="#FFD966"
-              fill-rule="evenodd"
-              transform="matrix(-1 0 0 1 359 38)"
-            />
-          </g>
-        </svg>
-      </Match>
-      <Match when={props.level == 7}>
-        <svg
-          stroke-width="4"
-          stroke="currentColor"
-          viewBox="0 0 378 378"
-          xmlns="http://www.w3.org/2000/svg"
-          xmlns:xlink="http://www.w3.org/1999/xlink"
-          overflow="hidden"
-          class={svgClass()}
-        >
-          <g>
-            <path
-              d="M38 38 113.5 38 189 189 113.5 340 38 340 113.5 189Z"
-              stroke-miterlimit="8"
-              fill="#FFD966"
-              fill-rule="evenodd"
-            />
-            <path
-              d="M189 38 264.5 38 340 189 264.5 340 189 340 264.5 189Z"
-              stroke-miterlimit="8"
-              fill="#FFD966"
-              fill-rule="evenodd"
-            />
-          </g>
-        </svg>
-      </Match>
-    </Switch>
+    <Show when={clampedLevel() > 0}>
+      <span
+        class={containerClass()}
+        classList={props.classList}
+        title={`熟練度 Lv.${clampedLevel()} (${symbol()})`}
+        aria-label={`Proficiency level ${clampedLevel()}`}
+      >
+        <span class="inline-flex items-center justify-center">
+          <For each={chars()}>
+            {(ch, idx) => (
+              <span
+                class="inline-block"
+                style={getCharStyle(clampedLevel(), idx())}
+              >
+                {ch}
+              </span>
+            )}
+          </For>
+        </span>
+      </span>
+    </Show>
   );
 };

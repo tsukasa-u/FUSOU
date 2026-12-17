@@ -1,5 +1,5 @@
 /** @jsxImportSource solid-js */
-import { Show } from "solid-js";
+import { For, Show, type JSX } from "solid-js";
 
 const PROF_SYMBOLS: Record<number, string> = {
   1: "|",
@@ -9,6 +9,14 @@ const PROF_SYMBOLS: Record<number, string> = {
   5: "\\\\",
   6: "\\\\\\",
   7: ">>",
+};
+
+const PROF_CHAR_OFFSETS: Record<number, string> = {
+  2: "-0.22em",
+  3: "-0.28em",
+  5: "-0.24em",
+  6: "-0.28em",
+  7: "-0.18em",
 };
 
 export interface AircraftProficiencyBadgeProps {
@@ -28,13 +36,26 @@ export function AircraftProficiencyBadge(props: AircraftProficiencyBadgeProps) {
     return "text-accent font-bold";
   };
 
+  const chars = () => Array.from(symbol());
+  const getCharStyle = (index: number): JSX.CSSProperties | undefined => {
+    if (index === 0) return undefined;
+    const offset = PROF_CHAR_OFFSETS[alvNum()];
+    return offset ? { "margin-left": offset } : undefined;
+  };
+
   return (
     <Show when={alvNum() > 0}>
       <span
-        class={`font-mono text-xs tabular-nums ${colorClass()} ${props.class ?? ""}`.trim()}
+        class={`inline-flex items-center justify-center font-mono text-xs tabular-nums ${colorClass()} ${props.class ?? ""}`.trim()}
         title={`艦載機熟練度 ${alvNum()}`}
       >
-        {symbol()}
+        <For each={chars()}>
+          {(ch, idx) => (
+            <span class="inline-block" style={getCharStyle(idx())}>
+              {ch}
+            </span>
+          )}
+        </For>
       </span>
     </Show>
   );
