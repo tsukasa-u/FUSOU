@@ -19,6 +19,8 @@ import { get_data_set_equip } from "../../utility/get_data_set.tsx";
 import "../../css/divider.css";
 import "../../css/specification_table.css";
 import { ComponentEquipmentModal, IconPlaneProficiency } from "ui";
+import IconLock from "../../icons/lock.tsx";
+import { t } from "../../utility/i18n";
 import { matchesEquipRangeFilters } from "./equipment_filter.ts";
 import {
   buildVisibleSpecRows,
@@ -33,6 +35,7 @@ import type {
   CheckName,
   CheckProps,
   CheckTypes,
+  ColumnSortState,
   RangeProps,
 } from "./set_window.tsx";
 import {
@@ -44,7 +47,7 @@ import {
   sort_window,
 } from "./set_window.tsx";
 
-const table_width = "1268px";
+const table_width = "1292px";
 
 export function EquipmentListComponent() {
   const [slot_items] = useSlotItems();
@@ -364,6 +367,13 @@ export function EquipmentListComponent() {
     return ret;
   });
 
+  const equipSortState: ColumnSortState = {
+    order: set_order,
+    setOrder: set_set_order,
+    sort: set_sort,
+    setSort: set_set_sort,
+  };
+
   const set_range_window = (modal_prefix: string) => {
     const params = [
       "Level",
@@ -387,6 +397,8 @@ export function EquipmentListComponent() {
       range_props,
       set_range_props,
       set_equip_spec_modal,
+      equipSortState,
+      "equip",
     );
   };
 
@@ -401,132 +413,105 @@ export function EquipmentListComponent() {
       : undefined;
     return (
       <tr class="flex table_hover rounded bg-base-100">
-        <th class="px-0 w-10 flex items-center rounded-l bg-base-100 z-[2] sticky left-0">
+        <th class="px-0 w-10 shrink-0 flex items-center rounded-l bg-base-100 z-[2] sticky left-0">
           <span class="flex-1" />
           {index + 1}
           <div class="w-[10px]" />
         </th>
-        <td class="w-48 overflow-hidden bg-base-100 sticky left-10 z-[2]">
-          {/* <EquimentComponent slot_id={Number(equip_id)} name_flag={true} /> */}
-          <ComponentEquipmentModal
-            size="xs"
-            name_flag={true}
-            mst_slot_item={mst_slot_item}
-            slot_item={slot_item}
-            empty_flag={false}
-            ex_flag={false}
-            hide_onslot={true}
-          />
+        <td class="w-56 shrink-0 py-1.5 overflow-x-clip bg-base-100 sticky left-10 z-[2] border-r border-base-300">
+          <div class="flex items-center gap-1 min-w-0">
+            <div class="min-w-0 flex-1 overflow-x-clip">
+              {/* <EquimentComponent slot_id={Number(equip_id)} name_flag={true} /> */}
+              <ComponentEquipmentModal
+                size="xs"
+                name_flag={true}
+                mst_slot_item={mst_slot_item}
+                slot_item={slot_item}
+                empty_flag={false}
+                ex_flag={false}
+                hide_onslot={true}
+              />
+            </div>
+            <Show when={(slot_item?.locked ?? 0) !== 0}>
+              <span
+                class="shrink-0 text-base-content/60"
+                title={t("spec.locked")}
+                aria-label={t("spec.locked")}
+              >
+                <IconLock class="h-3 w-3" />
+              </span>
+            </Show>
+          </div>
         </td>
         <Show when={check_equip_property["Equip Type"]}>
           {/* which index is ture? */}
-          <td class="w-[96px] content-center">
+          <td class="w-[96px] shrink-0 flex items-center truncate">
             {mst_slot_items_equip_type?.name}
           </td>
         </Show>
         <Show when={check_equip_property["Level"]}>
-          <td class="w-12 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {slot_item?.level}
-            </div>
+          <td class="w-12 shrink-0 flex items-center justify-center tabular-nums">
+            {slot_item?.level}
           </td>
         </Show>
         <Show when={check_equip_property["Firepower"]}>
-          <td class="w-[72px] content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.houg}
-            </div>
+          <td class="w-[72px] shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.houg}
           </td>
         </Show>
         <Show when={check_equip_property["Torpedo"]}>
-          <td class="w-16 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.raig}
-            </div>
+          <td class="w-16 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.raig}
           </td>
         </Show>
         <Show when={check_equip_property["Anti-Air"]}>
-          <td class="w-16 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.tyku}
-            </div>
+          <td class="w-16 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.tyku}
           </td>
         </Show>
         <Show when={check_equip_property["Armor"]}>
-          <td class="w-14 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.souk}
-            </div>
+          <td class="w-14 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.souk}
           </td>
         </Show>
         <Show when={check_equip_property["Evasion"]}>
-          <td class="w-16 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.houm}
-            </div>
+          <td class="w-16 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.houm}
           </td>
         </Show>
         <Show when={check_equip_property["Anti-Submarine"]}>
-          <td class="w-24 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.tais}
-            </div>
+          <td class="w-24 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.tais}
           </td>
         </Show>
         <Show when={check_equip_property["Reconnaissance"]}>
-          <td class="w-24 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.saku}
-            </div>
+          <td class="w-24 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.saku}
           </td>
         </Show>
         <Show when={check_equip_property["Proficiency"]}>
-          <td class="w-20 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {/* {proficiency_selector(slot_item?.alv ?? 0)} */}
-              <IconPlaneProficiency size="xs" level={slot_item?.alv ?? 0} />
-            </div>
+          <td class="w-20 shrink-0 flex items-center justify-center">
+            <IconPlaneProficiency size="xs" level={slot_item?.alv ?? 0} />
           </td>
         </Show>
         <Show when={check_equip_property["Bomb"]}>
-          <td class="w-12 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.baku}
-            </div>
+          <td class="w-12 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.baku}
           </td>
         </Show>
         <Show when={check_equip_property["Anti-Bomber"]}>
-          <td class="w-20 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.taibaku}
-            </div>
+          <td class="w-20 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.taibaku}
           </td>
         </Show>
         <Show when={check_equip_property["Interception"]}>
-          <td class="w-20 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.geigeki}
-            </div>
+          <td class="w-20 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.geigeki}
           </td>
         </Show>
         <Show when={check_equip_property["Distance"]}>
-          <td class="w-12 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_slot_item?.distance}
-            </div>
+          <td class="w-12 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_slot_item?.distance}
           </td>
         </Show>
         <td class="w-9 shrink-0 p-0" aria-hidden="true" />
@@ -543,6 +528,7 @@ export function EquipmentListComponent() {
       set_sort,
       set_set_sort,
       set_equip_spec_modal,
+      "equip",
     );
     const search_name_window_element = search_name_window(
       "Equip Name",
@@ -567,10 +553,10 @@ export function EquipmentListComponent() {
     return (
       <thead>
         <tr class="flex items-stretch">
-          <th class="w-10 flex justify-center bg-base-100 z-[20] sticky left-0">
+          <th class="w-10 shrink-0 flex justify-center bg-base-100 z-[20] sticky left-0">
             {sort_window_element}
           </th>
-          <th class="w-48 bg-base-100 z-[15] sticky left-10 flex items-center justify-between gap-1">
+          <th class="w-56 shrink-0 bg-base-100 z-[15] sticky left-10 flex items-center justify-between gap-1">
             <div class="shrink-0">{search_name_window_element}</div>
             <SpecScrollArrowButton
               direction="left"
@@ -578,89 +564,75 @@ export function EquipmentListComponent() {
               ariaLabel="Scroll table columns left"
               dataRole="header-left"
               divider="right"
-              class="-mr-[5px]"
+              class="-mr-2"
               onClick={() => controller.scrollBy(-1)}
             />
           </th>
           <Show when={check_equip_property["Equip Type"]}>
-            <th class="w-[96px]">{set_equip_type_window_element}</th>
+            <th class="w-[96px] shrink-0">{set_equip_type_window_element}</th>
           </Show>
           <Show when={check_equip_property["Level"]}>
-            <th class="w-12 flex">
-              <span class="flex-1" />
+            <th class="w-12 shrink-0 justify-center">
               {set_range_window_elements["Level"]}
             </th>
           </Show>
           <Show when={check_equip_property["Firepower"]}>
-            <th class="w-[72px] flex">
-              <span class="flex-1" />
+            <th class="w-[72px] shrink-0 justify-center">
               {set_range_window_elements["Firepower"]}
             </th>
           </Show>
           <Show when={check_equip_property["Torpedo"]}>
-            <th class="w-16 flex">
-              <span class="flex-1" />
+            <th class="w-16 shrink-0 justify-center">
               {set_range_window_elements["Torpedo"]}
             </th>
           </Show>
           <Show when={check_equip_property["Anti-Air"]}>
-            <th class="w-16 flex">
-              <span class="flex-1" />
+            <th class="w-16 shrink-0 justify-center">
               {set_range_window_elements["Anti-Air"]}
             </th>
           </Show>
           <Show when={check_equip_property["Armor"]}>
-            <th class="w-14 flex">
-              <span class="flex-1" />
+            <th class="w-14 shrink-0 justify-center">
               {set_range_window_elements["Armor"]}
             </th>
           </Show>
           <Show when={check_equip_property["Evasion"]}>
-            <th class="w-16 flex">
-              <span class="flex-1" />
+            <th class="w-16 shrink-0 justify-center">
               {set_range_window_elements["Evasion"]}
             </th>
           </Show>
           <Show when={check_equip_property["Anti-Submarine"]}>
-            <th class="w-24 flex">
-              <span class="flex-1" />
+            <th class="w-24 shrink-0 justify-center">
               {set_range_window_elements["Anti-Submarine"]}
             </th>
           </Show>
           <Show when={check_equip_property["Reconnaissance"]}>
-            <th class="w-24 flex">
-              <span class="flex-1" />
+            <th class="w-24 shrink-0 justify-center">
               {set_range_window_elements["Reconnaissance"]}
             </th>
           </Show>
           <Show when={check_equip_property["Proficiency"]}>
-            <th class="w-20 flex">
-              <span class="flex-1" />
-              {/* {set_discrete_range_window_image()["Proficiency"]} */}
+            <th class="w-20 shrink-0 justify-center">
               {set_range_window_elements["Proficiency"]}
             </th>
           </Show>
           <Show when={check_equip_property["Bomb"]}>
-            <th class="w-12 flex">
-              <span class="flex-1" />
+            <th class="w-12 shrink-0 justify-center">
               {set_range_window_elements["Bomb"]}
             </th>
           </Show>
           <Show when={check_equip_property["Anti-Bomber"]}>
-            <th class="w-20 flex">
-              <span class="flex-1" />
+            <th class="w-20 shrink-0 justify-center">
               {set_range_window_elements["Anti-Bomber"]}
             </th>
           </Show>
           <Show when={check_equip_property["Interception"]}>
-            <th class="w-20 flex">
-              <span class="flex-1" />
+            <th class="w-20 shrink-0 justify-center">
               {set_range_window_elements["Interception"]}
             </th>
           </Show>
           <Show when={check_equip_property["Distance"]}>
-            <th class="w-12 flex">
-              <span class="flex-1" />
+            <th class="w-12 shrink-0 justify-center">
               {set_range_window_elements["Distance"]}
             </th>
           </Show>
@@ -712,6 +684,7 @@ export function EquipmentListComponent() {
       check_equip_property,
       set_check_equip_property,
       set_equip_spec_modal,
+      "equip",
     );
 
   return (
@@ -720,25 +693,23 @@ export function EquipmentListComponent() {
         <div class="h-2" />
         <div class="px-2 py-1 text-xs flex flex-wrap items-center">
           <div class="px-4 flex-none text-sm w-60">
-            Equipment Specification Table
+            {t("spec.equip_table_title")}
           </div>
           <div class="divider divider-horizontal mr-0 ml-0 flex-none" />
           <div class="flex flex-nowrap items-center">
             {wrap_select_properties_window()}
             <div class="divider divider-horizontal mr-0 ml-0 flex-none" />
-            <div class="form-control">
-              <label class="label cursor-pointer h-4">
-                <input
-                  type="checkbox"
-                  checked={set_categorize()}
-                  class="checkbox checkbox-sm"
-                  onClick={(e) => set_set_categorize(e.currentTarget.checked)}
-                />
-                <span class="label-text text-xs btn btn-xs btn-ghost">
-                  categorized
-                </span>
-              </label>
-            </div>
+            <label class="inline-flex items-center gap-2 cursor-pointer h-6 px-1.5 rounded hover:bg-base-200/60 select-none">
+              <input
+                type="checkbox"
+                checked={set_categorize()}
+                class="toggle toggle-xs toggle-primary"
+                onClick={(e) => set_set_categorize(e.currentTarget.checked)}
+              />
+              <span class="text-xs leading-none">
+                {t("spec.categorized")}
+              </span>
+            </label>
           </div>
         </div>
       </div>

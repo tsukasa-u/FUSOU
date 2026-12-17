@@ -3,6 +3,130 @@ import { For, Match, onCleanup, Show, Switch } from "solid-js";
 import type { SetStoreFunction } from "solid-js/store";
 import IconDownArrow from "../../icons/down_arrow";
 import IconUpArrow from "../../icons/up_arrow";
+import { t } from "../../utility/i18n";
+
+export type SpecLabelContext = "ship" | "equip";
+
+export type ColumnSortState = {
+  order: Accessor<boolean>;
+  setOrder: Setter<boolean>;
+  sort: Accessor<string>;
+  setSort: Setter<string>;
+};
+
+export function translateSpecProperty(
+  key: string,
+  context: SpecLabelContext = "ship",
+): string {
+  switch (key) {
+    case "Default":
+      return t("spec.sort_default");
+    case "Ship Name":
+      return t("spec.prop.ship_name");
+    case "Equip Name":
+      return t("spec.prop.equip_name");
+    case "Ship Type":
+      return t("spec.prop.ship_type");
+    case "Equip Type":
+      return t("spec.prop.equip_type");
+    case "Level":
+      return context === "equip"
+        ? t("spec.prop.equip_level")
+        : t("spec.prop.level");
+    case "Durability":
+      return t("spec.prop.durability");
+    case "Firepower":
+      return t("spec.prop.firepower");
+    case "Torpedo":
+      return t("spec.prop.torpedo");
+    case "Anti-Air":
+      return t("spec.prop.anti_air");
+    case "Speed":
+      return t("spec.prop.speed");
+    case "Armor":
+      return t("spec.prop.armor");
+    case "Evasion":
+      return t("spec.prop.evasion");
+    case "Anti-Submarine":
+      return t("spec.prop.anti_submarine");
+    case "Luck":
+      return t("spec.prop.luck");
+    case "Aircraft installed":
+      return t("spec.prop.aircraft");
+    case "Reconnaissance":
+      return t("spec.prop.recon");
+    case "Range":
+      return t("spec.prop.range");
+    case "Proficiency":
+      return t("spec.prop.proficiency");
+    case "Bomb":
+      return t("spec.prop.bomb");
+    case "Anti-Bomber":
+      return t("spec.prop.anti_bomber");
+    case "Interception":
+      return t("spec.prop.interception");
+    case "Distance":
+      return t("spec.prop.distance");
+    default:
+      return key;
+  }
+}
+
+const ColumnSortSection = (props: {
+  sortKey: string;
+  sortState: ColumnSortState;
+}) => {
+  const isSortedHere = () => props.sortState.sort() === props.sortKey;
+  const isAsc = () => isSortedHere() && props.sortState.order();
+  const isDesc = () => isSortedHere() && !props.sortState.order();
+
+  return (
+    <div class="mt-3 pt-2.5 border-t border-base-300 flex items-center justify-between gap-2">
+      <span class="text-xs font-medium text-base-content/80">
+        {t("spec.sort_column")}
+      </span>
+      <div class="join">
+        <button
+          type="button"
+          class={`btn btn-xs join-item ${
+            isAsc() ? "btn-secondary" : "btn-outline"
+          }`}
+          onClick={() => {
+            props.sortState.setSort(props.sortKey);
+            props.sortState.setOrder(true);
+          }}
+        >
+          ▲ {t("spec.asc")}
+        </button>
+        <button
+          type="button"
+          class={`btn btn-xs join-item ${
+            isDesc() ? "btn-secondary" : "btn-outline"
+          }`}
+          onClick={() => {
+            props.sortState.setSort(props.sortKey);
+            props.sortState.setOrder(false);
+          }}
+        >
+          ▼ {t("spec.desc")}
+        </button>
+        <button
+          type="button"
+          class="btn btn-xs btn-outline border-base-300 join-item"
+          disabled={!isSortedHere()}
+          title={t("spec.reset_sort")}
+          aria-label={t("spec.reset_sort")}
+          onClick={() => {
+            props.sortState.setSort("Default");
+            props.sortState.setOrder(true);
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+  );
+};
 
 const FILTERED_INDICATOR_CLASS =
   "indicator-item badge badge-secondary badge-xs -mx-2 pointer-events-none [--indicator-y:-65%]";
@@ -62,7 +186,7 @@ const SpecFilterModalFrame = (props: SpecFilterModalFrameProps) => {
             </h3>
             <Show when={props.isFiltered}>
               <span class="badge badge-secondary badge-xs shrink-0">
-                Filtered
+                {t("spec.filtered")}
               </span>
             </Show>
           </div>
@@ -87,7 +211,7 @@ const SpecFilterModalFrame = (props: SpecFilterModalFrameProps) => {
             class="btn btn-primary border-primary-content btn-xs"
             onClick={handleClose}
           >
-            Done
+            {t("spec.done")}
           </button>
         </div>
       </div>
@@ -144,6 +268,8 @@ export const set_range_window_list = (
   range_props: RangeProps,
   set_range_props: SetStoreFunction<RangeProps>,
   set_spec_modal: Setter<boolean>,
+  sortState?: ColumnSortState,
+  labelContext: SpecLabelContext = "ship",
 ): { [key: string]: JSX.Element } => {
   const paramWindow: { [key: string]: JSX.Element } = {};
   params.forEach((param) => {
@@ -151,6 +277,8 @@ export const set_range_window_list = (
     let minInputRef: HTMLInputElement | undefined;
     let maxInputRef: HTMLInputElement | undefined;
     let eqInputRef: HTMLInputElement | undefined;
+    const displayLabel = () => translateSpecProperty(param, labelContext);
+    const isSortedHere = () => sortState?.sort() === param;
 
     const resetFilter = () => {
       set_range_props(param, "min", 0);
@@ -167,20 +295,27 @@ export const set_range_window_list = (
       <>
         <div>
           <div class="indicator">
-            <Show when={isRangeFilterActive(range_props[param])}>
-              <span class={FILTERED_INDICATOR_CLASS}>filtered</span>
+            <Show when={isRangeFilterActive(range_props[param]) || isSortedHere()}>
+              <span class={FILTERED_INDICATOR_CLASS}>
+                <Show when={isSortedHere()}>
+                  {sortState!.order() ? "▲" : "▼"}
+                </Show>
+                <Show when={isRangeFilterActive(range_props[param])}>
+                  {t("spec.filtered")}
+                </Show>
+              </span>
             </Show>
             <div
               class="btn btn-xs btn-ghost -mx-2"
               onClick={() => openFilterModal(modalId, set_spec_modal)}
             >
-              {param}
+              {displayLabel()}
             </div>
           </div>
         </div>
         <SpecFilterModalFrame
           id={modalId}
-          title={param}
+          title={displayLabel()}
           widthClass="w-80"
           isFiltered={isRangeFilterActive(range_props[param])}
           setSpecModal={set_spec_modal}
@@ -191,7 +326,7 @@ export const set_range_window_list = (
               disabled={range_props[param].reset}
               onClick={resetFilter}
             >
-              Reset Filter
+              {t("spec.reset_filter")}
             </button>
           }
         >
@@ -214,7 +349,7 @@ export const set_range_window_list = (
                   <input
                     ref={minInputRef}
                     type="text"
-                    placeholder="Min"
+                    placeholder={t("spec.min")}
                     class="input input-sm input-bordered w-16"
                     onInput={(e) => {
                       set_range_props(param, "reset", false);
@@ -222,11 +357,11 @@ export const set_range_window_list = (
                       set_range_props(param, "min", Number(e.target.value));
                     }}
                   />
-                  <span>&#8804; {range_props[param].abbreviation} &#8804;</span>
+                  <span>&#8804; {displayLabel()} &#8804;</span>
                   <input
                     ref={maxInputRef}
                     type="text"
-                    placeholder="Max"
+                    placeholder={t("spec.max")}
                     class="input input-sm input-bordered w-16"
                     onInput={(e) => {
                       set_range_props(param, "reset", false);
@@ -242,12 +377,14 @@ export const set_range_window_list = (
                   !Number.isInteger(range_props[param].max)
                 }
               >
-                <div class="text-[11px] text-error pl-7">Input Number</div>
+                <div class="text-[11px] text-error pl-7">
+                  {t("spec.input_number")}
+                </div>
               </Show>
             </div>
 
             <div class="divider my-0.5 text-[11px] text-base-content/50">
-              OR
+              {t("spec.or")}
             </div>
 
             <div class="form-control">
@@ -265,11 +402,11 @@ export const set_range_window_list = (
                   }}
                 />
                 <span class="label-text text-sm flex items-center gap-1.5 flex-1">
-                  <span>{range_props[param].abbreviation} =</span>
+                  <span>{displayLabel()} =</span>
                   <input
                     ref={eqInputRef}
                     type="text"
-                    placeholder="Eq"
+                    placeholder={t("spec.eq")}
                     class="input input-sm input-bordered w-32"
                     onInput={(e) => {
                       set_range_props(param, "reset", false);
@@ -280,10 +417,17 @@ export const set_range_window_list = (
                 </span>
               </label>
               <Show when={!Number.isInteger(range_props[param].eq)}>
-                <div class="text-[11px] text-error pl-7">Input Number</div>
+                <div class="text-[11px] text-error pl-7">
+                  {t("spec.input_number")}
+                </div>
               </Show>
             </div>
           </div>
+          <Show when={sortState}>
+            {(state) => (
+              <ColumnSortSection sortKey={param} sortState={state()} />
+            )}
+          </Show>
         </SpecFilterModalFrame>
       </>
     );
@@ -299,6 +443,8 @@ export const set_discrete_range_window_list = (
   range_props: RangeProps,
   set_range_props: SetStoreFunction<RangeProps>,
   set_spec_modal: Setter<boolean>,
+  sortState?: ColumnSortState,
+  labelContext: SpecLabelContext = "ship",
 ): { [key: string]: JSX.Element } => {
   const paramWindow: { [key: string]: JSX.Element } = {};
   params.forEach((param, param_index) => {
@@ -306,6 +452,8 @@ export const set_discrete_range_window_list = (
     let minSelectRef: HTMLSelectElement | undefined;
     let maxSelectRef: HTMLSelectElement | undefined;
     let eqSelectRef: HTMLSelectElement | undefined;
+    const displayLabel = () => translateSpecProperty(param, labelContext);
+    const isSortedHere = () => sortState?.sort() === param;
 
     const resetFilter = () => {
       set_range_props(param, "min", 0);
@@ -322,20 +470,27 @@ export const set_discrete_range_window_list = (
       <>
         <div>
           <div class="indicator">
-            <Show when={isRangeFilterActive(range_props[param])}>
-              <span class={FILTERED_INDICATOR_CLASS}>filtered</span>
+            <Show when={isRangeFilterActive(range_props[param]) || isSortedHere()}>
+              <span class={FILTERED_INDICATOR_CLASS}>
+                <Show when={isSortedHere()}>
+                  {sortState!.order() ? "▲" : "▼"}
+                </Show>
+                <Show when={isRangeFilterActive(range_props[param])}>
+                  {t("spec.filtered")}
+                </Show>
+              </span>
             </Show>
             <div
               class="btn btn-xs btn-ghost -mx-2"
               onClick={() => openFilterModal(modalId, set_spec_modal)}
             >
-              {param}
+              {displayLabel()}
             </div>
           </div>
         </div>
         <SpecFilterModalFrame
           id={modalId}
-          title={param}
+          title={displayLabel()}
           widthClass="w-96 max-w-full"
           isFiltered={isRangeFilterActive(range_props[param])}
           setSpecModal={set_spec_modal}
@@ -346,7 +501,7 @@ export const set_discrete_range_window_list = (
               disabled={range_props[param].reset}
               onClick={resetFilter}
             >
-              Reset Filter
+              {t("spec.reset_filter")}
             </button>
           }
         >
@@ -385,7 +540,7 @@ export const set_discrete_range_window_list = (
                       {(param_select) => <option>{param_select}</option>}
                     </For>
                   </select>
-                  <span>&#8804; {range_props[param].abbreviation} &#8804;</span>
+                  <span>&#8804; {displayLabel()} &#8804;</span>
                   <select
                     ref={maxSelectRef}
                     class="select select-bordered select-sm w-24"
@@ -410,7 +565,7 @@ export const set_discrete_range_window_list = (
             </div>
 
             <div class="divider my-0.5 text-[11px] text-base-content/50">
-              OR
+              {t("spec.or")}
             </div>
 
             <div class="form-control">
@@ -428,7 +583,7 @@ export const set_discrete_range_window_list = (
                   }}
                 />
                 <span class="label-text text-sm flex items-center gap-2 flex-1">
-                  <span>{range_props[param].abbreviation} =</span>
+                  <span>{displayLabel()} =</span>
                   <select
                     ref={eqSelectRef}
                     class="select select-bordered select-sm flex-1 min-w-0"
@@ -452,6 +607,11 @@ export const set_discrete_range_window_list = (
               </label>
             </div>
           </div>
+          <Show when={sortState}>
+            {(state) => (
+              <ColumnSortSection sortKey={param} sortState={state()} />
+            )}
+          </Show>
         </SpecFilterModalFrame>
       </>
     );
@@ -467,6 +627,7 @@ export const sort_window = (
   set_sort: Accessor<string>,
   set_set_sort: Setter<string>,
   set_spec_modal: Setter<boolean>,
+  labelContext: SpecLabelContext = "ship",
 ) => {
   const modalId = `${modal_prefix}_sort`;
   const isDefaultSort = () => set_order() && set_sort() === "Default";
@@ -475,12 +636,12 @@ export const sort_window = (
     <>
       <div>
         <div class="indicator">
-          <span class="indicator-item indicator-top badge badge-secondary badge-xs max-w-16 truncate flex justify-start pointer-events-none [--indicator-s:0px] [--indicator-e:auto] [--indicator-x:0px] [--indicator-y:-65%]">
+          <span class="indicator-item indicator-top badge badge-secondary badge-xs max-w-24 truncate flex justify-start pointer-events-none [--indicator-s:0px] [--indicator-e:auto] [--indicator-x:0px] [--indicator-y:-65%]">
             <Switch fallback="">
               <Match when={set_order()}>▲</Match>
               <Match when={!set_order()}>▼</Match>
             </Switch>
-            {set_sort()}
+            {translateSpecProperty(set_sort(), labelContext)}
           </span>
           <div
             class="btn btn-xs btn-ghost px-1"
@@ -492,7 +653,7 @@ export const sort_window = (
       </div>
       <SpecFilterModalFrame
         id={modalId}
-        title="Sort"
+        title={t("spec.sort")}
         widthClass="w-80"
         isFiltered={!isDefaultSort()}
         setSpecModal={set_spec_modal}
@@ -506,13 +667,13 @@ export const sort_window = (
               set_set_sort("Default");
             }}
           >
-            Reset Sort
+            {t("spec.reset_sort")}
           </button>
         }
       >
         <div class="flex flex-col gap-3 py-1">
           <div class="flex items-center justify-between">
-            <span class="text-sm font-medium">Order</span>
+            <span class="text-sm font-medium">{t("spec.order")}</span>
             <div class="h-6">
               <label class="swap swap-rotate">
                 <input
@@ -522,25 +683,29 @@ export const sort_window = (
                 />
                 <div class="swap-on flex flex-nowrap items-center gap-1">
                   <IconUpArrow class="h-5 w-5" />
-                  <div class="label-text text-xs">ASC</div>
+                  <div class="label-text text-xs">{t("spec.asc")}</div>
                 </div>
                 <div class="swap-off flex flex-nowrap items-center gap-1">
                   <IconDownArrow class="h-5 w-5" />
-                  <div class="label-text text-xs">DESC</div>
+                  <div class="label-text text-xs">{t("spec.desc")}</div>
                 </div>
               </label>
             </div>
           </div>
           <div class="flex items-center justify-between gap-2">
-            <span class="text-sm font-medium">Sort Parameters</span>
+            <span class="text-sm font-medium">{t("spec.sort_parameters")}</span>
             <select
               class="select select-bordered select-sm w-36"
               value={set_sort()}
               onChange={(e) => set_set_sort(e.target.value)}
             >
-              <option>Default</option>
+              <option value="Default">{t("spec.sort_default")}</option>
               <For each={properties}>
-                {(property) => <option>{property}</option>}
+                {(property) => (
+                  <option value={property}>
+                    {translateSpecProperty(property, labelContext)}
+                  </option>
+                )}
               </For>
             </select>
           </div>
@@ -595,19 +760,19 @@ export const search_name_window = (
       <div>
         <div class="indicator">
           <Show when={isNameFiltered()}>
-            <span class={FILTERED_INDICATOR_CLASS}>filtered</span>
+            <span class={FILTERED_INDICATOR_CLASS}>{t("spec.filtered")}</span>
           </Show>
           <div
             class="btn btn-xs btn-ghost -mx-2"
             onClick={() => openFilterModal(modalId, set_spec_modal)}
           >
-            {title}
+            {translateSpecProperty(title)}
           </div>
         </div>
       </div>
       <SpecFilterModalFrame
         id={modalId}
-        title={title}
+        title={translateSpecProperty(title)}
         widthClass="w-80"
         isFiltered={isNameFiltered()}
         setSpecModal={set_spec_modal}
@@ -618,7 +783,7 @@ export const search_name_window = (
             disabled={search_name().length === 0 && !isNameFiltered()}
             onClick={() => clearSearch(false)}
           >
-            Reset Filter
+            {t("spec.reset_filter")}
           </button>
         }
       >
@@ -627,7 +792,7 @@ export const search_name_window = (
             ref={searchInputRef}
             type="text"
             class="grow min-w-0"
-            placeholder="Search Name"
+            placeholder={t("spec.search_name")}
             value={search_name()}
             onInput={(e) => {
               const next = e.currentTarget.value;
@@ -649,8 +814,8 @@ export const search_name_window = (
           <Show when={search_name().length > 0}>
             <button
               type="button"
-              aria-label="Clear search"
-              title="Clear search"
+              aria-label={t("spec.clear_search")}
+              title={t("spec.clear_search")}
               class="btn btn-ghost btn-xs btn-square h-6 w-6 min-h-0 shrink-0 text-base-content/60 hover:text-base-content"
               onClick={() => clearSearch(true)}
             >
@@ -659,8 +824,8 @@ export const search_name_window = (
           </Show>
           <button
             type="button"
-            aria-label="Search"
-            title="Search"
+            aria-label={t("spec.search")}
+            title={t("spec.search")}
             class="btn btn-ghost btn-xs btn-square h-6 w-6 min-h-0 shrink-0 text-base-content/70 hover:text-base-content"
             onClick={() => {
               flushSearch(search_name());
@@ -718,19 +883,19 @@ export const set_type_window = (
       <div>
         <div class="indicator">
           <Show when={hasUncheckedTypes()}>
-            <span class={FILTERED_INDICATOR_CLASS}>filtered</span>
+            <span class={FILTERED_INDICATOR_CLASS}>{t("spec.filtered")}</span>
           </Show>
           <div
             class="btn btn-xs btn-ghost -mx-2"
             onClick={() => openFilterModal(modalId, set_spec_modal)}
           >
-            {title}
+            {translateSpecProperty(title)}
           </div>
         </div>
       </div>
       <SpecFilterModalFrame
         id={modalId}
-        title={title}
+        title={translateSpecProperty(title)}
         widthClass="w-80"
         isFiltered={!set_categorize() && hasUncheckedTypes()}
         setSpecModal={set_spec_modal}
@@ -742,7 +907,7 @@ export const set_type_window = (
               disabled={set_categorize() || !hasUncheckedTypes()}
               onClick={() => setAllTypes(true)}
             >
-              Reset Filter
+              {t("spec.reset_filter")}
             </button>
             <button
               type="button"
@@ -750,7 +915,7 @@ export const set_type_window = (
               disabled={set_categorize() || !hasCheckedTypes()}
               onClick={() => setAllTypes(false)}
             >
-              Clear All
+              {t("spec.clear_all")}
             </button>
           </>
         }
@@ -800,6 +965,7 @@ export const select_properties_window = (
   check_property: CheckProps,
   set_check_property: SetStoreFunction<CheckProps>,
   set_spec_modal: Setter<boolean>,
+  labelContext: SpecLabelContext = "ship",
 ) => {
   const modalId = `${modal_prefix}_select_properties`;
   const hasUncheckedProps = () =>
@@ -819,14 +985,14 @@ export const select_properties_window = (
     <>
       <button
         type="button"
-        class="btn btn-xs btn-ghost"
+        class="btn btn-xs btn-outline border-base-300"
         onClick={() => openFilterModal(modalId, set_spec_modal)}
       >
-        select properties
+        {t("spec.select_properties")}
       </button>
       <SpecFilterModalFrame
         id={modalId}
-        title="Visible Columns"
+        title={t("spec.visible_columns")}
         widthClass="w-80"
         isFiltered={hasUncheckedProps()}
         setSpecModal={set_spec_modal}
@@ -838,7 +1004,7 @@ export const select_properties_window = (
               disabled={!hasUncheckedProps()}
               onClick={() => setAllProperties(true)}
             >
-              Show All
+              {t("spec.show_all")}
             </button>
             <button
               type="button"
@@ -846,7 +1012,7 @@ export const select_properties_window = (
               disabled={!hasCheckedProps()}
               onClick={() => setAllProperties(false)}
             >
-              Hide All
+              {t("spec.hide_all")}
             </button>
           </>
         }
@@ -868,7 +1034,7 @@ export const select_properties_window = (
                       checked={check_property[prop]}
                       class="checkbox checkbox-sm pointer-events-none"
                     />
-                    {prop}
+                    {translateSpecProperty(prop, labelContext)}
                   </div>
                 </a>
               </li>

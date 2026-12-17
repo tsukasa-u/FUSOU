@@ -438,6 +438,7 @@ mod support_deck_tests {
             sally_area: Some(0),
             sortie_tag_id: None,
             sp_effect_items: None,
+            locked: None,
         }
     }
 

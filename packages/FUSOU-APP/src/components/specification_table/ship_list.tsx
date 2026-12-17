@@ -17,6 +17,8 @@ import { createStore, reconcile } from "solid-js/store";
 import "../../css/divider.css";
 import "../../css/specification_table.css";
 import { ComponentShipModal } from "ui";
+import IconLock from "../../icons/lock.tsx";
+import { t } from "../../utility/i18n";
 
 import { get_data_set_ship } from "../../utility/get_data_set.tsx";
 import {
@@ -36,39 +38,44 @@ import {
   set_range_window_list,
   set_type_window,
   sort_window,
+  type ColumnSortState,
   type RangeProps,
 } from "./set_window.tsx";
-const table_width = "1228px";
+const table_width = "1252px";
 
 export function ShipListComponent() {
   const [ships] = useShips();
   const [mst_ships] = useMstShips();
   const [mst_stypes] = useMstStypes();
 
-  const speed_list = [
-    "",
-    "",
-    "",
-    "",
-    "",
-    "Slow",
-    "",
-    "",
-    "",
-    "",
-    "Fast",
-    "",
-    "",
-    "",
-    "",
-    "Fast+",
-    "",
-    "",
-    "",
-    "",
-    "Fastest",
-  ];
-  const range_list = ["", "Short", "Medium", "Long", "Very Long"];
+  const speed_label = (soku: number | null | undefined): string | undefined => {
+    switch (soku) {
+      case 5:
+        return t("spec.speed.slow");
+      case 10:
+        return t("spec.speed.fast");
+      case 15:
+        return t("spec.speed.fast_plus");
+      case 20:
+        return t("spec.speed.fastest");
+      default:
+        return undefined;
+    }
+  };
+  const range_label = (leng: number | null | undefined): string | undefined => {
+    switch (leng) {
+      case 1:
+        return t("spec.range.short");
+      case 2:
+        return t("spec.range.medium");
+      case 3:
+        return t("spec.range.long");
+      case 4:
+        return t("spec.range.very_long");
+      default:
+        return undefined;
+    }
+  };
   const ship_properties = [
     "Level",
     "Durability",
@@ -378,6 +385,13 @@ export function ShipListComponent() {
     return ret;
   });
 
+  const shipSortState: ColumnSortState = {
+    order: set_order,
+    setOrder: set_set_order,
+    sort: set_sort,
+    setSort: set_set_sort,
+  };
+
   const set_range_window = (modal_prefix: string) => {
     const params = [
       "Level",
@@ -399,40 +413,51 @@ export function ShipListComponent() {
       range_props,
       set_range_props,
       set_ship_spec_modal,
+      shipSortState,
+      "ship",
     );
   };
 
   const set_discrete_range_window = (modal_prefix: string) => {
     const params = ["Speed", "Range"];
+    const noneLabel = t("spec.none");
+    const slow = t("spec.speed.slow");
+    const fast = t("spec.speed.fast");
+    const fastPlus = t("spec.speed.fast_plus");
+    const fastest = t("spec.speed.fastest");
+    const short = t("spec.range.short");
+    const medium = t("spec.range.medium");
+    const long = t("spec.range.long");
+    const veryLong = t("spec.range.very_long");
     const params_option = [
-      ["None", "Slow", "Fast", "Fast+", "Fastest"],
-      ["None", "Short", "Medium", "Long", "Very Long"],
+      [noneLabel, slow, fast, fastPlus, fastest],
+      [noneLabel, short, medium, long, veryLong],
     ];
     const param_converter = [
       [
-        "None",
+        noneLabel,
         "",
         "",
         "",
         "",
-        "Slow",
+        slow,
         "",
         "",
         "",
         "",
-        "Fast",
+        fast,
         "",
         "",
         "",
         "",
-        "Fast+",
+        fastPlus,
         "",
         "",
         "",
         "",
-        "Fastest",
+        fastest,
       ],
-      ["None", "Short", "Medium", "Long", "Very Long"],
+      [noneLabel, short, medium, long, veryLong],
     ];
 
     return set_discrete_range_window_list(
@@ -443,6 +468,8 @@ export function ShipListComponent() {
       range_props,
       set_range_props,
       set_ship_spec_modal,
+      shipSortState,
+      "ship",
     );
   };
 
@@ -457,128 +484,106 @@ export function ShipListComponent() {
       : undefined;
     return (
       <tr class="flex table_hover rounded bg-base-100">
-        <th class="px-0 w-10 flex items-center rounded-l bg-base-100 z-[2] sticky left-0">
+        <th class="px-0 w-10 shrink-0 flex items-center rounded-l bg-base-100 z-[2] sticky left-0">
           <span class="flex-1" />
           {index + 1}
           <div class="w-[10px]" />
         </th>
-        <td class="w-32 overflow-hidden bg-base-100 sticky left-10 z-[2]">
-          {/* <ShipNameComponent ship_id={Number(ship_id)} /> */}
-          <ComponentShipModal
-            mst_ship={mst_ship}
-            ship={ship}
-            name_flag={true}
-            size="xs"
-            color=""
-            mst_slot_items={mst_slot_item_map}
-            slot_items={slot_item_map}
-          />
+        <td class="w-40 shrink-0 overflow-x-clip bg-base-100 sticky left-10 z-[2] border-r border-base-300">
+          <div class="flex items-center gap-1 min-w-0">
+            <div class="min-w-0 flex-1 overflow-x-clip">
+              {/* <ShipNameComponent ship_id={Number(ship_id)} /> */}
+              <ComponentShipModal
+                mst_ship={mst_ship}
+                ship={ship}
+                name_flag={true}
+                size="xs"
+                color=""
+                mst_slot_items={mst_slot_item_map}
+                slot_items={slot_item_map}
+              />
+            </div>
+            <Show when={(ship?.locked ?? 0) !== 0}>
+              <span
+                class="shrink-0 text-base-content/60"
+                title={t("spec.locked")}
+                aria-label={t("spec.locked")}
+              >
+                <IconLock class="h-3 w-3" />
+              </span>
+            </Show>
+          </div>
         </td>
         <Show when={check_ship_property["Ship Type"]}>
-          <td class="w-[88px] content-center">{mst_stype?.name}</td>
+          <td class="w-[88px] shrink-0 flex items-center truncate">
+            {mst_stype?.name}
+          </td>
         </Show>
         <Show when={check_ship_property["Level"]}>
-          <td class="w-12 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.lv}
-            </div>
+          <td class="w-12 shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.lv}
           </td>
         </Show>
         <Show when={check_ship_property["Durability"]}>
-          <td class="w-[72px] content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.maxhp}
-            </div>
+          <td class="w-[72px] shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.maxhp}
           </td>
         </Show>
         <Show when={check_ship_property["Firepower"]}>
-          <td class="w-[72px] content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.karyoku ? ship.karyoku[0] : undefined}
-            </div>
+          <td class="w-[72px] shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.karyoku ? ship.karyoku[0] : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Torpedo"]}>
-          <td class="w-16 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.raisou ? ship.raisou[0] : undefined}
-            </div>
+          <td class="w-16 shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.raisou ? ship.raisou[0] : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Anti-Air"]}>
-          <td class="w-16 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.taiku ? ship.taiku[0] : undefined}
-            </div>
+          <td class="w-16 shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.taiku ? ship.taiku[0] : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Speed"]}>
-          <td class="w-14 content-center">
-            <div class="w-6 flex justify-self-center">
-              {ship?.soku ? speed_list[ship.soku] : undefined}
-            </div>
+          <td class="w-14 shrink-0 flex items-center justify-center whitespace-nowrap">
+            {speed_label(ship?.soku)}
           </td>
         </Show>
         <Show when={check_ship_property["Armor"]}>
-          <td class="w-14 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.soukou ? ship.soukou[0] : undefined}
-            </div>
+          <td class="w-14 shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.soukou ? ship.soukou[0] : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Evasion"]}>
-          <td class="w-16 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.kaihi ? ship.kaihi[0] : undefined}
-            </div>
+          <td class="w-16 shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.kaihi ? ship.kaihi[0] : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Anti-Submarine"]}>
-          <td class="w-24 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.taisen ? ship.taisen[0] : undefined}
-            </div>
+          <td class="w-24 shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.taisen ? ship.taisen[0] : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Luck"]}>
-          <td class="w-12 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.lucky ? ship.lucky[0] : undefined}
-            </div>
+          <td class="w-12 shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.lucky ? ship.lucky[0] : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Aircraft installed"]}>
-          <td class="w-28 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {mst_ship?.maxeq
-                ? mst_ship.maxeq.reduce((a, b) => a + b, 0)
-                : undefined}
-            </div>
+          <td class="w-28 shrink-0 flex items-center justify-center tabular-nums">
+            {mst_ship?.maxeq
+              ? mst_ship.maxeq.reduce((a, b) => a + b, 0)
+              : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Reconnaissance"]}>
-          <td class="w-24 content-center">
-            <div class="w-6 flex justify-self-center">
-              <span class="flex-1" />
-              {ship?.sakuteki ? ship.sakuteki[0] : undefined}
-            </div>
+          <td class="w-24 shrink-0 flex items-center justify-center tabular-nums">
+            {ship?.sakuteki ? ship.sakuteki[0] : undefined}
           </td>
         </Show>
         <Show when={check_ship_property["Range"]}>
-          <td class="w-20 content-center">
-            <div class="w-14 flex justify-self-center">
-              {ship?.leng ? range_list[ship.leng] : undefined}
-            </div>
+          <td class="w-20 shrink-0 flex items-center justify-center whitespace-nowrap">
+            {range_label(ship?.leng)}
           </td>
         </Show>
         <td class="w-9 shrink-0 p-0" aria-hidden="true" />
@@ -621,10 +626,10 @@ export function ShipListComponent() {
     return (
       <thead>
         <tr class="flex items-stretch">
-          <th class="w-10 flex justify-center bg-base-100 z-[20] sticky left-0">
+          <th class="w-10 shrink-0 flex justify-center bg-base-100 z-[20] sticky left-0">
             {sort_window_elements}
           </th>
-          <th class="w-32 bg-base-100 z-[15] sticky left-10 flex items-center justify-between gap-1">
+          <th class="w-40 shrink-0 bg-base-100 z-[15] sticky left-10 flex items-center justify-between gap-1">
             <div class="shrink-0">{search_name_window_element}</div>
             <SpecScrollArrowButton
               direction="left"
@@ -632,84 +637,77 @@ export function ShipListComponent() {
               ariaLabel="Scroll table columns left"
               dataRole="header-left"
               divider="right"
-              class="-mr-[5px]"
+              class="-mr-2"
               onClick={() => controller.scrollBy(-1)}
             />
           </th>
           <Show when={check_ship_property["Ship Type"]}>
-            <th class="w-[88px]">{set_ship_type_window_element}</th>
+            <th class="w-[88px] shrink-0">{set_ship_type_window_element}</th>
           </Show>
           <Show when={check_ship_property["Level"]}>
-            <th class="w-12 flex">
-              <span class="flex-1" />
+            <th class="w-12 shrink-0 justify-center">
               {set_range_window_elements["Level"]}
             </th>
           </Show>
           <Show when={check_ship_property["Durability"]}>
-            <th class="w-[72px] flex">
-              <span class="flex-1" />
+            <th class="w-[72px] shrink-0 justify-center">
               {set_range_window_elements["Durability"]}
             </th>
           </Show>
           <Show when={check_ship_property["Firepower"]}>
-            <th class="w-[72px] flex">
-              <span class="flex-1" />
+            <th class="w-[72px] shrink-0 justify-center">
               {set_range_window_elements["Firepower"]}
             </th>
           </Show>
           <Show when={check_ship_property["Torpedo"]}>
-            <th class="w-16 flex">
-              <span class="flex-1" />
+            <th class="w-16 shrink-0 justify-center">
               {set_range_window_elements["Torpedo"]}
             </th>
           </Show>
           <Show when={check_ship_property["Anti-Air"]}>
-            <th class="w-16 flex">
-              <span class="flex-1" />
+            <th class="w-16 shrink-0 justify-center">
               {set_range_window_elements["Anti-Air"]}
             </th>
           </Show>
           <Show when={check_ship_property["Speed"]}>
-            <th class="w-14">{set_discrete_range_window_elements["Speed"]}</th>
+            <th class="w-14 shrink-0 justify-center">
+              {set_discrete_range_window_elements["Speed"]}
+            </th>
           </Show>
           <Show when={check_ship_property["Armor"]}>
-            <th class="w-14 flex">
-              <span class="flex-1" />
+            <th class="w-14 shrink-0 justify-center">
               {set_range_window_elements["Armor"]}
             </th>
           </Show>
           <Show when={check_ship_property["Evasion"]}>
-            <th class="w-16 flex">
-              <span class="flex-1" />
+            <th class="w-16 shrink-0 justify-center">
               {set_range_window_elements["Evasion"]}
             </th>
           </Show>
           <Show when={check_ship_property["Anti-Submarine"]}>
-            <th class="w-24 flex">
-              <span class="flex-1" />
+            <th class="w-24 shrink-0 justify-center">
               {set_range_window_elements["Anti-Submarine"]}
             </th>
           </Show>
           <Show when={check_ship_property["Luck"]}>
-            <th class="w-12 flex">
-              <span class="flex-1" />
+            <th class="w-12 shrink-0 justify-center">
               {set_range_window_elements["Luck"]}
             </th>
           </Show>
           <Show when={check_ship_property["Aircraft installed"]}>
-            <th class="w-28 flex">
-              <span class="flex-1" />
+            <th class="w-28 shrink-0 justify-center">
               {set_range_window_elements["Aircraft installed"]}
             </th>
           </Show>
           <Show when={check_ship_property["Reconnaissance"]}>
-            <th class="w-24 flex">
-              <span class="flex-1" />
+            <th class="w-24 shrink-0 justify-center">
               {set_range_window_elements["Reconnaissance"]}
             </th>
           </Show>
           <Show when={check_ship_property["Range"]}>
-            <th class="w-20">{set_discrete_range_window_elements["Range"]}</th>
+            <th class="w-20 shrink-0 justify-center">
+              {set_discrete_range_window_elements["Range"]}
+            </th>
           </Show>
           <th class="w-9 shrink-0 p-0" aria-hidden="true" />
         </tr>
@@ -767,25 +765,23 @@ export function ShipListComponent() {
         <div class="h-2" />
         <div class="px-2 py-1 text-xs flex flex-wrap items-center">
           <div class="px-4 flex-none text-sm w-56">
-            Ship Specification Table
+            {t("spec.ship_table_title")}
           </div>
           <div class="divider divider-horizontal mr-0 ml-0 flex-none" />
           <div class="flex flex-nowrap items-center">
             {wrap_select_properties_window()}
             <div class="divider divider-horizontal mr-0 ml-0 flex-none" />
-            <div class="form-control">
-              <label class="label cursor-pointer h-4">
-                <input
-                  type="checkbox"
-                  checked={set_categorize()}
-                  class="checkbox checkbox-sm"
-                  onClick={(e) => set_set_categorize(e.currentTarget.checked)}
-                />
-                <span class="label-text text-xs btn btn-xs btn-ghost">
-                  categorized
-                </span>
-              </label>
-            </div>
+            <label class="inline-flex items-center gap-2 cursor-pointer h-6 px-1.5 rounded hover:bg-base-200/60 select-none">
+              <input
+                type="checkbox"
+                checked={set_categorize()}
+                class="toggle toggle-xs toggle-primary"
+                onClick={(e) => set_set_categorize(e.currentTarget.checked)}
+              />
+              <span class="text-xs leading-none">
+                {t("spec.categorized")}
+              </span>
+            </label>
           </div>
         </div>
       </div>
