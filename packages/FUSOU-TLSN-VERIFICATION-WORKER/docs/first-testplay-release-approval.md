@@ -1,6 +1,13 @@
 # 初回TLSNテストプレイのリリース承認票
 
-状態は **未登録** です。初回はFUSOU開発者一人が選択と運用を行います。この票は同一運用者のリリース記録で、別組織への承認申請ではありません。実鍵の登録や初回Releaseの実行に使う `genesis-approval.json` は、選択したリリースの資料と実配備の照合後に確定します。
+同一運用者が選択と配備を行う際のリリース記録です。専用環境の現行記録は
+[CI #167の配備結果](../../FUSOU-TLSN-VERIFIER/FIRST-TESTPLAY-READINESS.md#ci-167の固定workerを専用環境へ配備--2026-12-17-jst)
+を参照してください。実配備の独立照合には、運用ストアのoperator record、承認済みdigest、
+署名済みcompositionを使用します。
+
+新規環境で初回Releaseを行う際は、APP／Notary／Workerの資料と実配備を照合してから
+`genesis-approval.json` を確定します。稼働済みの専用環境でWorkerを更新する場合は、
+既存の信頼状態・台帳を引き継ぎ、後続Releaseの承認・適用・読戻しを行います。
 
 ## 人が選ぶ入力
 
@@ -13,9 +20,9 @@
 
 | 項目 | 提案または確認すべき値 |
 | --- | --- |
-| APP Bootstrap | 専用のオフラインEd25519ルート。運用者の保管下の鍵から公開鍵ID・SPKIを取得し、委任とAPP埋め込み値を照合する。現時点では未登録。 |
+| APP Bootstrap | 専用のオフラインEd25519ルート。運用者の保管下の鍵から公開鍵ID・SPKIを取得し、委任とAPP埋め込み値を照合する。 |
 | Runtime Configの公開先 | `https://tlsn-config.fusou.dev/tlsn/runtime-config/v2/manifest.json`。Gatewayの候補。配備前に既存DNS・ルートとの衝突と、署名委任のaudience一致を確認する。 |
-| Verification Workerの公開先 | `https://tlsn-verify.fusou.dev`。専用Workerの候補。`/health`、`/attestation/session`、`/verify/tlsn` のオリジンを揃える。 |
+| Verification Workerの公開先 | `https://tlsn-verify.fusou.dev`。専用Worker。`/health`、`/attestation/session`、`/verify/tlsn` のオリジンを揃える。 |
 | 運用プロファイル | 初回環境で `cloudflare-operator-v1` を使う案。SQLite DOの状態とfencing、R2のexact readback、確定後のFreshness発行を適用する。 |
 | 署名委任 | Manifest、Release Record、Freshnessの用途ごとに、環境・audience・有効期限を照合する。Session、Binding、Result、Notaryの公開情報は同じ運用者の鍵・配備記録から取得し、署名とscopeを確認する。 |
 | オンライン鍵と復旧 | 採用した信頼契約に沿って鍵保管と復旧手順を記録する。Bootstrapルートの秘密鍵はオンラインWorkerに置かない。 |

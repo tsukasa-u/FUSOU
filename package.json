@@ -27,6 +27,7 @@
     "tlsn:runtime-config:composition": "node packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/testplay-release-composition.mjs",
     "tlsn:testplay:candidate-preflight": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-preflight.mjs",
     "tlsn:testplay:desktop": "bash packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-desktop.sh",
+    "tlsn:testplay:test-readiness": "/usr/bin/dbus-run-session -- xvfb-run -a env GTK_MODULES=gail:atk-bridge /usr/bin/python3 packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-readiness.test.py",
     "tlsn:testplay:test-browser": "node --experimental-strip-types --test packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-game-egress-browser.test.mjs",
     "tlsn:testplay": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-launch.mjs",
     "tlsn:notary:observe-chain": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/notary-origin-chain-observation.mjs",

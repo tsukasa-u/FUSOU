@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual, X509Certificate } from "node:crypto";
 import { createReadStream, lstatSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -699,6 +699,34 @@ async function createIsolatedControlServer(socketPath, token, handler) {
       }
     },
   };
+}
+
+async function readAppReadiness(appPidFile, appBusFile, appEnvironment) {
+  const pid = (await readFile(appPidFile, "utf8")).trim();
+  const bus = (await readFile(appBusFile, "utf8")).trim();
+  const observer = fileURLToPath(new URL("./first-testplay-readiness.py", import.meta.url));
+  if (!/^[1-9][0-9]*$/u.test(pid) || !/^unix:[^\r\n]+$/u.test(bus)) {
+    throw new Error("Private APP accessibility context is invalid");
+  }
+  return new Promise((resolve) => {
+    execFile("/usr/bin/python3", [observer, pid], {
+      env: { ...appEnvironment, DBUS_SESSION_BUS_ADDRESS: bus },
+      timeout: 15_000,
+      maxBuffer: 4096,
+    }, (error, stdout) => {
+      try {
+        if (error) throw error;
+        const result = JSON.parse(stdout);
+        if (["APP_READINESS_READBACK", "APP_READINESS_UNAVAILABLE"].includes(result.state)) {
+          resolve(result);
+          return;
+        }
+      } catch {
+        // Only bounded, structured output may leave the isolated app bus.
+      }
+      resolve({ state: "APP_READINESS_UNAVAILABLE", code: "accessibility_helper_failed" });
+    });
+  });
 }
 
 function sendIsolatedControl(socketPath, token, action, details = {}) {
@@ -2205,10 +2233,12 @@ async function launchIsolatedRuntime(handoffPath) {
     console.log("In the APP select Auto Listen, keep Run Proxy Server on and Open KanColle off, then press Start.");
     appRunDirectory = await mkdtemp(join(input.profile, ".testplay-app-"));
     appPidFile = join(appRunDirectory, "pid");
+    const appBusFile = join(appRunDirectory, "bus");
+    env.GTK_MODULES = "gail:atk-bridge";
     if (interrupted) return 130;
     app = startProcess("dbus-run-session", ["--", "bash", "-c",
-      'set -eu; umask 077; dbus-update-activation-environment HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME DCONF_PROFILE; printf "%s\\n" "$$" > "$1"; shift; exec "$@"',
-      "fusou-testplay", appPidFile, input.appBinary], env);
+      'set -eu; umask 077; dbus-update-activation-environment HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME DCONF_PROFILE; printf "%s\\n" "$DBUS_SESSION_BUS_ADDRESS" > "$2"; printf "%s\\n" "$$" > "$1"; shift 2; exec "$@"',
+      "fusou-testplay", appPidFile, appBusFile, input.appBinary], env);
     const appExecutableSha256 = await waitForRunningExecutable(
       app, input.appBinarySha256, "APP", appPidFile,
     );
@@ -2216,6 +2246,9 @@ async function launchIsolatedRuntime(handoffPath) {
       input.profile, publication, launcher, appExecutableSha256, notaryExecutableSha256,
     );
     control = await createIsolatedControlServer(controlPath, handoff.token, async (request) => {
+      if (request.action === "STATUS" && (phase === "APP_STARTING" || phase === "READY")) {
+        return readAppReadiness(appPidFile, appBusFile, env);
+      }
       if (request.action === "READY") {
         if (phase !== "APP_STARTING") throw new Error("Invalid ready confirmation state");
         readyPacDigest = await readActivePacState(input.pacStateFile);
@@ -2539,8 +2572,19 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     controlReady = true;
     console.log("The APP is running with the dedicated service allowlist; game-host DNS and egress remain closed.");
     console.log("In the APP select Auto Listen, keep Run Proxy Server on and Open KanColle off, press Start,");
-    console.log("then read TLSN readiness and visually confirm `Overall: ready`. This is operator-confirmed, not auto-read.");
-    const readiness = await operatorInput("Type READY only after `Overall: ready` is visible, or END to cancel: ");
+    async function readOperatorCommand(prompt) {
+      for (;;) {
+        const action = await operatorInput(prompt);
+        if (action !== "STATUS") return action;
+        const { ok, ...status } = await dependencies.sendIsolatedControl(
+          controlPath(), sessionToken, "STATUS",
+        );
+        console.log(JSON.stringify(status));
+      }
+    }
+    const readiness = await readOperatorCommand(
+      "Type STATUS to read APP readiness, READY after Overall: ready, or END to cancel: ",
+    );
     if (!acceptOperatorCommand(readiness, "READY")) {
       diagnostics?.record("operator_end");
       await requestIsolatedEnd();
@@ -2551,7 +2595,9 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     await dependencies.sendIsolatedControl(controlPath(), sessionToken, "READY");
     diagnostics?.record("ready_confirmed");
     console.log("Readiness and isolated APP PAC state are confirmed. No game-host route is open yet.");
-    const start = await operatorInput("Type START to open the game in isolated Chromium, or END to cancel: ");
+    const start = await readOperatorCommand(
+      "Type START to open the game in isolated Chromium, STATUS to recheck readiness, or END to cancel: ",
+    );
     if (!acceptOperatorCommand(start, "START")) {
       diagnostics?.record("operator_end");
       await requestIsolatedEnd();

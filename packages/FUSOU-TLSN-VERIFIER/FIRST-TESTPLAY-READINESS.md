@@ -9945,3 +9945,16 @@ acceptance, or Stage A/B/C status changed.
   保存済みの過去runで候補1件のSHA-256を再照合した。
   a109での実ゲームの `require_info`、R2読戻し、実データの独立検証は、利用者が開始する
   新しいrunで確認する。Stage A/B/CとProduction acceptanceは従来の判定を維持する。
+
+### 再検査
+
+候補チェックアウトからのNode回帰は252/252、独立検証器のCLI回帰は3/3、
+Evidence Bundleライブラリ回帰は54/54、WEBでのproof照合の回帰は11/11。
+専用環境のチェックアウトで隔離プロファイルを再生成し、4サービスの証明書と
+隔離ネットワークを確認した後に削除した。署名委任の妥当性も読み取り専用で再確認した。
+
+過去の実ゲームrun `9f1081a4-d279-4588-9145-b9d05b1b850c` の2オブジェクトを専用
+R2から再取得した。Presentation 181,262 Bと外側Result 230,371 Bは保全済みbytesと完全に
+一致。元のWorker版の公開鍵をCloudflareから再取得し、署名済みepoch 46と照合してから
+別プロセスCLIで `SIGNATURE_AND_EXACT_BYTES_VERIFIED` を確認した。この読戻しは、
+当時のcaptureの保全経路を再確認したもので、a109で新規にcaptureしたものではない。

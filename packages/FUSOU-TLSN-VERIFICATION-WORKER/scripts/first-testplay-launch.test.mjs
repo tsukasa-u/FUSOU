@@ -1465,7 +1465,7 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     workerReferenceUntil: expiry,
     manifestExpiresAt: expiry,
   };
-  const commands = ["READY", "START", "END"];
+  const commands = ["STATUS", "READY", "START", "END"];
   const output = [];
   const originalLog = console.log;
   console.log = (...values) => output.push(values.join(" "));
@@ -1495,7 +1495,12 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
               allControlTokensMatch &&= request.token === handoff.token;
               assert.equal(allControlTokensMatch, true);
               let result;
-              if (request.action === "READY") {
+              if (request.action === "STATUS") {
+                assert.equal(fakePhase, "APP_STARTING");
+                assert.equal(resolverCalls, 0);
+                assert.equal(originRequests, 0);
+                result = { state: "APP_READINESS_READBACK", report: { overall: { status: "ready" } } };
+              } else if (request.action === "READY") {
                 assert.equal(fakePhase, "APP_STARTING");
                 assert.equal(resolverCalls, 0);
                 assert.equal(originRequests, 0);
@@ -1654,7 +1659,7 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     },
     async waitForHostBroker() {},
     async readOperatorCommand(prompt) {
-      if (prompt.includes("Type READY")) {
+      if (prompt.includes("Type STATUS")) {
         assert.equal(resolverCalls, 0);
         assert.equal(originRequests, 0);
       } else if (prompt.includes("Type START")) {
@@ -1680,6 +1685,7 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     assert.equal(endAckAfterPacRestored, true);
     assert.equal(handoffTokenMatchesBroker, true);
     assert.equal(allControlTokensMatch, true);
+    assert.ok(output.some((line) => line.includes('"state":"APP_READINESS_READBACK"')));
     assert.deepEqual(runStages, ["running", "ended"]);
   } finally {
     console.log = originalLog;

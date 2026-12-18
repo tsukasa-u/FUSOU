@@ -286,9 +286,13 @@ corepack pnpm tlsn:testplay "$LAUNCH_JSON"
 起動直後のAPPネットワークは専用サービスの固定allowlistに限られ、
 承認対象への名前解決・接続経路は閉じています。APPで **Auto Listen**、
 **Run Proxy Server** と **Open App** をオン、**Open KanColle** をオフにして、APP画面で **Start** を押し、
-**TLSN readiness** を開きます。画面上で `Overall: ready` を確認したら、
-ランチャー端末に戻って `READY` と入力します。これは利用者による画面確認であり、
-ランチャーがreadinessを自動観測・検証したという意味ではありません。
+ランチャー端末で `STATUS` を入力します。APPが画面表示にも使うTLSN readinessを、
+同じAPPのPIDに限定したprivate D-Busのアクセシビリティ経路で再取得し、JSONを1行返します。
+`APP_READINESS_READBACK` の `report.overall.status` が `ready` なら `READY` に進みます。
+`pending` などの場合は段階別の `status` と `code` を参照し、必要に応じて `STATUS` を再実行します。
+`APP_READINESS_UNAVAILABLE` は取得失敗です。Ubuntuでは `python3-gi`、`gir1.2-atspi-2.0`、
+`at-spi2-core` と `libatk-adaptor` が必要です。既存画面の **TLSN readiness** も同じ判定を表示します。
+`STATUS` は、試験開始やゲーム宛て通信を行いません。
 
 `READY` 後もゲーム向け経路は閉じたままです。ランチャーは起動時と開始直前に
 APP設定、署名済みInventory／Target Approvalとの対象一致、Runtime Configの
