@@ -2579,6 +2579,7 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
         const { ok, ...status } = await dependencies.sendIsolatedControl(
           controlPath(), sessionToken, "STATUS",
         );
+        diagnostics?.record("app_readiness_status", status);
         console.log(JSON.stringify(status));
       }
     }

@@ -9958,3 +9958,27 @@ R2から再取得した。Presentation 181,262 Bと外側Result 230,371 Bは保�
 一致。元のWorker版の公開鍵をCloudflareから再取得し、署名済みepoch 46と照合してから
 別プロセスCLIで `SIGNATURE_AND_EXACT_BYTES_VERIFIED` を確認した。この読戻しは、
 当時のcaptureの保全経路を再確認したもので、a109で新規にcaptureしたものではない。
+
+## 端末からの実APP readinessと終了確認 — 2026-12-18 JST
+
+- 前回の中断run `0c1927d3-0d08-45cf-acdf-a1af66f4bebd` は、対象プロセス・PAC適用記録・
+  候補ファイルの不在を検証後、同じAuth／端末の削除を読み戻し、残留ソケットと
+  プロファイルを片付けた。
+- Manifest generation 9、Release／Freshness generation 8の委任に更新した。
+  専用Signerはコード・委任外の結線が同一のversion
+  `c55dd37f-1ead-44ca-add3-b18b774c962d` を100%配信。検証WorkerはCI #167で採用した
+  a109のまま。通常デスクトップ起動でRuntime Config epoch 50を発行しFreshnessを確認した。
+- 実APPでProxyとOpen Appをオン、Open KanColleをオフにして起動した。
+  実APPのPIDに限定したprivate D-Busの読み取りで `STATUS` が
+  `APP_READINESS_READBACK` を返し、`report.overall.status=ready`。
+  Proxy／PAC／Runtime Config／Worker／Forwarder／候補保存がverified、
+  Session grantとCurrent captureがreadyだった。画面キャプチャを使用していない。
+- run `b0f04eb4-410e-498a-a17f-3249084cec8c` は09:32:48 JSTに `READY`、
+  09:32:55 JSTに `END`。終了コード0、PAC復元、通常デスクトップのmode／URL digestの基線一致、
+  同runのAuth／端末削除、profileとactive-run不在を確認。D-Bus警告が1件あった。
+  origin journalの送信記録とブラウザー要求は0件。ゲーム開始・候補生成・今回のR2独立検証は未実施。
+- `STATUS` は公開やゲーム開始と独立した読み取り操作。実WebKitの合成回帰は、同じPIDで
+  新しい画面判定を続けて取得できることを確認した。
+- 後続CI #168ではNode／Rust jobは成功。Proxy jobの別プロセスNotary試験がMPC設定中に
+  30秒で時間切れとなった。失敗ジョブの再実行要求は連携の権限でHTTP 403だった。
+  CI #167の採用成果物と、後続ランチャーへのCIを区別する。

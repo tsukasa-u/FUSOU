@@ -292,7 +292,8 @@ corepack pnpm tlsn:testplay "$LAUNCH_JSON"
 `pending` などの場合は段階別の `status` と `code` を参照し、必要に応じて `STATUS` を再実行します。
 `APP_READINESS_UNAVAILABLE` は取得失敗です。Ubuntuでは `python3-gi`、`gir1.2-atspi-2.0`、
 `at-spi2-core` と `libatk-adaptor` が必要です。既存画面の **TLSN readiness** も同じ判定を表示します。
-`STATUS` は、試験開始やゲーム宛て通信を行いません。
+`STATUS` は、試験開始やゲーム宛て通信を行いません。取得結果は同runの
+`diagnostics/<runId>/capture-events.jsonl` に `app_readiness_status` として残ります。
 
 `READY` 後もゲーム向け経路は閉じたままです。ランチャーは起動時と開始直前に
 APP設定、署名済みInventory／Target Approvalとの対象一致、Runtime Configの
