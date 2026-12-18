@@ -14,6 +14,7 @@ import {
   UserDeviceWebRevokeTargetRowSchema,
   UserDeviceRefreshRowSchema,
   LinkCodeClaimRequestSchema,
+  LoginPingRequestSchema,
   PendingSyncCompleteRequestSchema,
   SupabaseAccessTokenUserSchema,
 } from "../schemas/anonymous-sync-v2";
@@ -1288,10 +1289,20 @@ app.post("/anonymous-sync/v2/refresh", async (c) => {
       return c.json({ error: nonceConsume.error }, nonceConsume.status);
     }
 
-    await supabaseAdmin
-      .from("user_devices")
-      .update({ last_seen_at: new Date().toISOString() })
-      .eq("device_id", deviceId);
+    const touchResult = await supabaseAdmin.rpc("rpc_touch_member_login", {
+      p_public_id: publicId,
+      p_device_id: deviceId,
+    });
+    if (touchResult.error) {
+      console.warn(
+        "[anonymous-sync-v2/refresh] rpc_touch_member_login failed:",
+        touchResult.error,
+      );
+      await supabaseAdmin
+        .from("user_devices")
+        .update({ last_seen_at: new Date().toISOString() })
+        .eq("device_id", deviceId);
+    }
 
     if (kv) {
       try {
@@ -1306,6 +1317,84 @@ app.post("/anonymous-sync/v2/refresh", async (c) => {
     return c.json(result);
   } catch (err) {
     console.error("[anonymous-sync-v2/refresh] unexpected error:", err);
+    return c.json({ error: "Internal server error" }, 500);
+  }
+});
+
+app.post("/anonymous-sync/v2/login-ping", async (c) => {
+  try {
+    const bodyResult = await readJsonBodyWithinLimit(c.req.raw);
+    if (bodyResult.kind === "too_large") return c.json({ error: "request_too_large" }, 413);
+    if (bodyResult.kind === "invalid_json") return c.json({ error: "invalid_json" }, 400);
+    const parsedBody = LoginPingRequestSchema.safeParse(bodyResult.body);
+    if (!parsedBody.success) {
+      return c.json({ error: firstSchemaError(parsedBody.error) }, 400);
+    }
+
+    const headerToken = c.req.header("X-Dataset-Token")?.trim() ?? "";
+    const datasetToken = headerToken || parsedBody.data.dataset_token?.trim() || "";
+    if (!datasetToken) {
+      return c.json({ error: "dataset_token is required" }, 401);
+    }
+
+    const base = resolveBaseConfig(c);
+    if (!base.ok) return c.json({ error: "Server configuration error" }, 500);
+    const datasetSecret = resolveDatasetTokenSecret(c);
+    if (!datasetSecret.ok) return c.json({ error: "Server configuration error" }, 500);
+
+    const supabaseAdmin = createClient(
+      base.config.supabaseUrl,
+      base.config.serviceRoleKey,
+    );
+    const ipRateOk = await consumeRateLimit({
+      supabaseAdmin,
+      keys: [`login-ping:ip:${requestClientKey(c)}`],
+    });
+    if (!ipRateOk) return c.json({ error: "Too many requests" }, 429);
+
+    const tokenValidation = await validateDatasetTokenWithConstraints({
+      token: datasetToken,
+      secret: datasetSecret.secret,
+      revocation: {
+        supabaseUrl: base.config.supabaseUrl,
+        serviceRoleKey: base.config.serviceRoleKey,
+      },
+    });
+    if (!tokenValidation.ok || !tokenValidation.token) {
+      return c.json(
+        { error: tokenValidation.error ?? "Invalid or expired dataset_token" },
+        tokenValidation.status ?? 401,
+      );
+    }
+
+    const { data: touchedAt, error: touchError } = await supabaseAdmin.rpc(
+      "rpc_touch_member_login",
+      {
+        p_public_id: tokenValidation.token.dataset_id,
+        p_device_id: tokenValidation.token.device_id,
+      },
+    );
+    if (touchError) {
+      console.error("[anonymous-sync-v2/login-ping] rpc_touch_member_login failed:", {
+        code: getErrorCode(touchError),
+        message: (touchError as { message?: unknown }).message,
+      });
+      return c.json({ error: "Database error" }, 500);
+    }
+
+    const lastLoginAt =
+      typeof touchedAt === "string" && touchedAt.trim().length > 0
+        ? touchedAt
+        : new Date().toISOString();
+    console.log(
+      `[anonymous-sync-v2/login-ping] ok device=${tokenValidation.token.device_id} public_id=${maskPublicId(tokenValidation.token.dataset_id)}`,
+    );
+    return c.json({
+      status: "ok",
+      last_login_at: lastLoginAt,
+    });
+  } catch (err) {
+    console.error("[anonymous-sync-v2/login-ping] unexpected error:", err);
     return c.json({ error: "Internal server error" }, 500);
   }
 });

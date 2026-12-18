@@ -111,6 +111,12 @@ export const LinkCodeClaimRequestSchema = z
   })
   .strict();
 
+export const LoginPingRequestSchema = z
+  .object({
+    dataset_token: z.string().min(1).max(4096).optional(),
+  })
+  .strict();
+
 export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
 export type RefreshRequest = z.infer<typeof RefreshRequestSchema>;
 export type RevokeRequest = z.infer<typeof RevokeRequestSchema>;

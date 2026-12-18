@@ -29,10 +29,54 @@ static KC_USER_ENV_UNIQUE_ID: OnceCell<String> = OnceCell::const_new();
 /// NOTE: This is stored in memory AND persisted to disk for multi-device consistency.
 /// See: load_auth_attempt_flag(), save_auth_attempt_flag()
 static ANONYMOUS_AUTH_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+static GAME_LOGIN_PING_PENDING: AtomicBool = AtomicBool::new(false);
 static LAST_AUTHENTICATED_MEMBER_ID: LazyLock<Mutex<Option<String>>> =
     LazyLock::new(Mutex::default);
 static ANONYMOUS_AUTH_LOCK: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// Mark that a game login (`api_get_member/require_info`) was observed and should
+/// emit a single best-effort login ping once `Set::Basic` / auth completes.
+pub fn mark_game_login_pending() {
+    GAME_LOGIN_PING_PENDING.store(true, Ordering::SeqCst);
+}
+
+/// Send a single best-effort login ping for a pending `require_info` login event.
+/// Skipped when `app.auth.allow_auth` is false or when no valid `dataset_token` exists.
+pub async fn flush_pending_game_login_ping(app: &tauri::AppHandle) {
+    if !GAME_LOGIN_PING_PENDING.swap(false, Ordering::SeqCst) {
+        return;
+    }
+
+    if !configs::get_user_configs_for_app().auth.get_allow_auth() {
+        tracing::debug!("Skipping login-ping because authentication is disabled (allow_auth = false)");
+        return;
+    }
+
+    let Some(auth_manager_state) = app.try_state::<std::sync::Arc<std::sync::Mutex<fusou_auth::AuthManager<fusou_auth::FileStorage>>>>() else {
+        return;
+    };
+    let auth_manager = { auth_manager_state.lock().unwrap().clone() };
+
+    let Some(dataset_id) = resolve_dataset_id_for_current_member(&auth_manager).await else {
+        return;
+    };
+
+    let Ok(Some(token)) = auth_manager
+        .load_dataset_token_for_dataset(&dataset_id)
+        .await
+    else {
+        return;
+    };
+
+    if token.expires_at <= chrono::Utc::now() {
+        return;
+    }
+
+    if let Err(e) = auth_manager.send_login_ping_v2(&token.token).await {
+        tracing::warn!("Background game login-ping failed (non-fatal): {}", e);
+    }
+}
 
 /// Load the auth attempt flag from disk if available (multi-device consistency).
 /// Returns (attempted_before, last_member_id)
@@ -420,6 +464,15 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
                 }
                 // Persist flag to disk for multi-device consistency only after the token is saved.
                 save_auth_attempt_flag(true, Some(&api_member_id));
+                // If register/refresh just ran on the server (new token differs from previous),
+                // last_login_at was already updated server-side; avoid a duplicate login-ping.
+                let server_touched = current_token
+                    .as_ref()
+                    .map(|prev| prev.token != dataset_token.token)
+                    .unwrap_or(true);
+                if server_touched {
+                    GAME_LOGIN_PING_PENDING.store(false, Ordering::SeqCst);
+                }
                 tracing::info!("dataset_token obtained and stored");
             }
         }

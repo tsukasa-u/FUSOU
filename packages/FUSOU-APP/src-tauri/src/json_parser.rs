@@ -67,6 +67,8 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
                 tokio::task::spawn(async move {
                     // Create/restore anonymous session for data uploads
                     crate::util::try_anonymous_auth(&handle_clone).await;
+                    // Record game login timestamp once per require_info -> port cycle
+                    crate::util::flush_pending_game_login_ping(&handle_clone).await;
                 });
             }
             Set::Materials(data) => {
@@ -182,7 +184,9 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
             Identifier::Port(()) => {
                 submit_data::submit_port_table();
             }
-            Identifier::RequireInfo(()) => {}
+            Identifier::RequireInfo(()) => {
+                crate::util::mark_game_login_pending();
+            }
             Identifier::GetData(()) => {
                 submit_data::submit_get_data_table();
                 Cells::reset();
