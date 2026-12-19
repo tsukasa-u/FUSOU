@@ -347,9 +347,12 @@ ManifestとWorker参照の期限、専用PAC状態を再照合します。一致
 
 端末で `START` を入力すると、システムにインストールされたChrome／Chromiumを
 隔離network namespaceで起動し、ゲーム入口を表示します。対象ゲームサーバーは
-APP Proxyを通り、ログインとページ表示に用いる固定のHTTPSホストは専用のトンネルを
-通ります。対象外の接続は名前解決の前に拒否されます。ブラウザーからの直接接続や
-通常のDNSは許可されません。ログインとゲーム操作は利用者が行います。
+APP Proxyを通り、ログインとページ表示に用いる `*.dmm.com`（DMMのサブドメイン）、
+`cdnjs.cloudflare.com`、`w00g.kancolle-server.com` は専用のHTTPSトンネルを通ります。
+ブラウザー経路はHTTPSの443番に限定し、対象外の接続は名前解決の前に拒否されます。
+ブラウザーからの直接接続や通常のDNSは許可されません。ログインとゲーム操作は利用者が行います。
+拒否時は `capture-events.jsonl` の `testplay_browser_https_denied` にホスト名と
+拒否理由を保存します。URLやクエリ、認証情報を保存しません。
 
 `START` 前に隔離ブラウザー経路だけを試す場合は、LinuxでChrome／Chromium、
 Xvfb、OpenSSL、`ip`、`nft`、`certutil`（Ubuntuでは `libnss3-tools`）を用意し、

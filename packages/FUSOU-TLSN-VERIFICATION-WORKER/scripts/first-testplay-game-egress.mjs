@@ -13,14 +13,7 @@ export const GAME_LOOPBACK_ADDRESS = "127.0.0.6";
 export const BROWSER_PROXY_ADDRESS = "127.0.0.1";
 export const BROWSER_PROXY_PORT = 19080;
 export const BROWSER_GAME_URL = "https://play.games.dmm.com/game/kancolle";
-export const BROWSER_HTTPS_HOSTS = Object.freeze([
-  "www.dmm.com",
-  "play.games.dmm.com",
-  "artemis.games.dmm.com",
-  "accounts.dmm.com",
-  "osapi.dmm.com",
-  "media.games.dmm.com",
-  "hermes-play.games.dmm.com",
+const BROWSER_HTTPS_EXPLICIT_HOSTS = new Set([
   "cdnjs.cloudflare.com",
   "w00g.kancolle-server.com",
 ]);
@@ -39,6 +32,15 @@ function assertHostname(hostname) {
         !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))) {
     throw new Error("Approved target must be a canonical DNS hostname");
   }
+}
+
+export function isApprovedBrowserHttpsHost(hostname) {
+  try {
+    assertHostname(hostname);
+  } catch {
+    return false;
+  }
+  return hostname.endsWith(".dmm.com") || BROWSER_HTTPS_EXPLICIT_HOSTS.has(hostname);
 }
 
 function isPublicAddress(address) {
@@ -588,7 +590,7 @@ export async function createHostBrowserHttpsEgressBroker({
           rejectBrowserProxyRequest(client);
           return;
         }
-        if (!BROWSER_HTTPS_HOSTS.includes(request.host)) {
+        if (!isApprovedBrowserHttpsHost(request.host)) {
           failureReason = "host_not_approved";
           reportBrowserHttpsDenied(onDenied, host, failureReason);
           rejectBrowserProxyRequest(client);
@@ -772,7 +774,7 @@ export async function createBrowserProxyRelay({
   onDenied,
 }) {
   assertHostname(target);
-  if (BROWSER_HTTPS_HOSTS.includes(target) ||
+  if (isApprovedBrowserHttpsHost(target) ||
       !isAbsolute(appProxySocket) || !isAbsolute(browserHttpsTunnelSocket) ||
       !Number.isSafeInteger(targetPort) || targetPort < 1 || targetPort > 65535 ||
       !Number.isSafeInteger(port) || port < 1 || port > 65535) {
@@ -811,10 +813,10 @@ export async function createBrowserProxyRelay({
           authority = `${target}:${targetPort}`;
         } else if (request.host === target) {
           failureReason = "port_not_approved";
-        } else if (BROWSER_HTTPS_HOSTS.includes(request.host) && request.port === 443) {
+        } else if (isApprovedBrowserHttpsHost(request.host) && request.port === 443) {
           upstreamPath = browserHttpsTunnelSocket;
           authority = `${request.host}:443`;
-        } else if (BROWSER_HTTPS_HOSTS.includes(request.host)) {
+        } else if (isApprovedBrowserHttpsHost(request.host)) {
           failureReason = "port_not_approved";
         } else {
           failureReason = "host_not_approved";

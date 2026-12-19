@@ -20,7 +20,7 @@ import {
   verifyTestplayIndependentEvidence,
 } from "./first-testplay-independent-evidence.mjs";
 import {
-  createTestplayDiagnostics, projectGameTunnelDiagnostic, summarizeTestplayOriginJournal,
+  createTestplayDiagnostics, projectBrowserHttpsDenied, projectGameTunnelDiagnostic, summarizeTestplayOriginJournal,
 } from "./first-testplay-diagnostics.mjs";
 import { refreshRuntimeConfig } from "./first-testplay-refresh.mjs";
 import { ensureFirstTestplaySigningDelegations } from "./first-testplay-delegation-renewal.mjs";
@@ -2558,6 +2558,14 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
       socketDirectory: sessionDirectory,
       token: browserHttpsToken,
       expiresAt: egressUntil,
+      onDenied: diagnostics ? (observation) => {
+        const projected = projectBrowserHttpsDenied({ event: "testplay_browser_https_denied", ...observation });
+        if (projected) {
+          const { event, ...fields } = projected;
+          diagnostics.record(event, fields);
+          console.error(JSON.stringify(projected));
+        }
+      } : undefined,
     });
     const handoffPath = join(sessionDirectory, "launch-handoff.json");
     await writeFile(handoffPath, JSON.stringify({

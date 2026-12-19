@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  BROWSER_HTTPS_HOSTS,
+  isApprovedBrowserHttpsHost,
   assertRuntimeConfigCurrent,
   browserNamespaceFenceRules,
   buildApprovedGameHostsFile,
@@ -142,7 +142,7 @@ test("isolated HTTPS routes split approved entrance hosts from the APP Proxy gam
     "req", "-x509", "-newkey", "rsa:2048", "-nodes",
     "-keyout", keyPath, "-out", certPath, "-days", "1",
     "-subj", "/CN=tlsn-dummy.test",
-    "-addext", "subjectAltName=DNS:tlsn-dummy.test,DNS:www.dmm.com,DNS:play.games.dmm.com",
+    "-addext", "subjectAltName=DNS:tlsn-dummy.test,DNS:www.dmm.com,DNS:play.games.dmm.com,DNS:p.dmm.com,DNS:osapi.dmm.com,DNS:assets.new.dmm.com",
   ], { encoding: "utf8", timeout: 10_000 });
   assert.equal(certificateResult.status, 0, "OpenSSL must create the disposable HTTPS origin identity");
   const [key, certificate] = await Promise.all([readFile(keyPath), readFile(certPath)]);
@@ -200,7 +200,7 @@ test("isolated HTTPS routes split approved entrance hosts from the APP Proxy gam
     allowLoopbackForTest: true,
     resolver: async (hostname, options) => {
       browserHttpsResolutionHosts.push(hostname);
-      assert.equal(BROWSER_HTTPS_HOSTS.includes(hostname), true);
+      assert.equal(isApprovedBrowserHttpsHost(hostname), true);
       assert.deepEqual(options, { all: true, verbatim: true });
       return [{ address: "127.0.0.1", family: 4 }];
     },
@@ -301,6 +301,11 @@ test("isolated HTTPS routes split approved entrance hosts from the APP Proxy gam
     ["cdnjs.cloudflare.com:8443", "cdnjs.cloudflare.com"],
     ["hermes-play.games.dmm.com:80", "hermes-play.games.dmm.com"],
     ["hermes-play.games.dmm.com.unapproved.test:443", "hermes-play.games.dmm.com.unapproved.test"],
+    ["p.dmm.com:80", "p.dmm.com"],
+    ["assets.new.dmm.com:8443", "assets.new.dmm.com"],
+    ["notdmm.com:443", "notdmm.com"],
+    ["dmm.com.other.test:443", "dmm.com.other.test"],
+    ["dmm.com:443", "dmm.com"],
   ]) {
     const response = await connectThroughProxy(browserPort, authority, hostname, certificate);
     assert.match(response, /HTTP\/1\.1 403 Forbidden/u);
@@ -329,12 +334,19 @@ test("isolated HTTPS routes split approved entrance hosts from the APP Proxy gam
     "www.dmm.com", "play.games.dmm.com", "play.games.dmm.com",
   ]);
 
+  for (const host of ["p.dmm.com", "osapi.dmm.com", "assets.new.dmm.com"]) {
+    const response = await connectThroughProxy(browserPort, host + ":443", host, certificate);
+    assert.match(response, /dummy-ok/u);
+  }
+  assert.equal(appProxyConnections, 0);
+  assert.deepEqual(browserHttpsResolutionHosts.slice(3), ["p.dmm.com", "osapi.dmm.com", "assets.new.dmm.com"]);
+
   const response = await connectThroughProxy(
     browserPort, `tlsn-dummy.test:${originPort}`, "tlsn-dummy.test", certificate,
   );
   assert.match(response, /HTTP\/1\.1 200 OK/u);
   assert.match(response, /dummy-ok/u);
-  assert.equal(originRequests, 4);
+  assert.equal(originRequests, 7);
   const gameRequest = receivedRequests.find((request) => request.includes("Host: tlsn-dummy.test:"));
   assert.match(gameRequest, /^GET \/probe HTTP\/1\.1\r\n/u);
   const originHeaders = Object.fromEntries(gameRequest.split("\r\n").slice(1)
@@ -347,7 +359,7 @@ test("isolated HTTPS routes split approved entrance hosts from the APP Proxy gam
   assert.equal(gameRequest.includes("X-TLSN"), false);
 
   assert.equal(appProxyConnections, 1);
-  assert.equal(originRequests, 4);
+  assert.equal(originRequests, 7);
   assert.equal(resolverCalls, 1);
 
   await sendHostGameEgressCommand(broker.controlPath, directoryToken, "DISABLE");
@@ -362,8 +374,8 @@ test("isolated HTTPS routes split approved entrance hosts from the APP Proxy gam
     sendHostBrowserHttpsEgressCommand(browserHttpsBroker.controlPath, browserHttpsToken, "START"),
     /Approved browser HTTPS egress was not enabled/u,
   );
-  assert.equal(originRequests, 4);
-  assert.equal(browserHttpsResolutionHosts.length, 3);
+  assert.equal(originRequests, 7);
+  assert.equal(browserHttpsResolutionHosts.length, 6);
   await browserRelay.close();
   browserRelay = undefined;
   await appProxyBridge.close();

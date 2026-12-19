@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import {
   BROWSER_GAME_URL,
-  BROWSER_HTTPS_HOSTS,
+  isApprovedBrowserHttpsHost,
   createAppProxyBridge,
   createGameLoopbackRelay,
   createHostBrowserHttpsEgressBroker,
@@ -170,7 +170,7 @@ test("real isolated Chrome loads allowlisted HTTPS, blocks other hosts, and prox
     "basicConstraints=critical,CA:FALSE",
     "keyUsage=critical,digitalSignature,keyEncipherment",
     "extendedKeyUsage=serverAuth",
-    `subjectAltName=DNS:www.dmm.com,DNS:play.games.dmm.com,DNS:artemis.games.dmm.com,DNS:accounts.dmm.com,DNS:osapi.dmm.com,DNS:media.games.dmm.com,DNS:w00g.kancolle-server.com,DNS:cdnjs.cloudflare.com,DNS:hermes-play.games.dmm.com,DNS:${target}`,
+    `subjectAltName=DNS:www.dmm.com,DNS:play.games.dmm.com,DNS:artemis.games.dmm.com,DNS:accounts.dmm.com,DNS:osapi.dmm.com,DNS:p.dmm.com,DNS:assets.new.dmm.com,DNS:media.games.dmm.com,DNS:w00g.kancolle-server.com,DNS:cdnjs.cloudflare.com,DNS:hermes-play.games.dmm.com,DNS:${target}`,
     "",
   ].join("\n"), { mode: 0o600 });
   run("openssl", [
@@ -224,8 +224,9 @@ test("real isolated Chrome loads allowlisted HTTPS, blocks other hosts, and prox
           `<link rel="stylesheet" href="https://w00g.kancolle-server.com/kcscontents/css/import.css">` +
           `<link rel="stylesheet" href="https://cdnjs.cloudflare.com/dummy.css">` +
           `<img src="https://media.games.dmm.com/logo.svg">` +
-          `<script src="https://osapi.dmm.com/gadgets/js/rpc.js?c=1"></script><script>` +
-          `Promise.resolve().then(()=>{if(!window.dummyRpcLoaded)throw Error("rpc");` +
+          `<script src="https://osapi.dmm.com/gadgets/js/rpc.js?c=1"></script>` +
+          `<script src="https://p.dmm.com/dummy.js"></script><script src="https://assets.new.dmm.com/dummy.js"></script><script>` +
+          `Promise.resolve().then(()=>{if(!window.dummyRpcLoaded||!window.dummyPortalLoaded||!window.dummyNewAssetLoaded)throw Error("rpc");` +
           `const css=getComputedStyle(document.documentElement);` +
           `if(css.getPropertyValue("--dummy-kcs-ready").trim()!=="yes"||css.getPropertyValue("--dummy-cdn-ready").trim()!=="yes")throw Error("css");` +
           `return fetch("https://hermes-play.games.dmm.com/", {method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});})` +
@@ -240,10 +241,14 @@ test("real isolated Chrome loads allowlisted HTTPS, blocks other hosts, and prox
         ]));
       } else if (
         (requestHost === "play.games.dmm.com" && requestPath === "/asset.js") ||
-        (requestHost === "osapi.dmm.com" && requestPath === "/gadgets/js/rpc.js?c=1")
+        (requestHost === "osapi.dmm.com" && requestPath === "/gadgets/js/rpc.js?c=1") ||
+        (["p.dmm.com", "assets.new.dmm.com"].includes(requestHost) && requestPath === "/dummy.js")
       ) {
-        const body = Buffer.from(requestHost === "osapi.dmm.com"
-          ? "window.dummyRpcLoaded=true;" : "window.assetLoaded=true;");
+        const body = Buffer.from({
+          "osapi.dmm.com": "window.dummyRpcLoaded=true;",
+          "p.dmm.com": "window.dummyPortalLoaded=true;",
+          "assets.new.dmm.com": "window.dummyNewAssetLoaded=true;",
+        }[requestHost] ?? "window.assetLoaded=true;");
         socket.end(Buffer.concat([
           Buffer.from(`HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`),
           body,
@@ -338,7 +343,7 @@ test("real isolated Chrome loads allowlisted HTTPS, blocks other hosts, and prox
     allowLoopbackForTest: true,
     resolver: async (hostname, options) => {
       browserHttpsResolutionHosts.push(hostname);
-      assert.equal(BROWSER_HTTPS_HOSTS.includes(hostname), true);
+      assert.equal(isApprovedBrowserHttpsHost(hostname), true);
       assert.deepEqual(options, { all: true, verbatim: true });
       return [{ address: "127.0.0.1", family: 4 }];
     },
@@ -462,7 +467,9 @@ test("real isolated Chrome loads allowlisted HTTPS, blocks other hosts, and prox
     .map(({ method }) => method), ["OPTIONS", "POST"]);
   assert.deepEqual(
     [...new Set(browserHttpsResolutionHosts)].sort(),
-    [...BROWSER_HTTPS_HOSTS].sort(),
+    ["www.dmm.com", "play.games.dmm.com", "artemis.games.dmm.com", "accounts.dmm.com",
+      "osapi.dmm.com", "p.dmm.com", "assets.new.dmm.com", "media.games.dmm.com",
+      "hermes-play.games.dmm.com", "cdnjs.cloudflare.com", "w00g.kancolle-server.com"].sort(),
   );
   assert.deepEqual(gameResolutionHosts, [target]);
   const diagnosticsPath = join(diagnostics.directory, "capture-events.jsonl");
@@ -488,6 +495,8 @@ test("real isolated Chrome loads allowlisted HTTPS, blocks other hosts, and prox
     entry.layer === "browser_game_relay" && entry.phase === "first_end"));
   assert.ok(recorded.some((entry) => entry.event === "testplay_game_tunnel" &&
     entry.layer === "host_origin_broker" && entry.phase === "first_end" && entry.side === "upstream"));
+  assert.ok(recorded.some((entry) => entry.event === "testplay_browser_https_denied" &&
+    entry.host === "unapproved.dmm.test" && entry.reason === "host_not_approved"));
   assert.doesNotMatch(JSON.stringify(recorded), /never-store-dummy-game-token|api_token|private=test/u);
   assert.equal(receivedRequests.filter((entry) => entry.host === target &&
     entry.path?.startsWith("/kcsapi/api_get_member/require_info?")).length, 3);

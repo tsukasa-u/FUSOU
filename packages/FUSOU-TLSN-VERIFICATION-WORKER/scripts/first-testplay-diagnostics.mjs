@@ -6,6 +6,7 @@ import { isDiagnosticUtc, projectBrowserDiagnostic } from "./first-testplay-brow
 const RUN_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const MAX_LINES = 2048;
 const MAX_TUNNEL_LINES = 1024;
+const MAX_BROWSER_DENIAL_LINES = 128;
 const MAX_LINE_LENGTH = 16_384;
 const MAX_JOURNAL_BYTES = 1024 * 1024;
 const TRANSPORT_STAGES = new Set([
@@ -134,11 +135,26 @@ export function projectGameTunnelDiagnostic(value) {
   };
 }
 
+const BROWSER_DENIAL_REASONS = new Set([
+  "connect_required", "invalid_authority", "invalid_host", "invalid_port",
+  "host_not_approved", "port_not_approved", "premature_tunnel_data", "route_closed",
+  "dns_failed", "unsafe_resolution", "connect_failed", "tunnel_unavailable",
+  "request_too_large", "request_invalid", "request_rejected", "tunnel_failed",
+]);
+
+export function projectBrowserHttpsDenied(value) {
+  if (value?.event !== "testplay_browser_https_denied" ||
+      typeof value.host !== "string" || !/^[a-z0-9.-]{1,253}$/u.test(value.host) ||
+      !BROWSER_DENIAL_REASONS.has(value.reason)) return null;
+  return { event: value.event, host: value.host, reason: value.reason };
+}
+
 function projectAppLine(line) {
   if (line.startsWith('{"event":"testplay_')) {
     try {
       const structured = JSON.parse(line);
-      return projectBrowserDiagnostic(structured) ?? projectGameTunnelDiagnostic(structured);
+      return projectBrowserDiagnostic(structured) ?? projectGameTunnelDiagnostic(structured) ??
+        projectBrowserHttpsDenied(structured);
     } catch {
       return null;
     }
@@ -247,6 +263,7 @@ export async function createTestplayDiagnostics(configPath, runId) {
   const tunnelEnds = [];
   const browserObserverStates = new Set();
   let omittedTunnelEvents = 0;
+  let omittedBrowserHttpsDenials = 0;
   let lastCaptureEvent = null;
   let lastCaptureState = null;
   let lastFailureReason = null;
@@ -259,6 +276,10 @@ export async function createTestplayDiagnostics(configPath, runId) {
     if (closed || logState !== "complete") return;
     if (event === "testplay_game_tunnel" && (counts[event] ?? 0) >= MAX_TUNNEL_LINES) {
       omittedTunnelEvents += 1;
+      return;
+    }
+    if (event === "testplay_browser_https_denied" && (counts[event] ?? 0) >= MAX_BROWSER_DENIAL_LINES) {
+      omittedBrowserHttpsDenials += 1;
       return;
     }
     if (written >= MAX_LINES) {
@@ -356,6 +377,7 @@ export async function createTestplayDiagnostics(configPath, runId) {
         browserRequests: [...browserRequests.values()],
         tunnelEnds,
         omittedTunnelEvents,
+        omittedBrowserHttpsDenials,
         ...summary,
       }, null, 2)}\n`, { mode: 0o600, flag: "wx", flush: true });
       await rename(temporary, join(directory, "summary.json"));
