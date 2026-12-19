@@ -218,6 +218,7 @@ export interface CacheListenerHandle {
 export interface LoadCacheOptions {
   invokeFn?: (cmd: string) => Promise<unknown>;
   eventTimeoutMs?: number;
+  throwOnTimeout?: boolean;
 }
 
 export interface LoadAllCacheOptions extends LoadCacheOptions {
@@ -363,8 +364,23 @@ export class CacheHydrationCoordinator {
       if (appliedPromise) {
         await Promise.race([
           appliedPromise,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, timeoutMs);
+          new Promise<void>((resolve, reject) => {
+            timer = setTimeout(() => {
+              if (options?.throwOnTimeout) {
+                reject(
+                  new Error(
+                    `Timed out waiting for cache event ${item.event} (${item.cmd})`,
+                  ),
+                );
+              } else {
+                if (import.meta.env.DEV) {
+                  console.warn(
+                    `Timed out waiting for cache event ${item.event} (${item.cmd}); continuing hydration`,
+                  );
+                }
+                resolve();
+              }
+            }, timeoutMs);
           }),
         ]);
       }

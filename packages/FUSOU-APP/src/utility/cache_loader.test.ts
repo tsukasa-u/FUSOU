@@ -156,4 +156,38 @@ describe("CacheHydrationCoordinator", () => {
     await waitPromise;
     expect(readyResolved).toBe(true);
   });
+
+  it("rejects and stops dependent stages when throwOnTimeout is true", async () => {
+    const coordinator = new CacheHydrationCoordinator();
+    const mstShips = CACHE_DATASET_ITEMS.find(
+      (item) => item.cmd === "get_mst_ships",
+    )!;
+    const ships = CACHE_DATASET_ITEMS.find((item) => item.cmd === "get_ships")!;
+
+    const h1 = coordinator.registerListener(mstShips.event);
+    const h2 = coordinator.registerListener(ships.event);
+    h1.markReady();
+    h2.markReady();
+
+    const invoked: string[] = [];
+    const failedKeys: string[] = [];
+
+    await expect(
+      coordinator.loadAllDatasets({
+        onlyRegisteredListeners: true,
+        throwOnTimeout: true,
+        eventTimeoutMs: 30,
+        invokeFn: async (cmd) => {
+          invoked.push(cmd);
+          // Intentionally never call h1.notifyApplied() so Stage 1 times out.
+        },
+        onItemError: (item) => {
+          failedKeys.push(item.dataKey);
+        },
+      }),
+    ).rejects.toThrow(/Timed out waiting for cache event/);
+
+    expect(invoked).toEqual(["get_mst_ships"]);
+    expect(failedKeys).toEqual(["mst_ships"]);
+  });
 });

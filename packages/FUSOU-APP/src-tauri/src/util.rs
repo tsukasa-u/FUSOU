@@ -464,14 +464,6 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
                 }
                 // Persist flag to disk for multi-device consistency only after the token is saved.
                 save_auth_attempt_flag(true, Some(&api_member_id));
-                // If register/refresh just ran on the server (new token differs from previous),
-                // last_login_at was already updated server-side; avoid a duplicate login-ping.
-                let server_touched = current_token
-                    .as_ref()
-                    .is_none_or(|prev| prev.token != dataset_token.token);
-                if server_touched {
-                    GAME_LOGIN_PING_PENDING.store(false, Ordering::SeqCst);
-                }
                 tracing::info!("dataset_token obtained and stored");
             }
         }

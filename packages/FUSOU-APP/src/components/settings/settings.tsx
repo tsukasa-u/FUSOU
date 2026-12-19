@@ -236,6 +236,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
     try {
       await cacheHydrationCoordinator.loadAllDatasets({
         invokeFn: (cmd) => invoke(cmd),
+        throwOnTimeout: true,
         onItemLoaded: (_item, count) => {
           loadedCount = count;
         },
@@ -290,6 +291,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
     try {
       await cacheHydrationCoordinator.loadDataset(item, {
         invokeFn: (cmd) => invoke(cmd),
+        throwOnTimeout: true,
       });
       setSingleLoadResult({
         fields: [

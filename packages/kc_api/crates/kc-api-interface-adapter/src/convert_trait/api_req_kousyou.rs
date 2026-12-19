@@ -5,7 +5,7 @@ use kc_api_interface::remodel::{
 };
 use kc_api_interface::deck_port::DeckPorts;
 use kc_api_interface::ship::Ships;
-use kc_api_interface::slot_item::SlotItems;
+use kc_api_interface::slot_item::{SlotItem, SlotItems};
 
 use kc_api_dto::endpoints::api_req_kousyou::*;
 
@@ -30,8 +30,7 @@ register_trait!(
         createship,
         destroyitem2,
         destroyship,
-        getship,
-        remodel_slot
+        getship
     )
 );
 
@@ -154,11 +153,54 @@ impl TraitForConvert for remodel_slotlist_detail::Res {
     }
 }
 
+// --- remodel_slot: 改修結果の SlotItems キャッシュ反映 ---
+
+impl TraitForConvert for remodel_slot::Res {
+    type Output = EmitData;
+    fn convert(&self) -> Option<Vec<EmitData>> {
+        let api_data = self.api_data.as_ref()?;
+        let mut slot_items = SlotItems::load();
+        let mut changed = false;
+
+        if let Some(after) = &api_data.api_after_slot {
+            slot_items.slot_items.insert(
+                after.api_id,
+                SlotItem {
+                    id: after.api_id,
+                    slotitem_id: after.api_slotitem_id,
+                    locked: after.api_locked,
+                    level: after.api_level,
+                    alv: after.api_alv,
+                },
+            );
+            changed = true;
+        }
+
+        if let Some(used_ids) = &api_data.api_use_slot_id {
+            for id in used_ids {
+                if slot_items.slot_items.remove(id).is_some() {
+                    changed = true;
+                }
+            }
+        }
+
+        if changed {
+            slot_items.restore();
+            Some(vec![EmitData::Set(Set::SlotItems(slot_items))])
+        } else {
+            Some(vec![])
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kc_api_interface::slot_item::SlotItem;
     use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    // Serialize tests that mutate process-global SlotItems and PENDING_DETAIL_REQ.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn sample_detail_res() -> remodel_slotlist_detail::Res {
         serde_json::from_str(
@@ -181,6 +223,7 @@ mod tests {
 
     #[test]
     fn remodel_detail_resolves_master_id_and_level_from_slot_items() {
+        let _guard = TEST_LOCK.lock().unwrap();
         let mut slot_items_map = HashMap::new();
         slot_items_map.insert(
             27805,
@@ -219,6 +262,7 @@ mod tests {
 
     #[test]
     fn remodel_detail_skips_when_slot_instance_missing() {
+        let _guard = TEST_LOCK.lock().unwrap();
         SlotItems {
             slot_items: HashMap::new(),
         }
@@ -233,5 +277,81 @@ mod tests {
         let res = sample_detail_res();
         let emitted = res.convert().expect("should return empty vec");
         assert!(emitted.is_empty());
+    }
+
+    #[test]
+    fn remodel_slot_updates_slot_items_for_subsequent_detail() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let mut slot_items_map = HashMap::new();
+        slot_items_map.insert(
+            27805,
+            SlotItem {
+                id: 27805,
+                slotitem_id: 546,
+                locked: 1,
+                level: 6,
+                alv: None,
+            },
+        );
+        slot_items_map.insert(
+            30001,
+            SlotItem {
+                id: 30001,
+                slotitem_id: 22,
+                locked: 0,
+                level: 0,
+                alv: None,
+            },
+        );
+        SlotItems {
+            slot_items: slot_items_map,
+        }
+        .restore();
+
+        let remodel_res: remodel_slot::Res = serde_json::from_str(
+            r#"{
+                "api_result": 1,
+                "api_result_msg": "成功",
+                "api_data": {
+                    "api_remodel_flag": 1,
+                    "api_remodel_id": [546, 547],
+                    "api_after_material": [1000, 1000, 1000, 1000, 10, 10, 10, 10],
+                    "api_voice_ship_id": 182,
+                    "api_voice_id": 0,
+                    "api_after_slot": {
+                        "api_id": 27805,
+                        "api_slotitem_id": 547,
+                        "api_locked": 1,
+                        "api_level": 0,
+                        "api_alv": null
+                    },
+                    "api_use_slot_id": [30001]
+                }
+            }"#,
+        )
+        .expect("remodel_slot response should deserialize");
+
+        let remodel_emitted = remodel_res.convert().expect("should emit updated SlotItems");
+        assert_eq!(remodel_emitted.len(), 1);
+        assert!(matches!(remodel_emitted[0], EmitData::Set(Set::SlotItems(_))));
+
+        let updated_store = SlotItems::load();
+        assert!(!updated_store.slot_items.contains_key(&30001));
+        assert_eq!(updated_store.slot_items[&27805].slotitem_id, 547);
+        assert_eq!(updated_store.slot_items[&27805].level, 0);
+
+        {
+            let mut q = PENDING_DETAIL_REQ.lock().unwrap();
+            q.clear();
+            q.push_back((27805, 766));
+        }
+        let detail_emitted = sample_detail_res().convert().expect("should emit detail");
+        match &detail_emitted[0] {
+            EmitData::Set(Set::RemodelDetail(detail)) => {
+                assert_eq!(detail.slotitem_master_id, 547);
+                assert_eq!(detail.remodel_level, Some(0));
+            }
+            other => panic!("unexpected emit: {other:?}"),
+        }
     }
 }
