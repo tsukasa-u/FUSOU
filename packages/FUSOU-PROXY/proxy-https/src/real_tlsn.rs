@@ -5065,6 +5065,7 @@ mod tests {
             results: RemoteWorkerResultStore::new(),
             result_verifier: test_result_signature_verifier(),
             response_mode: RemoteWorkerResponseMode::Async,
+            request_gzip: false,
             poll_interval: WORKER_POLL_INTERVAL,
             poll_timeout: WORKER_POLL_TIMEOUT,
         });
@@ -5748,6 +5749,7 @@ mod tests {
                     .expect("valid result signing key registry"),
                 ),
                 response_mode: RemoteWorkerResponseMode::Async,
+                request_gzip: false,
                 poll_interval: WORKER_POLL_INTERVAL,
                 poll_timeout: WORKER_POLL_TIMEOUT,
             });

@@ -573,6 +573,7 @@ async fn run_backend_case(
         results: std::sync::Arc::clone(&results),
         result_verifier: std::sync::Arc::new(verifier),
         response_mode,
+        request_gzip: false,
         poll_interval,
         poll_timeout,
     };
