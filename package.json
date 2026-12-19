@@ -24,6 +24,7 @@
     "tlsn:runtime-config:migration": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-migration.mjs",
     "tlsn:egress:test": "bash scripts/check-testplay-egress.sh",
     "tlsn:release:test": "node scripts/test-tlsn-release.mjs",
+    "tlsn:runtime-config:renew-delegations": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-delegation-renewal.mjs --ensure",
     "tlsn:runtime-config:composition": "node packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/testplay-release-composition.mjs",
     "tlsn:testplay:candidate-preflight": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-preflight.mjs",
     "tlsn:testplay:desktop": "bash packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-desktop.sh",

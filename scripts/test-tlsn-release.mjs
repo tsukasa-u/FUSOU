@@ -14,6 +14,7 @@ const tests = [
   "tlsn-runtime-config-r2-store-test.mjs",
   "tlsn-runtime-config-publisher-readiness-test.mjs",
   "first-testplay-refresh.test.mjs",
+  "first-testplay-delegation-renewal.test.mjs",
   "first-testplay-launch.test.mjs",
   "first-testplay-evidence.test.mjs",
   "first-testplay-profile.test.mjs",

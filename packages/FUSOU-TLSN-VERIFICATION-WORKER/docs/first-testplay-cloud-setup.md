@@ -279,7 +279,44 @@ corepack pnpm tlsn:testplay "$LAUNCH_JSON"
 
 `--check` は既存のAuth session/deviceを読み、Runtime Config候補とNotaryを検査する個別診断です。
 通常コマンドはこれを挟まず、statusで保留operationを解決してから同じv2 scopeの通常更新を
-実行します。Auth CLIの個別 `--prepare`／`--resume`／`--cleanup` は調査・復旧用です。
+実行します。
+
+### 署名委任の自動更新
+
+専用環境の運用用Runtime Config設定に、所有者専用ファイルとして次の管理情報を登録します。
+
+```json
+{
+  "signingDelegationRenewal": {
+    "enabled": true,
+    "bootstrapRootKey": "<承認済みBootstrap root秘密鍵への相対パス>",
+    "signerDeploymentRecord": "<専用Signerの承認済み配備記録への相対パス>"
+  }
+}
+```
+
+相対パスは運用用Runtime Config設定を基準に解決します。鍵と実設定はGit管理外の保護領域に置きます。
+通常起動は試験Authを作る前に3つのroot署名済み委任を照合します。いずれかの残り有効期間が
+15分以内なら、同じ構成digest・同じ用途別鍵で後続の委任を生成します。
+秘密鍵を読む署名処理は外部ネットワークのない名前空間で行います。
+
+専用Signerの稼働版と公開委任を照合し、Release／Freshnessの委任だけを変更した新バージョンを作ります。
+コード・他の結線・実行設定の一致を確認してから100%有効化し、読み戻した新しい版を記録します。
+Manifest委任と次の配備記録は、その読戻し後に運用設定へ反映します。
+同じ委任を引き続き使える場合は署名Workerへの管理通信は発生しません。
+
+単独で更新を実行する入口もあります。
+
+```sh
+corepack pnpm tlsn:runtime-config:renew-delegations "$RUNTIME_CONFIG_JSON"
+```
+
+完了状態は `DELEGATIONS_RENEWED` または `DELEGATIONS_CURRENT` です。
+更新が中断された場合は同じコマンドを再実行し、保存済み後続委任と専用Signerの最新・稼働版を照合します。
+未承認の他バージョンが見つかった場合や、署名済み後続委任の期限も切れたまま設置結果が不明な場合は
+追加の署名・配備を拒否し、記録を保持します。
+委任の契約上限とRuntime Config自体の期限は従来のままです。
+Auth CLIの個別 `--prepare`／`--resume`／`--cleanup` は調査・復旧用です。
 リモート処理の応答が不明な場合、別ユーザー・端末を作らず、同じprofileの保護済みpending
 記録から `--resume` します。
 

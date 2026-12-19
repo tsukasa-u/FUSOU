@@ -9982,3 +9982,16 @@ R2から再取得した。Presentation 181,262 Bと外側Result 230,371 Bは保�
 - 後続CI #168ではNode／Rust jobは成功。Proxy jobの別プロセスNotary試験がMPC設定中に
   30秒で時間切れとなった。失敗ジョブの再実行要求は連携の権限でHTTP 403だった。
   CI #167の採用成果物と、後続ランチャーへのCIを区別する。
+
+## 署名委任の期限切れによる通常起動停止と自動更新 — 2026-12-19 JST
+
+ユーザーのrun `09fea56d-0e3c-4c2e-8456-c7a1fabf8251` は、3委任の期限が
+09:27 JSTに切れていたため、試験Auth作成前のManifest署名照合で停止した。
+active-runは残っていない。a109の選択、WASM、Notary台帳に変更はない。
+
+専用環境に所有者専用の自動更新設定を登録し、通常起動の署名preflightから参照する。
+Manifest generation 10、Release／Freshness generation 9を署名し、新しい専用Signer version
+`f5c65f4a-b025-4595-a854-8c615f8838a2` を配備・読戻しした。
+委任期限は2026-12-20 15:15:48 JST。単独更新の再実行は `DELEGATIONS_CURRENT` で終了した。
+変更後のコードでは、オフライン署名準備を専用ネットワーク名前空間で実行する。
+再実行時の署名済み資料の読戻しをこの名前空間でも確認した。

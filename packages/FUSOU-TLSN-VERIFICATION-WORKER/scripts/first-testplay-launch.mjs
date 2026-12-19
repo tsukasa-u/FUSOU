@@ -22,7 +22,8 @@ import {
 import {
   createTestplayDiagnostics, projectGameTunnelDiagnostic, summarizeTestplayOriginJournal,
 } from "./first-testplay-diagnostics.mjs";
-import { refreshRuntimeConfig, verifyFirstTestplaySigningDelegations } from "./first-testplay-refresh.mjs";
+import { refreshRuntimeConfig } from "./first-testplay-refresh.mjs";
+import { ensureFirstTestplaySigningDelegations } from "./first-testplay-delegation-renewal.mjs";
 import { checkNotaryOperationalPreflight } from "./notary-operational-preflight.mjs";
 import {
   BROWSER_GAME_URL,
@@ -1460,7 +1461,8 @@ export async function launchTestplayOneCommand(configPath, testDependencies = {}
       const config = await readJson(path, "testplay launch configuration", { privateFile: true });
       const operatorConfig = resolve(dirname(path), pathInput(config.runtimeConfig, "Runtime Config refresh"));
       try {
-        await verifyFirstTestplaySigningDelegations(operatorConfig);
+        const result = await ensureFirstTestplaySigningDelegations(operatorConfig);
+        console.log(JSON.stringify({ event: "testplay_signing_delegations_verified", ...result }));
       } catch (error) {
         throw new Error(`Runtime Config signing preflight failed before preparing trial Auth: ${error.message}`, { cause: error });
       }
