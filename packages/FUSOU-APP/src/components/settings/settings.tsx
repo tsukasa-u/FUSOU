@@ -4,6 +4,11 @@ import { AlertMessage } from "ui";
 import { t } from "../../utility/i18n";
 import { isTauri } from "../../utility/tauri";
 import {
+  CACHE_DATASET_ITEMS,
+  cacheHydrationCoordinator,
+  type CacheDatasetItem,
+} from "../../utility/cache_loader";
+import {
   ActionSummaryGrid,
   COMPACT_ROW_BUTTON_SIZE_CLASS,
   CONFIRM_BUTTON_SIZE_CLASS,
@@ -27,123 +32,19 @@ type SessionHealth = {
   reason?: string | null;
 };
 
-interface DataLoaderItem {
-  id: string;
-  cmd: string;
-  label: string;
-  dataKey: string;
-  endpoint: string;
-}
-
-// IMPORTANT: Load All relies on exact API dependency order (get_data -> member APIs).
-const DATA_LOADER_ITEMS: readonly DataLoaderItem[] = [
-  {
-    id: "load_mst_ships",
-    cmd: "get_mst_ships",
-    label: "Master Ships",
-    dataKey: "mst_ships",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-  {
-    id: "load_mst_slot_items",
-    cmd: "get_mst_slot_items",
-    label: "Master Slot Items",
-    dataKey: "mst_slot_items",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-  {
-    id: "load_mst_equip_exslot_ships",
-    cmd: "get_mst_equip_exslot_ships",
-    label: "Master Exslot Ships",
-    dataKey: "mst_equip_exslot_ships",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-  {
-    id: "load_mst_slotitem_equip_types",
-    cmd: "get_mst_slotitem_equip_types",
-    label: "Master Equip Types",
-    dataKey: "mst_slotitem_equip_types",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-  {
-    id: "load_mst_equip_ships",
-    cmd: "get_mst_equip_ships",
-    label: "Master Equip Ships",
-    dataKey: "mst_equip_ships",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-  {
-    id: "load_mst_stypes",
-    cmd: "get_mst_stypes",
-    label: "Master Ship Types",
-    dataKey: "mst_stypes",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-  {
-    id: "load_mst_useitems",
-    cmd: "get_mst_useitems",
-    label: "Master Use Items",
-    dataKey: "mst_useitems",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-  {
-    id: "load_mst_useitem_metas",
-    cmd: "get_mst_useitem_metas",
-    label: "Master Use Item Meta",
-    dataKey: "mst_useitem_metas",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-  {
-    id: "load_slot_items",
-    cmd: "get_slot_items",
-    label: "Owned Slot Items",
-    dataKey: "slot_items",
-    endpoint: "/kcsapi/api_get_member/require_info",
-  },
-  {
-    id: "load_use_items",
-    cmd: "get_use_items",
-    label: "Owned Use Items",
-    dataKey: "use_items",
-    endpoint: "/kcsapi/api_get_member/useitem",
-  },
-  {
-    id: "load_pay_items",
-    cmd: "get_pay_items",
-    label: "Owned Pay Items",
-    dataKey: "pay_items",
-    endpoint: "/kcsapi/api_get_member/payitem",
-  },
-  {
-    id: "load_quests",
-    cmd: "get_quests",
-    label: "Quest List",
-    dataKey: "quests",
-    endpoint: "/kcsapi/api_get_member/questlist",
-  },
-  {
-    id: "load_n_docks",
-    cmd: "get_n_docks",
-    label: "Repair Docks",
-    dataKey: "n_docks",
-    endpoint: "/kcsapi/api_get_member/ndock",
-  },
-  {
-    id: "load_mst_missions",
-    cmd: "get_mst_missions",
-    label: "Master Missions",
-    dataKey: "mst_missions",
-    endpoint: "/kcsapi/api_start2/get_data",
-  },
-];
+// IMPORTANT: Load All relies on exact API dependency order (masters -> owned items -> owned ships -> compositions).
+const DATA_LOADER_ITEMS: readonly CacheDatasetItem[] = CACHE_DATASET_ITEMS;
 
 export interface SettingsComponentProps {
   configPreview?: ConfigEditorPreviewProps;
   mode?: "app" | "start";
+  isProxyRunning?: boolean;
 }
 
 export function SettingsComponent(props: SettingsComponentProps = {}) {
   const isStartMode = () => props.mode === "start";
+  const isCacheLoaderUnavailable = () =>
+    isStartMode() && !props.isProxyRunning;
   const [sessionHealth, setSessionHealth] = createSignal<SessionHealth | null>(
     null,
   );
@@ -331,13 +232,20 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
     if (!requireDesktopRuntime("Cached data", setLoadAllResult)) return;
     setLoadingDataKey("all");
     let loadedCount = 0;
-    let currentDataKey = "";
+    let failedDataKey = "";
     try {
-      for (const item of DATA_LOADER_ITEMS) {
-        currentDataKey = item.dataKey;
-        await invoke(item.cmd);
-        loadedCount += 1;
-      }
+      await cacheHydrationCoordinator.loadAllDatasets({
+        invokeFn: (cmd) => invoke(cmd),
+        throwOnTimeout: true,
+        onItemLoaded: (_item, count) => {
+          loadedCount = count;
+        },
+        onItemError: (item) => {
+          if (!failedDataKey) {
+            failedDataKey = item.dataKey;
+          }
+        },
+      });
       setLoadAllResult({
         fields: [
           { label: "Result", value: "Loaded", tone: "success" },
@@ -346,7 +254,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
             value: `${loadedCount} / ${DATA_LOADER_ITEMS.length}`,
             mono: true,
           },
-          { label: "Order", value: "Dependency" },
+          { label: "Order", value: "Staged" },
           { label: "Updated", value: formatActionTime(), mono: true },
         ],
       });
@@ -362,7 +270,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
           },
           {
             label: "Failed At",
-            value: currentDataKey || "unknown",
+            value: failedDataKey || "unknown",
             mono: true,
             truncate: true,
           },
@@ -374,14 +282,17 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
     }
   };
 
-  const handleLoadSingleData = async (item: DataLoaderItem) => {
+  const handleLoadSingleData = async (item: CacheDatasetItem) => {
     setSingleLoadResult(null);
     if (!requireDesktopRuntime(item.dataKey, setSingleLoadResult)) {
       return;
     }
     setLoadingDataKey(item.cmd);
     try {
-      await invoke(item.cmd);
+      await cacheHydrationCoordinator.loadDataset(item, {
+        invokeFn: (cmd) => invoke(cmd),
+        throwOnTimeout: true,
+      });
       setSingleLoadResult({
         fields: [
           { label: "Result", value: "Loaded", tone: "success" },
@@ -724,7 +635,7 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
             <h2 class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
               {t("settings.cached_data_section")}
             </h2>
-            <Show when={isStartMode()}>
+            <Show when={isCacheLoaderUnavailable()}>
               <span class="badge badge-xs badge-ghost">
                 {t("common.available_after_launch")}
               </span>
@@ -744,7 +655,9 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                 <button
                   type="button"
                   class={`btn btn-primary enabled:border-primary-content ${SETTING_ROW_BUTTON_SIZE_CLASS}`}
-                  disabled={isStartMode() || loadingDataKey() !== null}
+                  disabled={
+                    isCacheLoaderUnavailable() || loadingDataKey() !== null
+                  }
                   onClick={handleLoadAllData}
                 >
                   <Show when={loadingDataKey() === "all"}>
@@ -800,7 +713,10 @@ export function SettingsComponent(props: SettingsComponentProps = {}) {
                         <button
                           type="button"
                           class={`btn btn-secondary enabled:border-secondary-content ${COMPACT_ROW_BUTTON_SIZE_CLASS}`}
-                          disabled={isStartMode() || loadingDataKey() !== null}
+                          disabled={
+                            isCacheLoaderUnavailable() ||
+                            loadingDataKey() !== null
+                          }
                           onClick={() => handleLoadSingleData(item)}
                         >
                           <Show when={loadingDataKey() === item.cmd}>

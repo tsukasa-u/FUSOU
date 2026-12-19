@@ -53,6 +53,8 @@ pub struct Ship {
     pub sally_area: Option<i64>,
     pub sortie_tag_id: Option<i64>,
     pub sp_effect_items: Option<SpEffectItems>,
+    #[ts(optional)]
+    pub locked: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -138,6 +140,7 @@ impl Ships {
                     &mut existing.sp_effect_items,
                     ship.sp_effect_items.as_ref(),
                 );
+                existing.locked = ship.locked.or(existing.locked);
             } else {
                 ship_map.ships.insert(*key, ship.clone());
             }

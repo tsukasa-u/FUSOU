@@ -2,12 +2,17 @@ import {
   useMaterials,
   useMstUseItemMetas,
   useMstUseItems,
+  useSlotItems,
+  useUseItems,
 } from "../../utility/provider.tsx";
 
 import { createMemo, For, Show } from "solid-js";
 import { ComponentItemModal, EmptyValue } from "ui";
 import "../../css/divider.css";
-import { buildUseItemNameMap } from "../../utility/item_shelves.ts";
+import {
+  buildOwnedItemNumbers,
+  buildUseItemNameMap,
+} from "../../utility/item_shelves.ts";
 import {
   createConfigDisclosure,
   useUiConfig,
@@ -24,12 +29,22 @@ export function MaterialsComponent() {
     () => uiConfig.fleet_tab.open_materials,
   );
   const [materials] = useMaterials();
+  const [useItems] = useUseItems();
+  const [slotItems] = useSlotItems();
   const [mstUseItems] = useMstUseItems();
   const [mstUseItemMetas] = useMstUseItemMetas();
 
   const materialEntries = createMemo(() => Object.values(materials.materials));
   const itemNames = createMemo(() =>
     buildUseItemNameMap(mstUseItems, mstUseItemMetas),
+  );
+  const ownedUseItemIds = createMemo(() =>
+    buildOwnedItemNumbers(
+      useItems,
+      materials,
+      typeof materials.furniture_coin === "number" ? [44] : [],
+      slotItems,
+    ),
   );
 
   const show_materials = () => {
@@ -67,6 +82,7 @@ export function MaterialsComponent() {
                               }
                               description=""
                               itemNames={itemNames()}
+                              ownedUseItemIds={ownedUseItemIds()}
                               count={material ?? undefined}
                               size="xs"
                             />

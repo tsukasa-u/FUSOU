@@ -34,6 +34,9 @@ export function ItemsComponent() {
   const [isPurchasedOpen, onTogglePurchased] = createConfigDisclosure(
     () => uiConfig.items.open_purchased,
   );
+  const [isResourcesOpen, onToggleResources] = createConfigDisclosure(
+    () => uiConfig.items.open_resources,
+  );
   const [isFurnitureOpen, onToggleFurniture] = createConfigDisclosure(
     () => uiConfig.items.open_furniture,
   );
@@ -84,6 +87,7 @@ export function ItemsComponent() {
   const normalItems = createMemo(() => filterList(shelves().normal));
   const specialItems = createMemo(() => filterList(shelves().special));
   const purchasedItems = createMemo(() => filterList(shelves().purchased));
+  const resourceItems = createMemo(() => filterList(shelves().resources));
   const furnitureItems = createMemo(() => filterList(shelves().furniture));
   const purchasedPayItems = createMemo(() =>
     shelves()
@@ -96,6 +100,7 @@ export function ItemsComponent() {
       shelves().normal.length +
       shelves().special.length +
       shelves().purchased.length +
+      shelves().resources.length +
       shelves().furniture.length,
   );
 
@@ -104,6 +109,7 @@ export function ItemsComponent() {
       normalItems().length +
       specialItems().length +
       purchasedItems().length +
+      resourceItems().length +
       furnitureItems().length,
   );
 
@@ -236,6 +242,13 @@ export function ItemsComponent() {
                 () => uiConfig.items.show_purchased,
                 isPurchasedOpen,
                 onTogglePurchased,
+              )}
+              {renderShelf(
+                () => t("items.resources"),
+                resourceItems,
+                () => uiConfig.items.show_resources,
+                isResourcesOpen,
+                onToggleResources,
               )}
               {renderShelf(
                 () => t("items.furniture"),

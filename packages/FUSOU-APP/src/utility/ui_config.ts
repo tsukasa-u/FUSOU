@@ -53,6 +53,8 @@ export interface UiConfigState {
     open_special: boolean;
     show_purchased: boolean;
     open_purchased: boolean;
+    show_resources: boolean;
+    open_resources: boolean;
     show_furniture: boolean;
     open_furniture: boolean;
   };
@@ -113,6 +115,8 @@ export function createDefaultUiConfig(): UiConfigState {
       open_special: true,
       show_purchased: true,
       open_purchased: true,
+      show_resources: true,
+      open_resources: true,
       show_furniture: true,
       open_furniture: true,
     },
@@ -329,6 +333,16 @@ export function parseUiConfigValues(
         values,
         "app.ui.items.open_purchased",
         base.items.open_purchased,
+      ),
+      show_resources: boolFromMap(
+        values,
+        "app.ui.items.show_resources",
+        base.items.show_resources,
+      ),
+      open_resources: boolFromMap(
+        values,
+        "app.ui.items.open_resources",
+        base.items.open_resources,
       ),
       show_furniture: boolFromMap(
         values,

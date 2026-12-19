@@ -30,7 +30,7 @@ const class_size = {
     proficiency_onslot_h: "h-[10px]",
     proficiency_onslot_mt: "mt-0.5",
     proficiency_onslot_pl: "pl-1.5",
-    badge_size: "badge-xs",
+    badge_size: "size-4 text-[10px]",
   },
   sm: {
     onslot_text: "text-sm",
@@ -39,7 +39,7 @@ const class_size = {
     proficiency_onslot_h: "h-[11.5px]",
     proficiency_onslot_mt: "mt-0.5",
     proficiency_onslot_pl: "pl-2",
-    badge_size: "badge-sm",
+    badge_size: "size-4 text-[10px]",
   },
   md: {
     onslot_text: "text-base",
@@ -48,7 +48,7 @@ const class_size = {
     proficiency_onslot_h: "h-[13px]",
     proficiency_onslot_mt: "mt-0.5",
     proficiency_onslot_pl: "pl-2.5",
-    badge_size: "badge-md",
+    badge_size: "size-4 text-[11px]",
   },
   lg: {
     onslot_text: "text-lg",
@@ -57,7 +57,7 @@ const class_size = {
     proficiency_onslot_h: "h-[15.5px]",
     proficiency_onslot_mt: "mt-0.5",
     proficiency_onslot_pl: "pl-3",
-    badge_size: "badge-lg",
+    badge_size: "size-[18px] text-[11px]",
   },
   xl: {
     onslot_text: "text-xl",
@@ -66,7 +66,7 @@ const class_size = {
     proficiency_onslot_h: "h-5",
     proficiency_onslot_mt: "mt-0.5",
     proficiency_onslot_pl: "pl-4",
-    badge_size: "badge-xl",
+    badge_size: "size-5 text-xs",
   },
 };
 
@@ -137,6 +137,7 @@ export const ComponentEquipment: Component<ComponentEquipmentProps> = (
           class_size[props.size].name_text,
           class_size[props.size].name_h,
         ].join(" ")}
+        title={props.mst_slot_item.name || undefined}
       >
         {props.mst_slot_item.name ?? "Unknown"}
       </div>
@@ -149,11 +150,23 @@ export const ComponentEquipment: Component<ComponentEquipmentProps> = (
       !props.empty_flag ? (
       <div
         class={[
-          "badge badge-ghost w-0 rounded-full grid place-content-center text-accent",
+          "equip-level-indicator relative inline-flex items-center justify-center p-0 overflow-visible text-accent font-mono font-bold leading-none select-none",
           class_size[props.size].badge_size,
         ].join(" ")}
       >
-        {props.slot_item.level === 10 ? "★" : props.slot_item.level}
+        <svg
+          viewBox="0 0 100 100"
+          class="absolute inset-0 h-full w-full pointer-events-none"
+          aria-hidden="true"
+        >
+          <path
+            d="M 50 0 Q 65 35 100 50 Q 65 65 50 100 Q 35 65 0 50 Q 35 35 50 0 Z"
+            fill="var(--equip-level-bg, var(--color-base-100))"
+          />
+        </svg>
+        <span class="relative z-[1] leading-none">
+          {props.slot_item.level === 10 ? "★" : props.slot_item.level}
+        </span>
       </div>
     ) : null;
   };
@@ -190,7 +203,9 @@ export const ComponentEquipment: Component<ComponentEquipmentProps> = (
               : undefined
           }
         >
-          <span class="indicator-item">{levelTemplate()}</span>
+          <span class="indicator-item [--indicator-x:40%] [--indicator-y:-35%]">
+            {levelTemplate()}
+          </span>
           <IconEquipment
             category_number={props.mst_slot_item?.type[1] ?? 0}
             icon_number={props.mst_slot_item?.type[3] ?? 0}

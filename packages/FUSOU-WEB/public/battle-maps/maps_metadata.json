@@ -91,6 +91,20 @@
     "dataUrl": "/battle-maps/3-2/data.json"
   },
   {
+    "key": "3-3",
+    "areaId": 3,
+    "infoNo": 3,
+    "suffix": "03",
+    "dataUrl": "/battle-maps/3-3/data.json"
+  },
+  {
+    "key": "3-4",
+    "areaId": 3,
+    "infoNo": 4,
+    "suffix": "04",
+    "dataUrl": "/battle-maps/3-4/data.json"
+  },
+  {
     "key": "3-5",
     "areaId": 3,
     "infoNo": 5,

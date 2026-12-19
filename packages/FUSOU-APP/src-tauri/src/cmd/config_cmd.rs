@@ -415,6 +415,14 @@ const EDITABLE_CONFIG_SPECS: &[ConfigKeySpec] = &[
         requires_restart: false,
     },
     ConfigKeySpec {
+        key: "app.ui.items.show_resources",
+        requires_restart: false,
+    },
+    ConfigKeySpec {
+        key: "app.ui.items.open_resources",
+        requires_restart: false,
+    },
+    ConfigKeySpec {
         key: "app.ui.items.show_furniture",
         requires_restart: false,
     },

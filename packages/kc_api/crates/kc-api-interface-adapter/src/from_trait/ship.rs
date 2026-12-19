@@ -56,6 +56,7 @@ impl From<kcapi_main::api_port::port::ApiShip> for InterfaceWrapper<Ship> {
             sp_effect_items: ship
                 .api_sp_effect_items
                 .map(|items| InterfaceWrapper::<SpEffectItems>::from(items).unwrap()),
+            locked: Some(ship.api_locked),
         })
     }
 }
@@ -180,6 +181,7 @@ impl From<kcapi_main::api_req_hokyu::charge::ApiData> for InterfaceWrapper<Ships
                     sally_area: None,
                     sortie_tag_id: None,
                     sp_effect_items: None,
+                    locked: None,
                 },
             );
         }

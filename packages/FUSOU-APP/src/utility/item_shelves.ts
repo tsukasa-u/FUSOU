@@ -7,7 +7,12 @@ import {
   material_icon_number_by_index,
 } from "../components/ui/icons/material_data";
 
-export type ItemShelfKind = "normal" | "special" | "purchased" | "furniture";
+export type ItemShelfKind =
+  | "normal"
+  | "special"
+  | "purchased"
+  | "resources"
+  | "furniture";
 
 export type ItemViewEntry = {
   key: string;
@@ -28,6 +33,7 @@ export type ItemShelvesData = {
   normal: ItemViewEntry[];
   special: ItemViewEntry[];
   purchased: ItemViewEntry[];
+  resources: ItemViewEntry[];
   furniture: ItemViewEntry[];
 };
 
@@ -146,6 +152,7 @@ function getSlotItemBackedUseItemCounts(
 
 export function classifyUseItemShelf(useItemId: number): ItemShelfKind {
   if (PURCHASED_USEITEM_IDS.has(useItemId)) return "purchased";
+  if (RESOURCE_MATERIAL_IDS.has(useItemId)) return "resources";
   if (FURNITURE_STORE_USEITEM_IDS.has(useItemId)) return "furniture";
   const tableId = item_list[useItemId]?.[1];
   return tableId === 2 || tableId === 6 ? "special" : "normal";
@@ -240,6 +247,7 @@ export function buildItemShelves(
   const normal: ItemViewEntry[] = [];
   const special: ItemViewEntry[] = [];
   const purchased: ItemViewEntry[] = [];
+  const resources: ItemViewEntry[] = [];
   const furniture: ItemViewEntry[] = [];
 
   const useItemCounts = new Map<number, number>();
@@ -336,6 +344,46 @@ export function buildItemShelves(
     });
   }
 
+  const resourceCounts = new Map<number, number>();
+  for (const item of Object.values(input.useItems.use_items)) {
+    if (!item || !RESOURCE_MATERIAL_IDS.has(item.id)) continue;
+    resourceCounts.set(item.id, item.count);
+  }
+  for (const [index, itemNumber] of Object.entries(
+    material_icon_number_by_index,
+  )) {
+    if (!RESOURCE_MATERIAL_IDS.has(itemNumber)) continue;
+    const count = input.materials?.materials[Number(index)];
+    if (count !== undefined && count !== null) {
+      resourceCounts.set(itemNumber, count);
+    }
+  }
+  for (const [resourceId, count] of resourceCounts) {
+    const meta = input.mstUseItemMetas.mst_use_item_metas[resourceId];
+    const mst = input.mstUseItems.mst_use_items[resourceId];
+
+    resources.push({
+      key: `use-${resourceId}`,
+      id: resourceId,
+      shelf: "resources",
+      iconNumber: resourceId,
+      name:
+        (
+          meta?.name ||
+          mst?.name ||
+          material_icon_name_by_number[resourceId] ||
+          ""
+        ).trim() || `Item #${resourceId}`,
+      description: joinUseItemDescription(meta?.description),
+      count,
+      usable: false,
+      price: meta?.price ?? 0,
+      category: meta?.category ?? 0,
+      usetype: meta?.usetype ?? 0,
+      isPayItem: false,
+    });
+  }
+
   if (input.furnitureCoin !== undefined && input.furnitureCoin !== null) {
     const meta =
       input.mstUseItemMetas.mst_use_item_metas[FURNITURE_COIN_USEITEM_ID];
@@ -359,10 +407,11 @@ export function buildItemShelves(
 
   normal.sort((a, b) => a.id - b.id);
   special.sort((a, b) => a.id - b.id);
+  resources.sort((a, b) => a.id - b.id);
   furniture.sort((a, b) => a.id - b.id);
   purchased.sort(
     (a, b) => Number(b.isPayItem) - Number(a.isPayItem) || a.id - b.id,
   );
 
-  return { normal, special, purchased, furniture };
+  return { normal, special, purchased, resources, furniture };
 }

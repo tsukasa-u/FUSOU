@@ -236,7 +236,7 @@ export const ComponentItemModal: Component<ComponentItemModalProps> = (
             <section class="mt-4">
               <h4 class="text-sm font-semibold">Item placement</h4>
 
-              <div class="mt-3 w-full max-w-[360px] space-y-3">
+              <div class="mt-3 w-full max-w-[384px] space-y-3">
                 <div class="flex w-full flex-wrap items-start gap-2">
                   <section class="w-fit shrink-0">
                     <ItemStorageShelfTitle name="Regular items" tableId={1} />
@@ -308,7 +308,7 @@ export const ComponentItemModal: Component<ComponentItemModalProps> = (
                         name="Resource shelf"
                         tableId={4}
                       />
-                      <div class="mt-1">
+                      <div class="mt-1 flex items-center gap-1.5">
                         <ItemStorageShelf
                           name="Resource shelf"
                           tableId={4}
@@ -322,6 +322,14 @@ export const ComponentItemModal: Component<ComponentItemModalProps> = (
                           itemNames={props.itemNames}
                           ownedUseItemIds={ownedUseItemIds()}
                         />
+                        <div class="flex flex-col gap-0.5 text-[11px] leading-tight whitespace-nowrap">
+                          <span>{props.itemNames?.[31] ?? "燃料"}</span>
+                          <span>{props.itemNames?.[32] ?? "弾薬"}</span>
+                          <span>{props.itemNames?.[33] ?? "鋼材"}</span>
+                          <span>
+                            {props.itemNames?.[34] ?? "ボーキサイト"}
+                          </span>
+                        </div>
                       </div>
                     </section>
 

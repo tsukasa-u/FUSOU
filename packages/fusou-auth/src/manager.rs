@@ -1241,6 +1241,62 @@ impl<S: Storage> AuthManager<S> {
             token
         })
     }
+
+    /// /v2/login-ping を呼び出して、FUSOU-APP 経由のゲーム最終ログイン日時を記録する。
+    /// 認証には既存の署名済み dataset_token のみを使用し、生の api_member_id は送信しない。
+    pub async fn send_login_ping_v2(&self, dataset_token: &str) -> Result<(), AuthError> {
+        let token = dataset_token.trim();
+        if token.is_empty() {
+            return Err(AuthError::Other("dataset_token is empty".to_string()));
+        }
+
+        let refresh_endpoint = configs::get_user_configs_for_app()
+            .auth
+            .get_anonymous_sync_v2_refresh_endpoint()
+            .ok_or_else(|| {
+                AuthError::Other("anonymous_sync_v2_refresh_endpoint not configured".to_string())
+            })?;
+        let endpoint = derive_anonymous_sync_v2_login_ping_endpoint(&refresh_endpoint)
+            .ok_or_else(|| {
+                AuthError::Other(
+                    "failed to derive anonymous_sync_v2 login-ping endpoint".to_string(),
+                )
+            })?;
+
+        let resp = self
+            .client
+            .post(&endpoint)
+            .header("X-Dataset-Token", token)
+            .json(&serde_json::json!({}))
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            tracing::warn!(
+                status = %status,
+                body = %masked_error_payload(&text),
+                "anonymous-sync v2 login-ping failed"
+            );
+            return Err(AuthError::Other(format!(
+                "anonymous-sync v2 login-ping failed: status {status}"
+            )));
+        }
+
+        tracing::debug!("anonymous-sync v2 login-ping recorded");
+        Ok(())
+    }
+}
+
+fn derive_anonymous_sync_v2_login_ping_endpoint(refresh_endpoint: &str) -> Option<String> {
+    let trimmed = refresh_endpoint.trim().trim_end_matches('/');
+    let prefix = trimmed.strip_suffix("/refresh")?;
+    if prefix.is_empty() {
+        return None;
+    }
+    Some(format!("{prefix}/login-ping"))
 }
 
 /// api_member_id を厳格検証する。KC は 10 桁前後の整数を返すため、
@@ -1683,5 +1739,29 @@ mod tests {
             Some(dataset_id.as_str())
         );
         assert_eq!(fallback_resolved.token, "signed-dataset-jwt");
+    }
+
+    #[test]
+    fn derive_login_ping_endpoint_from_refresh_url() {
+        assert_eq!(
+            derive_anonymous_sync_v2_login_ping_endpoint(
+                "https://fusou.dev/api/auth/anonymous-sync/v2/refresh"
+            ),
+            Some("https://fusou.dev/api/auth/anonymous-sync/v2/login-ping".to_string())
+        );
+        assert_eq!(
+            derive_anonymous_sync_v2_login_ping_endpoint(
+                "http://localhost:4321/api/auth/anonymous-sync/v2/refresh/"
+            ),
+            Some("http://localhost:4321/api/auth/anonymous-sync/v2/login-ping".to_string())
+        );
+        assert_eq!(
+            derive_anonymous_sync_v2_login_ping_endpoint("/refresh"),
+            None
+        );
+        assert_eq!(
+            derive_anonymous_sync_v2_login_ping_endpoint("https://fusou.dev/api/other"),
+            None
+        );
     }
 }

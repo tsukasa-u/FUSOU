@@ -322,6 +322,7 @@ mod tests {
             sally_area: None,
             sortie_tag_id: None,
             sp_effect_items: None,
+            locked: None,
         };
         let make_use_item = |id| InterfaceUseItem {
             id,

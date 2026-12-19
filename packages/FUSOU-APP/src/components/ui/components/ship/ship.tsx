@@ -51,6 +51,7 @@ export const ComponentShip: Component<ComponentShipProps> = (props) => {
             class_size[props.size].name_text,
             class_size[props.size].name_h,
           ].join(" ")}
+          title={mst_ship().name || undefined}
         >
           {mst_ship().name ?? "Unknown"}
         </div>

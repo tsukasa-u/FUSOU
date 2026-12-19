@@ -192,17 +192,22 @@ export function StartPage(props: StartProps = {}) {
 
     setIsLaunching(true);
 
-    let launchSucceeded = false;
+    const shouldOpenApp = options["open_app"] !== 0;
+    if (shouldOpenApp) {
+      navigateTo("/app", navigate);
+    }
+
     try {
       await invoke("launch_with_options", { options });
-      launchSucceeded = true;
     } catch (err) {
       console.error("Failed to launch with options:", err);
-    } finally {
+      if (shouldOpenApp) {
+        navigateTo("/start", navigate);
+      }
       setIsLaunching(false);
     }
-    if (launchSucceeded && options["open_app"] !== 0) {
-      navigateTo("/app", navigate);
+    if (!shouldOpenApp) {
+      setIsLaunching(false);
     }
   };
 
@@ -468,7 +473,10 @@ export function StartPage(props: StartProps = {}) {
       <Show when={activeTab() === "settings"}>
         <div class="block">
           <div class="pt-0 pb-0 pl-0 bg-base-100">
-            <SettingsComponent mode="start" />
+            <SettingsComponent
+              mode="start"
+              isProxyRunning={isProxyStackRunning()}
+            />
           </div>
         </div>
       </Show>

@@ -16,6 +16,14 @@
       var(--color-base-100)
     );
   }
+
+  .table_hover:hover:not(.table_actived) .equip-level-indicator {
+    --equip-level-bg: color-mix(
+      in oklch,
+      var(--color-base-content) 10%,
+      var(--color-base-100)
+    );
+  }
 }
 
 .table_hover:hover:not(.table_actived) {
@@ -30,6 +38,14 @@
 .table_hover:hover:not(.table_actived) > th.sticky.bg-base-100,
 .table_hover:hover:not(.table_actived) > td.sticky.bg-base-100 {
   background-color: color-mix(
+    in oklch,
+    var(--color-base-content) 10%,
+    var(--color-base-100)
+  );
+}
+
+.table_hover:hover:not(.table_actived) .equip-level-indicator {
+  --equip-level-bg: color-mix(
     in oklch,
     var(--color-base-content) 10%,
     var(--color-base-100)

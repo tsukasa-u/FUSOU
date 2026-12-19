@@ -161,6 +161,9 @@ describe("anonymous-sync v2 endpoints", () => {
     mockRpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
       if (name === "rpc_register_user_device") return { data: deviceId, error: null };
       if (name === "rpc_register_public_id") return { data: publicId, error: null };
+      if (name === "rpc_touch_member_login") {
+        return { data: "2026-12-19T05:30:00.000Z", error: null };
+      }
       if ("p_bucket_key" in args) return { data: true, error: null };
       throw new Error(`unexpected RPC: ${name}`);
     });
@@ -691,5 +694,116 @@ describe("anonymous-sync v2 endpoints", () => {
       userId: "web-user",
     });
     vi.unstubAllGlobals();
+  });
+
+  it("records last_login_at on POST /anonymous-sync/v2/login-ping with body dataset_token", async () => {
+    const deviceId = "44444444-4444-4444-8444-444444444444";
+    const recordedAt = "2026-12-18T01:30:00.000Z";
+    mockValidateDatasetTokenWithConstraints.mockResolvedValueOnce({
+      ok: true,
+      token: {
+        dataset_id: publicId,
+        user_id: "anon-user",
+        device_id: deviceId,
+      },
+    });
+    mockRpc.mockImplementation(async (name: string) => {
+      if (name === "rpc_touch_member_login") {
+        return { data: recordedAt, error: null };
+      }
+      return { data: true, error: null };
+    });
+
+    const response = await anonymousSyncV2App.request(
+      "https://fusou.dev/anonymous-sync/v2/login-ping",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataset_token: "signed-dataset-token" }),
+      },
+      env,
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      status: "ok",
+      last_login_at: recordedAt,
+    });
+    expect(mockRpc).toHaveBeenCalledWith("rpc_touch_member_login", {
+      p_public_id: publicId,
+      p_device_id: deviceId,
+    });
+  });
+
+  it("accepts dataset_token via X-Dataset-Token header on login-ping", async () => {
+    const deviceId = "44444444-4444-4444-8444-444444444444";
+    const recordedAt = "2026-12-18T01:35:00.000Z";
+    mockValidateDatasetTokenWithConstraints.mockResolvedValueOnce({
+      ok: true,
+      token: {
+        dataset_id: publicId,
+        user_id: "anon-user",
+        device_id: deviceId,
+      },
+    });
+    mockRpc.mockImplementation(async (name: string) => {
+      if (name === "rpc_touch_member_login") {
+        return { data: recordedAt, error: null };
+      }
+      return { data: true, error: null };
+    });
+
+    const response = await anonymousSyncV2App.request(
+      "https://fusou.dev/anonymous-sync/v2/login-ping",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Dataset-Token": "header-dataset-token",
+        },
+        body: "{}",
+      },
+      env,
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockValidateDatasetTokenWithConstraints).toHaveBeenCalledWith(
+      expect.objectContaining({
+        token: "header-dataset-token",
+      }),
+    );
+  });
+
+  it("rejects login-ping when dataset_token is missing or revoked", async () => {
+    const missingRes = await anonymousSyncV2App.request(
+      "https://fusou.dev/anonymous-sync/v2/login-ping",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      },
+      env,
+    );
+    expect(missingRes.status).toBe(401);
+
+    mockValidateDatasetTokenWithConstraints.mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      error: "Invalid or revoked dataset_token",
+    });
+    const revokedRes = await anonymousSyncV2App.request(
+      "https://fusou.dev/anonymous-sync/v2/login-ping",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataset_token: "revoked-token" }),
+      },
+      env,
+    );
+    expect(revokedRes.status).toBe(401);
+    expect(mockRpc).not.toHaveBeenCalledWith(
+      "rpc_touch_member_login",
+      expect.anything(),
+    );
   });
 });

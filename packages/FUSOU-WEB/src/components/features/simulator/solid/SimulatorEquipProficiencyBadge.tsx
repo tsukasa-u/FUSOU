@@ -1,5 +1,5 @@
 /** @jsxImportSource solid-js */
-import { createMemo, type JSX } from "solid-js";
+import { createMemo, For, type JSX } from "solid-js";
 
 export interface SimulatorEquipProficiencyBadgeProps {
   level: number;
@@ -33,24 +33,19 @@ export function SimulatorEquipProficiencyBadge(
   const displayText = () =>
     props.level > 0 ? (symbols[props.level] ?? ">>") : symbols[1];
 
-  const textScaleStyle = createMemo((): JSX.CSSProperties => {
-    const text = displayText() ?? "";
-    if (text.length >= 3) {
-      return {
-        display: "inline-block",
-        transform: "scaleX(0.72)",
-        "transform-origin": "center center",
-      };
-    }
-    if (text.length === 2) {
-      return {
-        display: "inline-block",
-        transform: "scaleX(0.88)",
-        "transform-origin": "center center",
-      };
-    }
-    return { display: "inline-block" };
-  });
+  const charOffsets: Record<number, string> = {
+    2: "-0.22em",
+    3: "-0.28em",
+    5: "-0.24em",
+    6: "-0.28em",
+    7: "-0.18em",
+  };
+  const displayChars = createMemo(() => Array.from(displayText() ?? ""));
+  const getCharStyle = (index: number): JSX.CSSProperties | undefined => {
+    if (index === 0) return undefined;
+    const offset = charOffsets[props.level];
+    return offset ? { "margin-left": offset } : undefined;
+  };
 
   const tooltipText = () => {
     if (props.level === 0) {
@@ -74,7 +69,15 @@ export function SimulatorEquipProficiencyBadge(
         }`}
         title={tooltipText()}
       >
-        <span style={textScaleStyle()}>{displayText()}</span>
+        <span class="inline-flex items-center justify-center">
+          <For each={displayChars()}>
+            {(ch, idx) => (
+              <span class="inline-block" style={getCharStyle(idx())}>
+                {ch}
+              </span>
+            )}
+          </For>
+        </span>
       </span>
     </span>
   );
