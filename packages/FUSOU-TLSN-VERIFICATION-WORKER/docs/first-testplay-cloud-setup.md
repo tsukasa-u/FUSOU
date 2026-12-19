@@ -326,7 +326,7 @@ Auth CLIの個別 `--prepare`／`--resume`／`--cleanup` は調査・復旧用�
 **Open KanColle** がオフであることを確認して、APP画面の **Start** を操作します。
 自動で起動できなければ端末の `APP` で再試行できます。
 `APP_PROXY_START_REQUESTED` はAPPの起動操作が行われた状態です。
-ランチャーは続けてreadinessを取得します。端末の `STATUS` で再取得できます。
+ランチャーは続けて最大30秒、readinessを再取得して待機します。端末の `STATUS` で再取得できます。
 APPが画面表示にも使うTLSN readinessを、
 同じAPPのPIDに限定したprivate D-Busのアクセシビリティ経路で再取得し、JSONを1行返します。
 `APP_READINESS_READBACK` の `report.overall.status` が `ready` なら `READY` に進みます。

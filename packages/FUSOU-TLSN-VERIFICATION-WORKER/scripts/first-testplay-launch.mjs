@@ -2594,14 +2594,16 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     }
     const prepared = await appAction("APP");
     if (prepared.state === "APP_PROXY_START_REQUESTED") {
-      console.log("APP Proxy start requested with Open KanColle off. Checking readiness...");
+      console.log("APP Proxy start requested with Open KanColle off. Waiting up to 30 seconds for readiness...");
+      const deadline = Date.now() + 30_000;
       let status;
-      for (let attempt = 0; attempt < 4; attempt += 1) {
+      do {
         status = await appAction("STATUS", true);
         const overall = status.report?.overall?.status;
         if (overall && !["pending", "not_started"].includes(overall)) break;
-        if (attempt < 3) await delay(1000);
-      }
+        if (interrupted || Date.now() >= deadline) break;
+        await delay(Math.min(2000, Math.max(0, deadline - Date.now())));
+      } while (!interrupted && Date.now() < deadline);
       console.log(JSON.stringify(status));
     } else {
       console.log("APP startup needs attention. Retry APP, or select Auto Listen, keep Proxy and Open App on, keep Open KanColle off, then press APP Start.");
