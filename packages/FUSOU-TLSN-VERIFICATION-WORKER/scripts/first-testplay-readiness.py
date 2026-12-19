@@ -95,6 +95,11 @@ def checked(node):
     return node.get_state_set().contains(Atspi.StateType.CHECKED)
 
 
+def enabled(node):
+    state = node.get_state_set()
+    return state.contains(Atspi.StateType.ENABLED) and state.contains(Atspi.StateType.SENSITIVE)
+
+
 def auto_listen_selected(nodes, target):
     combos = [node for node in nodes if node.get_role() == Atspi.Role.COMBO_BOX]
     if len(combos) != 1 or combos[0].get_child_count() != 1:
@@ -113,24 +118,30 @@ def prepare_app(pid, target):
     while time.monotonic() < deadline:
         nodes = document_nodes(pid)
         try:
-            for label in ("Run Proxy Server", "Open App", "Open KanColle"):
-                option_toggle(nodes, label)
-            break
+            options = [option_toggle(nodes, label)
+                       for label in ("Run Proxy Server", "Open App", "Open KanColle")]
+            if all(enabled(option) for option in options):
+                break
+            time.sleep(0.15)
         except ReadinessError:
             time.sleep(0.15)
     else:
-        raise ReadinessError("app_launch_options_unavailable")
+        raise ReadinessError("app_launch_options_not_enabled")
     # Never activate Start until the game-open option has been read back as off.
     for label, expected in (("Open KanColle", False), ("Run Proxy Server", True), ("Open App", True)):
         nodes = document_nodes(pid)
         option = option_toggle(nodes, label)
+        if not enabled(option):
+            raise ReadinessError("app_launch_options_not_enabled")
         if checked(option) != expected:
             action = option.get_action_iface()
             if not action or not action.get_n_actions() or not action.do_action(0):
                 raise ReadinessError("app_launch_option_change_failed")
             time.sleep(0.2)
     nodes = document_nodes(pid)
-    if (checked(option_toggle(nodes, "Open KanColle")) or
+    if (not all(enabled(option_toggle(nodes, label))
+                for label in ("Run Proxy Server", "Open App", "Open KanColle")) or
+            checked(option_toggle(nodes, "Open KanColle")) or
             not checked(option_toggle(nodes, "Run Proxy Server")) or
             not checked(option_toggle(nodes, "Open App"))):
         raise ReadinessError("app_launch_options_not_confirmed")

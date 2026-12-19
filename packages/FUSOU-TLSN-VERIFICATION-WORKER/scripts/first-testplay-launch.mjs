@@ -2584,18 +2584,25 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     await dependencies.waitForIsolatedControl(controlPath(), isolated);
     controlReady = true;
     console.log("The APP is running with the dedicated service allowlist; game-host DNS and egress remain closed.");
-    async function appAction(action) {
+    async function appAction(action, quiet = false) {
       const { ok, ...status } = await dependencies.sendIsolatedControl(
         controlPath(), sessionToken, action,
       );
       diagnostics?.record(action === "APP" ? "app_proxy_start_observation" : "app_readiness_status", status);
-      console.log(JSON.stringify(status));
+      if (!quiet) console.log(JSON.stringify(status));
       return status;
     }
     const prepared = await appAction("APP");
     if (prepared.state === "APP_PROXY_START_REQUESTED") {
       console.log("APP Proxy start requested with Open KanColle off. Checking readiness...");
-      await appAction("STATUS");
+      let status;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        status = await appAction("STATUS", true);
+        const overall = status.report?.overall?.status;
+        if (overall && !["pending", "not_started"].includes(overall)) break;
+        if (attempt < 3) await delay(1000);
+      }
+      console.log(JSON.stringify(status));
     } else {
       console.log("APP startup needs attention. Retry APP, or select Auto Listen, keep Proxy and Open App on, keep Open KanColle off, then press APP Start.");
     }

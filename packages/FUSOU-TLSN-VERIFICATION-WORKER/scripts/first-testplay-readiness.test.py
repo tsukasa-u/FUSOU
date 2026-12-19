@@ -15,9 +15,9 @@ def window():
 
     html = """
     <div id="launch">
-      <h2>Run Proxy Server</h2><label><span>On</span><input type="checkbox" id="proxy" checked onchange="toggle(this)"></label>
+      <h2>Run Proxy Server</h2><label><span>On</span><input type="checkbox" id="proxy" checked disabled onchange="toggle(this)"></label>
       <select><option selected>selected.test</option><option>Other</option></select>
-      <h2>Open App</h2><label><span>On</span><input type="checkbox" id="app" checked onchange="toggle(this)"></label>
+      <h2>Open App</h2><label><span>On</span><input type="checkbox" id="app" checked disabled onchange="toggle(this)"></label>
       <h2>Open KanColle</h2><label><span>On</span><input type="checkbox" id="game" checked onchange="toggle(this)"></label>
       <button onclick="start()">Start</button>
     </div>
@@ -36,11 +36,16 @@ def window():
       <div>Current capture: ready</div>
     </div></div>
     <script>
+      setTimeout(() => {
+        document.querySelector('#proxy').disabled = false;
+        document.querySelector('#app').disabled = false;
+      }, 1800);
       function toggle(input) {
         input.previousElementSibling.textContent = input.checked ? "On" : "Off";
       }
       function start() {
-        if (document.querySelector('#game').checked ||
+        if (document.querySelector('#proxy').disabled || document.querySelector('#app').disabled ||
+            document.querySelector('#game').checked ||
             !document.querySelector('#proxy').checked ||
             !document.querySelector('#app').checked ||
             document.querySelector('select').selectedIndex !== 0) return;
