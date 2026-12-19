@@ -9995,3 +9995,15 @@ Manifest generation 10、Release／Freshness generation 9を署名し、新し�
 委任期限は2026-12-20 15:15:48 JST。単独更新の再実行は `DELEGATIONS_CURRENT` で終了した。
 変更後のコードでは、オフライン署名準備を専用ネットワーク名前空間で実行する。
 再実行時の署名済み資料の読戻しをこの名前空間でも確認した。
+
+同じ通常デスクトップコマンドを更新後の実行用worktreeから再実行した。
+run `a062409f-7645-45ce-88eb-41e093340f39` は署名preflight
+`DELEGATIONS_CURRENT`、専用Auth管理とdevice準備を通過した。
+Runtime Config epoch 51を設置してFreshnessを確認し、15:19:48 JSTの端末`STATUS`は
+`APP_READINESS_READBACK` / `ready`。READYからENDまでを通し、終了コード0、
+PAC復元・通常デスクトップPAC基線一致・試験Auth削除・profile削除を確認した。
+D-Bus終了警告は残るが、復元確認は成功。送信記録は0件であり、今回の実ゲームは未実施。
+診断の`capture-events.jsonl`に画像を使わず得た判定が保存された。
+
+ローカル回帰257/257（skip 0）。旧CI #169は全5ジョブ成功・completed/success。
+今回の署名自動更新コードのHosted CIとは区別する。
