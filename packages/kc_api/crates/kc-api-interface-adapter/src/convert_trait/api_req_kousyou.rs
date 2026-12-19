@@ -158,6 +158,9 @@ impl TraitForConvert for remodel_slotlist_detail::Res {
 impl TraitForConvert for remodel_slot::Res {
     type Output = EmitData;
     fn convert(&self) -> Option<Vec<EmitData>> {
+        if self.api_result != 1 {
+            return Some(vec![]);
+        }
         let api_data = self.api_data.as_ref()?;
         let mut slot_items = SlotItems::load();
         let mut changed = false;
@@ -353,5 +356,55 @@ mod tests {
             }
             other => panic!("unexpected emit: {other:?}"),
         }
+    }
+
+    #[test]
+    fn remodel_slot_ignores_failed_response() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        let mut slot_items_map = HashMap::new();
+        slot_items_map.insert(
+            27805,
+            SlotItem {
+                id: 27805,
+                slotitem_id: 546,
+                locked: 1,
+                level: 6,
+                alv: None,
+            },
+        );
+        SlotItems {
+            slot_items: slot_items_map,
+        }
+        .restore();
+
+        let failed_res: remodel_slot::Res = serde_json::from_str(
+            r#"{
+                "api_result": 201,
+                "api_result_msg": "失敗",
+                "api_data": {
+                    "api_remodel_flag": 0,
+                    "api_remodel_id": [546, 546],
+                    "api_after_material": [1000, 1000, 1000, 1000, 10, 10, 10, 10],
+                    "api_voice_ship_id": 182,
+                    "api_voice_id": 0,
+                    "api_after_slot": {
+                        "api_id": 27805,
+                        "api_slotitem_id": 547,
+                        "api_locked": 1,
+                        "api_level": 0,
+                        "api_alv": null
+                    },
+                    "api_use_slot_id": [27805]
+                }
+            }"#,
+        )
+        .expect("failed remodel_slot response should deserialize");
+
+        let emitted = failed_res.convert().expect("should return empty vec");
+        assert!(emitted.is_empty());
+
+        let unchanged = SlotItems::load();
+        assert_eq!(unchanged.slot_items[&27805].slotitem_id, 546);
+        assert_eq!(unchanged.slot_items[&27805].level, 6);
     }
 }
