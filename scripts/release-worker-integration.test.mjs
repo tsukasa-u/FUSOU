@@ -25,7 +25,8 @@ test("restored actual source has a parse-only closed import graph; semantics and
   assert.ok(result.import_closure.dependencies[`${WORKER_ROOT}/src/device-proof-client.ts`]
     .includes("./device-proof-framing.ts"));
   const entryImports = result.import_closure.dependencies[`${WORKER_ROOT}/src/index.ts`];
-  const queueModules = ["execution-mode", "queue-policy", "production_queue_receipt"];
+  const queueModules = ["execution-mode", "queue-policy", "production_queue_receipt",
+    "archive-format-policy", "verification-request-body"];
   for (const moduleName of queueModules) {
     assert.ok(entryImports.includes(`./${moduleName}.js`));
     assert.ok(result.source_inputs[`${WORKER_ROOT}/src/${moduleName}.ts`]);

@@ -25,7 +25,8 @@ const tests = [
   "cross-revision-release.test.mjs",
   "testplay-release-composition.test.mjs",
 ].map((name) => `${worker}/${name}`);
-tests.push("packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.test.mjs");
+tests.push("packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.test.mjs",
+  "scripts/release-worker-source.test.mjs", "scripts/release-worker-integration.test.mjs");
 
 const result = spawnSync(process.execPath, ["--experimental-strip-types", "--test", ...tests], {
   cwd: root,
