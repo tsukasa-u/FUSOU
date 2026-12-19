@@ -692,7 +692,8 @@ async function configureArchiveReadback(sessionId, archiveFormat = "gzip", exist
   workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT = "true";
   workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_JOB_ID = jobId;
   workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ATTEMPT_ID = verificationAttemptId;
-  workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT = archiveFormat;
+  delete workerEnvironment.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT;
+  workerEnvironment.TLSN_PRODUCTION_ARCHIVE_FORMAT = archiveFormat;
   workerEnvironment.TLSN_ARCHIVE_TRANSPORT_POLICY = policyRaw;
   workerEnvironment.TLSN_ARCHIVE_TRANSPORT_POLICY_SHA256 = policySha256;
   await writePrivateFile(workerEnvPath, envText(workerEnvironment));
@@ -892,7 +893,6 @@ async function prepareFixture(sessionId) {
     FUSOU_TEST_NOTARY_ENVIRONMENT: "production",
     FUSOU_TEST_NOTARY_MEMORY_CAP_BYTES: "200000000",
     FUSOU_TEST_TLSN_EXCHANGE_TIMEOUT_MS: "120000",
-    FUSOU_TEST_REQUIRE_INFO_CHUNKED_COMMIT: "1",
     FUSOU_MPC_HASH_COMMIT_BATCH_SIZE: "1",
     FUSOU_MPC_MEMORY_MEASUREMENT: "1",
     MALLOC_TRIM_THRESHOLD_: mallocTrimThreshold,

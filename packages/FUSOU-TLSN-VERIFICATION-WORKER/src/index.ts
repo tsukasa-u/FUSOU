@@ -43,6 +43,8 @@ import { canaryVerifierExecutionReceiptCapabilityAvailable } from "./execution_b
 import { persistAndVerifyPresentationArchive, persistAndVerifyResultArchive } from "./result_archive.js";
 import type { ArchiveObjectSnapshot, ResultReferenceRestoreInput } from "./archive-catalog.mjs";
 import { handleArchiveHttp } from "./archive-http.mjs";
+import { queueArchiveFormat } from "./archive-format-policy.js";
+import { readVerificationRequestBody, VerificationRequestBodyError } from "./verification-request-body.js";
 import {
   ArchiveResultReferenceError,
   restoreResultRangeReference,
@@ -108,6 +110,7 @@ export type Bindings = ProductionQueueReceiptBindings & {
   TLSN_PRODUCTION_ORIGIN_INVENTORY_SHA256?: string;
   TLSN_PRODUCTION_TARGET_APPROVAL_ARTIFACT_SHA256?: string;
   TLSN_ENVIRONMENT: string;
+  TLSN_PRODUCTION_ARCHIVE_FORMAT?: string;
   TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT?: string;
   TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT?: string;
   CF_VERSION_METADATA?: {
@@ -738,25 +741,6 @@ export function benchmarkEnabled(env: Bindings): boolean {
     env.TLSN_ENVIRONMENT === "test" ||
     (env.TLSN_ENVIRONMENT === "production" && env.TLSN_DEPLOYMENT_ROLE === "canary")
   );
-}
-
-function localQueueArchiveFormat(
-  env: Bindings,
-  productionInventoryMode: boolean,
-): "identity" | "gzip" | "result-reference" | "deflate-raw-result-reference" | "brotli-result-reference" {
-  const requested = env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT;
-  if (requested === undefined) return "identity";
-  if (
-    env.TLSN_ENVIRONMENT !== "production" ||
-    env.TLSN_DEPLOYMENT_ROLE !== "production" ||
-    env.TLSN_PRODUCTION_EXECUTION_MODE !== "queue" ||
-    env.TLSN_LOCAL_PRODUCTION_QUEUE_TEST_SYNTHETIC_TRUST_ROOT !== "true" ||
-    !productionInventoryMode ||
-    !["identity", "gzip", "result-reference", "deflate-raw-result-reference", "brotli-result-reference"].includes(requested)
-  ) {
-    throw new Error("local archive format override is restricted to the synthetic Production Queue test runtime");
-  }
-  return requested as "identity" | "gzip" | "result-reference" | "deflate-raw-result-reference" | "brotli-result-reference";
 }
 
 function benchmarkRegister(
@@ -2339,37 +2323,6 @@ export async function readRawBytes(request: Request, maximumBytes: number): Prom
   return raw;
 }
 
-async function readStreamWithLimit(
-  stream: ReadableStream<Uint8Array>,
-  maximumBytes: number,
-): Promise<Uint8Array> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > maximumBytes) {
-        await reader.cancel();
-        throw new Error("decompressed request body exceeds limit");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  if (totalBytes === 0) throw new Error("decompressed request body is empty");
-  const output = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return output;
-}
-
 export async function readRawBody(request: Request, maximumBytes: number): Promise<string> {
   const raw = await readRawBytes(request, maximumBytes);
   const body = new TextDecoder().decode(raw);
@@ -3882,7 +3835,7 @@ async function completeVerification(
       source_sha: c.env.TLSN_GIT_COMMIT_SHA ?? "", session_id: completionRecord.session_id,
       job_id: callback.job_id, verification_attempt_id: verificationAttemptId, binding_id: callback.binding_id,
     } : undefined;
-    const archiveFormat = localQueueArchiveFormat(c.env, config.productionInventoryMode);
+    const archiveFormat = queueArchiveFormat(c.env, config.productionInventoryMode, expectedProfile);
     const usesResultReference = archiveFormat === "result-reference" ||
       archiveFormat === "deflate-raw-result-reference" ||
       archiveFormat === "brotli-result-reference";
@@ -4174,9 +4127,16 @@ app.get("/health", async (c) => {
   const queueExecutionReceiptConfigured = queueExecutionReceiptRequired
     ? await productionQueueReceiptSigner(c.env) !== null
     : null;
+  let archiveFormat: ReturnType<typeof queueArchiveFormat> | null = null;
+  let archiveFormatValid = true;
+  try {
+    archiveFormat = queueArchiveFormat(c.env, productionTrustIdentityValid, "complete");
+  } catch {
+    archiveFormatValid = false;
+  }
   const healthPayload = {
     schema_version: 3,
-    ok: executionSelection.valid && executionBindingConfigured && queueExecutionReceiptConfigured !== false && (production
+    ok: archiveFormatValid && executionSelection.valid && executionBindingConfigured && queueExecutionReceiptConfigured !== false && (production
       ? canary
         ? canaryTrustIdentity !== null && canaryRuntimeConfigValid
         : productionTrustIdentityValid
@@ -4189,6 +4149,10 @@ app.get("/health", async (c) => {
       : "external-endpoint",
     deployment_role: role,
     git_commit_sha: c.env.TLSN_GIT_COMMIT_SHA ?? null,
+    production_archive_format: production && role === "production" && executionMode === "queue"
+      ? archiveFormat
+      : null,
+    verification_request_encodings: ["identity", "gzip"],
     verifier_key_id: verifierKeyId ?? null,
     notary_key_id: notaryKeyId ?? null,
     ...(production
@@ -4514,6 +4478,11 @@ const handleTlsnVerification = async (c: Context<{ Bindings: Bindings }>) => {
     return c.json({ error: "verifier_unconfigured" }, 503);
   }
   const sparseProfile = c.req.path === "/verify/tlsn/sparse";
+  try {
+    queueArchiveFormat(c.env, config.productionInventoryMode, sparseProfile ? "sparse" : "complete");
+  } catch {
+    return c.json({ error: "archive_format_unconfigured" }, 503);
+  }
   if (sparseProfile && !config.sparseProfileSha256Bytes && !config.productionInventoryMode) {
     return c.json({ error: "sparse_verifier_unconfigured" }, 503);
   }
@@ -4531,7 +4500,7 @@ const handleTlsnVerification = async (c: Context<{ Bindings: Bindings }>) => {
   let requestBodyParseMilliseconds: number | undefined;
   try {
     const requestBodyReadStartedAt = requestBenchmarkEnabled ? performance.now() : undefined;
-    const rawRequestBody = await readRawBody(c.req.raw, MAX_REQUEST_JSON_BYTES);
+    const rawRequestBody = await readVerificationRequestBody(c.req.raw, MAX_REQUEST_JSON_BYTES);
     requestBodyReadMilliseconds = requestBodyReadStartedAt === undefined
       ? undefined
       : performance.now() - requestBodyReadStartedAt;
@@ -4540,7 +4509,8 @@ const handleTlsnVerification = async (c: Context<{ Bindings: Bindings }>) => {
     requestBodyParseMilliseconds = requestBodyParseStartedAt === undefined
       ? undefined
       : performance.now() - requestBodyParseStartedAt;
-  } catch {
+  } catch (error) {
+    if (error instanceof VerificationRequestBodyError) return c.json({ error: error.code }, error.status);
     return c.json({ error: "invalid_request" }, 400);
   }
 
@@ -5153,39 +5123,7 @@ app.post("/test/verify/tlsn-gzip", async (c) => {
   if (c.req.header("Content-Encoding")?.trim().toLowerCase() !== "gzip") {
     return c.json({ error: "unsupported_content_encoding" }, 415);
   }
-  let compressedBytes: Uint8Array;
-  try {
-    compressedBytes = await readRawBytes(c.req.raw, MAX_REQUEST_JSON_BYTES);
-  } catch {
-    return c.json({ error: "compressed_request_too_large" }, 413);
-  }
-  let requestBytes: Uint8Array;
-  try {
-    requestBytes = await readStreamWithLimit(
-      new Blob([compressedBytes]).stream().pipeThrough(new DecompressionStream("gzip")),
-      MAX_REQUEST_JSON_BYTES,
-    );
-  } catch (error) {
-    return c.json({
-      error: error instanceof Error && error.message === "decompressed request body exceeds limit"
-        ? "decompressed_request_too_large"
-        : "invalid_compressed_request",
-    }, error instanceof Error && error.message === "decompressed request body exceeds limit" ? 413 : 400);
-  }
-  const headers = new Headers(c.req.raw.headers);
-  headers.delete("Content-Encoding");
-  headers.delete("Content-Length");
-  headers.set("Content-Type", "application/json");
-  return app.fetch(
-    new Request(new URL("/verify/tlsn", c.req.url), {
-      method: "POST",
-      headers,
-      body: requestBytes,
-      redirect: "manual",
-    }),
-    c.env,
-    c.executionCtx,
-  );
+  return handleTlsnVerification(c);
 });
 
 const QUEUE_RETRY_DELAY_SECONDS = 15;

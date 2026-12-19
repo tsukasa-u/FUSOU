@@ -2236,7 +2236,9 @@ async function launchIsolatedRuntime(handoffPath) {
       }));
     await waitForLoopbackRelay(relay);
     if (interrupted) throw new Error("Testplay launch interrupted before Notary start");
-    notary = startProcess(input.notaryBinary, ["serve", input.notaryConfig], serviceEnv);
+    notary = startProcess(input.notaryBinary, ["serve", input.notaryConfig], {
+      ...serviceEnv, MALLOC_TRIM_THRESHOLD_: "4194304",
+    });
     await waitForNotary(notary, input.port);
     const notaryExecutableSha256 = await waitForRunningExecutable(
       notary, input.notaryBinarySha256, "Notary", undefined,
@@ -2253,6 +2255,7 @@ async function launchIsolatedRuntime(handoffPath) {
     appPidFile = join(appRunDirectory, "pid");
     const appBusFile = join(appRunDirectory, "bus");
     env.GTK_MODULES = "gail:atk-bridge";
+    env.MALLOC_TRIM_THRESHOLD_ = "4194304";
     if (interrupted) return 130;
     app = startProcess("dbus-run-session", ["--", "bash", "-c",
       'set -eu; umask 077; dbus-update-activation-environment HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME DCONF_PROFILE; printf "%s\\n" "$DBUS_SESSION_BUS_ADDRESS" > "$2"; printf "%s\\n" "$$" > "$1"; shift 2; exec "$@"',

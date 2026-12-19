@@ -20,6 +20,7 @@ const tests = [
   "first-testplay-profile.test.mjs",
   "first-testplay-game-egress.test.mjs",
   "first-testplay-independent-evidence.test.mjs",
+  "production-optimization.test.mjs",
   "candidate-preflight.test.mjs",
   "cross-revision-release.test.mjs",
   "testplay-release-composition.test.mjs",

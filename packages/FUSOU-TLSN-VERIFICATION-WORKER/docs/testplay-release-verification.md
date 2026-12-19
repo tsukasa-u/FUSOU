@@ -57,6 +57,29 @@ corepack pnpm tlsn:runtime-config:composition --sign \
 
 切替処理は、署名に束ねられたWorkerと配備記録、`launch.json` のAPP・Notaryのピン、現物のSHA-256を照合します。Worker証跡の生成には公開鍵側の照合が必要です。 `operator-wrangler-v2` の独立GitHub検証では、Actions・Contentsを読み取れる `TLSN_GITHUB_READ_TOKEN` を既存の保護された経路から渡します。公開リポジトリでは、認証済み経路でダウンロードした元のZIPを候補設定の `candidateArtifactArchive` に、operator record採取時は `--artifact-zip` に指定できます。どちらの場合も、GitHubのrun・job・設定blob・Artifact digestを公開APIから読み直し、ZIPと照合します。
 
+### require_infoの最適化を採用するリリース
+
+専用のProduction Queueでは `TLSN_PRODUCTION_ARCHIVE_FORMAT=brotli-result-reference` を明示登録する。
+完全なPresentationはBrotli q6、Resultはrange-reference gzipで保存する。未設定は従来のidentity、
+停止・比較用には `identity`、`gzip`、`result-reference`、`deflate-raw-result-reference` が選べる。
+この設定と合成試験用の旧overrideの同時指定、対象外の実行mode、未知の値は拒否する。既存の非圧縮objectの
+世代・digest・長さを変更しない。新しい保存形式は同じcanonical bytesを復元してからDOを確定する。
+Workerの `/health` の `production_archive_format` と稼働versionを読戻す。gzip POST受付は通常の認証後の
+入口で展開前後の上限を検査し、同じPresentation・device proof・Session検証に渡す。APPは照合済みhealthが
+`verification_request_encodings` にgzipを含む場合に限り元のJSONを圧縮し、縮小した場合のみ送信する。
+結果不明のPOSTを別encodingで再送しない。
+
+低メモリMPCではAPPがrequire_infoの全wireを4 KiB単位のBLAKE3 commitmentで扱い、ProverとNotaryの
+hash batch既定値を1にする。全範囲の認証・開示とCompleteのResult契約は引き継ぐ。両peerの実行順序が
+変わるため、旧APPまたは旧Notaryと新しいpeerを混在させない。CIのテスト済みNotary artifactは同一SHA、
+run/attempt、digest・サイズを読戻し、署名付きNotary新規リリースと独立した配置承認を行う。
+APPは専用Bootstrapを含む既存の承認済みビルド手順を使う。CIのverification-only APPを自動で採用しない。
+試験用ランチャーはAPP・Notaryのallocatorに測定済み `MALLOC_TRIM_THRESHOLD_=4194304` を設定する。
+MPCを採用したリリースで実サイズ、両processの200 MB制限、10件直列および受付2件の待ち行列を再確認する。
+実機採用の後は `require_info` を利用者が1件取得し、canonical Result、Receipt、復元Presentationについて
+独立検証する。Archive HTTPには既存のOIDC policyとcaptureごとのgrant登録が必要である。独立検証では取得時の
+信頼資料を保持し、将来の鍵やscope変更時も保存済みrecordを復元できることを確認する。
+
 ## 3. 専用環境で次epochを準備して適用する
 
 [クラウド設定手順](first-testplay-cloud-setup.md)に沿って専用環境と正規設定を用意します。候補Runtime Configは、現行版と同じ承認済みBootstrap起点とCoordinator状態ディレクトリを参照します。まず `--preview` を使って署名や公開を伴わずに次epochの構成digestを取得し、候補設定の `approvedConfigurationSha256` に記録します。

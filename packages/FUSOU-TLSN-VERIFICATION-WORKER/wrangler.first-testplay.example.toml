@@ -43,6 +43,7 @@ max_batch_size = 1
 TLSN_ENVIRONMENT = "production"
 TLSN_DEPLOYMENT_ROLE = "production"
 TLSN_PRODUCTION_EXECUTION_MODE = "queue"
+TLSN_PRODUCTION_ARCHIVE_FORMAT = "brotli-result-reference"
 TLSN_PRODUCTION_WORKER_NAME = "fusou-tlsn-verification-production"
 TLSN_CANDIDATE_DEVICE_AUTH_ALLOWED_HOSTS = "tlsn-web.fusou.dev"
 TLSN_CANDIDATE_DEVICE_AUTH_URL = "https://tlsn-web.fusou.dev/api/auth/anonymous-sync/v2/device-proof"

@@ -184,6 +184,10 @@ pub(crate) async fn prove<T: Vm<Binary> + Send + Sync>(
 
 fn hash_commit_batch_size() -> Result<Option<usize>> {
     match std::env::var("FUSOU_MPC_HASH_COMMIT_BATCH_SIZE") {
+        Ok(value) if value == "unbatched" => {
+            measurement_marker("hash-commit-batching-disabled");
+            Ok(None)
+        }
         Ok(value) => {
             let batch_size = value.parse::<usize>().map_err(|error| {
                 Error::config()
@@ -199,8 +203,8 @@ fn hash_commit_batch_size() -> Result<Option<usize>> {
             Ok(Some(batch_size))
         }
         Err(std::env::VarError::NotPresent) => {
-            measurement_marker("hash-commit-batching-disabled");
-            Ok(None)
+            measurement_marker("hash-commit-batch-size-1");
+            Ok(Some(1))
         }
         Err(error) => Err(Error::config()
             .with_msg("could not read FUSOU_MPC_HASH_COMMIT_BATCH_SIZE")

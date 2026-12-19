@@ -740,6 +740,7 @@ pub struct RemoteWorkerVerificationBackend {
     results: Arc<RemoteWorkerResultStore>,
     result_verifier: Arc<ResultSignatureVerifier>,
     response_mode: RemoteWorkerResponseMode,
+    request_gzip: bool,
     poll_interval: Duration,
     poll_timeout: Duration,
 }
@@ -768,9 +769,15 @@ impl RemoteWorkerVerificationBackend {
             results,
             result_verifier,
             response_mode,
+            request_gzip: false,
             poll_interval: WORKER_POLL_INTERVAL,
             poll_timeout: WORKER_POLL_TIMEOUT,
         })
+    }
+
+    pub fn with_request_gzip(mut self, enabled: bool) -> Self {
+        self.request_gzip = enabled;
+        self
     }
 }
 
@@ -785,6 +792,7 @@ impl TlsnVerificationBackend for RemoteWorkerVerificationBackend {
         let results = Arc::clone(&self.results);
         let result_verifier = Arc::clone(&self.result_verifier);
         let response_mode = self.response_mode;
+        let request_gzip = self.request_gzip;
         let poll_interval = self.poll_interval;
         let poll_timeout = self.poll_timeout;
         Box::pin(async move {
@@ -821,20 +829,28 @@ impl TlsnVerificationBackend for RemoteWorkerVerificationBackend {
             )
             .map_err(|_| VerificationError::WorkerRejected)?;
             let device_signature = device_key.sign_b64(&signing_bytes);
-            let response = client
+            let request_payload = serde_json::json!({
+                "presentation_base64": URL_SAFE_NO_PAD.encode(presentation.bytes()),
+                "session_id": session.session_id(),
+                "device_id": session.device_id(),
+                "binding": session.binding(),
+                "device_proof": {
+                    "challenge": session.device_challenge(),
+                    "sig": device_signature,
+                },
+            });
+            let (request_bytes, compressed) =
+                encode_worker_verification_request(&request_payload, request_gzip)?;
+            let mut worker_request = client
                 .post(endpoint)
                 .bearer_auth(access_token.clone())
                 .header("X-FUSOU-TLSN-Response-Mode", response_mode.header_value())
-                .json(&serde_json::json!({
-                    "presentation_base64": URL_SAFE_NO_PAD.encode(presentation.bytes()),
-                    "session_id": session.session_id(),
-                    "device_id": session.device_id(),
-                    "binding": session.binding(),
-                    "device_proof": {
-                        "challenge": session.device_challenge(),
-                        "sig": device_signature,
-                    },
-                }))
+                .header(reqwest::header::CONTENT_TYPE, "application/json");
+            if compressed {
+                worker_request = worker_request.header(reqwest::header::CONTENT_ENCODING, "gzip");
+            }
+            let response = worker_request
+                .body(request_bytes)
                 .send()
                 .await
                 .map_err(|_| VerificationError::WorkerUnavailable)?;
@@ -891,6 +907,27 @@ impl TlsnVerificationBackend for RemoteWorkerVerificationBackend {
             )
         })
     }
+}
+
+fn encode_worker_verification_request(
+    payload: &serde_json::Value,
+    gzip_enabled: bool,
+) -> Result<(Vec<u8>, bool), VerificationError> {
+    use std::io::Write;
+    let bytes = serde_json::to_vec(payload).map_err(|_| VerificationError::WorkerRejected)?;
+    if gzip_enabled {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder
+            .write_all(&bytes)
+            .map_err(|_| VerificationError::WorkerUnavailable)?;
+        let compressed = encoder
+            .finish()
+            .map_err(|_| VerificationError::WorkerUnavailable)?;
+        if compressed.len() < bytes.len() {
+            return Ok((compressed, true));
+        }
+    }
+    Ok((bytes, false))
 }
 
 fn accept_worker_result(
@@ -2372,18 +2409,13 @@ async fn run_real_exchange(
                         .map_err(|_| ProofContinuationError::TranscriptCommit)?;
                 }
             } else {
-                #[cfg(feature = "local-test-notary-fault-injection")]
-                let test_chunked_require_info = std::env::var_os(
-                    "FUSOU_TEST_REQUIRE_INFO_CHUNKED_COMMIT",
-                )
-                .is_some()
-                    && request.bytes().starts_with(
-                        b"POST /kcsapi/api_get_member/require_info HTTP/1.1\r\n",
-                    );
-                #[cfg(not(feature = "local-test-notary-fault-injection"))]
-                let test_chunked_require_info = false;
-
-                if test_chunked_require_info {
+                // The require_info proof authenticates every original wire byte.
+                // Bound each BLAKE3 commitment so paired MPC peers can process
+                // one small commitment at a time.
+                if request
+                    .bytes()
+                    .starts_with(b"POST /kcsapi/api_get_member/require_info HTTP/1.1\r\n")
+                {
                     const CHUNK_BYTES: usize = 4096;
                     let sent_len = prover.transcript().sent().len();
                     let received_len = prover.transcript().received().len();
@@ -2799,6 +2831,22 @@ mod tests {
         time::timeout,
     };
     use warp::Filter;
+
+    #[test]
+    fn verification_request_gzip_preserves_json_bytes_when_advertised() {
+        use std::io::Read;
+        let payload = serde_json::json!({"presentation_base64": "abcd".repeat(4096)});
+        let (identity, compressed) =
+            super::encode_worker_verification_request(&payload, false).unwrap();
+        assert!(!compressed);
+        let (gzip, compressed) = super::encode_worker_verification_request(&payload, true).unwrap();
+        assert!(compressed && gzip.len() < identity.len());
+        let mut decoded = Vec::new();
+        flate2::read::GzDecoder::new(gzip.as_slice())
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, identity);
+    }
 
     #[tokio::test]
     async fn remote_worker_clients_reject_cross_endpoint_redirects() {

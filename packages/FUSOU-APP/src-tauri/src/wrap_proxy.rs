@@ -396,7 +396,8 @@ fn build_production_tlsn_dependencies(
             result_verifier,
             proxy_configs.get_tlsn_response_mode(),
         )
-        .map_err(production_configuration_error)?,
+        .map_err(production_configuration_error)?
+        .with_request_gzip(worker_health_observation.supports_verification_request_gzip()),
     );
     let result_signer = std::sync::Arc::new(
         RemoteWorkerResultSigner::new(worker_results, artifact_root.clone())

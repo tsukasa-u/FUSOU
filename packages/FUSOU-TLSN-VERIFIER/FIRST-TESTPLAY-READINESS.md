@@ -10076,3 +10076,29 @@ Auth cleanup receipt、元候補と保存台帳の一致を確認し、正規の
 削除後も候補の全バイトを保存台帳と照合し、active-run不在を確認した。次回の通常起動では修正済みの収集処理を使う。
 この修正後の新規実ゲームrunによる生のAuth/device/replay資料取得は未実施。既存Workerの配備・採用WASM、
 Stage/Production判定に変更はない。
+
+
+## 実環境向けの最適化監査と候補実装 — 2026-12-20 JST
+
+run `2263e6b2-677d-484f-9d81-47400fac8989` はa109のProduction Queueでidentity保存（R2正本ペア
+416,263 B）。同じ実証拠でgzipペア54,971 B、gzip＋Result参照29,134 B、Brotli＋Result参照25,703 Bを
+計測し、復元した全バイトとResult署名、独立CLI検証を照合した。origin requestはgzipを受理可能と
+示していたがresponseにContent-Encodingはなくchunkedであった。
+
+監査で次の試験専用経路を確認した。R2保存形式は `TLSN_LOCAL_PRODUCTION_QUEUE_TEST_ARCHIVE_FORMAT`、
+gzip POSTは `/test/verify/tlsn-gzip`、require_infoの4 KiB commitmentはlocal-test featureとenvに依存していた。
+MPCのhash workspace再利用はSDKに含まれるがbatch既定は無効、旧採用APP・Notary（c25系）は新方式を
+含む成果物として確認されていない。新コードでは通常のProduction Queue選択とbounded gzip受付、
+照合済みWorker healthに基づくAPP送信、同時採用するAPP/Notaryの4 KiB・batch 1、allocatorを実装した。
+既存storage testはidentity・gzip・Brotli・Result参照・catalog readbackを引き続き検査する。
+既存の合成Archive統合ハーネスはProductionの形式選択を使用するよう切り替えた。
+
+旧稼働versionには `TLSN_ARCHIVE_TRANSPORT_POLICY` の登録がなく、実Archive HTTPの認可を確立するには
+対象captureと独立OIDC workflowへの既存権限登録が必要。DOは現在も正本Resultを保持し、Queue入力の一時R2
+objectはidentityで保存している。今回の保存量比較は確定R2 objectペアを対象とする。原本のorigin gzipは
+ゲームサーバー応答に依存し、Sparse v3およびKeep-Aliveは今回の採用対象外。
+実行時に歴史的な鍵・scopeに依存するResult-reference読戻しの継続性もリリース切替時に確認する必要がある。
+
+新候補実装のローカルreleaseテスト263/263、archiveテスト10/10、旧固定WASMを参照したTypeScript検査成功。
+このローカルWASMを新SHAのビルド済み成果物とは扱わない。新規native実機・Hosted CI・配備の状態は以降の
+リリース実測を記録する。

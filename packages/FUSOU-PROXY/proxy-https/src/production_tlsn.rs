@@ -514,6 +514,16 @@ impl WorkerHealthObservation {
     pub fn exact_response_body(&self) -> Option<&[u8]> {
         self.exact_response_body.as_deref()
     }
+
+    pub fn supports_verification_request_gzip(&self) -> bool {
+        self.exact_response_body()
+            .and_then(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+            .is_some_and(|health| {
+                health["verification_request_encodings"]
+                    .as_array()
+                    .is_some_and(|encodings| encodings.iter().any(|encoding| encoding.as_str() == Some("gzip")))
+            })
+    }
 }
 
 impl RuntimeIdentifiers {
