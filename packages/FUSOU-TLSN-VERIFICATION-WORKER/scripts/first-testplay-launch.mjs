@@ -702,7 +702,7 @@ async function createIsolatedControlServer(socketPath, token, handler) {
   };
 }
 
-async function readAppReadiness(appPidFile, appBusFile, appEnvironment) {
+async function readAppReadiness(appPidFile, appBusFile, appEnvironment, target) {
   const pid = (await readFile(appPidFile, "utf8")).trim();
   const bus = (await readFile(appBusFile, "utf8")).trim();
   const observer = fileURLToPath(new URL("./first-testplay-readiness.py", import.meta.url));
@@ -710,7 +710,7 @@ async function readAppReadiness(appPidFile, appBusFile, appEnvironment) {
     throw new Error("Private APP accessibility context is invalid");
   }
   return new Promise((resolve) => {
-    execFile("/usr/bin/python3", [observer, pid], {
+    execFile("/usr/bin/python3", [observer, pid, ...(target ? ["--prepare", target] : [])], {
       env: { ...appEnvironment, DBUS_SESSION_BUS_ADDRESS: bus },
       timeout: 15_000,
       maxBuffer: 4096,
@@ -718,7 +718,7 @@ async function readAppReadiness(appPidFile, appBusFile, appEnvironment) {
       try {
         if (error) throw error;
         const result = JSON.parse(stdout);
-        if (["APP_READINESS_READBACK", "APP_READINESS_UNAVAILABLE"].includes(result.state)) {
+        if (["APP_READINESS_READBACK", "APP_READINESS_UNAVAILABLE", "APP_PROXY_START_REQUESTED"].includes(result.state)) {
           resolve(result);
           return;
         }
@@ -2248,14 +2248,25 @@ async function launchIsolatedRuntime(handoffPath) {
       input.profile, publication, launcher, appExecutableSha256, notaryExecutableSha256,
     );
     control = await createIsolatedControlServer(controlPath, handoff.token, async (request) => {
+      if (request.action === "APP" && phase === "APP_STARTING") {
+        return readAppReadiness(appPidFile, appBusFile, env, handoff.target);
+      }
       if (request.action === "STATUS" && (phase === "APP_STARTING" || phase === "READY")) {
         return readAppReadiness(appPidFile, appBusFile, env);
       }
       if (request.action === "READY") {
         if (phase !== "APP_STARTING") throw new Error("Invalid ready confirmation state");
-        readyPacDigest = await readActivePacState(input.pacStateFile);
+        const readiness = await readAppReadiness(appPidFile, appBusFile, env);
+        if (readiness.state !== "APP_READINESS_READBACK" || readiness.report?.overall?.status !== "ready") {
+          return { state: "READY_NOT_CONFIRMED", readiness };
+        }
+        try {
+          readyPacDigest = await readActivePacState(input.pacStateFile);
+        } catch {
+          return { state: "READY_NOT_CONFIRMED", code: "pac_state_not_confirmed", readiness };
+        }
         phase = "READY";
-        return { state: "READY_CONFIRMED" };
+        return { state: "READY_CONFIRMED", readiness };
       }
       if (request.action === "START") {
         const binary = await findInstalledChromiumBinary().catch((error) => {
@@ -2573,29 +2584,52 @@ export async function launchTestplay(configPath, checkOnly, testDependencies = {
     await dependencies.waitForIsolatedControl(controlPath(), isolated);
     controlReady = true;
     console.log("The APP is running with the dedicated service allowlist; game-host DNS and egress remain closed.");
-    console.log("In the APP select Auto Listen, keep Run Proxy Server on and Open KanColle off, press Start,");
-    async function readOperatorCommand(prompt) {
+    async function appAction(action) {
+      const { ok, ...status } = await dependencies.sendIsolatedControl(
+        controlPath(), sessionToken, action,
+      );
+      diagnostics?.record(action === "APP" ? "app_proxy_start_observation" : "app_readiness_status", status);
+      console.log(JSON.stringify(status));
+      return status;
+    }
+    const prepared = await appAction("APP");
+    if (prepared.state === "APP_PROXY_START_REQUESTED") {
+      console.log("APP Proxy start requested with Open KanColle off. Checking readiness...");
+      await appAction("STATUS");
+    } else {
+      console.log("APP startup needs attention. Retry APP, or select Auto Listen, keep Proxy and Open App on, keep Open KanColle off, then press APP Start.");
+    }
+    async function readOperatorCommand(prompt, beforeReady = false) {
       for (;;) {
         const action = await operatorInput(prompt);
-        if (action !== "STATUS") return action;
-        const { ok, ...status } = await dependencies.sendIsolatedControl(
-          controlPath(), sessionToken, "STATUS",
-        );
-        diagnostics?.record("app_readiness_status", status);
-        console.log(JSON.stringify(status));
+        if (action === "STATUS" || (beforeReady && action === "APP")) {
+          await appAction(action);
+          continue;
+        }
+        if (action === "END" || action === (beforeReady ? "READY" : "START")) return action;
+        console.log(beforeReady ? "Waiting for APP readiness. Use APP, STATUS, READY or END." : "Use STATUS, START or END.");
       }
     }
-    const readiness = await readOperatorCommand(
-      "Type STATUS to read APP readiness, READY after Overall: ready, or END to cancel: ",
-    );
-    if (!acceptOperatorCommand(readiness, "READY")) {
-      diagnostics?.record("operator_end");
-      await requestIsolatedEnd();
-      return 0;
+    for (;;) {
+      const readiness = await readOperatorCommand(
+        "Type STATUS to read APP readiness, APP to retry startup, READY after Overall: ready, or END to cancel: ",
+        true,
+      );
+      if (!acceptOperatorCommand(readiness, "READY")) {
+        diagnostics?.record("operator_end");
+        await requestIsolatedEnd();
+        return 0;
+      }
+      const readyInput = await recheckLaunchInputs(inputFingerprint, input.target);
+      const confirmed = await appAction("READY");
+      if (confirmed.state === "READY_NOT_CONFIRMED") {
+        console.log("APP readiness has not been confirmed. Wait and retry STATUS or READY; the game route remains closed.");
+        continue;
+      }
+      if (confirmed.state !== "READY_CONFIRMED") throw new Error("Unexpected APP readiness confirmation");
+      readyPacDigest = await dependencies.readActivePacState(readyInput.pacStateFile);
+      break;
     }
-    const readyInput = await recheckLaunchInputs(inputFingerprint, input.target);
-    readyPacDigest = await dependencies.readActivePacState(readyInput.pacStateFile);
-    await dependencies.sendIsolatedControl(controlPath(), sessionToken, "READY");
     diagnostics?.record("ready_confirmed");
     console.log("Readiness and isolated APP PAC state are confirmed. No game-host route is open yet.");
     const start = await readOperatorCommand(

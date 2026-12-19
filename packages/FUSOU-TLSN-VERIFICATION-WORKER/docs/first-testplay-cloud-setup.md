@@ -321,11 +321,17 @@ Auth CLIの個別 `--prepare`／`--resume`／`--cleanup` は調査・復旧用�
 記録から `--resume` します。
 
 起動直後のAPPネットワークは専用サービスの固定allowlistに限られ、
-承認対象への名前解決・接続経路は閉じています。APPで **Auto Listen**、
-**Run Proxy Server** と **Open App** をオン、**Open KanColle** をオフにして、APP画面で **Start** を押し、
-ランチャー端末で `STATUS` を入力します。APPが画面表示にも使うTLSN readinessを、
+承認対象への名前解決・接続経路は閉じています。ランチャーがAPPの初期画面から
+**Auto Listen** の選択、**Run Proxy Server** と **Open App** がオン、
+**Open KanColle** がオフであることを確認して、APP画面の **Start** を操作します。
+自動で起動できなければ端末の `APP` で再試行できます。
+`APP_PROXY_START_REQUESTED` はAPPの起動操作が行われた状態です。
+ランチャーは続けてreadinessを取得します。端末の `STATUS` で再取得できます。
+APPが画面表示にも使うTLSN readinessを、
 同じAPPのPIDに限定したprivate D-Busのアクセシビリティ経路で再取得し、JSONを1行返します。
 `APP_READINESS_READBACK` の `report.overall.status` が `ready` なら `READY` に進みます。
+`READY` の際はAPPから判定を再取得し、PAC状態と併せて確認します。準備中に入力した場合は
+`READY_NOT_CONFIRMED` を表示して待機し、同じ起動中に再試行できます。
 `pending` などの場合は段階別の `status` と `code` を参照し、必要に応じて `STATUS` を再実行します。
 `APP_READINESS_UNAVAILABLE` は取得失敗です。Ubuntuでは `python3-gi`、`gir1.2-atspi-2.0`、
 `at-spi2-core` と `libatk-adaptor` が必要です。既存画面の **TLSN readiness** も同じ判定を表示します。

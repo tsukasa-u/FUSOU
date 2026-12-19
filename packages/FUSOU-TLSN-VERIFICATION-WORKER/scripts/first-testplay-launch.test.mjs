@@ -1465,7 +1465,8 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     workerReferenceUntil: expiry,
     manifestExpiresAt: expiry,
   };
-  const commands = ["STATUS", "READY", "START", "END"];
+  const commands = ["STATUS", "READY", "STATUS", "READY", "START", "END"];
+  let readyAttempts = 0;
   const output = [];
   const originalLog = console.log;
   console.log = (...values) => output.push(values.join(" "));
@@ -1495,7 +1496,12 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
               allControlTokensMatch &&= request.token === handoff.token;
               assert.equal(allControlTokensMatch, true);
               let result;
-              if (request.action === "STATUS") {
+              if (request.action === "APP") {
+                assert.equal(fakePhase, "APP_STARTING");
+                assert.equal(resolverCalls, 0);
+                assert.equal(originRequests, 0);
+                result = { state: "APP_PROXY_START_REQUESTED" };
+              } else if (request.action === "STATUS") {
                 assert.equal(fakePhase, "APP_STARTING");
                 assert.equal(resolverCalls, 0);
                 assert.equal(originRequests, 0);
@@ -1504,8 +1510,13 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
                 assert.equal(fakePhase, "APP_STARTING");
                 assert.equal(resolverCalls, 0);
                 assert.equal(originRequests, 0);
-                fakePhase = "READY";
-                result = { state: "READY_CONFIRMED" };
+                readyAttempts += 1;
+                if (readyAttempts === 1) {
+                  result = { state: "READY_NOT_CONFIRMED", code: "pac_state_not_confirmed" };
+                } else {
+                  fakePhase = "READY";
+                  result = { state: "READY_CONFIRMED" };
+                }
               } else if (request.action === "START") {
                 assert.equal(fakePhase, "READY");
                 await sendHostGameEgressCommand(handoff.gameControlPath, handoff.token, "START");
@@ -1686,6 +1697,9 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
     assert.equal(handoffTokenMatchesBroker, true);
     assert.equal(allControlTokensMatch, true);
     assert.ok(output.some((line) => line.includes('"state":"APP_READINESS_READBACK"')));
+    assert.ok(output.some((line) => line.includes('"state":"APP_PROXY_START_REQUESTED"')));
+    assert.ok(output.some((line) => line.includes('"state":"READY_NOT_CONFIRMED"')));
+    assert.equal(readyAttempts, 2);
     assert.deepEqual(runStages, ["running", "ended"]);
   } finally {
     console.log = originalLog;

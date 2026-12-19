@@ -75,6 +75,72 @@ def press(nodes, name):
     return bool(action and action.get_n_actions() and action.do_action(0))
 
 
+def option_toggle(nodes, label):
+    headings = [index for index, node in enumerate(nodes)
+                if node.get_role() == Atspi.Role.HEADING and node.get_name() == label]
+    if len(headings) != 1:
+        raise ReadinessError("app_launch_options_unavailable")
+    toggles = []
+    for node in nodes[headings[0] + 1:]:
+        if node.get_role() == Atspi.Role.HEADING or node.get_name() == "Start":
+            break
+        if node.get_role() == Atspi.Role.CHECK_BOX:
+            toggles.append(node)
+    if len(toggles) != 1 or toggles[0].get_name() not in ("On", "Off"):
+        raise ReadinessError("app_launch_options_unavailable")
+    return toggles[0]
+
+
+def checked(node):
+    return node.get_state_set().contains(Atspi.StateType.CHECKED)
+
+
+def auto_listen_selected(nodes, target):
+    combos = [node for node in nodes if node.get_role() == Atspi.Role.COMBO_BOX]
+    if len(combos) != 1 or combos[0].get_child_count() != 1:
+        return False
+    menu = combos[0].get_child_at_index(0)
+    if menu is None or menu.get_role() != Atspi.Role.MENU or menu.get_child_count() < 1:
+        return False
+    option = menu.get_child_at_index(0)
+    return bool(option and option.get_name() in (target, "Auto Listen") and
+                option.get_state_set().contains(Atspi.StateType.SELECTED))
+
+
+def prepare_app(pid, target):
+    initialize(pid)
+    deadline = time.monotonic() + 9
+    while time.monotonic() < deadline:
+        nodes = document_nodes(pid)
+        try:
+            for label in ("Run Proxy Server", "Open App", "Open KanColle"):
+                option_toggle(nodes, label)
+            break
+        except ReadinessError:
+            time.sleep(0.15)
+    else:
+        raise ReadinessError("app_launch_options_unavailable")
+    # Never activate Start until the game-open option has been read back as off.
+    for label, expected in (("Open KanColle", False), ("Run Proxy Server", True), ("Open App", True)):
+        nodes = document_nodes(pid)
+        option = option_toggle(nodes, label)
+        if checked(option) != expected:
+            action = option.get_action_iface()
+            if not action or not action.get_n_actions() or not action.do_action(0):
+                raise ReadinessError("app_launch_option_change_failed")
+            time.sleep(0.2)
+    nodes = document_nodes(pid)
+    if (checked(option_toggle(nodes, "Open KanColle")) or
+            not checked(option_toggle(nodes, "Run Proxy Server")) or
+            not checked(option_toggle(nodes, "Open App"))):
+        raise ReadinessError("app_launch_options_not_confirmed")
+    if not auto_listen_selected(nodes, target):
+        raise ReadinessError("app_auto_listen_not_confirmed")
+    if not press(nodes, "Start"):
+        raise ReadinessError("app_start_unavailable")
+    return {"state": "APP_PROXY_START_REQUESTED"}
+
+
 def matching_lines(nodes):
     prefixes = ("Overall: ", "Confirmed at: ", *(label + ": " for label in STAGES))
     lines = set()
@@ -108,11 +174,15 @@ def parse_report(lines):
     return fields
 
 
-def observe(pid):
+def initialize(pid):
     if not 1 < pid or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         raise ReadinessError("private_app_bus_required")
     Atspi.init()
     Atspi.set_timeout(800, 800)
+
+
+def observe(pid):
+    initialize(pid)
     nodes = document_nodes(pid)
     if not nodes:
         raise ReadinessError("app_accessibility_unavailable")
@@ -152,7 +222,10 @@ def observe(pid):
 
 def main():
     try:
-        result = observe(int(sys.argv[1]))
+        if len(sys.argv) == 4 and sys.argv[2] == "--prepare":
+            result = prepare_app(int(sys.argv[1]), sys.argv[3])
+        else:
+            result = observe(int(sys.argv[1]))
     except ReadinessError as error:
         result = {"state": "APP_READINESS_UNAVAILABLE", "code": str(error)}
     except (GLib.Error, IndexError, TypeError, ValueError):
