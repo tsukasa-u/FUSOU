@@ -199,6 +199,18 @@ function isCompleteCandidate(candidate) {
     PRESENTATION_ID.test(candidate.presentationId);
 }
 
+function assertCandidateDirectoryBinding(summary, candidate) {
+  // The APP stores candidates under a hex SHA-256 directory. The signed
+  // consume receipt uses the unpadded base64url encoding of the same digest.
+  const digest = Buffer.from(candidate.presentationSha256, "base64url");
+  if (digest.length !== 32 ||
+      candidate.presentationId !== digest.toString("base64url") ||
+      ![digest.toString("hex"), candidate.presentationId].includes(summary.presentationId) ||
+      candidate.session.session_id !== candidate.result.attestation_session_id) {
+    throw new Error("Preserved Complete candidate identity changed before independent observation");
+  }
+}
+
 async function loadCompleteCandidates(paths, runId, expectedDeviceId) {
   const configInfo = await lstat(paths.launchPath);
   assertPrivate(configInfo, "testplay launch config");
@@ -228,10 +240,7 @@ async function loadCompleteCandidates(paths, runId, expectedDeviceId) {
   for (const summary of complete) {
     const candidateDirectory = join(paths.evidenceDirectory, summary.presentationId);
     const candidate = await readReplayCandidate(candidateDirectory);
-    if (candidate.presentationId !== summary.presentationId ||
-        candidate.session.session_id !== candidate.result.attestation_session_id) {
-      throw new Error("Preserved Complete candidate identity changed before independent observation");
-    }
+    assertCandidateDirectoryBinding(summary, candidate);
     if (!UUID_V4.test(candidate.result.canonical_user_id) ||
         !UUID_V4.test(candidate.proof.device_id) ||
         (expectedDeviceId && candidate.proof.device_id !== expectedDeviceId)) {
@@ -605,6 +614,7 @@ async function collectOneCandidate({
   paths,
   runId,
   candidateDirectory,
+  directoryId,
   candidate,
   accessToken,
   readAuthenticatedUser,
@@ -614,7 +624,7 @@ async function collectOneCandidate({
   fetcher,
   openForWrite,
 }) {
-  const directory = await independentCandidateDirectory(paths, candidate.presentationId, true);
+  const directory = await independentCandidateDirectory(paths, directoryId, true);
   await assertCaptureEntries(directory);
   const existingManifest = await optionalPrivateFile(
     join(directory, BINDING_FILE),
@@ -699,11 +709,12 @@ export async function collectTestplayIndependentEvidence({
       expectedPublicKey.toString("base64url") !== expectedDevicePublicKey) {
     throw new Error("Independent evidence collection requires the canonical APP device public key");
   }
-  for (const { candidateDirectory, candidate } of candidates) {
+  for (const { summary, candidateDirectory, candidate } of candidates) {
     await collectOneCandidate({
       paths,
       runId,
       candidateDirectory,
+      directoryId: summary.presentationId,
       candidate,
       accessToken,
       readAuthenticatedUser,
@@ -779,6 +790,7 @@ export async function verifyTestplayIndependentEvidence({
   for (const summary of complete) {
     const candidateDirectory = join(paths.evidenceDirectory, summary.presentationId);
     const candidate = await readReplayCandidate(candidateDirectory);
+    assertCandidateDirectoryBinding(summary, candidate);
     const directory = await independentCandidateDirectory(paths, summary.presentationId, false);
     const directoryInfo = await lstat(directory);
     assertPrivate(directoryInfo, "independent evidence capture directory", true);

@@ -69,7 +69,7 @@ function replayMaterial(candidate, overrides = {}) {
   };
 }
 
-async function createCandidate(fixture, keyPair, index, { incomplete = false } = {}) {
+async function createCandidate(fixture, keyPair, index, { incomplete = false, directoryFormat = "base64url" } = {}) {
   const presentation = Buffer.from(`synthetic presentation ${index}`);
   const presentationId = hash(presentation, "base64url");
   const sessionId = `30000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -165,7 +165,8 @@ async function createCandidate(fixture, keyPair, index, { incomplete = false } =
     ])),
   };
   const candidateManifest = jsonBytes(manifest);
-  const candidateDirectory = join(fixture.artifactRoot, presentationId);
+  const directoryId = hash(presentation, directoryFormat);
+  const candidateDirectory = join(fixture.artifactRoot, directoryId);
   await mkdir(candidateDirectory, { mode: 0o700 });
   for (const [name, bytes] of artifacts) {
     await writeFile(join(candidateDirectory, name), bytes, { mode: 0o600 });
@@ -177,6 +178,7 @@ async function createCandidate(fixture, keyPair, index, { incomplete = false } =
   );
   return {
     candidateDirectory,
+    directoryId,
     candidateManifest,
     presentationId,
     sessionId,
@@ -337,6 +339,40 @@ test("candidate-free and incomplete runs do not create sidecars or issue observa
     lstat(join(incomplete.configDirectory, "evidence", runId, "independent")),
     { code: "ENOENT" },
   );
+});
+
+test("real APP hexadecimal candidate directories retain canonical receipt IDs in independent materials", async (t) => {
+  const fixture = await createFixture(t, [{ directoryFormat: "hex" }]);
+  const [candidate] = fixture.candidates;
+  await persistTestplayEvidence({
+    launchConfigPath: fixture.launchConfigPath, profileDirectory: fixture.profileDirectory, runId,
+  });
+  const authorities = fakeAuthorities(fixture);
+  assert.equal((await authorities.collect()).materialCount, 3);
+  const root = join(fixture.configDirectory, "evidence", runId, "independent");
+  assert.deepEqual(await readdir(root), [candidate.directoryId]);
+  const manifest = JSON.parse(await readFile(join(root, candidate.directoryId, "independent-evidence-manifest.json")));
+  assert.equal(manifest.presentationId, candidate.presentationId);
+  assert.notEqual(manifest.presentationId, candidate.directoryId);
+  assert.equal((await verifyTestplayIndependentEvidence({
+    launchConfigPath: fixture.launchConfigPath, runId,
+  })).state, "TESTPLAY_INDEPENDENT_EVIDENCE_READBACK_VERIFIED");
+  assert.equal(authorities.replayCalls.length, 1);
+});
+
+test("a different hexadecimal candidate directory is rejected before independent authority access", async (t) => {
+  const fixture = await createFixture(t, [{ directoryFormat: "hex" }]);
+  const [candidate] = fixture.candidates;
+  const wrong = join(fixture.artifactRoot, "f".repeat(64));
+  await mkdir(wrong, { mode: 0o700 });
+  for (const name of await readdir(candidate.candidateDirectory)) {
+    await writeFile(join(wrong, name), await readFile(join(candidate.candidateDirectory, name)), { mode: 0o600 });
+  }
+  await rm(candidate.candidateDirectory, { recursive: true });
+  await persistTestplayEvidence({ launchConfigPath: fixture.launchConfigPath, profileDirectory: fixture.profileDirectory, runId });
+  const authorities = fakeAuthorities(fixture);
+  await assert.rejects(authorities.collect(), /candidate identity changed/);
+  assert.equal(authorities.replayCalls.length, 0);
 });
 
 test("multiple Complete candidates retain separate capture-bound material directories", async (t) => {

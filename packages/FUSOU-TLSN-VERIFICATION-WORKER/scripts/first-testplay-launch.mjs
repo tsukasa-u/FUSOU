@@ -1402,7 +1402,7 @@ export function runTestplayAuthDeviceAction(configPath, action, {
   if (result.error || result.status !== 0) {
     const outcome = result.error?.code ?? result.signal ?? `exit ${result.status}`;
     const stderrLines = String(result.stderr ?? "").split(/\r?\n/u);
-    const diagnostic = action === "--preflight"
+    const diagnostic = ["--preflight", "--collect-independent-evidence"].includes(action)
       ? stderrLines
         .map((line) => line.startsWith("tlsn-testplay-auth-device: ")
           ? line.slice("tlsn-testplay-auth-device: ".length)
@@ -1423,11 +1423,26 @@ export function runTestplayAuthDeviceAction(configPath, action, {
       "Dedicated Supabase deletion preflight returned invalid query metadata",
       "Dedicated Supabase deletion preflight returned no result row",
       "Dedicated Supabase preparation/cleanup preflight denied",
+      "Preserved Complete candidate identity changed before independent observation",
+      "Complete candidate owner/device IDs do not match the authenticated APP identity",
+      "Authenticated-user readback does not match the candidate Session and Result",
+      "Device authority public key does not verify the candidate's possession proof",
+      "Device authority readback did not return exactly one owner/device row",
+      "Replay observation does not match the Complete candidate's proof and Session",
+      "Replay observation is not the matching stored-proof HTTP 409",
+      "HTTP 409 is not the expected stored-proof replay rejection",
+      "HTTP 409 stored proof does not match this candidate's user/device/session/proof",
+      "Complete candidate independent materials are missing",
+      "APP Auth session does not belong to the non-anonymous test user",
+      "Registered APP device public key is invalid",
+      "Dedicated APP Auth session has no valid access token",
     ]);
-    throw new Error(
-      `Testplay Auth/device ${action} failed (${outcome})` +
-      (safeDiagnostics.has(diagnostic) ? `: ${diagnostic}` : ""),
+    const safeDiagnostic = safeDiagnostics.has(diagnostic) ? diagnostic : null;
+    const error = new Error(
+      `Testplay Auth/device ${action} failed (${outcome})` + (safeDiagnostic ? `: ${safeDiagnostic}` : ""),
     );
+    error.safeDiagnostic = safeDiagnostic;
+    throw error;
   }
   let summary;
   try {
@@ -1631,7 +1646,8 @@ async function runPreparedTestplay(configPath, dependencies, diagnostics, summar
         }
       } catch (error) {
         summary.independentEvidence = "failed";
-        diagnostics?.record("independent_evidence_failed");
+        diagnostics?.record("independent_evidence_failed",
+          error.safeDiagnostic ? { diagnostic: error.safeDiagnostic } : {});
         cleanupFailures.push(error);
       }
     } else if (preservation) {

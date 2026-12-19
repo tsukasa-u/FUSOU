@@ -10048,3 +10048,31 @@ profile削除とactive-run記録不在を確認。D-Bus終了警告は残る。
 ダミーのp.dmm.com、osapi.dmm.com、未列挙のassets.new.dmm.comから必要な素材を
 取得し、対象外ホストと別ポートを遮断し、ゲーム対象はAPP Proxyへ渡した。
 今回の修正で実DMMのログインやゲーム表示を再試験していない。
+
+
+## 実require_infoのResult保存と独立資料収集の修正 — 2026-12-20 JST
+
+実ゲームrun `2263e6b2-677d-484f-9d81-47400fac8989` でrequire_infoのorigin送信記録が1件、
+response_receivedが1件、TLSN transcript proof、Notary attestation、Worker検証とResult配信を確認した。
+Runtime Configはepoch 58、Workerは採用済みa109、version `aa3273f3-5f93-4d49-b532-389617710a9b`。
+END後の候補1件（23ファイル）は保存されたが、独立資料収集が失敗し、Auth cleanup後にprofileが残った。
+
+実際のAPP候補directoryはPresentationのSHA-256の小文字16進数を使う一方、consume receiptは同じdigestの
+base64url表現を使う。既存の独立資料収集が文字列を直接比較していたため停止したことを、保存済み候補で再現した。
+正本digestとの照合に修正し、独立資料保存先にも元候補directory名を使用する。receiptのcanonical IDは維持する。
+実APPのdirectory形式と異なるdigestの拒否を回帰に追加し、固定診断ラベルも保存するようにした。
+ローカルrelease回帰は260/260、skip 0。
+
+今回の正本はR2からPresentation 183,246 BとResult 233,017 B（合計416,263 B）を取得し、
+保存候補と全バイト一致した。TLSNで認証されたrequest/response transcriptは944 B／171,973 B。
+当時の署名済みRuntime Config、承認済みtarget・Notary・Session Authority・Result鍵に基づき、
+R2から取得したPresentationを独立Rust CLIで検証した。Resultの署名・内容、Session/consume receiptの署名、
+Queue execution receiptの署名と正本結合も照合した。候補記録の公開device鍵でpossession署名を検証した。
+Auth削除前の認証済みユーザー・権威ある登録device・HTTP 409 replayの独立観測は収集されていないため、
+完全な独立Evidence bundleは未確定。候補記録のdevice鍵による署名照合を権威あるdevice読戻しとは扱わない。
+
+診断の `independent-verification.json` に検証結果と未取得資料を保存した。PAC/Auth state不在、同runの
+Auth cleanup receipt、元候補と保存台帳の一致を確認し、正規の `--cleanup-isolation` で終了済みprofileを削除。
+削除後も候補の全バイトを保存台帳と照合し、active-run不在を確認した。次回の通常起動では修正済みの収集処理を使う。
+この修正後の新規実ゲームrunによる生のAuth/device/replay資料取得は未実施。既存Workerの配備・採用WASM、
+Stage/Production判定に変更はない。

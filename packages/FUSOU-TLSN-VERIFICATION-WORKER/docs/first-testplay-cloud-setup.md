@@ -615,6 +615,19 @@ profile内不在を確認してから保存を再開し、同じbytesの既存�
 `running` / `recovery_required`、またはPAC stateが残る場合はresumeを拒否します。PAC復元を先に回復し、
 復元確認まではprivate D-Bus/profileを保持してください。
 
+APPの候補directory名はPresentation正本のSHA-256の小文字16進数、署名済みconsume receiptの
+Presentation IDは同じdigestのbase64url表現です。独立資料は候補directory名と対応する保存先に置き、
+receiptのIDは署名された表現を保持します。独立資料の収集と読戻しでは両者を正本digestと照合します。
+既存のbase64url名の候補も同じ照合を通ります。
+
+独立資料の収集に失敗した後、試験Authが既に削除されている場合は、当時の認証済みユーザー照会、
+登録deviceの権威ある読戻し、同一認証によるreplay拒否の観測を再作成できません。
+この場合は保存された候補と元候補の一致、署名、R2正本の読戻し、可能な独立検証を行い、
+取得できなかった資料を診断に明記してください。完全な独立Evidence bundleの確定は保留します。
+同じrunのAuth cleanup receiptとPAC復元を確認し、候補が既に安全に保存されている場合は
+`--cleanup-isolation` で終了済みprofileを削除できます。削除後にも保存先を読み戻してください。
+次回の通常起動で新しいrunの独立資料をAuth削除前に収集します。
+
 `link(.partial, 確定先)` 後に中断した同run IDの再開では、対象runの既知の名前に一致する`.partial`だけを
 回復候補にします。候補artifactは元候補・確定先・一時ファイルがすべてowner-only通常ファイルで、
 長さとSHA-256が一致するときだけ`.partial`を除去します。保存台帳は既存bytesを保持したままrun ID、

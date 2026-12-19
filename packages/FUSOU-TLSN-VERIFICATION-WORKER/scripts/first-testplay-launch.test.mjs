@@ -255,6 +255,22 @@ test("management preflight reports its safe blocker without forwarding untrusted
   );
 });
 
+test("independent evidence failures report a bounded diagnostic and omit untrusted stderr", () => {
+  const label = "Preserved Complete candidate identity changed before independent observation";
+  for (const detail of [label, "synthetic-secret-diagnostic"]) {
+    assert.throws(() => runTestplayAuthDeviceAction("/canonical/.tlsn-testplay/launch.json",
+      "--collect-independent-evidence", {
+        environment: {},
+        spawnSyncImpl: () => ({ status: 1, stderr: "tlsn-testplay-auth-device: " + detail }),
+      }), (error) => {
+        assert.equal(error.safeDiagnostic, detail === label ? label : null);
+        assert.doesNotMatch(error.message, /synthetic-secret-diagnostic/u);
+        if (detail === label) assert.ok(error.message.includes(label));
+        return true;
+      });
+  }
+});
+
 test("one-command testplay preserves candidates after END/PAC and before profile removal", async () => {
   const configPath = "/canonical/.tlsn-testplay/launch.json";
   const actions = [];
