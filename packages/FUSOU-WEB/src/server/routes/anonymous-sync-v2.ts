@@ -728,6 +728,16 @@ app.post("/anonymous-sync/v2/register", async (c) => {
       deviceId,
       now,
     });
+    const touchResult = await supabaseAdmin.rpc("rpc_touch_member_login", {
+      p_public_id: publicId,
+      p_device_id: deviceId,
+    });
+    if (touchResult.error) {
+      console.warn(
+        "[anonymous-sync-v2/register] rpc_touch_member_login failed:",
+        touchResult.error,
+      );
+    }
     console.log(`[anonymous-sync-v2/register] ok public_id=${maskPublicId(publicId)} device=${deviceId}`);
     return c.json({
       device_id: deviceId,

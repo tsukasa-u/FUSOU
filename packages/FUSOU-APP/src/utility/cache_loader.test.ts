@@ -190,4 +190,46 @@ describe("CacheHydrationCoordinator", () => {
     expect(invoked).toEqual(["get_mst_ships"]);
     expect(failedKeys).toEqual(["mst_ships"]);
   });
+
+  it("serializes concurrent loadAllDatasets calls so stage ordering is preserved", async () => {
+    const coordinator = new CacheHydrationCoordinator();
+    const mstShips = CACHE_DATASET_ITEMS.find(
+      (item) => item.cmd === "get_mst_ships",
+    )!;
+    const ships = CACHE_DATASET_ITEMS.find((item) => item.cmd === "get_ships")!;
+
+    const h1 = coordinator.registerListener(mstShips.event);
+    const h2 = coordinator.registerListener(ships.event);
+    h1.markReady();
+    h2.markReady();
+
+    const trace: string[] = [];
+    const makeInvoke = (runLabel: string) => async (cmd: string) => {
+      trace.push(`${runLabel}:invoke:${cmd}`);
+      setTimeout(() => {
+        trace.push(`${runLabel}:applied:${cmd}`);
+        if (cmd === "get_mst_ships") h1.notifyApplied();
+        if (cmd === "get_ships") h2.notifyApplied();
+      }, 15);
+    };
+
+    const [r1, r2] = await Promise.all([
+      coordinator.loadAllDatasets({
+        onlyRegisteredListeners: true,
+        invokeFn: makeInvoke("run1"),
+      }),
+      coordinator.loadAllDatasets({
+        onlyRegisteredListeners: true,
+        invokeFn: makeInvoke("run2"),
+      }),
+    ]);
+
+    expect(r1).toEqual({ loadedCount: 2, totalCount: 2 });
+    expect(r2).toEqual({ loadedCount: 2, totalCount: 2 });
+
+    const run1End = trace.lastIndexOf("run1:applied:get_ships");
+    const run2Start = trace.indexOf("run2:invoke:get_mst_ships");
+    expect(run1End).toBeGreaterThan(-1);
+    expect(run2Start).toBeGreaterThan(run1End);
+  });
 });

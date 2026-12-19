@@ -161,6 +161,9 @@ describe("anonymous-sync v2 endpoints", () => {
     mockRpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
       if (name === "rpc_register_user_device") return { data: deviceId, error: null };
       if (name === "rpc_register_public_id") return { data: publicId, error: null };
+      if (name === "rpc_touch_member_login") {
+        return { data: "2026-12-19T05:30:00.000Z", error: null };
+      }
       if ("p_bucket_key" in args) return { data: true, error: null };
       throw new Error(`unexpected RPC: ${name}`);
     });

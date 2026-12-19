@@ -30,6 +30,7 @@ static KC_USER_ENV_UNIQUE_ID: OnceCell<String> = OnceCell::const_new();
 /// See: load_auth_attempt_flag(), save_auth_attempt_flag()
 static ANONYMOUS_AUTH_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static GAME_LOGIN_PING_PENDING: AtomicBool = AtomicBool::new(false);
+static GAME_LOGIN_PING_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 static LAST_AUTHENTICATED_MEMBER_ID: LazyLock<Mutex<Option<String>>> =
     LazyLock::new(Mutex::default);
 static ANONYMOUS_AUTH_LOCK: LazyLock<tokio::sync::Mutex<()>> =
@@ -42,40 +43,58 @@ pub fn mark_game_login_pending() {
 }
 
 /// Send a single best-effort login ping for a pending `require_info` login event.
-/// Skipped when `app.auth.allow_auth` is false or when no valid `dataset_token` exists.
+/// Keeps the flag pending on transient failures so a subsequent `Set::Basic` can retry.
+/// Clears the flag when `app.auth.allow_auth` is false or once the ping succeeds.
 pub async fn flush_pending_game_login_ping(app: &tauri::AppHandle) {
-    if !GAME_LOGIN_PING_PENDING.swap(false, Ordering::SeqCst) {
+    if !GAME_LOGIN_PING_PENDING.load(Ordering::SeqCst) {
         return;
     }
 
     if !configs::get_user_configs_for_app().auth.get_allow_auth() {
+        GAME_LOGIN_PING_PENDING.store(false, Ordering::SeqCst);
         tracing::debug!("Skipping login-ping because authentication is disabled (allow_auth = false)");
         return;
     }
 
-    let Some(auth_manager_state) = app.try_state::<std::sync::Arc<std::sync::Mutex<fusou_auth::AuthManager<fusou_auth::FileStorage>>>>() else {
-        return;
-    };
-    let auth_manager = { auth_manager_state.lock().unwrap().clone() };
-
-    let Some(dataset_id) = resolve_dataset_id_for_current_member(&auth_manager).await else {
-        return;
-    };
-
-    let Ok(Some(token)) = auth_manager
-        .load_dataset_token_for_dataset(&dataset_id)
-        .await
-    else {
-        return;
-    };
-
-    if token.expires_at <= chrono::Utc::now() {
+    if GAME_LOGIN_PING_IN_FLIGHT.swap(true, Ordering::SeqCst) {
         return;
     }
 
-    if let Err(e) = auth_manager.send_login_ping_v2(&token.token).await {
-        tracing::warn!("Background game login-ping failed (non-fatal): {}", e);
+    let result = async {
+        let Some(auth_manager_state) = app.try_state::<std::sync::Arc<std::sync::Mutex<fusou_auth::AuthManager<fusou_auth::FileStorage>>>>() else {
+            return false;
+        };
+        let auth_manager = { auth_manager_state.lock().unwrap().clone() };
+
+        let Some(dataset_id) = resolve_dataset_id_for_current_member(&auth_manager).await else {
+            return false;
+        };
+
+        let Ok(Some(token)) = auth_manager
+            .load_dataset_token_for_dataset(&dataset_id)
+            .await
+        else {
+            return false;
+        };
+
+        if token.expires_at <= chrono::Utc::now() {
+            return false;
+        }
+
+        match auth_manager.send_login_ping_v2(&token.token).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("Background game login-ping failed (will retry on next port): {}", e);
+                false
+            }
+        }
     }
+    .await;
+
+    if result {
+        GAME_LOGIN_PING_PENDING.store(false, Ordering::SeqCst);
+    }
+    GAME_LOGIN_PING_IN_FLIGHT.store(false, Ordering::SeqCst);
 }
 
 /// Load the auth attempt flag from disk if available (multi-device consistency).

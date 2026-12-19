@@ -1,5 +1,11 @@
+import { invoke } from "@tauri-apps/api/core";
 import { APP_EVENTS, type AppEventName } from "./app_events";
-import { safeTauriInvoke } from "./tauri";
+import { isTauri } from "./tauri";
+
+async function defaultInvokeCacheCmd(cmd: string): Promise<unknown> {
+  if (!isTauri()) return undefined;
+  return invoke(cmd);
+}
 
 export type CacheDatasetStage =
   | "masters"
@@ -232,6 +238,7 @@ const DEFAULT_EVENT_TIMEOUT_MS = 3000;
 export class CacheHydrationCoordinator {
   private listeners = new Map<AppEventName, Set<ListenerRegistration>>();
   private appliedWaiters = new Map<AppEventName, Set<() => void>>();
+  private activeLoadChain: Promise<void> = Promise.resolve();
 
   registerListener(event: AppEventName): CacheListenerHandle {
     const reg: ListenerRegistration = {
@@ -324,7 +331,7 @@ export class CacheHydrationCoordinator {
     item: CacheDatasetItem,
     options?: LoadCacheOptions,
   ): Promise<void> {
-    const invokeFn = options?.invokeFn ?? safeTauriInvoke;
+    const invokeFn = options?.invokeFn ?? defaultInvokeCacheCmd;
     const timeoutMs = options?.eventTimeoutMs ?? DEFAULT_EVENT_TIMEOUT_MS;
     const shouldWait = this.hasActiveListener(item.event);
 
@@ -392,35 +399,53 @@ export class CacheHydrationCoordinator {
   async loadAllDatasets(
     options?: LoadAllCacheOptions,
   ): Promise<{ loadedCount: number; totalCount: number }> {
-    const onlyRegistered = options?.onlyRegisteredListeners ?? false;
-    const stages = CACHE_STAGE_ORDER.map((stage) =>
-      CACHE_DATASET_ITEMS.filter(
-        (item) =>
-          item.stage === stage &&
-          (!onlyRegistered || this.hasActiveListener(item.event)),
-      ),
-    );
-    const totalCount = stages.reduce((sum, items) => sum + items.length, 0);
-    let loadedCount = 0;
-
-    for (const stageItems of stages) {
-      if (stageItems.length === 0) continue;
-
-      await Promise.all(
-        stageItems.map(async (item) => {
-          try {
-            await this.loadDataset(item, options);
-            loadedCount += 1;
-            options?.onItemLoaded?.(item, loadedCount);
-          } catch (error) {
-            options?.onItemError?.(item, error);
-            throw error;
-          }
-        }),
+    const run = async (): Promise<{
+      loadedCount: number;
+      totalCount: number;
+    }> => {
+      const onlyRegistered = options?.onlyRegisteredListeners ?? false;
+      const stages = CACHE_STAGE_ORDER.map((stage) =>
+        CACHE_DATASET_ITEMS.filter(
+          (item) =>
+            item.stage === stage &&
+            (!onlyRegistered || this.hasActiveListener(item.event)),
+        ),
       );
-    }
+      const totalCount = stages.reduce((sum, items) => sum + items.length, 0);
+      let loadedCount = 0;
 
-    return { loadedCount, totalCount };
+      for (const stageItems of stages) {
+        if (stageItems.length === 0) continue;
+
+        await Promise.all(
+          stageItems.map(async (item) => {
+            try {
+              await this.loadDataset(item, options);
+              loadedCount += 1;
+              options?.onItemLoaded?.(item, loadedCount);
+            } catch (error) {
+              options?.onItemError?.(item, error);
+              throw error;
+            }
+          }),
+        );
+      }
+
+      return { loadedCount, totalCount };
+    };
+
+    const previous = this.activeLoadChain;
+    let release!: () => void;
+    this.activeLoadChain = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    await previous;
+    try {
+      return await run();
+    } finally {
+      release();
+    }
   }
 
   private flushAppliedWaiters(event: AppEventName): void {
