@@ -7,6 +7,7 @@ import { sha256 } from "./release-bytes.mjs";
 import { requireRelease } from "./release-build-proof.mjs";
 import { assertReleaseWasmProof } from "./release-wasm-proof.mjs";
 import { MAX_TRANSPORT_BYTES } from "./release-transport.mjs";
+import { A109_CROSS_REVISION_POLICY } from "../packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-validation-policy.mjs";
 
 export const WORKER_ROOT = "packages/FUSOU-TLSN-VERIFICATION-WORKER";
 export const WORKER_SOURCE_PATHS = Object.freeze([
@@ -30,6 +31,15 @@ export const WORKER_SOURCE_PATHS = Object.freeze([
     "scripts/build-wasm.mjs", "scripts/verify-wasm-provenance.mjs", "scripts/wasm-provenance.mjs", "scripts/app-build-tool-environment.mjs",
   ].map((path) => `${WORKER_ROOT}/${path}`),
 ]);
+// The retained historical product predates these two source modules. Current
+// release snapshots must contain both, even if imports are edited later.
+export function workerSourcePaths(sourceSha) {
+  if (sourceSha !== A109_CROSS_REVISION_POLICY.product_sha) return WORKER_SOURCE_PATHS;
+  return WORKER_SOURCE_PATHS.filter((path) => ![
+    `${WORKER_ROOT}/src/archive-format-policy.ts`,
+    `${WORKER_ROOT}/src/verification-request-body.ts`,
+  ].includes(path));
+}
 const sourcePaths = new Set([...WORKER_SOURCE_PATHS, "packages/FUSOU-APP/src-tauri/Cargo.lock"]);
 export function inspectWorkerImports(files) {
   const codeFiles = Object.fromEntries([...files].filter(([path]) => path.startsWith(`${WORKER_ROOT}/`) &&
@@ -75,7 +85,8 @@ export async function readReleaseSource(github, sourceSha, path) {
 }
 export function inspectWorkerSource(files, sourceSha) {
   requireRelease(files instanceof Map && /^[0-9a-f]{40}$/.test(sourceSha), "Worker source snapshot");
-  const missing = WORKER_SOURCE_PATHS.filter((path) => !files.has(path));
+  const requiredPaths = workerSourcePaths(sourceSha);
+  const missing = requiredPaths.filter((path) => !files.has(path));
   if (missing.length) return { status: "BLOCKED_IMPLEMENTATION", source_sha: sourceSha,
     blockers: ["WORKER_SOURCE_INCOMPLETE_AT_RELEASE_SHA"], missing_paths: missing };
   const pkg = JSON.parse(Buffer.from(files.get(`${WORKER_ROOT}/package.json`)).toString("utf8"));
@@ -84,7 +95,7 @@ export function inspectWorkerSource(files, sourceSha) {
     pkg.scripts?.["verify:wasm-provenance"] === "node scripts/verify-wasm-provenance.mjs" && pkg.scripts?.typecheck === "tsc --noEmit" &&
     pkg.dependencies?.hono && pkg.dependencies?.zod && pkg.devDependencies?.wrangler &&
     /^main = "src\/index.ts"\s*$/m.test(config), "unsupported Worker entry/build recipe");
-  const sourceInputs = Object.fromEntries(WORKER_SOURCE_PATHS.map((path) => {
+  const sourceInputs = Object.fromEntries(requiredPaths.map((path) => {
     const raw = files.get(path);
     requireRelease(raw instanceof Uint8Array && raw.byteLength > 0, "empty Worker source");
     return [path, { sha256: sha256(raw), byte_length: raw.byteLength }];
@@ -104,7 +115,7 @@ export function inspectWorkerSource(files, sourceSha) {
 }
 export async function inspectWorkerSourceAt(github, sourceSha) {
   const files = new Map();
-  await Promise.all(WORKER_SOURCE_PATHS.map(async (path) => {
+  await Promise.all(workerSourcePaths(sourceSha).map(async (path) => {
     try { files.set(path, await readReleaseSource(github, sourceSha, path)); }
     catch (error) { if (error.status !== 404) throw error; }
   }));

@@ -1014,9 +1014,7 @@ jobs:
           retention-days: 30
 
   cross-revision-worker-validation:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.cross_revision_worker_validation) ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/tlsn-first-testplay-candidate' && github.repository == 'tsukasa-u/FUSOU')
+    if: github.event_name == 'workflow_dispatch' && inputs.cross_revision_worker_validation
     needs:
       - node-contract-tests
       - rust-tlsn-preflight
@@ -1031,11 +1029,11 @@ jobs:
         id: validate-inputs
         shell: bash
         env:
-          PRODUCT_SHA: ${{ github.event_name == 'push' && 'a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6' || inputs.product_sha }}
-          WORKER_NAME: ${{ github.event_name == 'push' && 'fusou-tlsn-verification-production' || inputs.worker_name }}
-          LOGICAL_DEPLOYMENT_ID: ${{ github.event_name == 'push' && 'first-testplay-a109fd4c' || inputs.logical_deployment_id }}
-          PUBLIC_MANIFEST_SHA256: ${{ github.event_name == 'push' && 'O9A0yPHz7ZpV97YtvUQtblW2JPYBraDCfVNIvIT3GkY' || inputs.public_manifest_sha256 }}
-          WORKER_CONFIG_PATH: ${{ github.event_name == 'push' && 'packages/FUSOU-TLSN-VERIFICATION-WORKER/wrangler.fixed-testplay.toml' || inputs.worker_wrangler_config_path }}
+          PRODUCT_SHA: ${{ inputs.product_sha }}
+          WORKER_NAME: ${{ inputs.worker_name }}
+          LOGICAL_DEPLOYMENT_ID: ${{ inputs.logical_deployment_id }}
+          PUBLIC_MANIFEST_SHA256: ${{ inputs.public_manifest_sha256 }}
+          WORKER_CONFIG_PATH: ${{ inputs.worker_wrangler_config_path }}
         run: |
           set -euo pipefail
           if [[ ! "$PRODUCT_SHA" =~ ^[a-f0-9]{40}$ ]]; then

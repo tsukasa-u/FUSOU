@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { stripTypeScriptTypes } from "node:module";
-import { WORKER_ROOT, WORKER_SOURCE_PATHS, inspectWorkerSource, encodeUnsignedWorkerPackage, parseUnsignedWorkerPackage } from "./release-worker-source.mjs";
+import { WORKER_ROOT, WORKER_SOURCE_PATHS, workerSourcePaths, inspectWorkerSource, encodeUnsignedWorkerPackage, parseUnsignedWorkerPackage } from "./release-worker-source.mjs";
 import { buildUnsignedWorker } from "./release-worker-build.mjs";
 import { wasmFixture, workerSourceFixture, fixtureToolchain } from "./release-check-fixture.mjs";
 import { assertReleaseWasmProof } from "./release-wasm-proof.mjs";
@@ -44,6 +44,13 @@ test("restored actual source has a parse-only closed import graph; semantics and
     ["build:wasm", "test:wasm-provenance", "typecheck", "verify:wasm-provenance"]);
   files.delete(`${WORKER_ROOT}/src/binding_authority.ts`);
   assert.deepEqual(inspectWorkerSource(files, sourceSha).missing_paths, [`${WORKER_ROOT}/src/binding_authority.ts`]);
+});
+test("fixed historical a109 inventory remains verifiable separately from current releases", () => {
+  const historicalSha = "a109fd4c26ee83b2d4d9a231c4ccbbb867f859f6";
+  const files = workerSourceFixture();
+  for (const path of WORKER_SOURCE_PATHS.filter(path => !workerSourcePaths(historicalSha).includes(path))) files.delete(path);
+  assert.equal(inspectWorkerSource(files, historicalSha).status, "SOURCE_INPUTS_PRESENT");
+  assert.equal(inspectWorkerSource(files, sourceSha).status, "BLOCKED_IMPLEMENTATION");
 });
 test("parse-only candidate source is never evaluated, and dynamic imports and unresolved modules fail closed", () => {
   const files = workerSourceFixture(), path = `${WORKER_ROOT}/src/index.ts`;

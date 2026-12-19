@@ -10102,3 +10102,25 @@ objectはidentityで保存している。今回の保存量比較は確定R2 obj
 新候補実装のローカルreleaseテスト263/263、archiveテスト10/10、旧固定WASMを参照したTypeScript検査成功。
 このローカルWASMを新SHAのビルド済み成果物とは扱わない。新規native実機・Hosted CI・配備の状態は以降の
 リリース実測を記録する。
+
+### 新候補での実サイズ低メモリ試験とCIの修正
+
+合成structured応答169,960 Bに対し、通常NotaryとProverの新しいnative実装（098dbe68でビルド、
+その後の差分はリリース検査コード・文書）を使用した。合成Session・loopback TLS origin・別process Notaryを
+使い、各cgroup 1 CPU、swap上限0、batchの環境変数未設定（新既定1）、MALLOC_TRIM_THRESHOLD_=4194304で測定。
+10件直列は10/10独立検証、全体175.832秒、交換中央値17.3685秒、Prover peak 183,791,616 B、
+Notary peak 162,500,608 B（各200,000,000 B制限）。同時受付pair再試行は初回1件と並行2件の計3件成功、
+全体55.483秒、Notary peak 152,256,512 B、Prover合計peak 163,991,552 B（診断上限400,000,000 B）。
+初回pairはハーネスへの件数引数3が仕様2と不一致で初回1件後に停止。新しいgrantと引数2で再試行した。
+上流gzip応答16,196 Bは1件成功、全体4.816秒、Prover peak 110,587,904 B、Notary peak 105,246,720 B。
+実ゲームの再試験値ではない。
+
+実ゲームの既存署名済み証拠で、新しいProductionの選択と通常archive書込関数をローカルMiniflare R2へ実行した。
+Brotli Presentation 24,272 B＋gzip Result参照1,431 B、2 objectのまま、正本の完全復元を確認。
+保存済み実証拠に基づくcatalog adapterと独立CLIの検証結果を使用し、canonical取得3 GET、参照取得2 GET。
+この試験では現行の実DO・OIDC認可・新WASMを使った実配備を主張しない。
+
+CI #175はProxy/Rust job成功、Node jobは新規2モジュールをrelease source inventoryに登録していなかったため失敗。
+inventoryを修正し、ソース・統合回帰38/38を確認した。歴史的a109の固定成果物検査は同一SHAの通常候補CIと
+独立した明示的dispatchに変更した。a109の過去のCIおよび固定WASMは保持する。現行のsource inventoryは新規
+モジュール2件を必須とし、既知の歴史的a109のみその時点のinventoryで確認する。
