@@ -227,7 +227,7 @@ mod tests {
         {
             let mut q = PENDING_DETAIL_REQ.lock().unwrap();
             q.clear();
-            q.push_back((999999, 765));
+            q.push_back((999_999, 765));
         }
 
         let res = sample_detail_res();

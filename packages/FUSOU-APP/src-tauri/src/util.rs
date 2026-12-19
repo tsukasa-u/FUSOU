@@ -468,8 +468,7 @@ pub async fn try_anonymous_auth(app: &tauri::AppHandle) {
                 // last_login_at was already updated server-side; avoid a duplicate login-ping.
                 let server_touched = current_token
                     .as_ref()
-                    .map(|prev| prev.token != dataset_token.token)
-                    .unwrap_or(true);
+                    .is_none_or(|prev| prev.token != dataset_token.token);
                 if server_touched {
                     GAME_LOGIN_PING_PENDING.store(false, Ordering::SeqCst);
                 }
