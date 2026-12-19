@@ -10007,3 +10007,26 @@ D-Bus終了警告は残るが、復元確認は成功。送信記録は0件で�
 
 ローカル回帰257/257（skip 0）。旧CI #169は全5ジョブ成功・completed/success。
 今回の署名自動更新コードのHosted CIとは区別する。
+
+## APP起動操作とreadiness確認をランチャーへ統合 — 2026-12-19 JST
+
+ユーザーのrun `1b875aa8-4285-4d03-ac76-5042e0e1da7f` では、署名委任、Auth、
+Runtime Config epoch 53の公開は成功した。APP画面でProxy起動が行われていなかったため
+STATUSは `tlsn_readiness_view_unavailable`、READYは未適用PACの検査で停止した。
+試験Auth、隔離profileは削除を確認。
+
+ランチャーが同一APPのprivate accessibility busを使用してAuto Listenの選択を照合し、
+ProxyとOpen Appをオン、Open KanColleをオフと読み戻してからAPP Startを入力する。
+初回の自動Start試験（epoch 54）では内部health確認前の操作により、
+APP readinessを取得できなかった。早いREADYに対し`READY_NOT_CONFIRMED`を返して
+同じ起動で再試行できることを実測した。次にProxy／Open Appの操作が有効になるまで
+待機する修正を加えたepoch 55の試験で、実APPの自動StartとSTATUS readyに成功した。
+初回Session grantがpendingの間も最大30秒待つようにした。
+
+最終run `da7ce09e-ad6a-49f0-8614-66b360abe21f` は通常の
+`corepack pnpm tlsn:testplay:desktop`でepoch 56を設置し、15:38:56 JSTに
+`APP_PROXY_START_REQUESTED`、15:39:00 JSTに自動readiness `ready`を記録した。
+READYで判定とPACを再照合し、ENDは終了コード0。PAC復元、Auth／端末削除、
+profile削除とactive-run記録不在を確認。D-Bus終了警告は残る。
+ゲーム経路は開かず送信記録0件、候補0件。実ゲームのcaptureは未実施。
+ローカルNode回帰257/257、実WebKitの遅延起動・対象不一致・同じAPPの最新判定回帰成功。
