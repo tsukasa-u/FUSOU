@@ -76,6 +76,9 @@ impl TraitForConvert for remodel_slotlist::Res {
             .map(|d| RemodelSlotListEntry {
                 remodel_id: d.api_id,
                 remodel_step_id: d.api_id,
+                // remodel_slotlist returns base recipes per secretary+weekday (not per-level 1..10 rows;
+                // api_id is the recipe ID, not an improvement level). Base entries use remodel_level = 0,
+                // while level-specific (0..10) costs are collected via remodel_slotlist_detail.
                 remodel_level: Some(0),
                 slotitem_master_id: d.api_slot_id,
                 sp_type: d.api_sp_type,
@@ -125,6 +128,9 @@ impl TraitForConvert for remodel_slotlist_detail::Res {
             eprintln!("remodel_slotlist_detail: Req context not found (spawn race); skip");
             return Some(vec![]);
         };
+        // Unlike remodel_slotlist (where api_slot_id is a master ID), api_slot_id in
+        // remodel_slotlist_detail is the owned equipment instance ID (verified from live KCS captures).
+        // Resolve the master ID and current improvement level from the owned SlotItems cache.
         let slot_items = SlotItems::load();
         let Some(slot_item) = slot_items.slot_items.get(&slot_instance_id) else {
             eprintln!(

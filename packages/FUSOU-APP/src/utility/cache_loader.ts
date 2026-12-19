@@ -373,6 +373,8 @@ export class CacheHydrationCoordinator {
           appliedPromise,
           new Promise<void>((resolve, reject) => {
             timer = setTimeout(() => {
+              // Manual Settings loads pass throwOnTimeout: true so timeouts fail fast and report errors.
+              // Startup hydration intentionally logs and continues so one delayed IPC event cannot deadlock startup.
               if (options?.throwOnTimeout) {
                 reject(
                   new Error(

@@ -29,6 +29,9 @@ BEGIN
         RETURN v_public_id;
     END IF;
 
+    -- Intentionally relies on last_login_at NOT NULL DEFAULT now() so newly created
+    -- rows start with last_login_at = created_at; existing rows are never updated here
+    -- and are only touched via rpc_touch_member_login after device registration succeeds.
     INSERT INTO public.member_id_mapping (api_member_id)
     VALUES (v_api_member_id)
     ON CONFLICT (api_member_id) DO NOTHING

@@ -432,6 +432,7 @@ export function EquipmentListComponent() {
                 hide_onslot={true}
               />
             </div>
+            {/* Reflects latest SlotItems snapshot; real-time api_req_kaisou/lock sync is tracked in kcs-api-ui-realtime-sync-plan-2026-12-19.md (Phase 2). */}
             <Show when={(slot_item?.locked ?? 0) !== 0}>
               <span
                 class="shrink-0 text-base-content/60"
