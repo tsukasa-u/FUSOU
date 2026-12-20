@@ -1,5 +1,9 @@
 use chrono::DateTime;
-use kc_api_database::table::{GetDataTable, PortTable};
+use kc_api_database::{
+    decode::decode as decode_avro,
+    models::{battle::Battle, ship::EnemyShip},
+    table::{GetDataTable, PortTable, PortTableEnum},
+};
 use kc_api_interface::{
     cells::Cells,
     deck_port::DeckPorts,
@@ -170,9 +174,14 @@ fn assert_layer_damage_cl_invariant(phase: &str, damages: &[i32], cls: &[i32], h
         } else if dmg >= 40 {
             assert_eq!(cl, 2, "{phase}[{i}]: dmg={dmg} >= 40 must clamp cl to 2, got {cl}");
         } else if dmg < 15 {
-            assert_ne!(
-                cl, 2,
-                "{phase}[{i}]: 0 < dmg={dmg} < 15 must suppress cl=2 to 1, got {cl}"
+            assert_eq!(
+                cl, 1,
+                "{phase}[{i}]: 0 < dmg={dmg} < 15 must clamp to normal hit cl=1, got {cl}"
+            );
+        } else {
+            assert!(
+                matches!(cl, 1 | 2),
+                "{phase}[{i}]: 15 <= dmg={dmg} <= 39 must have cl in 1..=2, got {cl}"
             );
         }
     }
@@ -184,6 +193,7 @@ struct RealReplayTelemetry {
     get_data_tables: usize,
     battles: usize,
     battles_with_engagement: usize,
+    battles_with_balloon_cell: usize,
     enemy_ships_total: usize,
     enemy_ships_revealed: usize,
     enemy_ships_masked: usize,
@@ -201,18 +211,36 @@ struct RealReplayTelemetry {
     skip_bombing_hits: usize,
     total_checked_hits: usize,
     avro_encoded_tables: usize,
+    avro_decoded_roundtrips: usize,
 }
 
 fn verify_port_table_v0_7_0_invariants(table: &PortTable, stats: &mut RealReplayTelemetry) {
     stats.port_tables += 1;
 
-    // 1. Avro encode must succeed on every real sortie PortTable
+    // 1. Avro encode must succeed on every real sortie PortTable, and sample Avro decode roundtrips
     let encoded = table
         .encode()
         .expect("real PortTable v0.7.0 Avro encode must succeed");
     stats.avro_encoded_tables += encoded.len();
+    if stats.avro_decoded_roundtrips < 50 && !table.battle.is_empty() {
+        let battle_bytes = encoded
+            .get(PortTableEnum::Battle)
+            .expect("encoded Battle bytes missing");
+        let decoded_battles = decode_avro::<Battle>(battle_bytes)
+            .expect("real v0.7.0 Battle Avro decode roundtrip must succeed");
+        assert_eq!(decoded_battles.len(), table.battle.len());
+        if !table.enemy_ship.is_empty() {
+            let eship_bytes = encoded
+                .get(PortTableEnum::EnemyShip)
+                .expect("encoded EnemyShip bytes missing");
+            let decoded_eships = decode_avro::<EnemyShip>(eship_bytes)
+                .expect("real v0.7.0 EnemyShip Avro decode roundtrip must succeed");
+            assert_eq!(decoded_eships.len(), table.enemy_ship.len());
+        }
+        stats.avro_decoded_roundtrips += 1;
+    }
 
-    // 2. Battle engagement values
+    // 2. Battle engagement & e_balloon_count invariants
     for b in &table.battle {
         stats.battles += 1;
         if let Some(eng) = b.engagement {
@@ -222,9 +250,24 @@ fn verify_port_table_v0_7_0_invariants(table: &PortTable, stats: &mut RealReplay
             );
             stats.battles_with_engagement += 1;
         }
+        if b.balloon_flag == Some(1) {
+            stats.battles_with_balloon_cell += 1;
+            assert!(
+                matches!(b.e_balloon_count, Some(0..=3)),
+                "balloon_flag==1 must record e_balloon_count in 0..=3, got {:?}",
+                b.e_balloon_count
+            );
+        } else {
+            assert!(
+                b.e_balloon_count.is_none(),
+                "non-balloon cell must mask e_balloon_count as None, got {:?}",
+                b.e_balloon_count
+            );
+        }
     }
 
-    // 3. EnemyShip CutinStatusBox masking & EnemySlotItem icon_type sanity
+    // 3. EnemyShip CutinStatusBox masking, MstShips carrier/sub leak check, & EnemySlotItem icon_type sanity
+    let mst_ships = kc_api_interface::mst_ship::MstShips::load();
     let mut slot_icons_by_uuid: std::collections::HashMap<Uuid, Vec<i32>> =
         std::collections::HashMap::new();
     for slot in &table.enemy_slotitem {
@@ -247,6 +290,23 @@ fn verify_port_table_v0_7_0_invariants(table: &PortTable, stats: &mut RealReplay
             || e_ship.soukou.is_some();
         if has_params {
             stats.enemy_ships_revealed += 1;
+            if let Some(mst) = mst_ships.mst_ships.get(&e_ship.mst_ship_id) {
+                assert!(
+                    !matches!(mst.stype, 13 | 14),
+                    "submarine enemy ship {} ({}) leaked CutinStatusBox params!",
+                    mst.id,
+                    mst.name
+                );
+                let is_night_gunnery_abyssal =
+                    matches!(mst.name.as_str(), "リコリス棲姫" | "深海海月姫");
+                assert!(
+                    !matches!(mst.stype, 7 | 11 | 18) || is_night_gunnery_abyssal,
+                    "carrier enemy ship {} ({}, stype={}) leaked CutinStatusBox params!",
+                    mst.id,
+                    mst.name,
+                    mst.stype
+                );
+            }
         } else {
             stats.enemy_ships_masked += 1;
             assert!(

@@ -218,3 +218,112 @@ def test_verification_dataset_own_ship_auto_attaches_aa_visuals(tmp_path, monkey
     assert len(df) == 1
     assert df["ship_id"].iloc[0] == 553
     assert bool(df["can_show_danmaku"].iloc[0]) is True
+
+
+def test_derive_aa_visual_effects_handles_parquet_ndarray_and_multi_fleet():
+    import numpy as np
+
+    own_ship_df = pd.DataFrame(
+        [
+            {"uuid": "fleet-1", "index": 0, "ship_id": 553, "slot": "f1-s0", "slot_ex": "f1-ex0", "nowhp": 90},
+            {"uuid": "fleet-1", "index": 1, "ship_id": 150, "slot": "f1-s1", "slot_ex": None, "nowhp": 70},
+            {"uuid": "fleet-2", "index": 0, "ship_id": 553, "slot": "f2-s0", "slot_ex": None, "nowhp": 90},
+            {"uuid": "fleet-2", "index": 1, "ship_id": 150, "slot": "f2-s1", "slot_ex": None, "nowhp": 70},
+        ]
+    )
+    own_slotitem_df = pd.DataFrame(
+        [
+            {"uuid": "f1-s0", "mst_slotitem_id": 35},
+            {"uuid": "f1-ex0", "mst_slotitem_id": 274},
+            {"uuid": "f1-s1", "mst_slotitem_id": 122},
+            {"uuid": "f2-s0", "mst_slotitem_id": 35},   # Type 3 Shell only (type 5)
+            {"uuid": "f2-s1", "mst_slotitem_id": 27},   # AA radar (type 1)
+        ]
+    )
+    mst_ship_df = pd.DataFrame([{"id": 553, "stype": 10}, {"id": 150, "stype": 2}])
+    # Simulate PyArrow/Parquet runtime dtype: numpy.ndarray in `type` column
+    mst_slotitem_df = pd.DataFrame(
+        [
+            {"id": 35, "type": np.array([0, 0, 18, 18, 0], dtype=np.int64), "tyku": 5},
+            {"id": 274, "type": np.array([0, 0, 21, 15, 0], dtype=np.int64), "tyku": 8},
+            {"id": 122, "type": np.array([0, 0, 1, 16, 0], dtype=np.int64), "tyku": 10},
+            {"id": 27, "type": np.array([0, 0, 12, 11, 0], dtype=np.int64), "tyku": 2},
+        ]
+    )
+
+    enriched = fd.attach_aa_visual_effects(
+        own_ship_df, own_slotitem_df, mst_ship_df, mst_slotitem_df
+    )
+    assert list(enriched["uuid"]) == ["fleet-1", "fleet-1", "fleet-2", "fleet-2"]
+    assert list(enriched["aa_visual_type"]) == [6, 2, 5, 1]
+    assert list(enriched["can_show_danmaku"]) == [True, False, False, False]
+    assert list(enriched["can_show_sanshiki"]) == [True, False, True, False]
+
+
+def test_load_own_ship_falls_back_to_latest_master_cache_and_online_mode(tmp_path, monkeypatch):
+    import fusou_datasets._loader as loader
+    from fusou_datasets._cache import _save_to_cache
+
+    monkeypatch.setitem(fd._config, "cache_dir", str(tmp_path))
+    monkeypatch.setitem(fd._config, "table_version", "0.7.0")
+    monkeypatch.setitem(fd._config, "period_tag", "2026-12")
+
+    # Seed own_ship & own_slotitem under version 0.7.0, but master under master/latest/2026-12
+    own_ship_df = pd.DataFrame(
+        [{"uuid": "fleet-1", "index": 0, "ship_id": 553, "slot": "s0", "slot_ex": None, "nowhp": 80}]
+    )
+    own_slot_df = pd.DataFrame([{"uuid": "s0", "mst_slotitem_id": 274}])
+    _save_to_cache("own_ship", "2026-12", "0.7.0", own_ship_df, [{"id": "a"}], split="train")
+    _save_to_cache("own_slotitem", "2026-12", "0.7.0", own_slot_df, [{"id": "b"}], split="train")
+
+    latest_master_dir = tmp_path / "master" / "latest" / "2026-12"
+    latest_master_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"id": 553, "stype": 10}]).to_parquet(
+        latest_master_dir / "mst_ships.parquet", index=False
+    )
+    pd.DataFrame([{"id": 274, "type": [0, 0, 21, 15, 0], "tyku": 8}]).to_parquet(
+        latest_master_dir / "mst_slot_items.parquet", index=False
+    )
+
+    df_offline = fd.load("own_ship", offline=True, split="train")
+    assert list(df_offline["aa_visual_type"]) == [4]
+    assert bool(df_offline["can_show_danmaku"].iloc[0]) is True
+
+    # Online mode: mock fresh download for own_ship + own_slotitem (master hits fresh cache)
+    class FakeResp:
+        def __init__(self, table_name):
+            self.status_code = 200
+            self._table = table_name
+
+        def json(self):
+            return {
+                "files": [
+                    {
+                        "id": f"online-{self._table}",
+                        "table_version": "0.7.0",
+                        "content_hash": f"h-{self._table}",
+                        "download_url": f"https://example.test/{self._table}",
+                    }
+                ]
+            }
+
+    def fake_request(method, url):
+        if "/data/own_ship" in url:
+            return FakeResp("own_ship")
+        if "/data/own_slotitem" in url:
+            return FakeResp("own_slotitem")
+        raise AssertionError(f"Unexpected online request: {url}")
+
+    def fake_download_avro(url, expected_hash=None, _retry=True):
+        if url.endswith("/own_ship"):
+            return own_ship_df.copy()
+        if url.endswith("/own_slotitem"):
+            return own_slot_df.copy()
+        raise AssertionError(f"Unexpected download: {url}")
+
+    monkeypatch.setattr(loader, "_request", fake_request)
+    monkeypatch.setattr(loader, "_download_avro", fake_download_avro)
+
+    df_online = fd.load("own_ship", offline=False, force_download=True, split="train", show_progress=False)
+    assert list(df_online["aa_visual_type"]) == [4]
+    assert bool(df_online["can_show_danmaku"].iloc[0]) is True

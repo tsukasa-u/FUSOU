@@ -244,6 +244,7 @@ class Tables:
         SMOKE_TYPE = Column('smoke_type', 'battle', avro_type='int', is_array=False, is_nullable=True)
         F_COMBAT_RATION = Column('f_combat_ration', 'battle', avro_type='array[int]', is_array=True, is_nullable=True)
         BALLOON_FLAG = Column('balloon_flag', 'battle', avro_type='int', is_array=False, is_nullable=True)
+        E_BALLOON_COUNT = Column('e_balloon_count', 'battle', avro_type='int', is_array=False, is_nullable=True)
         AIR_BASE_ASSAULT = Column('air_base_assault', 'battle', avro_type='string', is_array=False, is_nullable=True)
         CARRIER_BASE_ASSAULT = Column('carrier_base_assault', 'battle', avro_type='string', is_array=False, is_nullable=True)
         AIR_BASE_AIR_ATTACKS = Column('air_base_air_attacks', 'battle', avro_type='string', is_array=False, is_nullable=True)

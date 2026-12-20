@@ -1447,9 +1447,10 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
                 })
             });
 
-        // In main.js PhaseHougekiNight, 2-hit single-target cut-ins (sp 2, 3, 11..=14)
+        // In main.js PhaseHougekiNight, 2-hit single-target cut-ins (sp 2, 3, 11..=14;
+        // deobfuscated.js `_kuchiku_special_double` L227239, `_special` L227274)
         // display `getDamage(0) + getDamage(1)` (flooring each hit first) and evaluate
-        // shield via `isShield(0)` (hit 0 only).
+        // BOTH hitType (`getHitType(0)`) and shield (`isShield(0)`) from hit 0 only.
         let damages: Option<Vec<Vec<f32>>> = damages_clean.as_ref().and_then(|rows| {
             hougeki.api_df_list.as_ref().and_then(|df_list| {
                 hougeki.api_sp_list.as_ref().map(|api_sp_list| {
@@ -1478,7 +1479,10 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
                             .enumerate()
                             .map(|(idx, cl_list)| {
                                 if is_collapsed_midnight_cutin(idx, &api_sp_list, &df_list) {
-                                    vec![cl_list.iter().max().unwrap_or(&0).to_owned()]
+                                    // main.js passes `getHitType(0)` (hit 0 only) to LayerDamage.show;
+                                    // taking max across hits would leak a hidden hit-1 crit when the
+                                    // summed damage falls inside the 15..=39 unambiguous window.
+                                    vec![cl_list.first().copied().unwrap_or(0)]
                                 } else {
                                     cl_list
                                 }
@@ -2861,15 +2865,22 @@ mod protect_flag_tests {
     #[test]
     fn midnight_cutin_matches_main_js_floor_sum_and_hit0_shield() {
         let api: kcapi_common::common_midnight::ApiHougeki = serde_json::from_value(json!({
-            "api_at_eflag": [0, 0, 0],
-            "api_at_list": [0, 1, 2],
-            "api_df_list": [[3, 3], [4, 4], [2, 2]],
-            "api_si_list": [[], [], []],
-            "api_cl_list": [[1, 2], [2, 1], [1, 1]],
-            "api_sp_list": [3, 3, 1],
+            "api_at_eflag": [0, 0, 0, 0, 0],
+            "api_at_list": [0, 1, 2, 3, 4],
+            "api_df_list": [[3, 3], [4, 4], [2, 2], [5, 5], [1, 1]],
+            "api_si_list": [[], [], [], [], []],
+            // Case 0: sp=3, sum=90 >= 40 -> forced crit (2), hit 0 has no shield -> false
+            // Case 1: sp=3, sum=30 in 15..=39, cl=[1, 2] -> hit 0 ONLY (1, no hit-1 crit leak!), hit 0 has shield -> true
+            // Case 2: sp=11 (DD 2-hit CI), sum=30 in 15..=39, cl=[2, 1] -> hit 0 ONLY (2)
+            // Case 3: sp=3, sum=90 >= 40, cl=[1, 1] -> LayerDamage.show clamps >= 40 to 2
+            // Case 4: sp=1 (double attack), uncollapsed -> [20, 25], cl=[1, 2], protect=[false, true]
+            "api_cl_list": [[1, 2], [1, 2], [2, 1], [1, 1], [1, 2]],
+            "api_sp_list": [3, 3, 11, 3, 1],
             "api_damage": [
                 [50.0, 40.1],
-                [50.1, 40.0],
+                [15.1, 15.0],
+                [15.0, 15.0],
+                [50.0, 40.0],
                 [20.0, 25.1]
             ]
         }))
@@ -2878,11 +2889,33 @@ mod protect_flag_tests {
         let converted: MidnightHougeki = InterfaceWrapper::from(api).unwrap();
         assert_eq!(
             converted.damage,
-            Some(vec![vec![90.0], vec![90.0], vec![20.0, 25.0]])
+            Some(vec![
+                vec![90.0],
+                vec![30.0],
+                vec![30.0],
+                vec![90.0],
+                vec![20.0, 25.0],
+            ])
+        );
+        assert_eq!(
+            converted.cl_list,
+            Some(vec![
+                vec![2],
+                vec![1],
+                vec![2],
+                vec![2],
+                vec![1, 2],
+            ])
         );
         assert_eq!(
             converted.protect_flag,
-            Some(vec![vec![false], vec![true], vec![false, true]])
+            Some(vec![
+                vec![false],
+                vec![true],
+                vec![false],
+                vec![false],
+                vec![false, true],
+            ])
         );
     }
 

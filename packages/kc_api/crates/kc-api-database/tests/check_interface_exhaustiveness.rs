@@ -977,3 +977,248 @@ fn enemy_cutin_masking_fails_closed_on_unknown_master_and_friendly_sub_target() 
     assert_eq!(table.enemy_ship[1].karyoku, None);
     assert_eq!(table.enemy_ship[1].slot, None);
 }
+
+#[cfg(schema_since = "0.7.0")]
+#[test]
+fn cutin_status_box_exhaustive_matrix_and_balloon_and_own_ship_roundtrip() {
+    use kc_api_database::dedup::DedupCache;
+    use kc_api_database::models::battle::Battle;
+    use kc_api_database::models::ship::OwnShip;
+    use kc_api_database::PortTable;
+    use kc_api_interface::battle as ib;
+    use kc_api_interface::mst_ship::{MstShip, MstShips};
+    use kc_api_interface::mst_slot_item::{MstSlotItem, MstSlotItems};
+    use kc_api_interface::ship::{Ship, Ships};
+    use uuid::Uuid;
+
+    {
+        let mut mst_ships = MstShips::load();
+        let make_ship = |id, stype| MstShip {
+            id,
+            sortno: None,
+            sort_id: id,
+            name: format!("MatrixShip-{id}"),
+            yomi: String::new(),
+            stype,
+            ctype: 1,
+            afterlv: None,
+            aftershipid: None,
+            taik: None,
+            souk: None,
+            houg: None,
+            raig: None,
+            tyku: None,
+            luck: None,
+            tais: None,
+            soku: 10,
+            leng: Some(1),
+            slot_num: 4,
+            maxeq: None,
+            buildtime: None,
+            broken: None,
+            powup: None,
+            backs: None,
+            getmes: None,
+            afterfuel: None,
+            afterbull: None,
+            fuel_max: None,
+            bull_max: None,
+            voicef: None,
+        };
+        mst_ships.mst_ships.insert(9801, make_ship(9801, 5)); // CA
+        mst_ships.mst_ships.insert(9802, make_ship(9802, 5)); // CA
+        mst_ships.mst_ships.insert(9803, make_ship(9803, 5)); // CA
+        mst_ships.mst_ships.insert(9804, make_ship(9804, 5)); // CA
+        mst_ships.mst_ships.insert(9805, make_ship(9805, 13)); // SS
+        mst_ships.mst_ships.insert(9806, make_ship(9806, 2)); // DD
+        mst_ships.restore();
+
+        let mut mst_slots = MstSlotItems::load();
+        let make_slot = |id, equip_type, icon_type| MstSlotItem {
+            id,
+            sortno: id,
+            name: format!("Slot-{id}"),
+            r#type: vec![0, 0, equip_type, icon_type, 0],
+            taik: 0,
+            souk: 0,
+            houg: 5,
+            raig: 0,
+            soku: 0,
+            baku: 0,
+            tyku: 0,
+            tais: 0,
+            atap: 0,
+            houm: 0,
+            raim: 0,
+            houk: 0,
+            raik: 0,
+            bakk: 0,
+            taibaku: 0,
+            geigeki: 0,
+            saku: 0,
+            sakb: 0,
+            luck: 0,
+            leng: 1,
+            cost: None,
+            distance: None,
+            rare: 0,
+            broken: vec![0, 0, 0, 0],
+            usebull: "0".to_string(),
+            version: None,
+        };
+        mst_slots.mst_slot_items.insert(9851, make_slot(9851, 2, 2)); // Medium gun
+        mst_slots.mst_slot_items.insert(9852, make_slot(9852, 5, 5)); // Torpedo
+        mst_slots.mst_slot_items.insert(1640, make_slot(1640, 54, 46)); // ENEMY_BALLOON
+        mst_slots.restore();
+
+        let mut ships = Ships::load();
+        ships.ships.insert(
+            77777,
+            Ship {
+                id: 77777,
+                ship_id: Some(9806),
+                lv: Some(99),
+                exp: None,
+                nowhp: Some(32),
+                maxhp: Some(32),
+                soku: Some(10),
+                leng: Some(1),
+                slot: Some(vec![]),
+                onslot: Some(vec![]),
+                slot_ex: None,
+                fuel: Some(15),
+                bull: Some(20),
+                slotnum: Some(3),
+                cond: Some(72),
+                cond_state: Some(4), // Strong sparkle
+                karyoku: Some(vec![60, 60]),
+                raisou: Some(vec![80, 80]),
+                taiku: Some(vec![60, 60]),
+                soukou: Some(vec![50, 50]),
+                kaihi: Some(vec![90, 90]),
+                taisen: Some(vec![70, 70]),
+                sakuteki: Some(vec![40, 40]),
+                lucky: Some(vec![20, 60]),
+                sally_area: None,
+                sortie_tag_id: None,
+                sp_effect_items: None,
+                locked: Some(1),
+            },
+        );
+        ships.restore();
+    }
+
+    // 6 enemies with 4 alive enemies carrying ENEMY_BALLOON (1640) -> capped at 3:
+    // idx 0 (CA): Day Double (at_type=2) -> REVEALED
+    // idx 1 (CA): Day Artillery Spotting CI (at_type=5) -> MASKED
+    // idx 2 (CA): Night Double (sp=1) -> REVEALED
+    // idx 3 (CA): Night CI (sp=3) -> MASKED
+    // idx 4 (SS): Night normal (sp=0, submarine) -> MASKED
+    // idx 5 (DD): Night normal with torpedo slot (sp=0, equip_type=5) -> MASKED
+    let battle = ib::Battle {
+        battle_order: None,
+        timestamp: Some(1_700_000_200),
+        midnight_timestamp: Some(1_700_000_210),
+        cell_id: 3,
+        deck_id: None,
+        formation: Some(vec![1, 1, 2]),
+        enemy_ship_id: Some(vec![9801, 9802, 9803, 9804, 9805, 9806]),
+        e_lv: Some(vec![1; 6]),
+        e_params: Some(vec![vec![50, 40, 30, 60]; 6]),
+        f_params: None,
+        e_slot: Some(vec![
+            vec![9851, 1640],
+            vec![9851, 1640],
+            vec![9851, 1640],
+            vec![9851, 1640],
+            vec![9852],
+            vec![9852],
+        ]),
+        e_hp_max: Some(vec![Some(80); 6]),
+        e_combined_flag: Some(0),
+        f_total_damages: None,
+        e_total_damages: None,
+        friend_total_damages: None,
+        midnight_f_total_damages: None,
+        midnight_e_total_damages: None,
+        reconnaissance: None,
+        escape_idx: None,
+        smoke_type: None,
+        combat_ration: None,
+        balloon_flag: Some(1),
+        air_base_assault: None,
+        carrier_base_assault: None,
+        air_base_air_attacks: None,
+        opening_air_attack: None,
+        support_attack: None,
+        night_support_attack: None,
+        opening_taisen: None,
+        opening_raigeki: None,
+        hougeki: Some(vec![Some(ib::Hougeki {
+            at_list: vec![0, 1],
+            at_type: vec![2, 5],
+            df_list: vec![vec![0, 0], vec![0]],
+            cl_list: vec![vec![1, 1], vec![2]],
+            damage: vec![vec![10.0, 12.0], vec![45.0]],
+            at_eflag: vec![1, 1],
+            si_list: vec![vec![Some(9851), Some(9851)], vec![Some(9851)]],
+            protect_flag: vec![vec![false, false], vec![false]],
+            f_now_hps: vec![vec![50], vec![50]],
+            e_now_hps: vec![vec![80; 6], vec![80; 6]],
+        })]),
+        closing_raigeki: None,
+        friendly_force_attack: None,
+        midnight_flare_pos: None,
+        midnight_touchplane: None,
+        midnight_hougeki: Some(ib::MidnightHougeki {
+            at_list: Some(vec![2, 3, 4, 5]),
+            df_list: Some(vec![vec![0, 0], vec![0], vec![0], vec![0]]),
+            cl_list: Some(vec![vec![1, 1], vec![2], vec![1], vec![1]]),
+            damage: Some(vec![vec![15.0, 16.0], vec![55.0], vec![12.0], vec![20.0]]),
+            at_eflag: Some(vec![1, 1, 1, 1]),
+            si_list: Some(vec![
+                vec![Some(9851), Some(9851)],
+                vec![Some(9852), Some(9852)],
+                vec![Some(9852)],
+                vec![Some(9852)],
+            ]),
+            sp_list: Some(vec![1, 3, 0, 0]),
+            n_mother_list: Some(vec![0, 0, 0, 0]),
+            protect_flag: Some(vec![vec![false, false], vec![false], vec![false], vec![false]]),
+            f_now_hps: vec![vec![50]; 4],
+            e_now_hps: vec![vec![80; 6]; 4],
+        }),
+        f_nowhps: Some(vec![Some(50)]),
+        e_nowhps: Some(vec![Some(80); 6]),
+        midnight_f_nowhps: None,
+        midnight_e_nowhps: None,
+        battle_result: None,
+    };
+
+    let mut table = PortTable::default();
+    let mut dedup = DedupCache::new();
+    let ts = uuid::Timestamp::from_unix(uuid::NoContext, 1_700_000_200, 0);
+    let env_uuid = Uuid::new_v7(ts);
+
+    Battle::new_ret_option(ts, Uuid::new_v7(ts), battle, &mut table, &mut dedup, env_uuid, 0);
+    OwnShip::new_ret_option(ts, Uuid::new_v7(ts), 77777, &mut table, env_uuid, 0, false);
+
+    // Enemy balloon count capped at LayerBalloon.LIMIT_NUM = 3
+    assert_eq!(table.battle[0].balloon_flag, Some(1));
+    assert_eq!(table.battle[0].e_balloon_count, Some(3));
+
+    // Exhaustive CutinStatusBox matrix assertions:
+    assert_eq!(table.enemy_ship.len(), 6);
+    assert_eq!(table.enemy_ship[0].karyoku, Some(50)); // Day Double -> revealed
+    assert_eq!(table.enemy_ship[1].karyoku, None);     // Day CI -> masked
+    assert_eq!(table.enemy_ship[2].karyoku, Some(50)); // Night Double -> revealed
+    assert_eq!(table.enemy_ship[3].karyoku, None);     // Night CI -> masked
+    assert_eq!(table.enemy_ship[4].karyoku, None);     // Enemy SS -> masked
+    assert_eq!(table.enemy_ship[5].karyoku, None);     // Torpedo normal -> masked
+
+    // OwnShip runtime roundtrip preserves cond_state (raw cond omitted from struct/schema)
+    assert_eq!(table.own_ship.len(), 1);
+    assert_eq!(table.own_ship[0].cond_state, Some(4));
+
+    table.encode().expect("matrix PortTable Avro encode must succeed");
+}

@@ -265,16 +265,17 @@ def _maybe_attach_own_ship_aa_visuals(
                 period_tag=master_period,
                 table_version=table_version,
                 offline=offline,
-                force_download=force_download,
+                force_download=False,
             )
         except DatasetNotFoundError:
-            if table_version is not None:
+            if table_version is not None or _config.get("table_version") is not None:
                 return load_master(
                     master_table,
                     period_tag=master_period,
                     table_version=None,
                     offline=offline,
-                    force_download=force_download,
+                    force_download=False,
+                    _ignore_config_version=True,
                 )
             raise
 

@@ -109,7 +109,8 @@ def load_master(
     period_tag: Optional[str] = None,
     table_version: Optional[str] = None,
     offline: bool = False,
-    force_download: bool = False
+    force_download: bool = False,
+    _ignore_config_version: bool = False,
 ) -> pd.DataFrame:
     """
     Load a master-data table as pandas DataFrame with caching support.
@@ -138,22 +139,31 @@ def load_master(
         )
 
     tag = period_tag or _config.get("period_tag") or "latest"
-    ver = table_version or _config.get("table_version")
+    ver = table_version if _ignore_config_version else (table_version or _config.get("table_version"))
     cache_dir = _config.get("cache_dir")
-    
-    cache_path = (
-        Path(cache_dir) / "master" / (ver or "latest") / tag / f"{canonical}.parquet"
-        if cache_dir else None
-    )
 
-    if cache_path and cache_path.exists() and not force_download:
-        cache_is_fresh = cache_path.stat().st_mtime >= time.time() - MASTER_CACHE_TTL_SECONDS
-        if offline or tag != "latest" or cache_is_fresh:
-            return pd.read_parquet(cache_path)
+    cache_candidates: List[Path] = []
+    if cache_dir:
+        cache_candidates.append(
+            Path(cache_dir) / "master" / (ver or "latest") / tag / f"{canonical}.parquet"
+        )
+        if ver and ver != "latest":
+            cache_candidates.append(
+                Path(cache_dir) / "master" / "latest" / tag / f"{canonical}.parquet"
+            )
+    cache_path = cache_candidates[0] if cache_candidates else None
+
+    if not force_download:
+        for candidate in cache_candidates:
+            if candidate.exists():
+                cache_is_fresh = candidate.stat().st_mtime >= time.time() - MASTER_CACHE_TTL_SECONDS
+                if offline or tag != "latest" or cache_is_fresh:
+                    return pd.read_parquet(candidate)
 
     if offline:
-        if cache_path and cache_path.exists():
-            return pd.read_parquet(cache_path)
+        for candidate in cache_candidates:
+            if candidate.exists():
+                return pd.read_parquet(candidate)
         raise DatasetNotFoundError(
             f"Offline mode requested but master table '{canonical}' for period '{tag}' is not cached."
         )

@@ -2986,6 +2986,8 @@ pub struct Battle {
     pub smoke_type: Option<i32>,
     pub f_combat_ration: Option<Vec<i32>>,
     pub balloon_flag: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_balloon_count: Option<i32>,
     pub air_base_assault: Option<AirBaseAssultId>,
     pub carrier_base_assault: Option<CarrierBaseAssaultId>,
     pub air_base_air_attacks: Option<AirBaseAirAttackListId>,
@@ -3039,6 +3041,35 @@ impl Battle {
         let new_e_deck_id = {
             let uuid = Uuid::new_v7(ts);
             EnemyDeck::new_ret_option(ts, uuid, &data, table, env_uuid).map(|()| uuid)
+        };
+
+        #[cfg(schema_since = "0.7.0")]
+        let e_balloon_count: Option<i32> = if data.balloon_flag == Some(1) {
+            // Matches main.js ShipModel.hasBalloon (ENEMY_BALLOON = [1640], L5157/L30837)
+            // and LayerBalloon.LIMIT_NUM = 3 (L254285).
+            const ENEMY_BALLOON_IDS: &[i64] = &[1640];
+            const BALLOON_LIMIT: usize = 3;
+            let count = data
+                .e_slot
+                .as_deref()
+                .map_or(0, |slots| {
+                    slots
+                        .iter()
+                        .enumerate()
+                        .filter(|(idx, ship_slots)| {
+                            let alive = data
+                                .e_nowhps
+                                .as_deref()
+                                .and_then(|hps| hps.get(*idx).copied().flatten())
+                                .is_none_or(|hp| hp > 0);
+                            alive && ship_slots.iter().any(|id| ENEMY_BALLOON_IDS.contains(id))
+                        })
+                        .count()
+                })
+                .min(BALLOON_LIMIT);
+            Some(count as i32)
+        } else {
+            None
         };
 
         unpack_interface!(data => kc_api_interface::battle::Battle {
@@ -3363,6 +3394,8 @@ impl Battle {
             smoke_type: smoke_type.map(|value| value as i32),
             f_combat_ration: combat_ration.into_i32(),
             balloon_flag: balloon_flag.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_balloon_count,
             air_base_assault: new_air_base_assault,
             carrier_base_assault: new_carrier_base_assault,
             air_base_air_attacks: new_air_base_air_attacks,

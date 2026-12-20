@@ -380,6 +380,7 @@
       },
       "battle": {
         "addedFields": [
+          "e_balloon_count",
           "engagement"
         ],
         "changedFields": [],

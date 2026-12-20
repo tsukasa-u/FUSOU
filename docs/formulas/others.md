@@ -888,7 +888,8 @@ $$
 #### 3. 航空戦 Stage 3 の `+1` シフトと雷撃戦の防御側集約仕様
 
 - **航空戦 Stage 3**: 砲撃・雷撃の `api_cl_list` は `0=MISS, 1=通常命中, 2=クリティカル` を返すのに対し、航空戦 Stage 3 の `api_fcl_flag` / `api_ecl_flag` は **`0=通常命中, 1=クリティカル`** で送られる。`AirWarStage3Model.getHitType`（L211384–211390）はこれを `LayerDamage.show` へ渡す直前に **`raw_cl + 1`** へ変換する（`0 -> 1`, `1 -> 2`）。
-- **開幕・閉幕雷撃 (`PhaseRaigeki._damageEffect`, L224964–225015)**: API の `api_fcl`/`api_fcl_list_items` は味方**攻撃側**、`api_ecl`/`api_ecl_list_items` は敵**攻撃側**で添字付けされているが、画面上は着弾先（防御側インデックス）ごとに合算ダメージと `max(hit)` で単一ポップアップが表示される。そのため FUSOU では `f_cl` に敵雷撃→味方防御側の `max(hit)`、`e_cl` に味方雷撃→敵防御側の `max(hit)` を集約した上で `LayerDamage.show` クランプを適用する。
+- **開幕・閉幕雷撃**: `api_fcl` / `api_ecl` は「攻撃艦側」配列であるのに対し、`api_fdam` / `api_edam` は「被弾艦側」配列である。`PhaseRaigeki` は攻撃側の `api_frai` / `api_erai` ターゲット解決を経て被弾艦側へ集約し、さらに `LayerDamage.show` で表示クランプを適用する。FUSOU では被弾側アライメント後の `f_cl` / `e_cl` を保存する。
+- **夜戦の 2hit 単一表示カットイン (`sp = 2, 3, 11..14`)**: `PhaseHougekiNight`（`_kuchiku_special_double` L227239 / `_special` L227274）は合算ダメージ `floor(d0) + floor(d1)` に対し、クリティカル判定もかばう判定と同様に **1打目の `getHitType(0)` のみ** を `LayerDamage.show` へ渡す（2打目の内部 `cl` は画面表示に反映されない）。そのため FUSOU でも `cl_list[0]` のみを参照した上で `LayerDamage.show` クランプを適用する。
 
 #### 4. なぜ FUSOU でこの変換を行うのか（識別可能性の根拠）
 
@@ -915,7 +916,7 @@ $$
 
 | 攻撃フェーズ・種別 | `CutinStatusBox` 表示 | 根拠 |
 | :--- | :---: | :--- |
-| **昼砲撃 通常攻撃 (`at_type == 0`)** — 水上艦（非潜水・非空母）による砲撃 / 対地ロケット / 噴進 / 特四式内火艇攻撃 | **表示される** | `PhaseHougeki._normal` → `CutinAttack`（空母系 `stype in {7,11,18}` の艦載機発艦、および潜水艦 `stype in {13,14}` の魚雷攻撃は別演出で非表示） |
+| **昼砲撃 通常攻撃 (`at_type == 0`)** — 水上艦（非潜水・非空母）による砲撃 / 上陸用舟艇・内火艇攻撃 | **表示される** | `PhaseHougeki._normal` → `CutinAttack`（空母系 `stype in {7,11,18}` の艦載機発艦・潜水艦 `stype in {13,14}` の魚雷攻撃・および `slot = -1` を渡す `PhaseAttackRocket` L216058 は `CutinStatusBox` 非表示） |
 | **昼砲撃 連撃 (`at_type == 2`)** | **表示される** | `CutinDouble1..4` が `CutinStatusBox` を描画 |
 | **昼砲撃 弾着CI (`at_type == 3..6`) / 空母CVCI (`at_type == 7`) / 特殊砲撃 (`at_type >= 100`)** | **非表示** | 専用装備カットイン（装備カードのみ表示で `CutinStatusBox` なし） |
 | **夜戦 通常攻撃 (`sp_list == 0`)** — 非空母夜襲 (`n_mother_list != 1`) かつ非潜水・非魚雷通常攻撃 | **表示される** | `PhaseHougekiNight._normal` → `CutinAttack`（雷撃演出へ分岐する潜水艦・雷装のみ装備艦、および `n_mother_list == 1` の夜間空母攻撃は非表示） |
@@ -1012,6 +1013,7 @@ $$
 > - `type 5` の `showSanshiki` は撃墜成功の有無と無関係に必ず表示される純粋な装飾演出である。
 > - これらは `own_ship`・`own_slotitem`・`mst_ships`・`mst_slot_items` と Stage 3 ダメージから完全に再構成できるため、FUSOU では Avro スキーマを冗長化せず、`fusou_datasets.load("own_ship")`（および `VerificationDataset("own_ship")`）実行時に **`aa_visual_type` / `aa_visual_label` / `can_show_danmaku` / `can_show_sanshiki` の 4 カラムをデフォルトで自動付与**する（不要時は `include_aa_visuals=False` で無効化可能。個別呼び出し用に `derive_aa_visual_effects` / `resolve_air_damage_aa_banner` も提供）。
 
-#### 4. 反跳爆撃（`api_f/e_sp_list` → `f_sp` / `e_sp`, `BOUNCE_BOM`）
+#### 4. 反跳爆撃（`api_f/e_sp_list` → `f_sp` / `e_sp`, `BOUNCE_BOM`）および敵阻塞気球数（`Battle.e_balloon_count`）
 
-一方、`AirWarStage3Model` の `api_fsp_list` / `api_esp_list`（L211393–211397）は**サーバーが戦闘ごとに返す反跳爆撃（Skip Bombing: `BOUNCE_BOM`）演出フラグ**であり、装備マスタだけからは事後再現できない画面可視情報である。そのため `schema_v0_7_0` では `OpeningAirAttack` / `AirBaseAirAttack` / `AirBaseAssult` / `CarrierBaseAssault` / `SupportAirattack` の各テーブルに `f_sp` / `e_sp` として直接永続化する。
+- **反跳爆撃 (`BOUNCE_BOM`)**: `AirWarStage3Model` の `api_fsp_list` / `api_esp_list`（L211393–211397）は**サーバーが戦闘ごとに返す反跳爆撃演出フラグ**であり、装備マスタだけからは事後再現できない画面可視情報である。そのため `schema_v0_7_0` では `OpeningAirAttack` / `AirBaseAirAttack` / `AirBaseAssult` / `CarrierBaseAssault` / `SupportAirattack` の各テーブルに `f_sp` / `e_sp` として直接永続化する。
+- **敵阻塞気球数 (`Battle.e_balloon_count`)**: `api_balloon_cell == 1` の気球マスでは、`main.js` の `ShipModel.hasBalloon()`（味方 `513`・敵 `ENEMY_BALLOON = [1640]`, L5157 / L30837–30842）および `LayerBalloon`（`LIMIT_NUM = 3`, L254285–254371）により、敵艦が `CutinStatusBox` を開かなくても生存中の気球装備敵艦の気球が画面上に最大 3 個描画される。`v0.7.0` で未露出敵艦の `e_slot` をマスクした際に気球個数情報（`E-01`/`E-02` 検証に必須）が失われないよう、`balloon_flag == 1` 時に限り `Battle.e_balloon_count`（`0..=3`、非気球マスは `None`）を永続化する。

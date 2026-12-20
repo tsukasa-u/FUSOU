@@ -1208,6 +1208,14 @@
           },
           {
             "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "isUuid": false,
+            "name": "e_balloon_count",
+            "type": "int?"
+          },
+          {
+            "isEnvRef": false,
             "isFk": true,
             "isKey": false,
             "isUuid": true,

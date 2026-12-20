@@ -1241,6 +1241,13 @@
           },
           {
             "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_balloon_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
             "isFk": true,
             "isKey": false,
             "name": "e_deck_id",
