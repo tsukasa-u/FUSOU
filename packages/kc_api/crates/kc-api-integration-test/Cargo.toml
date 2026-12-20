@@ -9,7 +9,7 @@ build = "build.rs"
 serde_json = { workspace = true }
 kc-api-build-config = { path = "../kc-api-build-config" }
 chrono = { workspace = true }
-kc-api-database = { workspace = true, features = ["full", "schema_v0_5"] }
+kc-api-database = { workspace = true, features = ["full", "schema_v0_7_0"] }
 kc-api-interface = { workspace = true, default-features = false }
 kc-api-parser = { workspace = true, default-features = false }
 register_trait = { workspace = true }
