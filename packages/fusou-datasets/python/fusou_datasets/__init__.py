@@ -129,6 +129,13 @@ from ._synergy import (
 # Fluent Query & Verification
 from ._query_builder import DatasetQuery
 from ._verification import VerificationDataset
+from ._visuals import (
+    AA_VISUAL_LABELS,
+    DANMAKU_ELIGIBLE_STYPES,
+    classify_ship_aa_visual_type,
+    derive_aa_visual_effects,
+    resolve_air_damage_aa_banner,
+)
 # Schema & Query Engine
 from .schema import Tables, Column, TableMeta, TableInput, TableLiteral, SplitLiteral, resolve_table_name, validate_schema
 from .query_engine import query, register_relationship, REGISTRY
@@ -165,6 +172,11 @@ __all__ = [
     # Fluent Query & Verification
     "DatasetQuery",
     "VerificationDataset",
+    "AA_VISUAL_LABELS",
+    "DANMAKU_ELIGIBLE_STYPES",
+    "classify_ship_aa_visual_type",
+    "derive_aa_visual_effects",
+    "resolve_air_damage_aa_banner",
     "Tables",
     "Column",
     "TableMeta",

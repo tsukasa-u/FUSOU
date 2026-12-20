@@ -96,7 +96,7 @@ export type FriendlySupportHourai = { flare_pos: Array<number>, hougeki: Midnigh
 
 export type Hougeki = { at_list: Array<number>, at_type: Array<number>, df_list: Array<Array<number>>, cl_list: Array<Array<number>>, damage: Array<Array<number>>, at_eflag: Array<number>, si_list: Array<Array<number | null>>, protect_flag: Array<Array<boolean>>, f_now_hps: Array<Array<number>>, e_now_hps: Array<Array<number>>, };
 
-export type MidnightHougeki = { at_list: Array<number> | null, df_list: Array<Array<number>> | null, cl_list: Array<Array<number>> | null, damage: Array<Array<number>> | null, at_eflag: Array<number> | null, si_list: Array<Array<number | null>> | null, sp_list: Array<number> | null, protect_flag: Array<Array<boolean>> | null, f_now_hps: Array<Array<number>>, e_now_hps: Array<Array<number>>, };
+export type MidnightHougeki = { at_list: Array<number> | null, df_list: Array<Array<number>> | null, cl_list: Array<Array<number>> | null, damage: Array<Array<number>> | null, at_eflag: Array<number> | null, si_list: Array<Array<number | null>> | null, sp_list: Array<number> | null, n_mother_list?: Array<number> | null, protect_flag: Array<Array<boolean>> | null, f_now_hps: Array<Array<number>>, e_now_hps: Array<Array<number>>, };
 
 export type NightSupportAttack = { hourai: SupportHourai | null, airatack: SupportAiratack | null, };
 

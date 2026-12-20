@@ -636,6 +636,27 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "e_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_sprite_crash_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_sprite_damage_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "e_sprite_fly_count",
             "type": "Option<i32>"
           },
@@ -722,6 +743,27 @@
             "isKey": false,
             "name": "f_rai_flag",
             "type": "Option<Vec<Option<i32>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_crash_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_damage_count",
+            "type": "Option<i32>"
           },
           {
             "isEnvRef": false,
@@ -903,6 +945,20 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "e_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_sprite_crash_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "e_sprite_crash_stage1_count",
             "type": "Option<i32>"
           },
@@ -911,6 +967,13 @@
             "isFk": false,
             "isKey": false,
             "name": "e_sprite_crash_stage2_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_sprite_damage_count",
             "type": "Option<i32>"
           },
           {
@@ -1022,6 +1085,20 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "f_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_crash_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "f_sprite_crash_stage1_count",
             "type": "Option<i32>"
           },
@@ -1030,6 +1107,13 @@
             "isFk": false,
             "isKey": false,
             "name": "f_sprite_crash_stage2_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_damage_count",
             "type": "Option<i32>"
           },
           {
@@ -1189,6 +1273,13 @@
             "isKey": false,
             "name": "e_total_damages",
             "type": "Option<Vec<i32>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "engagement",
+            "type": "Option<i32>"
           },
           {
             "isEnvRef": true,
@@ -1559,6 +1650,20 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "e_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_sprite_crash_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "e_sprite_crash_stage1_count",
             "type": "Option<i32>"
           },
@@ -1567,6 +1672,13 @@
             "isFk": false,
             "isKey": false,
             "name": "e_sprite_crash_stage2_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_sprite_damage_count",
             "type": "Option<i32>"
           },
           {
@@ -1678,6 +1790,20 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "f_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_crash_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "f_sprite_crash_stage1_count",
             "type": "Option<i32>"
           },
@@ -1686,6 +1812,13 @@
             "isFk": false,
             "isKey": false,
             "name": "f_sprite_crash_stage2_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_damage_count",
             "type": "Option<i32>"
           },
           {
@@ -1938,6 +2071,13 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "e_sprite_non_normal_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "e_total_damages",
             "type": "Option<Vec<i32>>"
           },
@@ -2037,6 +2177,13 @@
             "isFk": false,
             "isKey": false,
             "name": "f_sprite_fly_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_non_normal_count",
             "type": "Option<i32>"
           },
           {
@@ -2166,6 +2313,13 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "is_night_carrier_attack",
+            "type": "Option<bool>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "protect_flag",
             "type": "Option<Vec<bool>>"
           },
@@ -2175,6 +2329,13 @@
             "isKey": false,
             "name": "si",
             "type": "Option<Vec<Option<i32>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "sp_type",
+            "type": "Option<i32>"
           },
           {
             "isEnvRef": false,
@@ -2476,6 +2637,13 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "is_night_carrier_attack",
+            "type": "Option<bool>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "protect_flag",
             "type": "Option<Vec<bool>>"
           },
@@ -2485,6 +2653,13 @@
             "isKey": false,
             "name": "si",
             "type": "Option<Vec<Option<i32>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "sp_type",
+            "type": "Option<i32>"
           },
           {
             "isEnvRef": false,
@@ -2754,6 +2929,20 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "e_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_sprite_crash_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "e_sprite_crash_stage1_count",
             "type": "Option<i32>"
           },
@@ -2762,6 +2951,13 @@
             "isFk": false,
             "isKey": false,
             "name": "e_sprite_crash_stage2_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "e_sprite_damage_count",
             "type": "Option<i32>"
           },
           {
@@ -2873,6 +3069,20 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "f_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_crash_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "f_sprite_crash_stage1_count",
             "type": "Option<i32>"
           },
@@ -2881,6 +3091,13 @@
             "isFk": false,
             "isKey": false,
             "name": "f_sprite_crash_stage2_count",
+            "type": "Option<i32>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sprite_damage_count",
             "type": "Option<i32>"
           },
           {
@@ -3299,6 +3516,13 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "e_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "e_sprite_crash_count",
             "type": "Option<i32>"
           },
@@ -3392,6 +3616,13 @@
             "isKey": false,
             "name": "f_rai_flag",
             "type": "Option<Vec<Option<i32>>>"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "f_sp",
+            "type": "Option<Vec<Option<Vec<i32>>>>"
           },
           {
             "isEnvRef": false,
@@ -5019,6 +5250,13 @@
             "isKey": false,
             "name": "env_uuid",
             "type": "EnvInfoId"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
+            "name": "icon_type",
+            "type": "i32"
           },
           {
             "isEnvRef": false,

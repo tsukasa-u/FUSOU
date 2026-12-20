@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::models::env_info::EnvInfoId;
+use crate::models::unpack_interface;
 use crate::table::PortTable;
 
 use register_trait::{FieldSizeChecker, TraitForDecode, TraitForEncode};
@@ -40,13 +41,21 @@ impl OwnSlotItem {
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::slot_item::SlotItem {
+            use: [slotitem_id, level, alv],
+            ignore: [
+                id,     // per-account instance ID (excluded to avoid player tracking)
+                locked, // UI lock state, no combat effect
+            ],
+        });
+
         let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
-            mst_slotitem_id: data.slotitem_id as i32,
-            level: data.level as i32,
-            alv: data.alv.map(|value| value as i32),
+            mst_slotitem_id: *slotitem_id as i32,
+            level: *level as i32,
+            alv: alv.map(|value| value as i32),
         };
 
         table.own_slotitem.push(new_data);
@@ -69,7 +78,13 @@ pub struct EnemySlotItem {
     pub env_uuid: EnvInfoId,
     pub uuid: EnemySlotItemId,
     pub index: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub mst_slotitem_id: i32,
+    /// Weapon category icon (`mst_slotitem.api_type[3]`) displayed inside
+    /// `CutinStatusBox` (`IconWeapon(slot.iconType)`) in `main.js`.
+    /// Only populated for enemy ships whose `CutinStatusBox` actually appeared.
+    #[cfg(schema_since = "0.7.0")]
+    pub icon_type: i32,
 }
 
 impl EnemySlotItem {
@@ -85,7 +100,10 @@ impl EnemySlotItem {
         let new_data = Self {
             env_uuid,
             uuid,
+            #[cfg(schema_until = "0.7.0")]
             mst_slotitem_id: data,
+            #[cfg(schema_since = "0.7.0")]
+            icon_type: data,
             index: index as i32,
         };
 

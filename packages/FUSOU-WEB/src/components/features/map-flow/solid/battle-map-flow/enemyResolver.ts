@@ -141,7 +141,11 @@ export function buildEnemyFleetResolver(
     ships
       .map((ship) => {
         const equipSig = ship.equipments
-          .map((equip) => String(equip.mstSlotitemId ?? "?"))
+          .map((equip) =>
+            equip.mstSlotitemId !== null
+              ? String(equip.mstSlotitemId)
+              : `icon:${equip.iconType ?? "?"}`,
+          )
           .join(",");
         return `${ship.mstShipId ?? 0}:${ship.karyoku ?? "?"}:${ship.raisou ?? "?"}:${ship.taiku ?? "?"}:${ship.soukou ?? "?"}:${equipSig}`;
       })
@@ -191,20 +195,31 @@ export function buildEnemyFleetResolver(
           ? slotItemsByGroupId.get(slotGroupId) || []
           : [];
         const equipments = slotRecords
-          .filter((slot) => (slot.mst_slotitem_id ?? -1) > 0)
+          .filter(
+            (slot) =>
+              (slot.mst_slotitem_id ?? -1) > 0 || (slot.icon_type ?? -1) > 0,
+          )
           .map((slot) => {
-            const slotItemId = slot.mst_slotitem_id!;
-            const mstSlotItem = mstSlotItemById.get(slotItemId);
-            const typeArray = mstSlotItem?.type;
-            const iconType =
-              Array.isArray(typeArray) && typeArray.length >= 4
-                ? typeof typeArray[3] === "number"
-                  ? typeArray[3]
-                  : null
-                : null;
+            if ((slot.mst_slotitem_id ?? -1) > 0) {
+              const slotItemId = slot.mst_slotitem_id!;
+              const mstSlotItem = mstSlotItemById.get(slotItemId);
+              const typeArray = mstSlotItem?.type;
+              const iconType =
+                Array.isArray(typeArray) && typeArray.length >= 4
+                  ? typeof typeArray[3] === "number"
+                    ? typeArray[3]
+                    : null
+                  : null;
+              return {
+                mstSlotitemId: slotItemId,
+                name: mstSlotItem?.name ?? `装備ID:${slotItemId}`,
+                iconType,
+              };
+            }
+            const iconType = slot.icon_type ?? null;
             return {
-              mstSlotitemId: slotItemId,
-              name: mstSlotItem?.name ?? `装備ID:${slotItemId}`,
+              mstSlotitemId: null,
+              name: iconType !== null ? `装備種別:${iconType}` : "装備不明",
               iconType,
             };
           });

@@ -181,6 +181,7 @@ export function parseEnemySlotItemRecords(value: unknown): EnemySlotItemRecord[]
     uuid,
     index: numberOrNull(record["index"]),
     mst_slotitem_id: numberOrNull(record["mst_slotitem_id"]),
+    icon_type: numberOrNull(record["icon_type"]),
     } satisfies EnemySlotItemRecord];
   });
 }

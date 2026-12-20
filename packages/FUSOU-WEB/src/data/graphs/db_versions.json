@@ -330,17 +330,240 @@
         "removedFields": [],
         "status": "changed"
       }
+    },
+    "v0_6_1_to_v0_7_0": {
+      "airbase_airattack": {
+        "addedFields": [
+          "e_sp",
+          "e_sprite_crash_count",
+          "e_sprite_damage_count",
+          "f_sp",
+          "f_sprite_crash_count",
+          "f_sprite_damage_count"
+        ],
+        "changedFields": [],
+        "removedFields": [
+          "air_superiority",
+          "e_loss_plane1",
+          "e_loss_plane2",
+          "f_loss_plane1",
+          "f_loss_plane2"
+        ],
+        "status": "changed"
+      },
+      "airbase_assult": {
+        "addedFields": [
+          "e_sp",
+          "e_sprite_crash_count",
+          "e_sprite_damage_count",
+          "f_sp",
+          "f_sprite_crash_count",
+          "f_sprite_damage_count"
+        ],
+        "changedFields": [],
+        "removedFields": [
+          "air_superiority",
+          "e_loss_plane1",
+          "e_loss_plane2",
+          "e_sprite_crash_stage1_count",
+          "e_sprite_crash_stage2_count",
+          "e_sprite_damage_stage1_count",
+          "e_sprite_damage_stage2_count",
+          "f_loss_plane1",
+          "f_loss_plane2",
+          "f_sprite_crash_stage1_count",
+          "f_sprite_crash_stage2_count",
+          "f_sprite_damage_stage1_count",
+          "f_sprite_damage_stage2_count"
+        ],
+        "status": "changed"
+      },
+      "battle": {
+        "addedFields": [
+          "engagement"
+        ],
+        "changedFields": [],
+        "removedFields": [],
+        "status": "changed"
+      },
+      "carrierbase_assault": {
+        "addedFields": [
+          "e_sp",
+          "e_sprite_crash_count",
+          "e_sprite_damage_count",
+          "f_sp",
+          "f_sprite_crash_count",
+          "f_sprite_damage_count"
+        ],
+        "changedFields": [],
+        "removedFields": [
+          "e_loss_plane1",
+          "e_loss_plane2",
+          "e_sprite_crash_stage1_count",
+          "e_sprite_crash_stage2_count",
+          "e_sprite_damage_stage1_count",
+          "e_sprite_damage_stage2_count",
+          "f_loss_plane1",
+          "f_loss_plane2",
+          "f_sprite_crash_stage1_count",
+          "f_sprite_crash_stage2_count",
+          "f_sprite_damage_stage1_count",
+          "f_sprite_damage_stage2_count"
+        ],
+        "status": "changed"
+      },
+      "destruction_battle": {
+        "addedFields": [
+          "e_sprite_non_normal_count",
+          "f_sprite_non_normal_count"
+        ],
+        "changedFields": [],
+        "removedFields": [
+          "e_loss_plane1",
+          "e_loss_plane2",
+          "f_loss_plane1",
+          "f_loss_plane2"
+        ],
+        "status": "changed"
+      },
+      "enemy_slotitem": {
+        "addedFields": [
+          "icon_type"
+        ],
+        "changedFields": [],
+        "removedFields": [
+          "mst_slotitem_id"
+        ],
+        "status": "changed"
+      },
+      "friendly_support_hourai": {
+        "addedFields": [
+          "is_night_carrier_attack",
+          "sp_type"
+        ],
+        "changedFields": [],
+        "removedFields": [],
+        "status": "changed"
+      },
+      "midnight_hougeki": {
+        "addedFields": [
+          "is_night_carrier_attack",
+          "sp_type"
+        ],
+        "changedFields": [],
+        "removedFields": [],
+        "status": "changed"
+      },
+      "night_support_airattack": {
+        "addedFields": [
+          "e_bak_flag",
+          "e_cl",
+          "e_damages",
+          "e_now_hps",
+          "e_plane_from",
+          "e_protect_flag",
+          "e_rai_flag",
+          "e_sp",
+          "e_sprite_crash_count",
+          "e_sprite_damage_count",
+          "e_sprite_fly_count",
+          "e_sprite_non_normal_count",
+          "e_touch_plane",
+          "env_uuid",
+          "f_bak_flag",
+          "f_cl",
+          "f_damages",
+          "f_now_hps",
+          "f_plane_from",
+          "f_protect_flag",
+          "f_rai_flag",
+          "f_sp",
+          "f_sprite_crash_count",
+          "f_sprite_damage_count",
+          "f_sprite_fly_count",
+          "f_sprite_non_normal_count",
+          "f_touch_plane",
+          "uuid"
+        ],
+        "changedFields": [],
+        "removedFields": [],
+        "status": "added"
+      },
+      "night_support_hourai": {
+        "addedFields": [
+          "e_cl",
+          "e_damage",
+          "e_now_hps",
+          "e_protect_flag",
+          "env_uuid",
+          "f_cl",
+          "f_damage",
+          "f_now_hps",
+          "f_protect_flag",
+          "uuid"
+        ],
+        "changedFields": [],
+        "removedFields": [],
+        "status": "added"
+      },
+      "opening_airattack": {
+        "addedFields": [
+          "e_sp",
+          "e_sprite_crash_count",
+          "e_sprite_damage_count",
+          "f_sp",
+          "f_sprite_crash_count",
+          "f_sprite_damage_count"
+        ],
+        "changedFields": [],
+        "removedFields": [
+          "e_loss_plane1",
+          "e_loss_plane2",
+          "e_sprite_crash_stage1_count",
+          "e_sprite_crash_stage2_count",
+          "e_sprite_damage_stage1_count",
+          "e_sprite_damage_stage2_count",
+          "f_loss_plane1",
+          "f_loss_plane2",
+          "f_sprite_crash_stage1_count",
+          "f_sprite_crash_stage2_count",
+          "f_sprite_damage_stage1_count",
+          "f_sprite_damage_stage2_count"
+        ],
+        "status": "changed"
+      },
+      "own_ship": {
+        "addedFields": [],
+        "changedFields": [],
+        "removedFields": [
+          "cond"
+        ],
+        "status": "changed"
+      },
+      "support_airattack": {
+        "addedFields": [
+          "e_sp",
+          "f_sp"
+        ],
+        "changedFields": [],
+        "removedFields": [
+          "e_loss_plane",
+          "f_loss_plane"
+        ],
+        "status": "changed"
+      }
     }
   },
   "majorVersions": {
     "v0": {
-      "latest": "v0_6_1",
+      "latest": "v0_7_0",
       "versions": [
         "v0_4",
         "v0_5",
         "v0_5_1",
         "v0_6_0",
-        "v0_6_1"
+        "v0_6_1",
+        "v0_7_0"
       ]
     }
   },
@@ -349,7 +572,8 @@
     "v0_5",
     "v0_5_1",
     "v0_6_0",
-    "v0_6_1"
+    "v0_6_1",
+    "v0_7_0"
   ],
   "versions": {
     "v0_4": {
@@ -371,6 +595,10 @@
     "v0_6_1": {
       "tableCount": 49,
       "version": "0.6.1"
+    },
+    "v0_7_0": {
+      "tableCount": 51,
+      "version": "0.7.0"
     }
   }
 }

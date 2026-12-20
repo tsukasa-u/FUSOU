@@ -87,6 +87,8 @@ const NON_MASTER_FIELD_TARGET_OVERRIDES = new Map([
   ["opening_taisen", "opening_taisen_list"],
   ["support_hourai", "support_hourai"],
   ["support_airattack", "support_airattack"],
+  ["night_support_hourai", "night_support_hourai"],
+  ["night_support_airattack", "night_support_airattack"],
   ["opening_raigeki", "opening_raigeki"],
   ["hougeki", "hougeki_list"],
   ["closing_raigeki", "closing_raigeki"],

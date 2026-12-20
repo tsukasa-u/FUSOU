@@ -24,14 +24,14 @@ kc-api-interface = { workspace = true, default-features = false }
 dotenvy = { workspace = true }
 regex = { workspace = true }
 dot-writer = { workspace = true }
-syn = { workspace = true }
+syn = { workspace = true, features = ["visit"] }
 quote = { workspace = true }
 
 [build-dependencies]
 kc-api-build-config = { path = "../kc-api-build-config" }
 
 [features]
-default = ["graphviz", "full", "schema_v0_6_1", "genesis"]
+default = ["graphviz", "full", "schema_v0_7_0", "genesis"]
 graphviz = []
 cytoscape = []
 breaking_schema = []
@@ -46,6 +46,7 @@ schema_v0_5 = ["schema_v0_4"]
 schema_v0_5_1 = ["schema_v0_5"]
 schema_v0_6_0 = ["schema_v0_5_1"]
 schema_v0_6_1 = ["schema_v0_6_0"]
+schema_v0_7_0 = ["schema_v0_6_1"]
 
 genesis = ["kc-api-interface/genesis"]
 epoch_20250627 = ["kc-api-interface/epoch_20250627"]

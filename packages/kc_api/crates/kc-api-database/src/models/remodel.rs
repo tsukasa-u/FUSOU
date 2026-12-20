@@ -1,3 +1,4 @@
+use crate::models::unpack_interface;
 use serde::{Deserialize, Serialize};
 
 // --- slotlist 一覧（バルクアップロード） ---
@@ -49,26 +50,47 @@ pub struct RemodelDetailUpload {
 
 impl From<kc_api_interface::remodel::RemodelSlotList> for RemodelSlotListUpload {
     fn from(v: kc_api_interface::remodel::RemodelSlotList) -> Self {
+        unpack_interface!(v => kc_api_interface::remodel::RemodelSlotList {
+            use: [secretary_ship_master_id, weekday_jst, entries],
+        });
         Self {
-            secretary_ship_master_id: v.secretary_ship_master_id,
-            weekday_jst: v.weekday_jst,
-            entries: v
-                .entries
+            secretary_ship_master_id,
+            weekday_jst,
+            entries: entries
                 .into_iter()
-                .map(|e| RemodelSlotListEntryUpload {
-                    remodel_id: e.remodel_id,
-                    remodel_step_id: e.remodel_step_id,
-                    remodel_level: e.remodel_level,
-                    slotitem_master_id: e.slotitem_master_id,
-                    sp_type: e.sp_type,
-                    req_fuel: e.req_fuel,
-                    req_bull: e.req_bull,
-                    req_steel: e.req_steel,
-                    req_bauxite: e.req_bauxite,
-                    req_buildkit: e.req_buildkit,
-                    req_remodelkit: e.req_remodelkit,
-                    req_slot_id: e.req_slot_id,
-                    req_slot_num: e.req_slot_num,
+                .map(|e| {
+                    unpack_interface!(e => kc_api_interface::remodel::RemodelSlotListEntry {
+                        use: [
+                            remodel_id,
+                            remodel_step_id,
+                            remodel_level,
+                            slotitem_master_id,
+                            sp_type,
+                            req_fuel,
+                            req_bull,
+                            req_steel,
+                            req_bauxite,
+                            req_buildkit,
+                            req_remodelkit,
+                            req_slot_id,
+                            req_slot_num,
+                        ],
+                    });
+                    RemodelSlotListEntryUpload {
+                        remodel_id,
+                        remodel_step_id,
+                        remodel_level,
+                        slotitem_master_id,
+                        sp_type,
+                        req_fuel,
+                        req_bull,
+                        req_steel,
+                        req_bauxite,
+                        req_buildkit,
+                        req_remodelkit,
+                        req_slot_id,
+                        req_slot_num,
+                    }
                 })
                 .collect(),
         }
@@ -77,20 +99,37 @@ impl From<kc_api_interface::remodel::RemodelSlotList> for RemodelSlotListUpload 
 
 impl From<kc_api_interface::remodel::RemodelDetail> for RemodelDetailUpload {
     fn from(v: kc_api_interface::remodel::RemodelDetail) -> Self {
+        unpack_interface!(v => kc_api_interface::remodel::RemodelDetail {
+            use: [
+                slotitem_master_id,
+                remodel_id,
+                remodel_step_id,
+                remodel_level,
+                certain_buildkit,
+                certain_remodelkit,
+                req_slot_id,
+                req_slot_num,
+                change_flag,
+                req_useitem_id,
+                req_useitem_id2,
+                req_useitem_num,
+                req_useitem_num2,
+            ],
+        });
         Self {
-            slotitem_master_id: v.slotitem_master_id,
-            remodel_id: v.remodel_id,
-            remodel_step_id: v.remodel_step_id,
-            remodel_level: v.remodel_level,
-            certain_buildkit: v.certain_buildkit,
-            certain_remodelkit: v.certain_remodelkit,
-            req_slot_id: v.req_slot_id,
-            req_slot_num: v.req_slot_num,
-            change_flag: v.change_flag,
-            req_useitem_id: v.req_useitem_id,
-            req_useitem_id2: v.req_useitem_id2,
-            req_useitem_num: v.req_useitem_num,
-            req_useitem_num2: v.req_useitem_num2,
+            slotitem_master_id,
+            remodel_id,
+            remodel_step_id,
+            remodel_level,
+            certain_buildkit,
+            certain_remodelkit,
+            req_slot_id,
+            req_slot_num,
+            change_flag,
+            req_useitem_id,
+            req_useitem_id2,
+            req_useitem_num,
+            req_useitem_num2,
         }
     }
 }

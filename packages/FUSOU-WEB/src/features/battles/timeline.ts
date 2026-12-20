@@ -384,8 +384,8 @@ export function buildTimelineEvents(
     if (!d) return;
     const fDam = unknownArrayOf(d["fdam"] ?? d["f_dam"]);
     const eDam = unknownArrayOf(d["edam"] ?? d["e_dam"]);
-    const fCl = unknownArrayOf(d["fcl_list"] ?? d["fcl"]);
-    const eCl = unknownArrayOf(d["ecl_list"] ?? d["ecl"]);
+    const fCl = unknownArrayOf(d["fcl_list"] ?? d["fcl"] ?? d["f_cl"]);
+    const eCl = unknownArrayOf(d["ecl_list"] ?? d["ecl"] ?? d["e_cl"]);
 
     // Support both flat array format (ClosingRaigeki: f_rai/e_rai) and nested format (OpeningRaigeki: frai_list_items/erai_list_items).
     // Opening uses per-attacker slots (Array<Array<number>|null>), so preserve slot index instead of flattening.

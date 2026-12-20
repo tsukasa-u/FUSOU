@@ -1,0 +1,979 @@
+#![cfg(feature = "full")]
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+
+use syn::visit::{self, Visit};
+
+struct ModelAuditVisitor {
+    struct_rest_violations: Vec<String>,
+    unpacked_types: HashSet<String>,
+    current_file: String,
+}
+
+impl<'ast> Visit<'ast> for ModelAuditVisitor {
+    fn visit_pat_struct(&mut self, node: &'ast syn::PatStruct) {
+        if node.rest.is_some() {
+            let path = node
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::");
+            self.struct_rest_violations
+                .push(format!("{}: `{path} {{ .. }}`", self.current_file));
+        }
+        visit::visit_pat_struct(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if node
+            .path
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == "unpack_interface")
+        {
+            let tokens = node.tokens.to_string();
+            // Extract `$ty` between `=>` and `{`
+            if let Some((_, rhs)) = tokens.split_once("=>") {
+                if let Some((ty_part, _)) = rhs.split_once('{') {
+                    let normalized = ty_part.replace(' ', "");
+                    if let Some(last_ident) = normalized.rsplit("::").next() {
+                        self.unpacked_types.insert(last_ident.to_string());
+                    }
+                }
+            }
+        }
+        visit::visit_macro(self, node);
+    }
+}
+
+#[test]
+fn models_forbid_struct_rest_wildcard_and_unpack_all_interfaces() {
+    const REQUIRED_UNPACKED_TYPES: &[&str] = &[
+        "AirBase",
+        "PlaneInfo",
+        "SlotItem",
+        "Ship",
+        "DeckPort",
+        "FriendlyForceInfo",
+        "Cells",
+        "Eventmap",
+        "Happening",
+        "Itemget",
+        "DestructionBattle",
+        "AirBaseAttack",
+        "AirDamage",
+        "AirFire",
+        "Hougeki",
+        "MidnightHougeki",
+        "OpeningTaisen",
+        "ClosingRaigeki",
+        "OpeningRaigeki",
+        "OpeningAirAttack",
+        "AirBaseAirAttacks",
+        "AirBaseAirAttack",
+        "AirBaseAssult",
+        "CarrierBaseAssault",
+        "SupportHourai",
+        "SupportAiratack",
+        "SupportAttack",
+        "NightSupportAttack",
+        "FriendlyForceAttack",
+        "FriendlySupportHourai",
+        "BattleResult",
+        "Battle",
+        "SlotComposition",
+        "ShipGrowthEntry",
+        "ShipGrowthSnapshot",
+        "SokuSpeedObservedEntry",
+        "SokuSpeedObservedSnapshot",
+        "QuestEvent",
+        "Quests",
+        "Quest",
+        "RemodelSlotList",
+        "RemodelSlotListEntry",
+        "RemodelDetail",
+    ];
+
+    let models_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/models");
+    let mut visitor = ModelAuditVisitor {
+        struct_rest_violations: Vec::new(),
+        unpacked_types: HashSet::new(),
+        current_file: String::new(),
+    };
+
+    for entry in fs::read_dir(&models_dir).expect("read src/models directory") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().is_none_or(|ext| ext != "rs") {
+            continue;
+        }
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        if file_name == "mod.rs" {
+            continue;
+        }
+
+        let content = fs::read_to_string(&path).expect("read model source");
+        let parsed = syn::parse_file(&content)
+            .unwrap_or_else(|e| panic!("failed to parse {file_name}: {e}"));
+        visitor.current_file = file_name;
+        visitor.visit_file(&parsed);
+    }
+
+    assert!(
+        visitor.struct_rest_violations.is_empty(),
+        "Found non-exhaustive `..` struct patterns in kc-api-database models (use `unpack_interface!` instead): {:?}",
+        visitor.struct_rest_violations
+    );
+
+    let missing: Vec<&&str> = REQUIRED_UNPACKED_TYPES
+        .iter()
+        .filter(|ty| !visitor.unpacked_types.contains(**ty))
+        .collect();
+
+    assert!(
+        missing.is_empty(),
+        "These kc_api_interface types are not exhaustively unpacked via `unpack_interface!` in src/models/: {missing:?}"
+    );
+}
+
+#[cfg(all(schema_since = "0.6.1", schema_until = "0.7.0"))]
+#[test]
+fn released_schema_v0_6_1_snapshot_is_unchanged() {
+    let snapshot_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../generated-schemas/schema_v0_6_1.json");
+    let raw = fs::read_to_string(&snapshot_path).expect("read generated-schemas/schema_v0_6_1.json");
+    let expected: serde_json::Value = serde_json::from_str(&raw).expect("parse schema_v0_6_1.json");
+    let actual = serde_json::json!({
+        "table_version": kc_api_database::DATABASE_TABLE_VERSION,
+        "schemas": kc_api_database::PortTableEnum::all_schemas_json(),
+    });
+    assert_eq!(
+        actual, expected,
+        "schema_v0_6_1 output drifted from committed snapshot!"
+    );
+}
+
+#[cfg(schema_since = "0.7.0")]
+#[test]
+fn schema_v0_7_0_enforces_screen_only_masking_and_observable_fields() {
+    use kc_api_database::dedup::DedupCache;
+    use kc_api_database::models::battle::{Battle, DestructionBattle};
+    use kc_api_database::{PortTable, PortTableEnum};
+    use kc_api_interface::battle as ib;
+    use kc_api_interface::cells as ic;
+    use kc_api_interface::mst_ship::{MstShip, MstShips};
+    use kc_api_interface::mst_slot_item::{MstSlotItem, MstSlotItems};
+    use uuid::Uuid;
+
+    // 1. Verify schema-level invariants for v0.7.0:
+    //    - NightSupportHourai & NightSupportAirattack emit schemas
+    //    - OwnShip omits raw `cond` (retains `cond_state`)
+    //    - EnemySlotItem omits `mst_slotitem_id` (retains `icon_type`)
+    //    - Air tables omit raw `loss_plane1` / `loss_plane2` / `loss_plane`
+    //    - LBAS tables (`airbase_airattack`, `airbase_assult`) omit `air_superiority`
+    let all_schemas = PortTableEnum::all_schemas_json();
+    let schema_map: std::collections::HashMap<String, serde_json::Value> = all_schemas
+        .into_iter()
+        .filter_map(|v| {
+            let name = v.get("table_name")?.as_str()?.to_string();
+            let schema_str = v.get("schema")?.as_str()?;
+            let parsed: serde_json::Value = serde_json::from_str(schema_str).ok()?;
+            Some((name, parsed))
+        })
+        .collect();
+    let field_names = |table_name: &str| -> HashSet<String> {
+        schema_map
+            .get(table_name)
+            .unwrap_or_else(|| panic!("missing schema for {table_name}"))
+            .get("fields")
+            .and_then(|f| f.as_array())
+            .expect("fields array")
+            .iter()
+            .filter_map(|f| f.get("name").and_then(|n| n.as_str()).map(String::from))
+            .collect()
+    };
+
+    assert!(schema_map.contains_key("night_support_hourai"));
+    assert!(schema_map.contains_key("night_support_airattack"));
+    assert_eq!(schema_map.len(), PortTableEnum::variants().len());
+
+    let own_ship_fields = field_names("own_ship");
+    assert!(!own_ship_fields.contains("cond"), "v0.7.0 must mask raw OwnShip.cond");
+    assert!(own_ship_fields.contains("cond_state"));
+
+    let enemy_slot_fields = field_names("enemy_slotitem");
+    assert!(
+        !enemy_slot_fields.contains("mst_slotitem_id"),
+        "v0.7.0 must not expose raw EnemySlotItem.mst_slotitem_id"
+    );
+    assert!(enemy_slot_fields.contains("icon_type"));
+
+    for air_table in [
+        "opening_airattack",
+        "airbase_airattack",
+        "airbase_assult",
+        "carrierbase_assault",
+        "destruction_battle",
+    ] {
+        let fields = field_names(air_table);
+        for hidden in ["f_loss_plane1", "e_loss_plane1", "f_loss_plane2", "e_loss_plane2"] {
+            assert!(
+                !fields.contains(hidden),
+                "v0.7.0 {air_table} must omit hidden {hidden}"
+            );
+        }
+    }
+    let support_air_fields = field_names("support_airattack");
+    assert!(!support_air_fields.contains("f_loss_plane"));
+    assert!(!support_air_fields.contains("e_loss_plane"));
+    assert!(support_air_fields.contains("f_sp"));
+    assert!(support_air_fields.contains("e_sp"));
+
+    assert!(field_names("opening_airattack").contains("air_superiority"));
+    assert!(field_names("destruction_battle").contains("air_superiority"));
+    assert!(!field_names("airbase_airattack").contains("air_superiority"));
+    assert!(!field_names("airbase_assult").contains("air_superiority"));
+
+    let midnight_fields = field_names("midnight_hougeki");
+    assert!(midnight_fields.contains("sp_type"));
+    assert!(midnight_fields.contains("is_night_carrier_attack"));
+
+    // Seed master ship / slot data so EnemyDeck CutinStatusBox resolution can classify stype & iconType:
+    // - Enemy 1501 (DD, stype=2) performs a normal day shelling attack -> CutinStatusBox SHOWN (revealed)
+    // - Enemy 1502 (DD, stype=2) never attacks -> CutinStatusBox NOT shown (masked)
+    // - Enemy 1510 (CV, stype=11) performs a normal day shelling attack (carrier plane launch) -> CutinStatusBox NOT shown (masked)
+    // - Slot 501 has iconType = 1 (small main gun), Slot 502 has iconType = 5 (torpedo)
+    {
+        let mut mst_ships = MstShips::load();
+        mst_ships.mst_ships.insert(
+            1501,
+            MstShip {
+                id: 1501,
+                sortno: None,
+                sort_id: 1501,
+                name: "I-Class".to_string(),
+                yomi: String::new(),
+                stype: 2,
+                ctype: 1,
+                afterlv: None,
+                aftershipid: None,
+                taik: None,
+                souk: None,
+                houg: None,
+                raig: None,
+                tyku: None,
+                luck: None,
+                tais: None,
+                soku: 10,
+                leng: Some(1),
+                slot_num: 2,
+                maxeq: None,
+                buildtime: None,
+                broken: None,
+                powup: None,
+                backs: None,
+                getmes: None,
+                afterfuel: None,
+                afterbull: None,
+                fuel_max: None,
+                bull_max: None,
+                voicef: None,
+            },
+        );
+        mst_ships.mst_ships.insert(
+            1502,
+            MstShip {
+                id: 1502,
+                sortno: None,
+                sort_id: 1502,
+                name: "Ro-Class".to_string(),
+                yomi: String::new(),
+                stype: 2,
+                ctype: 1,
+                afterlv: None,
+                aftershipid: None,
+                taik: None,
+                souk: None,
+                houg: None,
+                raig: None,
+                tyku: None,
+                luck: None,
+                tais: None,
+                soku: 10,
+                leng: Some(1),
+                slot_num: 2,
+                maxeq: None,
+                buildtime: None,
+                broken: None,
+                powup: None,
+                backs: None,
+                getmes: None,
+                afterfuel: None,
+                afterbull: None,
+                fuel_max: None,
+                bull_max: None,
+                voicef: None,
+            },
+        );
+        mst_ships.mst_ships.insert(
+            1510,
+            MstShip {
+                id: 1510,
+                sortno: None,
+                sort_id: 1510,
+                name: "Wo-Class".to_string(),
+                yomi: String::new(),
+                stype: 11,
+                ctype: 1,
+                afterlv: None,
+                aftershipid: None,
+                taik: None,
+                souk: None,
+                houg: None,
+                raig: None,
+                tyku: None,
+                luck: None,
+                tais: None,
+                soku: 10,
+                leng: Some(1),
+                slot_num: 3,
+                maxeq: None,
+                buildtime: None,
+                broken: None,
+                powup: None,
+                backs: None,
+                getmes: None,
+                afterfuel: None,
+                afterbull: None,
+                fuel_max: None,
+                bull_max: None,
+                voicef: None,
+            },
+        );
+        mst_ships.restore();
+
+        let mut mst_slots = MstSlotItems::load();
+        mst_slots.mst_slot_items.insert(
+            501,
+            MstSlotItem {
+                id: 501,
+                sortno: 501,
+                name: "Enemy Gun".to_string(),
+                r#type: vec![1, 1, 1, 1, 0],
+                taik: 0,
+                souk: 0,
+                houg: 3,
+                raig: 0,
+                soku: 0,
+                baku: 0,
+                tyku: 0,
+                tais: 0,
+                atap: 0,
+                houm: 0,
+                raim: 0,
+                houk: 0,
+                raik: 0,
+                bakk: 0,
+                taibaku: 0,
+                geigeki: 0,
+                saku: 0,
+                sakb: 0,
+                luck: 0,
+                leng: 1,
+                cost: None,
+                distance: None,
+                rare: 0,
+                broken: vec![0, 0, 0, 0],
+                usebull: "0".to_string(),
+                version: None,
+            },
+        );
+        mst_slots.mst_slot_items.insert(
+            502,
+            MstSlotItem {
+                id: 502,
+                sortno: 502,
+                name: "Enemy Torpedo".to_string(),
+                r#type: vec![2, 3, 5, 5, 0],
+                taik: 0,
+                souk: 0,
+                houg: 0,
+                raig: 10,
+                soku: 0,
+                baku: 0,
+                tyku: 0,
+                tais: 0,
+                atap: 0,
+                houm: 0,
+                raim: 0,
+                houk: 0,
+                raik: 0,
+                bakk: 0,
+                taibaku: 0,
+                geigeki: 0,
+                saku: 0,
+                sakb: 0,
+                luck: 0,
+                leng: 1,
+                cost: None,
+                distance: None,
+                rare: 0,
+                broken: vec![0, 0, 0, 0],
+                usebull: "0".to_string(),
+                version: None,
+            },
+        );
+        mst_slots.restore();
+    }
+
+    // 2. Round-trip engagement, CutinStatusBox masking, seiku visibility masking,
+    //    skip-bombing f_sp/e_sp, midnight sp_type & is_night_carrier_attack, and live sprite counts.
+    let make_air_damage = |sp: Option<Vec<Option<Vec<i64>>>>| ib::AirDamage {
+        plane_from: Some(vec![0]),
+        touch_plane: Some(-1),
+        total_plane1: 24,
+        loss_plane1: 3,
+        total_plane2: 21,
+        loss_plane2: 2,
+        damages: Some(vec![20.0]),
+        cl: Some(vec![1]),
+        sp,
+        rai_flag: Some(vec![Some(0)]),
+        bak_flag: Some(vec![Some(1)]),
+        protect_flag: Some(vec![false]),
+        now_hps: vec![50],
+    };
+
+    let make_midnight = |sp_list: Vec<i64>, n_mother_list: Option<Vec<i64>>| ib::MidnightHougeki {
+        at_list: Some((0..sp_list.len() as i64).collect()),
+        df_list: Some(vec![vec![0]; sp_list.len()]),
+        cl_list: Some(vec![vec![2]; sp_list.len()]),
+        damage: Some(vec![vec![120.0]; sp_list.len()]),
+        at_eflag: Some(vec![0; sp_list.len()]),
+        si_list: Some(vec![vec![Some(15)]; sp_list.len()]),
+        sp_list: Some(sp_list.clone()),
+        n_mother_list,
+        protect_flag: Some(vec![vec![false]; sp_list.len()]),
+        f_now_hps: vec![vec![50]; sp_list.len()],
+        e_now_hps: vec![vec![100]; sp_list.len()],
+    };
+
+    let battle = ib::Battle {
+        battle_order: None,
+        timestamp: Some(1_700_000_000),
+        midnight_timestamp: Some(1_700_000_050),
+        cell_id: 1,
+        deck_id: None,
+        formation: Some(vec![1, 2, 3]), // f=1, e=2, engagement=3 (T-Advantage)
+        enemy_ship_id: Some(vec![1501, 1502, 1510]),
+        e_lv: Some(vec![1, 2, 3]),
+        e_params: Some(vec![
+            vec![5, 10, 6, 5],
+            vec![15, 20, 16, 15],
+            vec![25, 0, 30, 40],
+        ]),
+        f_params: None,
+        e_slot: Some(vec![vec![501, 502], vec![501], vec![501]]),
+        e_hp_max: Some(vec![Some(20), Some(22), Some(85)]),
+        e_combined_flag: Some(0),
+        f_total_damages: None,
+        e_total_damages: None,
+        friend_total_damages: None,
+        midnight_f_total_damages: None,
+        midnight_e_total_damages: None,
+        reconnaissance: Some(vec![1, 2]),
+        escape_idx: None,
+        smoke_type: Some(2),
+        combat_ration: None,
+        balloon_flag: Some(1),
+        air_base_assault: Some(ib::AirBaseAssult {
+            air_superiority: Some(1),
+            squadron_plane: vec![199],
+            squadron_count: vec![18],
+            f_damage: make_air_damage(None),
+            e_damage: make_air_damage(Some(vec![Some(vec![1])])),
+            f_sprite_fly_count: Some(4),
+            e_sprite_fly_count: Some(2),
+            f_sprite_crash_count: Some(1),
+            e_sprite_crash_count: Some(2),
+            f_sprite_damage_count: Some(3),
+            e_sprite_damage_count: Some(4),
+            f_sprite_non_normal_count: Some(4),
+            e_sprite_non_normal_count: Some(6),
+            f_sprite_crash_stage1_count: None,
+            f_sprite_crash_stage2_count: None,
+            e_sprite_crash_stage1_count: None,
+            e_sprite_crash_stage2_count: None,
+            f_sprite_damage_stage1_count: None,
+            f_sprite_damage_stage2_count: None,
+            e_sprite_damage_stage1_count: None,
+            e_sprite_damage_stage2_count: None,
+        }),
+        carrier_base_assault: Some(ib::CarrierBaseAssault {
+            f_damage: make_air_damage(None),
+            e_damage: make_air_damage(None),
+            f_sprite_fly_count: Some(2),
+            e_sprite_fly_count: Some(1),
+            f_sprite_crash_count: Some(5),
+            e_sprite_crash_count: Some(6),
+            f_sprite_damage_count: Some(7),
+            e_sprite_damage_count: Some(8),
+            f_sprite_non_normal_count: Some(12),
+            e_sprite_non_normal_count: Some(14),
+            f_sprite_crash_stage1_count: None,
+            f_sprite_crash_stage2_count: None,
+            e_sprite_crash_stage1_count: None,
+            e_sprite_crash_stage2_count: None,
+            f_sprite_damage_stage1_count: None,
+            f_sprite_damage_stage2_count: None,
+            e_sprite_damage_stage1_count: None,
+            e_sprite_damage_stage2_count: None,
+        }),
+        air_base_air_attacks: Some(ib::AirBaseAirAttacks {
+            attacks: vec![ib::AirBaseAirAttack {
+                air_superiority: Some(2),
+                stage_flag: vec![1, 1, 1],
+                squadron_plane: Some(vec![Some(168)]),
+                squadron_count: Some(vec![Some(18)]),
+                base_id: 1,
+                f_damage: make_air_damage(None),
+                e_damage: make_air_damage(Some(vec![Some(vec![1])])),
+                f_sprite_fly_count: Some(8),
+                e_sprite_fly_count: Some(4),
+                f_sprite_crash_count: Some(9),
+                e_sprite_crash_count: Some(10),
+                f_sprite_damage_count: Some(11),
+                e_sprite_damage_count: Some(12),
+                f_sprite_non_normal_count: Some(20),
+                e_sprite_non_normal_count: Some(22),
+            }],
+        }),
+        opening_air_attack: Some(vec![
+            Some(ib::OpeningAirAttack {
+                air_superiority: Some(0), // Parity (拮抗): NOT shown in main.js -> masked to None
+                air_fire: Some(ib::AirFire {
+                    idx: 0,
+                    use_item: vec![122],
+                }),
+                f_damage: make_air_damage(None),
+                e_damage: make_air_damage(Some(vec![Some(vec![1])])),
+                f_sprite_fly_count: Some(6),
+                e_sprite_fly_count: Some(3),
+                f_sprite_crash_count: Some(13),
+                e_sprite_crash_count: Some(14),
+                f_sprite_damage_count: Some(15),
+                e_sprite_damage_count: Some(16),
+                f_sprite_non_normal_count: Some(28),
+                e_sprite_non_normal_count: Some(30),
+                f_sprite_crash_count_stage1: None,
+                f_sprite_crash_count_stage2: None,
+                e_sprite_crash_count_stage1: None,
+                e_sprite_crash_count_stage2: None,
+                f_sprite_damage_count_stage1: None,
+                f_sprite_damage_count_stage2: None,
+                e_sprite_damage_count_stage1: None,
+                e_sprite_damage_count_stage2: None,
+            }),
+            Some(ib::OpeningAirAttack {
+                air_superiority: Some(2), // AS (優勢): shown in main.js -> preserved
+                air_fire: None,
+                f_damage: make_air_damage(None),
+                e_damage: make_air_damage(None),
+                f_sprite_fly_count: None,
+                e_sprite_fly_count: None,
+                f_sprite_crash_count: None,
+                e_sprite_crash_count: None,
+                f_sprite_damage_count: None,
+                e_sprite_damage_count: None,
+                f_sprite_non_normal_count: None,
+                e_sprite_non_normal_count: None,
+                f_sprite_crash_count_stage1: None,
+                f_sprite_crash_count_stage2: None,
+                e_sprite_crash_count_stage1: None,
+                e_sprite_crash_count_stage2: None,
+                f_sprite_damage_count_stage1: None,
+                f_sprite_damage_count_stage2: None,
+                e_sprite_damage_count_stage1: None,
+                e_sprite_damage_count_stage2: None,
+            }),
+        ]),
+        support_attack: None,
+        night_support_attack: None,
+        opening_taisen: None,
+        opening_raigeki: None,
+        // Day shelling: enemy idx 0 (DD 1501) attacks normally -> revealed;
+        // enemy idx 2 (CV 1510) attacks normally (plane launch) -> NOT revealed.
+        hougeki: Some(vec![Some(ib::Hougeki {
+            at_list: vec![0, 2],
+            at_type: vec![0, 0],
+            df_list: vec![vec![0], vec![0]],
+            cl_list: vec![vec![1], vec![1]],
+            damage: vec![vec![10.0], vec![25.0]],
+            at_eflag: vec![1, 1],
+            si_list: vec![vec![Some(501)], vec![Some(501)]],
+            protect_flag: vec![vec![false], vec![false]],
+            f_now_hps: vec![vec![50], vec![40]],
+            e_now_hps: vec![vec![20, 22, 85], vec![20, 22, 85]],
+        })]),
+        closing_raigeki: None,
+        friendly_force_attack: Some(ib::FriendlyForceAttack {
+            fleet_info: ib::FriendlyForceInfo {
+                slot_ex: vec![0],
+                max_hps: vec![60],
+                ship_id: vec![553],
+                params: vec![vec![80, 70, 60, 50]],
+                ship_lv: vec![99],
+                now_hps: vec![60],
+                slot: vec![vec![15]],
+            },
+            support_hourai: Some(ib::FriendlySupportHourai {
+                flare_pos: vec![1, -1],
+                hougeki: make_midnight(vec![7], Some(vec![0])),
+            }),
+        }),
+        midnight_flare_pos: Some(vec![1, -1]),
+        midnight_touchplane: Some(vec![102, -1]),
+        midnight_hougeki: Some(make_midnight(vec![12, 0], Some(vec![0, 1]))),
+        f_nowhps: Some(vec![Some(50)]),
+        e_nowhps: Some(vec![Some(20), Some(22), Some(85)]),
+        midnight_f_nowhps: Some(vec![Some(50)]),
+        midnight_e_nowhps: Some(vec![Some(20), Some(22), Some(85)]),
+        battle_result: None,
+    };
+
+    let destruction = ic::DestructionBattle {
+        formation: vec![1, 2, 3],
+        ship_ke: vec![1501],
+        ship_lv: vec![1],
+        e_nowhps: vec![20],
+        e_maxhps: vec![20],
+        e_slot: vec![vec![501]],
+        f_nowhps: vec![200],
+        f_maxhps: vec![200],
+        air_base_attack: ic::AirBaseAttack {
+            air_superiority: Some(3), // AD (劣勢): NOT shown in main.js -> masked to None
+            plane_from: vec![Some(vec![0])],
+            f_damage: make_air_damage(None),
+            e_damage: make_air_damage(None),
+            stage_flag: vec![1, 1, 1],
+            map_squadron_plane: None,
+            f_sprite_fly_count: Some(4),
+            e_sprite_fly_count: Some(4),
+            f_sprite_crash_count: Some(1),
+            e_sprite_crash_count: Some(2),
+            f_sprite_damage_count: Some(3),
+            e_sprite_damage_count: Some(4),
+            f_sprite_non_normal_count: Some(17),
+            e_sprite_non_normal_count: Some(18),
+        },
+        lost_kind: 4,
+        f_total_damages: Some(vec![0]),
+        e_total_damages: Some(vec![0]),
+    };
+
+    let mut table = PortTable::default();
+    let mut dedup = DedupCache::new();
+    let ts = uuid::Timestamp::from_unix(uuid::NoContext, 1_700_000_000, 0);
+    let env_uuid = Uuid::new_v7(ts);
+
+    Battle::new_ret_option(ts, Uuid::new_v7(ts), battle, &mut table, &mut dedup, env_uuid, 0);
+    DestructionBattle::new_ret_option(
+        ts,
+        Uuid::new_v7(ts),
+        destruction,
+        &mut table,
+        &mut dedup,
+        env_uuid,
+        0,
+        1,
+    );
+
+    assert_eq!(table.battle[0].f_formation, Some(1));
+    assert_eq!(table.battle[0].e_formation, Some(2));
+    assert_eq!(table.battle[0].engagement, Some(3));
+
+    // Enemy CutinStatusBox masking:
+    // Battle enemies are table.enemy_ship[0..3]; DestructionBattle enemy is table.enemy_ship[3].
+    assert_eq!(table.enemy_ship.len(), 4);
+    // idx 0 (DD 1501): showed CutinStatusBox -> params & slot icon_types revealed
+    assert_eq!(table.enemy_ship[0].karyoku, Some(5));
+    assert_eq!(table.enemy_ship[0].raisou, Some(10));
+    assert_eq!(table.enemy_ship[0].taiku, Some(6));
+    assert_eq!(table.enemy_ship[0].soukou, Some(5));
+    assert!(table.enemy_ship[0].slot.is_some());
+    let revealed_slot_uuid = table.enemy_ship[0].slot.unwrap();
+    let revealed_icons: Vec<i32> = table
+        .enemy_slotitem
+        .iter()
+        .filter(|s| s.uuid == revealed_slot_uuid)
+        .map(|s| s.icon_type)
+        .collect();
+    assert_eq!(revealed_icons, vec![1, 5]);
+
+    // idx 1 (DD 1502): never attacked -> params & slots masked to None
+    assert_eq!(table.enemy_ship[1].karyoku, None);
+    assert_eq!(table.enemy_ship[1].raisou, None);
+    assert_eq!(table.enemy_ship[1].taiku, None);
+    assert_eq!(table.enemy_ship[1].soukou, None);
+    assert_eq!(table.enemy_ship[1].slot, None);
+
+    // idx 2 (CV 1510): carrier attack skips CutinStatusBox -> params & slots masked to None
+    assert_eq!(table.enemy_ship[2].karyoku, None);
+    assert_eq!(table.enemy_ship[2].soukou, None);
+    assert_eq!(table.enemy_ship[2].slot, None);
+
+    // idx 3 (DestructionBattle enemy): air raid never shows CutinStatusBox -> slot masked to None
+    assert_eq!(table.enemy_ship[3].slot, None);
+
+    // Seiku visibility masking: 0 (Parity) -> None, 2 (AS) -> Some(2), 3 (AD) -> None
+    assert_eq!(table.opening_airattack[0].air_superiority, None);
+    assert_eq!(table.opening_airattack[1].air_superiority, Some(2));
+    assert_eq!(table.destruction_battle[0].air_superiority, None);
+
+    // Skip-bombing (BOUNCE_BOM) sp flags preserved
+    assert_eq!(table.opening_airattack[0].e_sp, Some(vec![Some(vec![1])]));
+    assert_eq!(table.airbase_airattack[0].e_sp, Some(vec![Some(vec![1])]));
+    assert_eq!(table.airbase_assult[0].e_sp, Some(vec![Some(vec![1])]));
+
+    // Night sp_type & night carrier attack flag
+    assert_eq!(table.midnight_hougeki.len(), 2);
+    assert_eq!(table.midnight_hougeki[0].sp_type, Some(12));
+    assert_eq!(table.midnight_hougeki[0].is_night_carrier_attack, Some(false));
+    assert_eq!(table.midnight_hougeki[1].sp_type, Some(0));
+    assert_eq!(table.midnight_hougeki[1].is_night_carrier_attack, Some(true));
+
+    assert_eq!(table.friendly_support_hourai.len(), 1);
+    assert_eq!(table.friendly_support_hourai[0].sp_type, Some(7));
+    assert_eq!(
+        table.friendly_support_hourai[0].is_night_carrier_attack,
+        Some(false)
+    );
+
+    // Live sprite counts preserved
+    assert_eq!(table.airbase_assult[0].f_sprite_crash_count, Some(1));
+    assert_eq!(table.airbase_assult[0].e_sprite_crash_count, Some(2));
+    assert_eq!(table.airbase_assult[0].f_sprite_damage_count, Some(3));
+    assert_eq!(table.airbase_assult[0].e_sprite_damage_count, Some(4));
+
+    assert_eq!(table.carrierbase_assault[0].f_sprite_crash_count, Some(5));
+    assert_eq!(table.carrierbase_assault[0].e_sprite_crash_count, Some(6));
+    assert_eq!(table.carrierbase_assault[0].f_sprite_damage_count, Some(7));
+    assert_eq!(table.carrierbase_assault[0].e_sprite_damage_count, Some(8));
+
+    assert_eq!(table.airbase_airattack[0].f_sprite_crash_count, Some(9));
+    assert_eq!(table.airbase_airattack[0].e_sprite_crash_count, Some(10));
+    assert_eq!(table.airbase_airattack[0].f_sprite_damage_count, Some(11));
+    assert_eq!(table.airbase_airattack[0].e_sprite_damage_count, Some(12));
+
+    assert_eq!(table.opening_airattack[0].f_sprite_crash_count, Some(13));
+    assert_eq!(table.opening_airattack[0].e_sprite_crash_count, Some(14));
+    assert_eq!(table.opening_airattack[0].f_sprite_damage_count, Some(15));
+    assert_eq!(table.opening_airattack[0].e_sprite_damage_count, Some(16));
+
+    assert_eq!(table.destruction_battle[0].f_sprite_non_normal_count, Some(17));
+    assert_eq!(table.destruction_battle[0].e_sprite_non_normal_count, Some(18));
+
+    // Must Avro-encode cleanly under v0.7.0
+    let encoded = table
+        .encode()
+        .expect("PortTable v0.7.0 Avro encoding must succeed");
+    assert_eq!(encoded.len(), PortTableEnum::variants().len());
+}
+
+#[cfg(schema_since = "0.7.0")]
+#[test]
+fn enemy_cutin_masking_fails_closed_on_unknown_master_and_friendly_sub_target() {
+    use kc_api_database::dedup::DedupCache;
+    use kc_api_database::models::battle::Battle;
+    use kc_api_database::PortTable;
+    use kc_api_interface::battle as ib;
+    use kc_api_interface::mst_ship::{MstShip, MstShips};
+    use kc_api_interface::mst_slot_item::{MstSlotItem, MstSlotItems};
+    use uuid::Uuid;
+
+    // Seed a known friendly reinforcement submarine (9901, stype=13),
+    // a known enemy destroyer (9902, stype=2), and a known gun (9951).
+    // Enemy 9999 is intentionally ABSENT from MstShips (unknown master -> fail closed).
+    {
+        let mut mst_ships = MstShips::load();
+        let make_ship = |id, stype| MstShip {
+            id,
+            sortno: None,
+            sort_id: id,
+            name: format!("Ship-{id}"),
+            yomi: String::new(),
+            stype,
+            ctype: 1,
+            afterlv: None,
+            aftershipid: None,
+            taik: None,
+            souk: None,
+            houg: None,
+            raig: None,
+            tyku: None,
+            luck: None,
+            tais: None,
+            soku: 10,
+            leng: Some(1),
+            slot_num: 2,
+            maxeq: None,
+            buildtime: None,
+            broken: None,
+            powup: None,
+            backs: None,
+            getmes: None,
+            afterfuel: None,
+            afterbull: None,
+            fuel_max: None,
+            bull_max: None,
+            voicef: None,
+        };
+        mst_ships.mst_ships.insert(9901, make_ship(9901, 13)); // SS
+        mst_ships.mst_ships.insert(9902, make_ship(9902, 2)); // DD
+        mst_ships.restore();
+
+        let mut mst_slots = MstSlotItems::load();
+        mst_slots.mst_slot_items.insert(
+            9951,
+            MstSlotItem {
+                id: 9951,
+                sortno: 9951,
+                name: "Gun".to_string(),
+                r#type: vec![1, 1, 1, 1, 0],
+                taik: 0,
+                souk: 0,
+                houg: 3,
+                raig: 0,
+                soku: 0,
+                baku: 0,
+                tyku: 0,
+                tais: 0,
+                atap: 0,
+                houm: 0,
+                raim: 0,
+                houk: 0,
+                raik: 0,
+                bakk: 0,
+                taibaku: 0,
+                geigeki: 0,
+                saku: 0,
+                sakb: 0,
+                luck: 0,
+                leng: 1,
+                cost: None,
+                distance: None,
+                rare: 0,
+                broken: vec![0, 0, 0, 0],
+                usebull: "0".to_string(),
+                version: None,
+            },
+        );
+        mst_slots.restore();
+    }
+
+    let battle = ib::Battle {
+        battle_order: None,
+        timestamp: Some(1_700_000_100),
+        midnight_timestamp: Some(1_700_000_120),
+        cell_id: 2,
+        deck_id: None,
+        formation: Some(vec![1, 1, 1]),
+        // idx 0: unknown master 9999 attacks normally in day -> MUST fail closed (masked)
+        // idx 1: known DD 9902 attacks friendly reinforcement SS 9901 -> ASW (no CutinStatusBox) -> masked
+        enemy_ship_id: Some(vec![9999, 9902]),
+        e_lv: Some(vec![1, 1]),
+        e_params: Some(vec![vec![10, 10, 10, 10], vec![20, 20, 20, 20]]),
+        f_params: None,
+        e_slot: Some(vec![vec![9951], vec![9951]]),
+        e_hp_max: Some(vec![Some(30), Some(30)]),
+        e_combined_flag: Some(0),
+        f_total_damages: None,
+        e_total_damages: None,
+        friend_total_damages: None,
+        midnight_f_total_damages: None,
+        midnight_e_total_damages: None,
+        reconnaissance: None,
+        escape_idx: None,
+        smoke_type: None,
+        combat_ration: None,
+        balloon_flag: None,
+        air_base_assault: None,
+        carrier_base_assault: None,
+        air_base_air_attacks: None,
+        opening_air_attack: None,
+        support_attack: None,
+        night_support_attack: None,
+        opening_taisen: None,
+        opening_raigeki: None,
+        hougeki: Some(vec![Some(ib::Hougeki {
+            at_list: vec![0],
+            at_type: vec![0],
+            df_list: vec![vec![0]],
+            cl_list: vec![vec![1]],
+            damage: vec![vec![10.0]],
+            at_eflag: vec![1],
+            si_list: vec![vec![Some(9951)]],
+            protect_flag: vec![vec![false]],
+            f_now_hps: vec![vec![50]],
+            e_now_hps: vec![vec![30, 30]],
+        })]),
+        closing_raigeki: None,
+        friendly_force_attack: Some(ib::FriendlyForceAttack {
+            fleet_info: ib::FriendlyForceInfo {
+                slot_ex: vec![0],
+                max_hps: vec![20],
+                ship_id: vec![9901], // Friendly reinforcement SS
+                params: vec![vec![10, 50, 0, 10]],
+                ship_lv: vec![99],
+                now_hps: vec![20],
+                slot: vec![vec![9951]],
+            },
+            support_hourai: Some(ib::FriendlySupportHourai {
+                flare_pos: vec![-1, -1],
+                hougeki: ib::MidnightHougeki {
+                    at_list: Some(vec![1]),
+                    df_list: Some(vec![vec![0]]),
+                    cl_list: Some(vec![vec![1]]),
+                    damage: Some(vec![vec![5.0]]),
+                    at_eflag: Some(vec![1]),
+                    si_list: Some(vec![vec![Some(9951)]]),
+                    sp_list: Some(vec![0]),
+                    n_mother_list: Some(vec![0]),
+                    protect_flag: Some(vec![vec![false]]),
+                    f_now_hps: vec![vec![20]],
+                    e_now_hps: vec![vec![30, 30]],
+                },
+            }),
+        }),
+        midnight_flare_pos: None,
+        midnight_touchplane: None,
+        midnight_hougeki: None,
+        f_nowhps: Some(vec![Some(50)]),
+        e_nowhps: Some(vec![Some(30), Some(30)]),
+        midnight_f_nowhps: None,
+        midnight_e_nowhps: None,
+        battle_result: None,
+    };
+
+    let mut table = PortTable::default();
+    let mut dedup = DedupCache::new();
+    let ts = uuid::Timestamp::from_unix(uuid::NoContext, 1_700_000_100, 0);
+    let env_uuid = Uuid::new_v7(ts);
+
+    Battle::new_ret_option(ts, Uuid::new_v7(ts), battle, &mut table, &mut dedup, env_uuid, 0);
+
+    assert_eq!(table.enemy_ship.len(), 2);
+    // idx 0 (unknown master): failed closed -> masked
+    assert_eq!(table.enemy_ship[0].karyoku, None);
+    assert_eq!(table.enemy_ship[0].slot, None);
+    // idx 1 (attacked friendly reinforcement SS): depth-charge attack -> no CutinStatusBox -> masked
+    assert_eq!(table.enemy_ship[1].karyoku, None);
+    assert_eq!(table.enemy_ship[1].slot, None);
+}

@@ -1,6 +1,7 @@
 use apache_avro::AvroSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::models::unpack_interface;
 use kc_api_interface::soku_speed_observed as interface;
 
 use register_trait::{FieldSizeChecker, TraitForDecode, TraitForEncode};
@@ -56,36 +57,40 @@ pub struct SokuSpeedObservedEntry {
 
 impl From<interface::SlotComposition> for SokuSpeedObservedSlot {
     fn from(value: interface::SlotComposition) -> Self {
+        unpack_interface!(value => interface::SlotComposition {
+            use: [slotitem_id, locked, level, alv],
+        });
         Self {
-            slotitem_id: value.slotitem_id,
-            locked: value.locked,
-            level: value.level,
-            alv: value.alv,
+            slotitem_id,
+            locked,
+            level,
+            alv,
         }
     }
 }
 
 impl From<interface::SokuSpeedObservedEntry> for SokuSpeedObservedEntry {
     fn from(value: interface::SokuSpeedObservedEntry) -> Self {
+        unpack_interface!(value => interface::SokuSpeedObservedEntry {
+            use: [master_id, lv, soku_observed, slots, exslot],
+        });
         Self {
-            master_id: value.master_id,
-            lv: value.lv,
-            soku_observed: value.soku_observed,
-            slots: value
-                .slots
-                .into_iter()
-                .map(SokuSpeedObservedSlot::from)
-                .collect(),
-            exslot: value.exslot.map(SokuSpeedObservedSlot::from),
+            master_id,
+            lv,
+            soku_observed,
+            slots: slots.into_iter().map(SokuSpeedObservedSlot::from).collect(),
+            exslot: exslot.map(SokuSpeedObservedSlot::from),
         }
     }
 }
 
 impl From<interface::SokuSpeedObservedSnapshot> for SokuSpeedObservedSnapshot {
     fn from(value: interface::SokuSpeedObservedSnapshot) -> Self {
+        unpack_interface!(value => interface::SokuSpeedObservedSnapshot {
+            use: [entries],
+        });
         Self {
-            entries: value
-                .entries
+            entries: entries
                 .into_iter()
                 .map(SokuSpeedObservedEntry::from)
                 .collect(),

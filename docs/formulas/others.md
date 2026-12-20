@@ -2,7 +2,7 @@
 title: 索敵(33式)・疲労度・演出スプライト・その他戦闘仕様
 description: 判定式33（索敵スコア式・分岐点係数）、疲労度（cond値・キラキラ）、経験値、入渠修理、緊急泊地修理、洋上補給、ダメコン女神、勝利判定、クライアント演出スプライト仕様の完全仕様書。
 contributors: ["tsukasa-u", "claude-code", "github-copilot"]
-date: 2026-10-04
+date: 2026-12-20
 slug: formulas/others
 tags: [formulas, others, line of sight, formula 33, morale, sprite, repairs, presentation]
 ---
@@ -853,9 +853,165 @@ $$
 - スプライト総数（推定）
 - 推定クラッシュ（参考値）
 
-#### 8. 一次情報から言える結論
+#### 8. 一次情報から言える結論と FUSOU `v0.7.0` のデータセット設計
 
 - スプライト生成本数は、`plane_from` と航空機装備スロット数で決まる
 - 生成後の損耗反映は、`count/lostcount` を既存スプライトへランダム配分する
 - 各スロット残数を直接見て、対応スプライトを減らす実装ではない
 - したがって、このクライアント実装に限れば「スロットが枯れたのでそのスロット由来のスプライトが必ず消える」とは言えない
+- **FUSOU `schema_v0_7_0` での扱い（なぜ生 `loss_plane` を削除しスプライト数のみ保存するのか）**:
+  - 戦闘画面上に `api_f_lostcount` / `api_e_lostcount` の整数値は一切表示されない（自軍総撃墜数のみ、帰投後の補給画面における「ボーキサイト消費量 ÷ 5」から逆算可能）。
+  - そのため `schema_v0_7_0` では `OpeningAirAttack` / `AirBaseAirAttack` / `AirBaseAssult` / `CarrierBaseAssault` / `DestructionBattle` / `SupportAirattack` から生の `f_loss_plane1/2`・`e_loss_plane1/2`（および `f/e_loss_plane`）をスキーマレベルで完全除外し、画面から直接観測可能なスプライト統計（`f/e_sprite_fly_count`, `crash_count`, `damage_count`, `non_normal_count`）のみを保持する。
+
+---
+
+### 8-5. ダメージ表示・クリティカル・MISS 判定仕様（`LayerDamage.show` / 航空戦 Stage3 `+1`）
+
+#### 1. スコープと根拠コード
+
+- 対象コード: `packages/kcs-script-tools/output/deobfuscated.js`
+  - `LayerDamage.show`: L254693–254708
+  - `AirWarStage3Model.getHitType`: L211384–211390
+- 対応する FUSOU 実装: `packages/kc_api/crates/kc-api-interface-adapter/src/from_trait/battle.rs`（`calc_critical`）
+
+#### 2. `LayerDamage.show` の表示変換ルール
+
+クライアントのダメージ表示レイヤー `LayerDamage.show(pos, damage, hitType, ...)` は、サーバーから受信した内部命中フラグ（`hitType`）と整数ダメージ値（`dmg = Math.floor(damage)`）から画面表示を以下の順で決定する。
+
+| 条件 | 画面表示 | FUSOU 記録値 (`cl`) | 根拠 (`deobfuscated.js`) |
+| :--- | :--- | :---: | :--- |
+| `dmg <= 0` | `"MISS"` スプライト（`0` ダメージと回避は同一表示） | `0` | L254694–254696 (`_showMiss`) |
+| `dmg >= 40` | **強制的に `"CRITICAL"` 演出**（内部 `hitType == 1` でも強制昇格） | `2` | L254698–254701 (`40 <= dmg -> critical`) |
+| `0 < dmg < 15` かつ `hitType == 2` | **通常命中表示へ降格**（`"CRITICAL"` 文字・SE なし） | `1` | L254702–254706 (`dmg < 15 -> normal`) |
+| `15 <= dmg <= 39` | 内部 `hitType` をそのまま表示（`1` = 通常、`2` = `"CRITICAL"`） | `hitType` (`1` or `2`) | L254702–254708 |
+
+#### 3. 航空戦 Stage 3 の `+1` シフトと雷撃戦の防御側集約仕様
+
+- **航空戦 Stage 3**: 砲撃・雷撃の `api_cl_list` は `0=MISS, 1=通常命中, 2=クリティカル` を返すのに対し、航空戦 Stage 3 の `api_fcl_flag` / `api_ecl_flag` は **`0=通常命中, 1=クリティカル`** で送られる。`AirWarStage3Model.getHitType`（L211384–211390）はこれを `LayerDamage.show` へ渡す直前に **`raw_cl + 1`** へ変換する（`0 -> 1`, `1 -> 2`）。
+- **開幕・閉幕雷撃 (`PhaseRaigeki._damageEffect`, L224964–225015)**: API の `api_fcl`/`api_fcl_list_items` は味方**攻撃側**、`api_ecl`/`api_ecl_list_items` は敵**攻撃側**で添字付けされているが、画面上は着弾先（防御側インデックス）ごとに合算ダメージと `max(hit)` で単一ポップアップが表示される。そのため FUSOU では `f_cl` に敵雷撃→味方防御側の `max(hit)`、`e_cl` に味方雷撃→敵防御側の `max(hit)` を集約した上で `LayerDamage.show` クランプを適用する。
+
+#### 4. なぜ FUSOU でこの変換を行うのか（識別可能性の根拠）
+
+1. **MISS と 0 ダメージの不可分性**: 画面上では完全回避も割合/装甲ブロックの 0 ダメージも同じ `"MISS"` スプライトで描画されるため、区別せず `0` に統一することが画面等価である。
+2. **15–39 ダメージ無歪クリティカル窓**: ブラウザ版通常海域では `15 <= dmg <= 39` の範囲のみ画面表示と内部クリティカル判定が 100% 一致する。`dmg >= 40` で `cl=1` をそのまま残したり `dmg < 15` で `cl=2` をそのまま残すと、画面では判別不能な内部 `api_cl_list` の漏洩になるため、`calc_critical` で `LayerDamage.show` と完全一致するクランプを強制する。
+
+---
+
+### 8-6. 敵艦パラメータ・装備スロット露出仕様（`CutinStatusBox`）
+
+#### 1. スコープと根拠コード
+
+- 対象コード: `packages/kcs-script-tools/output/deobfuscated.js`
+  - `CutinStatusBox`: L252882–253100（ステータス4値と `IconWeapon(slot.iconType)` 全スロット・5スロ艦対応の描画）
+  - `CutinAttack`: L230763（通常砲撃カットインからの `CutinStatusBox` 生成）
+  - `CutinDouble1..4`: L231747, L231890, L232085（連撃カットインからの `CutinStatusBox` 生成）
+  - 昼戦 `_getNormalAttackType`: L224414–224445 / 夜戦 `_getNormalAttackType`: L227367–227398
+  - `SlotitemModel.iconType` (`api_type[3]`): L28944–28951
+- 対応する FUSOU 実装: `packages/kc_api/crates/kc-api-database/src/models/deck.rs`（`collect_enemy_cutin_status_revealed`, `resolve_enemy_slot_icon_types`）および `models/slotitem.rs`（`EnemySlotItem.icon_type`）
+
+#### 2. `CutinStatusBox` が画面に描画される厳密条件
+
+艦これの戦闘画面では、敵艦のステータスおよび装備アイコンは**戦闘開始時には一切表示されず**、その敵艦が以下のいずれかの攻撃を実行して **`CutinStatusBox`（画面左/右のステータス付きカットイン枠）** が開かれた場合にのみ画面上に露出する。
+
+| 攻撃フェーズ・種別 | `CutinStatusBox` 表示 | 根拠 |
+| :--- | :---: | :--- |
+| **昼砲撃 通常攻撃 (`at_type == 0`)** — 水上艦（非潜水・非空母）による砲撃 / 対地ロケット / 噴進 / 特四式内火艇攻撃 | **表示される** | `PhaseHougeki._normal` → `CutinAttack`（空母系 `stype in {7,11,18}` の艦載機発艦、および潜水艦 `stype in {13,14}` の魚雷攻撃は別演出で非表示） |
+| **昼砲撃 連撃 (`at_type == 2`)** | **表示される** | `CutinDouble1..4` が `CutinStatusBox` を描画 |
+| **昼砲撃 弾着CI (`at_type == 3..6`) / 空母CVCI (`at_type == 7`) / 特殊砲撃 (`at_type >= 100`)** | **非表示** | 専用装備カットイン（装備カードのみ表示で `CutinStatusBox` なし） |
+| **夜戦 通常攻撃 (`sp_list == 0`)** — 非空母夜襲 (`n_mother_list != 1`) かつ非潜水・非魚雷通常攻撃 | **表示される** | `PhaseHougekiNight._normal` → `CutinAttack`（雷撃演出へ分岐する潜水艦・雷装のみ装備艦、および `n_mother_list == 1` の夜間空母攻撃は非表示） |
+| **夜戦 連撃 (`sp_list == 1`)** | **表示される** | `CutinDouble` 系が `CutinStatusBox` を描画 |
+| **夜戦 各種CI (`sp_list >= 2`) / 航空戦 / 雷撃戦 / 基地空襲 (`DestructionBattle`) / 未攻撃艦** | **非表示** | `CutinStatusBox` を呼び出す経路が存在しない |
+
+#### 3. 露出する情報と FUSOU `v0.7.0` でのマスキング根拠
+
+1. **パラメータ4値（`karyoku`, `raisou`, `taiku`, `soukou`）**: `CutinStatusBox` に数値としてそのまま描画されるため、露出条件を満たした敵艦に限り `EnemyShip` に記録し、未露出の敵艦はすべて `None` にマスクする。
+2. **装備スロット（`mst_slotitem_id` → `icon_type`）**: `CutinStatusBox._updateSlot`（L253008–253034）は装備済み全スロット分（5スロ艦は幅広背景に自動切替）の**装備種別アイコン**（`IconWeapon(slot.iconType)`、すなわち `mst_slotitem.type[3]`）のみを描画し、装備名や固有 `mst_slotitem_id` は描画しない。そのため `schema_v0_7_0` では `EnemySlotItem` から `mst_slotitem_id` を削除し、画面から視認可能な `icon_type` のみを `CutinStatusBox` 露出艦に限って保持する（`DestructionBattle` は常に `slot = None`、マスタ未キャッシュ時は安全側フェイルクローズで `None`）。
+
+---
+
+### 8-7. 昼戦・夜戦カットイン種別および夜戦空母攻撃の画面識別仕様
+
+#### 1. スコープと根拠コード
+
+- 対象コード: `packages/kcs-script-tools/output/deobfuscated.js`
+  - 昼戦 `api_at_type` 分岐: L224097–224126, `CutinDanchaku1..4`: L215159–215167
+  - 夜戦 `api_sp_list` 分岐: L226882–226919, L227208–227295
+  - 駆逐艦夜戦CI 単発 (`7..10`) vs 2hit (`11..14`): L216277–216448, L216885–217054, L217474–217647, L217892–218063
+  - 夜戦空母攻撃 `api_n_mother_list`: L213790–213805, L226929–226956
+- 対応する FUSOU 実装: `packages/kc_api/crates/kc-api-database/src/models/battle.rs`（`Hougeki.at_type`, `MidnightHougeki.sp_type`, `MidnightHougeki.is_night_carrier_attack`, `FriendlySupportHourai.sp_type`, `FriendlySupportHourai.is_night_carrier_attack`）
+
+#### 2. 昼戦 (`at_type`) と夜戦 (`sp_type`) が画面から一意識別できる根拠
+
+| フェーズ | コード値 | 演出種別 | 画面上の識別特徴 |
+| :--- | :---: | :--- | :--- |
+| **昼戦 (`at_type`)** | `0` | 通常攻撃 | 装備カットインなし（水上艦は `CutinStatusBox`、空母は発艦演出） |
+| | `2` | 昼連撃 | 2回砲撃＋2回の独立ダメージ表示 |
+| | `3 / 4 / 5 / 6` | 弾着CI（主副 / 主電 / 主徹 / 主主） | `CutinDanchaku1..4` で**表示される装備カード構成**が異なる（`si_list` に対応） |
+| | `7` | 空母戦爆連合 (CVCI) | 専用空母カットイン＋艦載機種別表示（FBA / BBA / BA） |
+| | `100..401` | 特殊砲撃（ネルソン / 長門 / 陸奥 / コロラド / 金剛 / 大和 / リシュリュー / QE / 潜水艦隊等） | 艦種・攻撃回数・全画面専用カットインで一意識別 |
+| **夜戦 (`sp_type`)** | `0` | 通常攻撃 | 装備カットインなし（下記 `is_night_carrier_attack` で空母発艦と砲撃を区別） |
+| | `1` | 夜戦連撃 | 2回攻撃＋2回の独立ダメージ表示 |
+| | `2 / 3` | 主魚CI / 魚雷CI | 専用カットイン装備カード（主砲+魚雷 vs 魚雷×2）＋合算1数値表示 |
+| | `4 / 5` | 主副CI / 主主CI | 専用カットイン装備カード（主砲×2+副砲 vs 主砲×3） |
+| | `6` | 空母夜襲CI | 専用夜間航空カットイン演出 |
+| | `7..10` | 駆逐専用CI 1hit（主魚電 / 魚見電 / 魚魚水 / 魚ド水） | 専用装備カード構成＋魚雷1射＋**小爆発1回**→本爆発＋合算1数値 |
+| | `11..14` | 駆逐専用CI 2hit（同4種別の2打目発動） | 装備カード・発射・合算1数値表示は `7..10` と同一だが、着弾演出で **`playExplosionSmall` が `wait(350)` 間隔で2回再生（計 +350ms）** されるため画面動画・フレーム上で厳密に識別可能 |
+| | `100..401, 1000` | 夜戦特殊攻撃（金剛型 / 潜水艦隊 / 夜間瑞雲CI 等） | 専用カットイン・攻撃回数で一意識別 |
+
+#### 3. 夜戦空母攻撃フラグ (`api_n_mother_list` → `is_night_carrier_attack`)
+
+夜戦通常攻撃 (`sp_list == 0`) において、`PhaseHougekiNight._normal`（L226929–226956）は `api_n_mother_list[i] == 1` かどうかで**夜間航空機発艦アニメーション（`PhaseAttackKansaiki`）**と**通常砲撃アニメーション（`PhaseAttackNormal`、例：Graf Zeppelin・Ark Royal 等の砲撃夜戦）**を切り替える。これは画面上で明確に視認でき、かつ夜戦空母攻撃式（`A-02e`）と通常夜戦式を分離する必須共変量であるため、`schema_v0_7_0` で `MidnightHougeki` および `FriendlySupportHourai` に `is_night_carrier_attack: Option<bool>` として永続化する。
+
+---
+
+### 8-8. 航空戦の制空表示・対空演出（三式弾・噴進弾幕）・反跳爆撃仕様
+
+#### 1. スコープと根拠コード
+
+- 対象コード: `packages/kcs-script-tools/output/deobfuscated.js`
+  - 制空バナー描画 `TaskAirWarShowSeiku`: L230341–230366 / 呼出元 `_showSeikuResult`: L210095 (`TaskAirWar`), L210341 (`TaskAirUnit` の `gekimetsu_data != null` 分岐のみ)
+  - 対空演出分類 `_getAntiAircraftAbility`: L210698–210746 / 実行 `_antiAircraft`: L210655–210695
+  - 対空演出・弾幕/三式弾バナー `TaskAirWarAntiAircraft`: L229493–229560 / `BannerInfoLayer`: L254200–254233
+  - 噴進弾幕による `"MISS"` 抑止 `TaskAirWarDamageNumber`: L229975–229988
+  - 反跳爆撃フラグ `api_f/e_sp_list` (`BOUNCE_BOM`): L211393–211397
+- 対応する FUSOU 実装:
+  - 制空マスク・`f_sp`/`e_sp` 永続化: `packages/kc_api/crates/kc-api-database/src/models/battle.rs`（`mask_visible_air_superiority`）
+  - 対空演出ヘルパー: `packages/fusou-datasets/python/fusou_datasets/_visuals.py`（`classify_ship_aa_visual_type`, `resolve_air_damage_aa_banner`, `derive_aa_visual_effects`）
+
+#### 2. 制空状態の画面表示境界と FUSOU `v0.7.0` でのマスキング根拠
+
+`TaskAirWarShowSeiku`（L230352–230363）は制空値コードに対し、以下の3種別のみバナーを描画し、**`0`（航空拮抗）と `3`（航空劣勢）は即座にタスク終了して画面に何も表示しない**。
+
+| `api_disp_seiku` | 意味 | 画面表示 | `schema_v0_7_0` 記録値 |
+| :---: | :--- | :--- | :---: |
+| `1` | 制空権確保 | バナー表示（tex 150） | `Some(1)` |
+| `2` | 航空優勢 | バナー表示（tex 155） | `Some(2)` |
+| `4` | 制空権喪失 | バナー表示（tex 153） | `Some(4)` |
+| `0` | 航空拮抗 | **非表示（空白）** | `None`（マスク） |
+| `3` | 航空劣勢 | **非表示（空白）** | `None`（マスク） |
+
+さらに `_showSeikuResult` が呼ばれるのは **本隊航空戦（`OpeningAirAttack`）** と **基地防空戦（`DestructionBattle`）** のみであり、**基地航空隊出撃（`AirBaseAirAttack`）および基地噴式強襲（`AirBaseAssult`）では制空バナー自体が一切描画されない**。したがって `schema_v0_7_0` では `AirBaseAirAttack` / `AirBaseAssult` から `air_superiority` カラムを削除し、`OpeningAirAttack` / `DestructionBattle` でも `0` と `3` を `None` にマスクして画面観測と完全一致させる。
+
+#### 3. 対空演出（三式弾・噴進弾幕・高角砲・機銃: `type 1..6`）のクライアント決定論仕様
+
+航空戦 Stage 2 の対空射撃アニメーションおよび「対空噴進弾幕」「三式弾」のバナー演出は、**サーバーから専用フラグが送られるのではなく、クライアントが自艦隊の艦種・装備マスタと Stage 3 ダメージから 100% 決定論的に計算**している。
+
+| 優先順位 (`type`) | 判定条件（`slots` + `slot_ex` 全体、轟沈/退避艦は `0`） | 再生アニメーション・バナー演出 |
+| :---: | :--- | :--- |
+| **`6`** | 三式弾 (`equipType == 18`) **かつ** 噴進砲改二 (`mst_id == 274`) かつ対象6艦種 (`stype ∈ {6,7,10,11,16,18}`) | 三式弾＋噴進砲改二アニメ。`floor(dmg) <= 0` なら **`showDanmaku`**（`"MISS"` 抑止）、`floor(dmg) > 0` なら **`showSanshiki`** |
+| **`5`** | 三式弾 (`equipType == 18`) のみ | 三式弾アニメ。ダメージ値・撃墜結果に関わらず**常に `showSanshiki`**（純粋な装飾演出） |
+| **`4`** | 噴進砲改二 (`mst_id == 274`) かつ対象6艦種 (`stype ∈ {6,7,10,11,16,18}`) | 噴進砲改二アニメ。`floor(dmg) <= 0` なら **`showDanmaku`**（`"MISS"` 抑止）、`> 0` ならバナーなし |
+| **`3`** | 12cm30連装噴進砲 (`mst_id == 51`) | 噴進砲アニメ（バナーなし） |
+| **`2`** | 高角砲 (`iconType == 16`) | 高角砲アニメ（バナーなし） |
+| **`1`** | 対空機銃 (`equipType == 21`) または対空電探 (`iconType == 11 && tyku > 0`) | 機銃待機アニメ（バナーなし）。なお全艦が未該当でタスク配列が空の場合のみ旗艦 index 0 がフォールバック `type = 1` になる経路を持つ |
+| **`0`** | 上記非該当・轟沈 (`nowhp <= 0`)・退避 (`isTaihi == 1`) | 演出なし |
+
+> [!WARNING]
+> **検証上の重要な注意点（`showDanmaku` と `showSanshiki` の誤解釈防止）**:
+> - `TaskAirWarAntiAircraft`（L229553–229560）と `TaskAirWarDamageNumber`（L229979–229984）は、敵機が飛来した（`plane_from_e.length > 0`）すべての航空戦で `floor(stage3_f.getDamage(ship.index)) <= 0` を判定している。そのため **`type 4 / 6` の艦は、敵航空攻撃のターゲットにされなかった場合や通常回避した場合でも `showDanmaku` が表示され `"MISS"` 表示が抑止される**。噴進弾幕の実際の無効化率を検証する際は、必ず対象艦の `f_rai_flag == 1 || f_bak_flag == 1`（被タゲ）と併せて集計する必要がある。
+> - `type 5` の `showSanshiki` は撃墜成功の有無と無関係に必ず表示される純粋な装飾演出である。
+> - これらは `own_ship`・`own_slotitem`・`mst_ships`・`mst_slot_items` と Stage 3 ダメージから完全に再構成できるため、FUSOU では Avro スキーマを冗長化せず **`fusou_datasets.derive_aa_visual_effects` / `resolve_air_damage_aa_banner` ヘルパー関数** として提供する。
+
+#### 4. 反跳爆撃（`api_f/e_sp_list` → `f_sp` / `e_sp`, `BOUNCE_BOM`）
+
+一方、`AirWarStage3Model` の `api_fsp_list` / `api_esp_list`（L211393–211397）は**サーバーが戦闘ごとに返す反跳爆撃（Skip Bombing: `BOUNCE_BOM`）演出フラグ**であり、装備マスタだけからは事後再現できない画面可視情報である。そのため `schema_v0_7_0` では `OpeningAirAttack` / `AirBaseAirAttack` / `AirBaseAssult` / `CarrierBaseAssault` / `SupportAirattack` の各テーブルに `f_sp` / `e_sp` として直接永続化する。

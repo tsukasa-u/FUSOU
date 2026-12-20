@@ -92,6 +92,7 @@ export type EnemySlotItemRecord = {
   uuid: string;
   index?: number | null;
   mst_slotitem_id?: number | null;
+  icon_type?: number | null;
   [key: string]: unknown;
 };
 

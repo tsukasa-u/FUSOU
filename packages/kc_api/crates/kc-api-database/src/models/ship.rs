@@ -9,6 +9,7 @@ use crate::models::slotitem::FriendSlotItem;
 use crate::models::slotitem::FriendSlotItemId;
 use crate::models::slotitem::OwnSlotItem;
 use crate::models::slotitem::OwnSlotItemId;
+use crate::models::unpack_interface;
 use crate::table::PortTable;
 
 use kc_api_interface::ship::Ships;
@@ -54,7 +55,8 @@ pub struct OwnShip {
     pub slot_ex: Option<OwnSlotItemId>, // 補強増設
     pub fuel: Option<i32>,              // 燃料
     pub bull: Option<i32>,              // 弾薬
-    pub cond: Option<i32>,              // 疲労度
+    #[cfg(schema_until = "0.7.0")]
+    pub cond: Option<i32>,              // 疲労度（生値、v0.7.0以降は画面表示6段階の cond_state のみ保持）
     #[cfg(schema_since = "0.5.0")]
     pub cond_state: Option<i32>,        // 0:red,1:orange,2:normal,3:kiralow,4:kiramid,5:kirahigh
     #[cfg(schema_until = "0.5.0")]
@@ -119,10 +121,54 @@ impl OwnShip {
             return None;
         };
 
+        unpack_interface!(ship => kc_api_interface::ship::Ship {
+            use: [
+                ship_id,
+                lv,
+                nowhp,
+                maxhp,
+                soku,
+                leng,
+                slot,
+                onslot,
+                slot_ex,
+                fuel,
+                bull,
+                #[cfg(schema_until = "0.7.0")]
+                cond,
+                #[cfg(schema_since = "0.5.0")]
+                cond_state,
+                karyoku,
+                raisou,
+                taiku,
+                soukou,
+                kaihi,
+                taisen,
+                sakuteki,
+                lucky,
+                sally_area,
+                #[cfg(schema_since = "0.6.0")]
+                sortie_tag_id,
+                sp_effect_items,
+            ],
+            ignore: [
+                id,      // per-account ship instance ID (excluded to avoid player tracking)
+                exp,     // experience values are tracked via ShipGrowthSnapshot, not battle logs
+                slotnum, // derivable from mst_ship.slot_num
+                locked,  // UI lock state, no combat effect
+                #[cfg(schema_since = "0.7.0")]
+                cond,    // hidden raw integer cond masked in v0.7.0; screen-visible `cond_state` (0..=5) is persisted instead
+                #[cfg(schema_until = "0.5.0")]
+                cond_state,
+                #[cfg(schema_until = "0.6.0")]
+                sortie_tag_id,
+            ],
+        });
+
         let slot_item = SlotItems::load();
         let new_slot = Uuid::new_v7(ts);
         let mut has_slot = false;
-        if let Some(slot) = &ship.slot {
+        if let Some(slot) = slot {
             for (slot_index, slot_id) in slot.iter().enumerate() {
                 let Some(item) = slot_item.slot_items.get(slot_id) else {
                     if *slot_id <= 0 {
@@ -142,7 +188,7 @@ impl OwnShip {
         let new_slot_wrap = has_slot.then_some(new_slot);
 
         let new_ex_slot = Uuid::new_v7(ts);
-        let new_ex_slot_result = ship.slot_ex.and_then(|slot_ex_id| {
+        let new_ex_slot_result = slot_ex.and_then(|slot_ex_id| {
             let Some(item) = slot_item.slot_items.get(&slot_ex_id) else {
                 if slot_ex_id <= 0 {
                     tracing::debug!("OwnShip::new: empty slot_item for ex id {slot_ex_id}");
@@ -159,84 +205,75 @@ impl OwnShip {
             env_uuid,
             uuid,
             index: index as i32,
-            ship_id: ship.ship_id.map(|value| value as i32),
-            lv: ship.lv.map(|value| value as i32),
-            nowhp: ship.nowhp.map(|value| value as i32),
-            maxhp: ship.maxhp.map(|value| value as i32),
-            soku: ship.soku.map(|value| value as i32),
-            leng: ship.leng.map(|value| value as i32),
+            ship_id: ship_id.map(|value| value as i32),
+            lv: lv.map(|value| value as i32),
+            nowhp: nowhp.map(|value| value as i32),
+            maxhp: maxhp.map(|value| value as i32),
+            soku: soku.map(|value| value as i32),
+            leng: leng.map(|value| value as i32),
             slot: new_slot_wrap,
-            onsolot: ship
-                .onslot
+            onsolot: onslot
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             slot_ex: new_ex_slot_wrap,
-            fuel: ship.fuel.map(|value| value as i32),
-            bull: ship.bull.map(|value| value as i32),
-            cond: ship.cond.map(|value| value as i32),
+            fuel: fuel.map(|value| value as i32),
+            bull: bull.map(|value| value as i32),
+            #[cfg(schema_until = "0.7.0")]
+            cond: cond.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            cond_state: ship.cond_state.map(|value| value as i32),
+            cond_state: cond_state.map(|value| value as i32),
             #[cfg(schema_until = "0.5.0")]
-            karyoku: ship
-                .karyoku
+            karyoku: karyoku
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            karyoku: opt_stat_i32(ship.karyoku.as_deref(), 0),
+            karyoku: opt_stat_i32(karyoku.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
-            raisou: ship
-                .raisou
+            raisou: raisou
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            raisou: opt_stat_i32(ship.raisou.as_deref(), 0),
+            raisou: opt_stat_i32(raisou.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
-            taiku: ship
-                .taiku
+            taiku: taiku
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            taiku: opt_stat_i32(ship.taiku.as_deref(), 0),
+            taiku: opt_stat_i32(taiku.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
-            soukou: ship
-                .soukou
+            soukou: soukou
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            soukou: opt_stat_i32(ship.soukou.as_deref(), 0),
+            soukou: opt_stat_i32(soukou.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
-            kaihi: ship
-                .kaihi
+            kaihi: kaihi
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            kaihi: opt_stat_i32(ship.kaihi.as_deref(), 0),
+            kaihi: opt_stat_i32(kaihi.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
-            taisen: ship
-                .taisen
+            taisen: taisen
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            taisen: opt_stat_i32(ship.taisen.as_deref(), 0),
+            taisen: opt_stat_i32(taisen.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
-            sakuteki: ship
-                .sakuteki
+            sakuteki: sakuteki
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            sakuteki: opt_stat_i32(ship.sakuteki.as_deref(), 0),
+            sakuteki: opt_stat_i32(sakuteki.as_deref(), 0),
             #[cfg(schema_until = "0.5.0")]
-            lucky: ship
-                .lucky
+            lucky: lucky
                 .as_deref()
                 .map(|values| values.iter().map(|&value| value as i32).collect()),
             #[cfg(schema_since = "0.5.0")]
-            lucky: opt_stat_i32(ship.lucky.as_deref(), 0),
-            sally_area: ship.sally_area.map(|value| value as i32),
+            lucky: opt_stat_i32(lucky.as_deref(), 0),
+            sally_area: sally_area.map(|value| value as i32),
             #[cfg(schema_since = "0.6.0")]
-            sortie_tag_id: ship.sortie_tag_id.map(|value| value as i32),
-            sp_effect_items: ship
-                .sp_effect_items
+            sortie_tag_id: sortie_tag_id.map(|value| value as i32),
+            sp_effect_items: sp_effect_items
                 .as_ref()
                 .map(|item| item.items.keys().map(|&key| key as i32).collect()),
         };

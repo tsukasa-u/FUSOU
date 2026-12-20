@@ -18,6 +18,7 @@ use crate::models::deck::OwnDeckId;
 use crate::models::deck::SupportDeck;
 use crate::models::deck::SupportDeckId;
 use crate::models::env_info::EnvInfoId;
+use crate::models::unpack_interface;
 use crate::table::PortTable;
 #[cfg(schema_until = "0.6.0")]
 use kc_api_interface::air_base::AirBases;
@@ -99,6 +100,48 @@ impl<T: Copy + IntoI32> IntoI32 for &[T] {
     }
 }
 
+/// Exhaustively unpacks `[f_formation, e_formation, engagement]` from `api_formation`.
+fn unpack_formation(formation: Option<&[i64]>) -> (Option<i32>, Option<i32>, Option<i32>) {
+    match formation {
+        Some([f, e, engagement, ..]) => (Some(*f as i32), Some(*e as i32), Some(*engagement as i32)),
+        Some([f, e]) => (Some(*f as i32), Some(*e as i32), None),
+        Some([f]) => (Some(*f as i32), None, None),
+        _ => (None, None, None),
+    }
+}
+
+/// Exhaustively unpacks `[f_recon, e_recon]` from `api_search`.
+fn unpack_reconnaissance(recon: Option<&[i64]>) -> (Option<i32>, Option<i32>) {
+    match recon {
+        Some([f, e, ..]) => (Some(*f as i32), Some(*e as i32)),
+        Some([f]) => (Some(*f as i32), None),
+        _ => (None, None),
+    }
+}
+
+/// Unpacks `[friend_val, enemy_val]` pair filtering sentinel `-1` to `None`.
+fn unpack_sentinel_pair(pair: Option<&[i64]>) -> (Option<i32>, Option<i32>) {
+    match pair {
+        Some([f, e, ..]) => (
+            (*f != -1).then_some(*f as i32),
+            (*e != -1).then_some(*e as i32),
+        ),
+        Some([f]) => ((*f != -1).then_some(*f as i32), None),
+        _ => (None, None),
+    }
+}
+
+/// Masks `api_disp_seiku` to screen-visible states per `main.js` `TaskAirWarShowSeiku`:
+/// - `1` (制空権確保), `2` (航空優勢), `4` (制空権喪失) -> `Some(v)`
+/// - `0` (航空拮抗), `3` (航空劣勢), or unknown -> `None` (no banner shown on screen)
+#[cfg(schema_since = "0.7.0")]
+fn mask_visible_air_superiority(val: Option<i64>) -> Option<i32> {
+    match val {
+        Some(v @ (1 | 2 | 4)) => Some(v as i32),
+        _ => None,
+    }
+}
+
 #[cfg(schema_until = "0.6.0")]
 fn resolve_airbase_uuid_from_base_no(
     ts: uuid::Timestamp,
@@ -170,13 +213,17 @@ pub struct DestructionBattle {
     pub air_superiority: Option<i32>,
     pub f_plane_from: Option<Vec<i32>>,
     pub f_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane2: i32,
     pub f_damages: Option<Vec<i32>>,
     pub f_now_hps: Vec<i32>,
     pub e_plane_from: Option<Vec<i32>>,
     pub e_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane2: i32,
     pub e_damages: Option<Vec<i32>>,
     pub e_now_hps: Vec<i32>,
@@ -186,6 +233,10 @@ pub struct DestructionBattle {
     pub e_sprite_crash_count: Option<i32>,
     pub f_sprite_damage_count: Option<i32>,
     pub e_sprite_damage_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_non_normal_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_non_normal_count: Option<i32>,
     pub squadron_planes: Option<Vec<Vec<i32>>>,
     pub lost_kind: i32,
 }
@@ -208,8 +259,108 @@ impl DestructionBattle {
         let e_deck_ids =
             EnemyDeck::new_ret_option_from_destruction(ts, e_deck_uuid, &data, table, env_uuid)
                 .map(|()| e_deck_uuid);
-        let f_airbase_nos = (!data.f_maxhps.is_empty()).then(|| {
-            (1..=data.f_maxhps.len())
+
+        unpack_interface!(data => kc_api_interface::cells::DestructionBattle {
+            use: [
+                formation,
+                f_maxhps,
+                air_base_attack,
+                lost_kind,
+                f_total_damages,
+                e_total_damages,
+            ],
+            ignore: [
+                ship_ke,  // persisted via EnemyDeck::new_ret_option_from_destruction above
+                ship_lv,  // persisted via EnemyDeck::new_ret_option_from_destruction above
+                e_nowhps, // persisted via EnemyDeck::new_ret_option_from_destruction above
+                e_maxhps, // persisted via EnemyDeck::new_ret_option_from_destruction above
+                e_slot,   // persisted via EnemyDeck::new_ret_option_from_destruction above
+                f_nowhps, // reflected in air_base_attack.f_damage.now_hps
+            ],
+        });
+
+        unpack_interface!(air_base_attack => kc_api_interface::cells::AirBaseAttack {
+            use: [
+                air_superiority,
+                f_damage,
+                e_damage,
+                map_squadron_plane,
+                f_sprite_fly_count,
+                e_sprite_fly_count,
+                f_sprite_crash_count,
+                e_sprite_crash_count,
+                f_sprite_damage_count,
+                e_sprite_damage_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_non_normal_count,
+            ],
+            ignore: [
+                plane_from, // split into f_damage.plane_from and e_damage.plane_from
+                stage_flag, // derivable from stage presence
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_non_normal_count,
+            ],
+        });
+
+        unpack_interface!(f_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: f_plane_from,
+                touch_plane: f_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: f_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: f_loss_plane2,
+                damages: f_damages,
+                now_hps: f_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite crash/damage counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0 in favor of sprite counts
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0 in favor of sprite counts
+                cl,           // base air raid damage has no per-base crit table column
+                sp,           // unused in base air raid
+                rai_flag,     // unused in base air raid
+                bak_flag,     // unused in base air raid
+                protect_flag, // air raids have no flagship protect shield
+            ],
+        });
+
+        unpack_interface!(e_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: e_plane_from,
+                touch_plane: e_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: e_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: e_loss_plane2,
+                damages: e_damages,
+                now_hps: e_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite crash/damage counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0 in favor of sprite counts
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0 in favor of sprite counts
+                cl,           // base air raid enemy stage3 has no crit table column
+                sp,           // unused in base air raid
+                rai_flag,     // unused in base air raid
+                bak_flag,     // unused in base air raid
+                protect_flag, // air raids have no flagship protect shield
+            ],
+        });
+
+        let (f_formation, e_formation, _engagement) = unpack_formation(Some(&formation));
+        let f_airbase_nos = (!f_maxhps.is_empty()).then(|| {
+            (1..=f_maxhps.len())
                 .map(|base_no| base_no as i32)
                 .collect::<Vec<_>>()
         });
@@ -231,45 +382,55 @@ impl DestructionBattle {
         });
         #[cfg(schema_since = "0.6.0")]
         let f_airbase_base_nos = f_airbase_nos;
-        let (_, squadron_planes) =
-            flatten_map_squadron_plane(data.air_base_attack.map_squadron_plane);
+        let (_, squadron_planes) = flatten_map_squadron_plane(map_squadron_plane);
 
         let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
             cell_no: cell_no as i32,
-            f_formation: data.formation.first().copied().into_i32(),
-            e_formation: data.formation.get(1).copied().into_i32(),
+            f_formation,
+            e_formation,
             #[cfg(schema_since = "0.6.0")]
             f_airbase_base_nos,
             #[cfg(schema_until = "0.6.0")]
             f_airbase_ids,
             e_deck_ids,
-            f_max_hps: data.f_maxhps.into_i32(),
-            f_total_damages: data.f_total_damages.into_i32(),
-            e_total_damages: data.e_total_damages.into_i32(),
-            air_superiority: data.air_base_attack.air_superiority.into_i32(),
-            f_plane_from: data.air_base_attack.f_damage.plane_from.into_i32(),
-            f_touch_plane: data.air_base_attack.f_damage.touch_plane.into_i32(),
-            f_loss_plane1: data.air_base_attack.f_damage.loss_plane1 as i32,
-            f_loss_plane2: data.air_base_attack.f_damage.loss_plane2 as i32,
-            f_damages: data.air_base_attack.f_damage.damages.into_i32(),
-            f_now_hps: data.air_base_attack.f_damage.now_hps.into_i32(),
-            e_plane_from: data.air_base_attack.e_damage.plane_from.into_i32(),
-            e_touch_plane: data.air_base_attack.e_damage.touch_plane.into_i32(),
-            e_loss_plane1: data.air_base_attack.e_damage.loss_plane1 as i32,
-            e_loss_plane2: data.air_base_attack.e_damage.loss_plane2 as i32,
-            e_damages: data.air_base_attack.e_damage.damages.into_i32(),
-            e_now_hps: data.air_base_attack.e_damage.now_hps.into_i32(),
-            f_sprite_fly_count: data.air_base_attack.f_sprite_fly_count.into_i32(),
-            e_sprite_fly_count: data.air_base_attack.e_sprite_fly_count.into_i32(),
-            f_sprite_crash_count: data.air_base_attack.f_sprite_crash_count.into_i32(),
-            e_sprite_crash_count: data.air_base_attack.e_sprite_crash_count.into_i32(),
-            f_sprite_damage_count: data.air_base_attack.f_sprite_damage_count.into_i32(),
-            e_sprite_damage_count: data.air_base_attack.e_sprite_damage_count.into_i32(),
+            f_max_hps: f_maxhps.into_i32(),
+            f_total_damages: f_total_damages.into_i32(),
+            e_total_damages: e_total_damages.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            air_superiority: air_superiority.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            air_superiority: mask_visible_air_superiority(air_superiority),
+            f_plane_from: f_plane_from.into_i32(),
+            f_touch_plane: f_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane1: f_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane2: f_loss_plane2 as i32,
+            f_damages: f_damages.into_i32(),
+            f_now_hps: f_now_hps.into_i32(),
+            e_plane_from: e_plane_from.into_i32(),
+            e_touch_plane: e_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane1: e_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane2: e_loss_plane2 as i32,
+            e_damages: e_damages.into_i32(),
+            e_now_hps: e_now_hps.into_i32(),
+            f_sprite_fly_count: f_sprite_fly_count.into_i32(),
+            e_sprite_fly_count: e_sprite_fly_count.into_i32(),
+            f_sprite_crash_count: f_sprite_crash_count.into_i32(),
+            e_sprite_crash_count: e_sprite_crash_count.into_i32(),
+            f_sprite_damage_count: f_sprite_damage_count.into_i32(),
+            e_sprite_damage_count: e_sprite_damage_count.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_non_normal_count: f_sprite_non_normal_count.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_non_normal_count: e_sprite_non_normal_count.into_i32(),
             squadron_planes,
-            lost_kind: data.lost_kind as i32,
+            lost_kind: lost_kind as i32,
         };
 
         table.destruction_battle.push(new_data);
@@ -372,12 +533,27 @@ impl Hougeki {
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        mut data: kc_api_interface::battle::Hougeki,
+        data: kc_api_interface::battle::Hougeki,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
-        let data_len = data.at_list.len();
+        unpack_interface!(data => kc_api_interface::battle::Hougeki {
+            use: [
+                at_list,
+                at_type,
+                df_list,
+                cl_list,
+                damage,
+                at_eflag,
+                si_list,
+                protect_flag: mut protect_flag,
+                f_now_hps,
+                e_now_hps,
+            ],
+        });
+
+        let data_len = at_list.len();
         table.hougeki.reserve(data_len);
         for i in 0..data_len {
             let new_data = Self {
@@ -385,16 +561,16 @@ impl Hougeki {
                 uuid,
                 index_1: index as i32,
                 index_2: i as i32,
-                at: data.at_list[i] as i32,
-                at_type: data.at_type[i] as i32,
-                df: data.df_list[i].as_slice().into_i32(),
-                cl: data.cl_list[i].as_slice().into_i32(),
-                damage: data.damage[i].as_slice().into_i32(),
-                at_eflag: data.at_eflag[i] as i32,
-                si: data.si_list[i].as_slice().into_i32(),
-                protect_flag: std::mem::take(&mut data.protect_flag[i]),
-                f_now_hps: data.f_now_hps[i].as_slice().into_i32(),
-                e_now_hps: data.e_now_hps[i].as_slice().into_i32(),
+                at: at_list[i] as i32,
+                at_type: at_type[i] as i32,
+                df: df_list[i].as_slice().into_i32(),
+                cl: cl_list[i].as_slice().into_i32(),
+                damage: damage[i].as_slice().into_i32(),
+                at_eflag: at_eflag[i] as i32,
+                si: si_list[i].as_slice().into_i32(),
+                protect_flag: std::mem::take(&mut protect_flag[i]),
+                f_now_hps: f_now_hps[i].as_slice().into_i32(),
+                e_now_hps: e_now_hps[i].as_slice().into_i32(),
             };
 
             table.hougeki.push(new_data);
@@ -446,15 +622,16 @@ impl MidnightHougekiList {
             .map(|()| new_midnight_hougeki)
         });
 
+        let (f_flare_pos, e_flare_pos) = unpack_sentinel_pair(midnight_flare_pos);
+        let (f_touch_plane, e_touch_plane) = unpack_sentinel_pair(midnight_touchplane);
+
         let new_data = Self {
             env_uuid,
             uuid,
-            f_flare_pos: midnight_flare_pos.and_then(|pos| (pos[0] != -1).then_some(pos[0] as i32)),
-            f_touch_plane: midnight_touchplane
-                .and_then(|plane| (plane[0] != -1).then_some(plane[0] as i32)),
-            e_flare_pos: midnight_flare_pos.and_then(|pos| (pos[1] != -1).then_some(pos[1] as i32)),
-            e_touch_plane: midnight_touchplane
-                .and_then(|plane| (plane[1] != -1).then_some(plane[1] as i32)),
+            f_flare_pos,
+            f_touch_plane,
+            e_flare_pos,
+            e_touch_plane,
             midnight_hougeki: new_midnight_hougeki_wrap,
         };
 
@@ -488,6 +665,10 @@ pub struct MidnightHougeki {
     pub uuid: MidnightHougekiId,
     pub index: i32,
     pub at: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub sp_type: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub is_night_carrier_attack: Option<bool>,
     pub df: Option<Vec<i32>>,
     pub cl: Option<Vec<i32>>,
     pub damage: Option<Vec<i32>>,
@@ -502,11 +683,35 @@ impl MidnightHougeki {
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        mut data: kc_api_interface::battle::MidnightHougeki,
+        data: kc_api_interface::battle::MidnightHougeki,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let at_list = data.at_list.as_deref()?;
+        unpack_interface!(data => kc_api_interface::battle::MidnightHougeki {
+            use: [
+                at_list,
+                df_list,
+                cl_list,
+                damage,
+                at_eflag,
+                si_list,
+                #[cfg(schema_since = "0.7.0")]
+                sp_list,
+                #[cfg(schema_since = "0.7.0")]
+                n_mother_list,
+                protect_flag: mut protect_flag,
+                f_now_hps,
+                e_now_hps,
+            ],
+            ignore: [
+                #[cfg(schema_until = "0.7.0")]
+                sp_list,       // added as `sp_type` starting in schema v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                n_mother_list, // added as `is_night_carrier_attack` starting in schema v0.7.0
+            ],
+        });
+
+        let at_list = at_list.as_deref()?;
         table.midnight_hougeki.reserve(at_list.len());
         for (i, &at) in at_list.iter().enumerate() {
             let new_data = Self {
@@ -514,17 +719,22 @@ impl MidnightHougeki {
                 uuid,
                 index: i as i32,
                 at: Some(at as i32),
-                df: data.df_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                cl: data.cl_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                damage: data.damage.as_deref().map(|v| v[i].as_slice().into_i32()),
-                at_eflag: data.at_eflag.as_deref().map(|values| values[i] as i32),
-                si: data.si_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                protect_flag: data
-                    .protect_flag
+                #[cfg(schema_since = "0.7.0")]
+                sp_type: sp_list.as_deref().and_then(|v| v.get(i).map(|&x| x as i32)),
+                #[cfg(schema_since = "0.7.0")]
+                is_night_carrier_attack: n_mother_list
+                    .as_deref()
+                    .and_then(|v| v.get(i).map(|&x| x == 1)),
+                df: df_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                cl: cl_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                damage: damage.as_deref().map(|v| v[i].as_slice().into_i32()),
+                at_eflag: at_eflag.as_deref().map(|values| values[i] as i32),
+                si: si_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                protect_flag: protect_flag
                     .as_deref_mut()
                     .map(|x| std::mem::take(&mut x[i])),
-                f_now_hps: Some(data.f_now_hps[i].as_slice().into_i32()),
-                e_now_hps: Some(data.e_now_hps[i].as_slice().into_i32()),
+                f_now_hps: Some(f_now_hps[i].as_slice().into_i32()),
+                e_now_hps: Some(e_now_hps[i].as_slice().into_i32()),
             };
 
             table.midnight_hougeki.push(new_data);
@@ -607,27 +817,42 @@ impl OpeningTaisen {
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        mut data: kc_api_interface::battle::OpeningTaisen,
+        data: kc_api_interface::battle::OpeningTaisen,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let data_len = data.at_list.len();
+        unpack_interface!(data => kc_api_interface::battle::OpeningTaisen {
+            use: [
+                at_list,
+                at_type,
+                df_list,
+                cl_list,
+                damage,
+                at_eflag,
+                si_list,
+                protect_flag: mut protect_flag,
+                f_now_hps,
+                e_now_hps,
+            ],
+        });
+
+        let data_len = at_list.len();
         table.opening_taisen.reserve(data_len);
         for i in 0..data_len {
             let new_data = Self {
                 env_uuid,
                 uuid,
                 index: i as i32,
-                at: data.at_list[i] as i32,
-                at_type: data.at_type[i] as i32,
-                df: data.df_list[i].as_slice().into_i32(),
-                cl: data.cl_list[i].as_slice().into_i32(),
-                damage: data.damage[i].as_slice().into_i32(),
-                at_eflag: data.at_eflag[i] as i32,
-                si: data.si_list[i].as_slice().into_i32(),
-                protect_flag: std::mem::take(&mut data.protect_flag[i]),
-                f_now_hps: data.f_now_hps[i].as_slice().into_i32(),
-                e_now_hps: data.e_now_hps[i].as_slice().into_i32(),
+                at: at_list[i] as i32,
+                at_type: at_type[i] as i32,
+                df: df_list[i].as_slice().into_i32(),
+                cl: cl_list[i].as_slice().into_i32(),
+                damage: damage[i].as_slice().into_i32(),
+                at_eflag: at_eflag[i] as i32,
+                si: si_list[i].as_slice().into_i32(),
+                protect_flag: std::mem::take(&mut protect_flag[i]),
+                f_now_hps: f_now_hps[i].as_slice().into_i32(),
+                e_now_hps: e_now_hps[i].as_slice().into_i32(),
             };
 
             table.opening_taisen.push(new_data);
@@ -671,27 +896,34 @@ impl ClosingRaigeki {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::ClosingRaigeki {
+            use: [
+                fdam,
+                edam,
+                frai,
+                erai,
+                fcl,
+                ecl,
+                f_protect_flag,
+                e_protect_flag,
+                f_now_hps,
+                e_now_hps,
+            ],
+        });
+
         let new_data = Self {
             env_uuid,
             uuid,
-            f_dam: data.fdam.into_i32(),
-            e_dam: data.edam.into_i32(),
-            f_rai: data.frai.into_iter().map(|value| value as i32).collect(),
-            e_rai: data.erai.into_iter().map(|value| value as i32).collect(),
-            f_cl: data.fcl.into_iter().map(|value| value as i32).collect(),
-            e_cl: data.ecl.into_iter().map(|value| value as i32).collect(),
-            f_protect_flag: data.f_protect_flag,
-            e_protect_flag: data.e_protect_flag,
-            f_now_hps: data
-                .f_now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
-            e_now_hps: data
-                .e_now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
+            f_dam: fdam.into_i32(),
+            e_dam: edam.into_i32(),
+            f_rai: frai.into_iter().map(|value| value as i32).collect(),
+            e_rai: erai.into_iter().map(|value| value as i32).collect(),
+            f_cl: fcl.into_iter().map(|value| value as i32).collect(),
+            e_cl: ecl.into_iter().map(|value| value as i32).collect(),
+            f_protect_flag,
+            e_protect_flag,
+            f_now_hps: f_now_hps.into_iter().map(|value| value as i32).collect(),
+            e_now_hps: e_now_hps.into_iter().map(|value| value as i32).collect(),
         };
 
         table.closing_raigeki.push(new_data);
@@ -734,43 +966,40 @@ impl OpeningRaigeki {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::OpeningRaigeki {
+            use: [
+                fdam,
+                edam,
+                frai_list_items,
+                erai_list_items,
+                fcl_list,
+                ecl_list,
+                f_protect_flag,
+                e_protect_flag,
+                f_now_hps,
+                e_now_hps,
+            ],
+        });
+
         let new_data = Self {
             env_uuid,
             uuid,
-            f_dam: data.fdam.into_i32(),
-            e_dam: data.edam.into_i32(),
-            f_rai: data
-                .frai_list_items
+            f_dam: fdam.into_i32(),
+            e_dam: edam.into_i32(),
+            f_rai: frai_list_items
                 .into_iter()
                 .map(IntoI32::into_i32)
                 .collect(),
-            e_rai: data
-                .erai_list_items
+            e_rai: erai_list_items
                 .into_iter()
                 .map(IntoI32::into_i32)
                 .collect(),
-            f_cl: data
-                .fcl_list
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
-            e_cl: data
-                .ecl_list
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
-            f_protect_flag: data.f_protect_flag,
-            e_protect_flag: data.e_protect_flag,
-            f_now_hps: data
-                .f_now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
-            e_now_hps: data
-                .e_now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
+            f_cl: fcl_list.into_iter().map(|value| value as i32).collect(),
+            e_cl: ecl_list.into_iter().map(|value| value as i32).collect(),
+            f_protect_flag,
+            e_protect_flag,
+            f_now_hps: f_now_hps.into_iter().map(|value| value as i32).collect(),
+            e_now_hps: e_now_hps.into_iter().map(|value| value as i32).collect(),
         };
 
         table.opening_raigeki.push(new_data);
@@ -858,20 +1087,28 @@ pub struct OpeningAirAttack {
     pub index: i32,
     pub f_plane_from: Option<Vec<i32>>,
     pub f_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane2: i32,
     pub f_damages: Option<Vec<i32>>,
     pub f_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sp: Option<Vec<Option<Vec<i32>>>>,
     pub f_rai_flag: Option<Vec<Option<i32>>>,
     pub f_bak_flag: Option<Vec<Option<i32>>>,
     pub f_protect_flag: Option<Vec<bool>>,
     pub f_now_hps: Vec<i32>,
     pub e_plane_from: Option<Vec<i32>>,
     pub e_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane2: i32,
     pub e_damages: Option<Vec<i32>>,
     pub e_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sp: Option<Vec<Option<Vec<i32>>>>,
     pub e_rai_flag: Option<Vec<Option<i32>>>,
     pub e_bak_flag: Option<Vec<Option<i32>>>,
     pub e_protect_flag: Option<Vec<bool>>,
@@ -883,22 +1120,30 @@ pub struct OpeningAirAttack {
     pub f_sprite_fly_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
     pub e_sprite_fly_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_crash_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_crash_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_crash_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_crash_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_damage_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_damage_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_damage_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_damage_stage2_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_crash_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_crash_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_damage_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_damage_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
     pub f_sprite_non_normal_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
@@ -915,69 +1160,218 @@ impl OpeningAirAttack {
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
-        let (airfire_idx, airfire_use_item) = match data.air_fire {
-            Some(fire) => (Some(fire.idx as i32), Some(fire.use_item.into_i32())),
+        unpack_interface!(data => kc_api_interface::battle::OpeningAirAttack {
+            use: [
+                air_superiority,
+                air_fire,
+                f_damage,
+                e_damage,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_non_normal_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_crash_count_stage1,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_crash_count_stage2,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_crash_count_stage1,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_crash_count_stage2,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_damage_count_stage1,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_damage_count_stage2,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_damage_count_stage1,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_damage_count_stage2,
+            ],
+            ignore: [
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_non_normal_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_crash_count_stage1, // deprecated always-None; replaced by f_sprite_crash_count in 0.7.0
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_crash_count_stage2,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_crash_count_stage1,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_crash_count_stage2,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_damage_count_stage1,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_damage_count_stage2,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_damage_count_stage1,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_damage_count_stage2,
+            ],
+        });
+
+        unpack_interface!(f_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: f_plane_from,
+                touch_plane: f_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: f_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: f_loss_plane2,
+                damages: f_damages,
+                cl: f_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: f_sp,
+                rai_flag: f_rai_flag,
+                bak_flag: f_bak_flag,
+                protect_flag: f_protect_flag,
+                now_hps: f_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0 (skip-bombing BOUNCE_BOM)
+            ],
+        });
+
+        unpack_interface!(e_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: e_plane_from,
+                touch_plane: e_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: e_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: e_loss_plane2,
+                damages: e_damages,
+                cl: e_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: e_sp,
+                rai_flag: e_rai_flag,
+                bak_flag: e_bak_flag,
+                protect_flag: e_protect_flag,
+                now_hps: e_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0 (skip-bombing BOUNCE_BOM)
+            ],
+        });
+
+        let (airfire_idx, airfire_use_item) = match air_fire {
+            Some(fire) => {
+                unpack_interface!(fire => kc_api_interface::battle::AirFire {
+                    use: [idx, use_item],
+                });
+                (Some(idx as i32), Some(use_item.into_i32()))
+            }
             None => (None, None),
         };
         let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
-            f_plane_from: data.f_damage.plane_from.into_i32(),
-            f_touch_plane: data.f_damage.touch_plane.into_i32(),
-            f_loss_plane1: data.f_damage.loss_plane1 as i32,
-            f_loss_plane2: data.f_damage.loss_plane2 as i32,
-            f_damages: data.f_damage.damages.into_i32(),
-            f_cl: data.f_damage.cl.into_i32(),
-            f_rai_flag: data.f_damage.rai_flag.into_i32(),
-            f_bak_flag: data.f_damage.bak_flag.into_i32(),
-            f_protect_flag: data.f_damage.protect_flag,
-            f_now_hps: data.f_damage.now_hps.into_i32(),
-            e_plane_from: data.e_damage.plane_from.into_i32(),
-            e_touch_plane: data.e_damage.touch_plane.into_i32(),
-            e_loss_plane1: data.e_damage.loss_plane1 as i32,
-            e_loss_plane2: data.e_damage.loss_plane2 as i32,
-            e_damages: data.e_damage.damages.into_i32(),
-            e_cl: data.e_damage.cl.into_i32(),
-            e_rai_flag: data.e_damage.rai_flag.into_i32(),
-            e_bak_flag: data.e_damage.bak_flag.into_i32(),
-            e_protect_flag: data.e_damage.protect_flag,
-            e_now_hps: data.e_damage.now_hps.into_i32(),
+            f_plane_from: f_plane_from.into_i32(),
+            f_touch_plane: f_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane1: f_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane2: f_loss_plane2 as i32,
+            f_damages: f_damages.into_i32(),
+            f_cl: f_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            f_sp: f_sp.into_i32(),
+            f_rai_flag: f_rai_flag.into_i32(),
+            f_bak_flag: f_bak_flag.into_i32(),
+            f_protect_flag,
+            f_now_hps: f_now_hps.into_i32(),
+            e_plane_from: e_plane_from.into_i32(),
+            e_touch_plane: e_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane1: e_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane2: e_loss_plane2 as i32,
+            e_damages: e_damages.into_i32(),
+            e_cl: e_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            e_sp: e_sp.into_i32(),
+            e_rai_flag: e_rai_flag.into_i32(),
+            e_bak_flag: e_bak_flag.into_i32(),
+            e_protect_flag,
+            e_now_hps: e_now_hps.into_i32(),
             airfire_idx,
             airfire_use_item,
-            air_superiority: data.air_superiority.map(|value| value as i32),
+            #[cfg(schema_until = "0.7.0")]
+            air_superiority: air_superiority.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            air_superiority: mask_visible_air_superiority(air_superiority),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_fly_count: data.f_sprite_fly_count.map(|value| value as i32),
+            f_sprite_fly_count: f_sprite_fly_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_fly_count: data.e_sprite_fly_count.map(|value| value as i32),
+            e_sprite_fly_count: e_sprite_fly_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_crash_stage1_count: f_sprite_crash_count_stage1.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_crash_stage2_count: f_sprite_crash_count_stage2.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_crash_stage1_count: e_sprite_crash_count_stage1.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_crash_stage2_count: e_sprite_crash_count_stage2.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_damage_stage1_count: f_sprite_damage_count_stage1.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_damage_stage2_count: f_sprite_damage_count_stage2.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_damage_stage1_count: e_sprite_damage_count_stage1.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_damage_stage2_count: e_sprite_damage_count_stage2.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_crash_count: f_sprite_crash_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_crash_count: e_sprite_crash_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_damage_count: f_sprite_damage_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_damage_count: e_sprite_damage_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_crash_stage1_count: data.f_sprite_crash_count_stage1.map(|value| value as i32),
+            f_sprite_non_normal_count: f_sprite_non_normal_count.map(|v| v as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_crash_stage2_count: data.f_sprite_crash_count_stage2.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_crash_stage1_count: data.e_sprite_crash_count_stage1.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_crash_stage2_count: data.e_sprite_crash_count_stage2.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_damage_stage1_count: data
-                .f_sprite_damage_count_stage1
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_damage_stage2_count: data
-                .f_sprite_damage_count_stage2
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_damage_stage1_count: data
-                .e_sprite_damage_count_stage1
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_damage_stage2_count: data
-                .e_sprite_damage_count_stage2
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_non_normal_count: data.f_sprite_non_normal_count.map(|v| v as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_non_normal_count: data.e_sprite_non_normal_count.map(|v| v as i32),
+            e_sprite_non_normal_count: e_sprite_non_normal_count.map(|v| v as i32),
         };
 
         table.opening_airattack.push(new_data);
@@ -1011,8 +1405,12 @@ impl AirBaseAirAttackList {
         dedup: &mut DedupCache,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::AirBaseAirAttacks {
+            use: [attacks],
+        });
+
         let new_air_base_air_attack = Uuid::new_v7(ts);
-        let has_any = data.attacks.into_iter().enumerate().fold(
+        let has_any = attacks.into_iter().enumerate().fold(
             false,
             |has_any, (air_base_air_attack_index, air_base_air_attack)| {
                 has_any
@@ -1058,24 +1456,32 @@ pub struct AirBaseAirAttack {
     pub env_uuid: EnvInfoId,
     pub uuid: AirBaseAirAttackId,
     pub index: i32,
-    #[cfg(schema_since = "0.6.0")]
+    #[cfg(all(schema_since = "0.6.0", schema_until = "0.7.0"))]
     pub air_superiority: Option<i32>,
     pub f_plane_from: Option<Vec<i32>>,
     pub f_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane2: i32,
     pub f_damages: Option<Vec<i32>>,
     pub f_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sp: Option<Vec<Option<Vec<i32>>>>,
     pub f_rai_flag: Option<Vec<Option<i32>>>,
     pub f_bak_flag: Option<Vec<Option<i32>>>,
     pub f_protect_flag: Option<Vec<bool>>,
     pub f_now_hps: Vec<i32>,
     pub e_plane_from: Option<Vec<i32>>,
     pub e_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane2: i32,
     pub e_damages: Option<Vec<i32>>,
     pub e_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sp: Option<Vec<Option<Vec<i32>>>>,
     pub e_rai_flag: Option<Vec<Option<i32>>>,
     pub e_bak_flag: Option<Vec<Option<i32>>>,
     pub e_protect_flag: Option<Vec<bool>>,
@@ -1089,22 +1495,14 @@ pub struct AirBaseAirAttack {
     pub f_sprite_fly_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
     pub e_sprite_fly_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
-    // pub f_sprite_crash_stage1_count: Option<i32>,
-    // #[cfg(schema_since = "0.5.0")]
-    // pub f_sprite_crash_stage2_count: Option<i32>,
-    // #[cfg(schema_since = "0.5.0")]
-    // pub e_sprite_crash_stage1_count: Option<i32>,
-    // #[cfg(schema_since = "0.5.0")]
-    // pub e_sprite_crash_stage2_count: Option<i32>,
-    // #[cfg(schema_since = "0.5.0")]
-    // pub f_sprite_damage_stage1_count: Option<i32>,
-    // #[cfg(schema_since = "0.5.0")]
-    // pub f_sprite_damage_stage2_count: Option<i32>,
-    // #[cfg(schema_since = "0.5.0")]
-    // pub e_sprite_damage_stage1_count: Option<i32>,
-    // #[cfg(schema_since = "0.5.0")]
-    // pub e_sprite_damage_stage2_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_crash_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_crash_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_damage_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_damage_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
     pub f_sprite_non_normal_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
@@ -1123,86 +1521,175 @@ impl AirBaseAirAttack {
         env_uuid: EnvInfoId,
         index: usize,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::AirBaseAirAttack {
+            use: [
+                #[cfg(all(schema_since = "0.6.0", schema_until = "0.7.0"))]
+                air_superiority,
+                squadron_plane,
+                base_id,
+                f_damage,
+                e_damage,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_non_normal_count,
+            ],
+            ignore: [
+                stage_flag,     // derivable from stage presence
+                squadron_count, // already tracked on AirBase/PlaneInfo and used to compute sprite counts
+                #[cfg(any(schema_until = "0.6.0", schema_since = "0.7.0"))]
+                air_superiority, // LBAS sortie never shows seiku banner on screen (masked in v0.7.0)
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_non_normal_count,
+            ],
+        });
+
+        unpack_interface!(f_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: f_plane_from,
+                touch_plane: f_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: f_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: f_loss_plane2,
+                damages: f_damages,
+                cl: f_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: f_sp,
+                rai_flag: f_rai_flag,
+                bak_flag: f_bak_flag,
+                protect_flag: f_protect_flag,
+                now_hps: f_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0 (skip-bombing BOUNCE_BOM)
+            ],
+        });
+
+        unpack_interface!(e_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: e_plane_from,
+                touch_plane: e_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: e_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: e_loss_plane2,
+                damages: e_damages,
+                cl: e_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: e_sp,
+                rai_flag: e_rai_flag,
+                bak_flag: e_bak_flag,
+                protect_flag: e_protect_flag,
+                now_hps: e_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0 (skip-bombing BOUNCE_BOM)
+            ],
+        });
+
         #[cfg(schema_until = "0.6.0")]
         let new_airbase_id =
-            resolve_airbase_uuid_from_base_no(ts, table, dedup, env_uuid, data.base_id);
+            resolve_airbase_uuid_from_base_no(ts, table, dedup, env_uuid, base_id);
 
         #[cfg(schema_since = "0.6.0")]
-        let new_airbase_base_no = (data.base_id > 0).then_some(data.base_id as i32);
+        let new_airbase_base_no = (base_id > 0).then_some(base_id as i32);
 
         let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
-            #[cfg(schema_since = "0.6.0")]
-            air_superiority: data.air_superiority.map(|value| value as i32),
-            f_plane_from: data.f_damage.plane_from.into_i32(),
-            f_touch_plane: data.f_damage.touch_plane.into_i32(),
-            f_loss_plane1: data.f_damage.loss_plane1 as i32,
-            f_loss_plane2: data.f_damage.loss_plane2 as i32,
-            f_damages: data.f_damage.damages.into_i32(),
-            f_cl: data.f_damage.cl.into_i32(),
-            f_rai_flag: data.f_damage.rai_flag.into_i32(),
-            f_bak_flag: data.f_damage.bak_flag.into_i32(),
-            f_protect_flag: data.f_damage.protect_flag,
-            f_now_hps: data
-                .f_damage
-                .now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
-            e_plane_from: data.e_damage.plane_from.into_i32(),
-            e_touch_plane: data.e_damage.touch_plane.into_i32(),
-            e_loss_plane1: data.e_damage.loss_plane1 as i32,
-            e_loss_plane2: data.e_damage.loss_plane2 as i32,
-            e_damages: data.e_damage.damages.into_i32(),
-            e_cl: data.e_damage.cl.into_i32(),
-            e_rai_flag: data.e_damage.rai_flag.into_i32(),
-            e_bak_flag: data.e_damage.bak_flag.into_i32(),
-            e_protect_flag: data.e_damage.protect_flag,
-            e_now_hps: data
-                .e_damage
-                .now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
+            #[cfg(all(schema_since = "0.6.0", schema_until = "0.7.0"))]
+            air_superiority: air_superiority.map(|value| value as i32),
+            f_plane_from: f_plane_from.into_i32(),
+            f_touch_plane: f_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane1: f_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane2: f_loss_plane2 as i32,
+            f_damages: f_damages.into_i32(),
+            f_cl: f_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            f_sp: f_sp.into_i32(),
+            f_rai_flag: f_rai_flag.into_i32(),
+            f_bak_flag: f_bak_flag.into_i32(),
+            f_protect_flag,
+            f_now_hps: f_now_hps.into_iter().map(|value| value as i32).collect(),
+            e_plane_from: e_plane_from.into_i32(),
+            e_touch_plane: e_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane1: e_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane2: e_loss_plane2 as i32,
+            e_damages: e_damages.into_i32(),
+            e_cl: e_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            e_sp: e_sp.into_i32(),
+            e_rai_flag: e_rai_flag.into_i32(),
+            e_bak_flag: e_bak_flag.into_i32(),
+            e_protect_flag,
+            e_now_hps: e_now_hps.into_iter().map(|value| value as i32).collect(),
             #[cfg(schema_since = "0.6.0")]
             airbase_base_no: new_airbase_base_no,
             #[cfg(schema_until = "0.6.0")]
             airbase_id: new_airbase_id,
-            squadron_plane: data.squadron_plane.into_i32(),
+            squadron_plane: squadron_plane.into_i32(),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_fly_count: data.f_sprite_fly_count.map(|value| value as i32),
+            f_sprite_fly_count: f_sprite_fly_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_fly_count: data.e_sprite_fly_count.map(|value| value as i32),
-            // #[cfg(schema_since = "0.5.0")]
-            // f_sprite_crash_stage1_count: data.f_sprite_crash_stage1_count.map(|value| value as i32),
-            // #[cfg(schema_since = "0.5.0")]
-            // f_sprite_crash_stage2_count: data.f_sprite_crash_stage2_count.map(|value| value as i32),
-            // #[cfg(schema_since = "0.5.0")]
-            // e_sprite_crash_stage1_count: data.e_sprite_crash_stage1_count.map(|value| value as i32),
-            // #[cfg(schema_since = "0.5.0")]
-            // e_sprite_crash_stage2_count: data.e_sprite_crash_stage2_count.map(|value| value as i32),
-            // #[cfg(schema_since = "0.5.0")]
-            // f_sprite_damage_stage1_count: data
-            //     .f_sprite_damage_stage1_count
-            //     .map(|value| value as i32),
-            // #[cfg(schema_since = "0.5.0")]
-            // f_sprite_damage_stage2_count: data
-            //     .f_sprite_damage_stage2_count
-            //     .map(|value| value as i32),
-            // #[cfg(schema_since = "0.5.0")]
-            // e_sprite_damage_stage1_count: data
-            //     .e_sprite_damage_stage1_count
-            //     .map(|value| value as i32),
-            // #[cfg(schema_since = "0.5.0")]
-            // e_sprite_damage_stage2_count: data
-            //     .e_sprite_damage_stage2_count
-            //     .map(|value| value as i32),
+            e_sprite_fly_count: e_sprite_fly_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_crash_count: f_sprite_crash_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_crash_count: e_sprite_crash_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_damage_count: f_sprite_damage_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_damage_count: e_sprite_damage_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_non_normal_count: data.f_sprite_non_normal_count.map(|v| v as i32),
+            f_sprite_non_normal_count: f_sprite_non_normal_count.map(|v| v as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_non_normal_count: data.e_sprite_non_normal_count.map(|v| v as i32),
+            e_sprite_non_normal_count: e_sprite_non_normal_count.map(|v| v as i32),
         };
 
         table.airbase_airattack.push(new_data);
@@ -1227,24 +1714,32 @@ pub struct AirBaseAssult {
     pub squadron_plane: Vec<i32>,
     #[cfg(schema_since = "0.6.0")]
     pub airbase_base_nos: Option<Vec<i32>>,
-    #[cfg(schema_since = "0.6.0")]
+    #[cfg(all(schema_since = "0.6.0", schema_until = "0.7.0"))]
     pub air_superiority: Option<i32>,
     pub f_plane_from: Option<Vec<i32>>,
     pub f_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane2: i32,
     pub f_damages: Option<Vec<i32>>,
     pub f_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sp: Option<Vec<Option<Vec<i32>>>>,
     pub f_rai_flag: Option<Vec<Option<i32>>>,
     pub f_bak_flag: Option<Vec<Option<i32>>>,
     pub f_protect_flag: Option<Vec<bool>>,
     pub f_now_hps: Vec<i32>,
     pub e_plane_from: Option<Vec<i32>>,
     pub e_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane2: i32,
     pub e_damages: Option<Vec<i32>>,
     pub e_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sp: Option<Vec<Option<Vec<i32>>>>,
     pub e_rai_flag: Option<Vec<Option<i32>>>,
     pub e_bak_flag: Option<Vec<Option<i32>>>,
     pub e_protect_flag: Option<Vec<bool>>,
@@ -1253,22 +1748,30 @@ pub struct AirBaseAssult {
     pub f_sprite_fly_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
     pub e_sprite_fly_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_crash_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_crash_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_crash_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_crash_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_damage_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_damage_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_damage_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_damage_stage2_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_crash_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_crash_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_damage_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_damage_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
     pub f_sprite_non_normal_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
@@ -1285,86 +1788,223 @@ impl AirBaseAssult {
         _dedup: &mut DedupCache,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::AirBaseAssult {
+            use: [
+                #[cfg(all(schema_since = "0.6.0", schema_until = "0.7.0"))]
+                air_superiority,
+                squadron_plane,
+                #[cfg(schema_since = "0.6.0")]
+                squadron_count,
+                f_damage,
+                e_damage,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_non_normal_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_crash_stage1_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_crash_stage2_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_crash_stage1_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_crash_stage2_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_damage_stage1_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_damage_stage2_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_damage_stage1_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_damage_stage2_count,
+            ],
+            ignore: [
+                #[cfg(any(schema_until = "0.6.0", schema_since = "0.7.0"))]
+                air_superiority, // LBAS jet assault never shows seiku banner on screen (masked in v0.7.0)
+                #[cfg(schema_until = "0.6.0")]
+                squadron_count,
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_non_normal_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_crash_stage1_count, // deprecated always-None; replaced by f_sprite_crash_count in 0.7.0
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_crash_stage2_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_crash_stage1_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_crash_stage2_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_damage_stage1_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_damage_stage2_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_damage_stage1_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_damage_stage2_count,
+            ],
+        });
+
+        unpack_interface!(f_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: f_plane_from,
+                touch_plane: f_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: f_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: f_loss_plane2,
+                damages: f_damages,
+                cl: f_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: f_sp,
+                rai_flag: f_rai_flag,
+                bak_flag: f_bak_flag,
+                protect_flag: f_protect_flag,
+                now_hps: f_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0
+            ],
+        });
+
+        unpack_interface!(e_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: e_plane_from,
+                touch_plane: e_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: e_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: e_loss_plane2,
+                damages: e_damages,
+                cl: e_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: e_sp,
+                rai_flag: e_rai_flag,
+                bak_flag: e_bak_flag,
+                protect_flag: e_protect_flag,
+                now_hps: e_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0
+            ],
+        });
+
         #[cfg(schema_since = "0.6.0")]
         let new_airbase_base_nos = {
-            let base_count = data.squadron_count.len().max(1);
+            let base_count = squadron_count.len().max(1);
             Some((1..=base_count).map(|base_no| base_no as i32).collect())
         };
 
         let new_data = Self {
             env_uuid,
             uuid,
-            squadron_plane: data
-                .squadron_plane
+            squadron_plane: squadron_plane
                 .into_iter()
                 .map(|value| value as i32)
                 .collect(),
             #[cfg(schema_since = "0.6.0")]
             airbase_base_nos: new_airbase_base_nos,
-            #[cfg(schema_since = "0.6.0")]
-            air_superiority: data.air_superiority.map(|value| value as i32),
-            f_plane_from: data.f_damage.plane_from.into_i32(),
-            f_touch_plane: data.f_damage.touch_plane.into_i32(),
-            f_loss_plane1: data.f_damage.loss_plane1 as i32,
-            f_loss_plane2: data.f_damage.loss_plane2 as i32,
-            f_damages: data.f_damage.damages.into_i32(),
-            f_cl: data.f_damage.cl.into_i32(),
-            f_rai_flag: data.f_damage.rai_flag.into_i32(),
-            f_bak_flag: data.f_damage.bak_flag.into_i32(),
-            f_protect_flag: data.f_damage.protect_flag,
-            f_now_hps: data
-                .f_damage
-                .now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
-            e_plane_from: data.e_damage.plane_from.into_i32(),
-            e_touch_plane: data.e_damage.touch_plane.into_i32(),
-            e_loss_plane1: data.e_damage.loss_plane1 as i32,
-            e_loss_plane2: data.e_damage.loss_plane2 as i32,
-            e_damages: data.e_damage.damages.into_i32(),
-            e_cl: data.e_damage.cl.into_i32(),
-            e_rai_flag: data.e_damage.rai_flag.into_i32(),
-            e_bak_flag: data.e_damage.bak_flag.into_i32(),
-            e_protect_flag: data.e_damage.protect_flag,
-            e_now_hps: data
-                .e_damage
-                .now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
+            #[cfg(all(schema_since = "0.6.0", schema_until = "0.7.0"))]
+            air_superiority: air_superiority.map(|value| value as i32),
+            f_plane_from: f_plane_from.into_i32(),
+            f_touch_plane: f_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane1: f_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane2: f_loss_plane2 as i32,
+            f_damages: f_damages.into_i32(),
+            f_cl: f_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            f_sp: f_sp.into_i32(),
+            f_rai_flag: f_rai_flag.into_i32(),
+            f_bak_flag: f_bak_flag.into_i32(),
+            f_protect_flag,
+            f_now_hps: f_now_hps.into_iter().map(|value| value as i32).collect(),
+            e_plane_from: e_plane_from.into_i32(),
+            e_touch_plane: e_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane1: e_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane2: e_loss_plane2 as i32,
+            e_damages: e_damages.into_i32(),
+            e_cl: e_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            e_sp: e_sp.into_i32(),
+            e_rai_flag: e_rai_flag.into_i32(),
+            e_bak_flag: e_bak_flag.into_i32(),
+            e_protect_flag,
+            e_now_hps: e_now_hps.into_iter().map(|value| value as i32).collect(),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_fly_count: data.f_sprite_fly_count.map(|value| value as i32),
+            f_sprite_fly_count: f_sprite_fly_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_fly_count: data.e_sprite_fly_count.map(|value| value as i32),
+            e_sprite_fly_count: e_sprite_fly_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_crash_stage1_count: f_sprite_crash_stage1_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_crash_stage2_count: f_sprite_crash_stage2_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_crash_stage1_count: e_sprite_crash_stage1_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_crash_stage2_count: e_sprite_crash_stage2_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_damage_stage1_count: f_sprite_damage_stage1_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_damage_stage2_count: f_sprite_damage_stage2_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_damage_stage1_count: e_sprite_damage_stage1_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_damage_stage2_count: e_sprite_damage_stage2_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_crash_count: f_sprite_crash_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_crash_count: e_sprite_crash_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_damage_count: f_sprite_damage_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_damage_count: e_sprite_damage_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_crash_stage1_count: data.f_sprite_crash_stage1_count.map(|value| value as i32),
+            f_sprite_non_normal_count: f_sprite_non_normal_count.map(|v| v as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_crash_stage2_count: data.f_sprite_crash_stage2_count.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_crash_stage1_count: data.e_sprite_crash_stage1_count.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_crash_stage2_count: data.e_sprite_crash_stage2_count.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_damage_stage1_count: data
-                .f_sprite_damage_stage1_count
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_damage_stage2_count: data
-                .f_sprite_damage_stage2_count
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_damage_stage1_count: data
-                .e_sprite_damage_stage1_count
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_damage_stage2_count: data
-                .e_sprite_damage_stage2_count
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_non_normal_count: data.f_sprite_non_normal_count.map(|v| v as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_non_normal_count: data.e_sprite_non_normal_count.map(|v| v as i32),
+            e_sprite_non_normal_count: e_sprite_non_normal_count.map(|v| v as i32),
         };
 
         table.airbase_assult.push(new_data);
@@ -1388,20 +2028,28 @@ pub struct CarrierBaseAssault {
     pub uuid: CarrierBaseAssaultId,
     pub f_plane_from: Option<Vec<i32>>,
     pub f_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane2: i32,
     pub f_damages: Option<Vec<i32>>,
     pub f_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sp: Option<Vec<Option<Vec<i32>>>>,
     pub f_rai_flag: Option<Vec<Option<i32>>>,
     pub f_bak_flag: Option<Vec<Option<i32>>>,
     pub f_protect_flag: Option<Vec<bool>>,
     pub f_now_hps: Vec<i32>,
     pub e_plane_from: Option<Vec<i32>>,
     pub e_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane1: i32,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane2: i32,
     pub e_damages: Option<Vec<i32>>,
     pub e_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sp: Option<Vec<Option<Vec<i32>>>>,
     pub e_rai_flag: Option<Vec<Option<i32>>>,
     pub e_bak_flag: Option<Vec<Option<i32>>>,
     pub e_protect_flag: Option<Vec<bool>>,
@@ -1410,22 +2058,30 @@ pub struct CarrierBaseAssault {
     pub f_sprite_fly_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
     pub e_sprite_fly_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_crash_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_crash_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_crash_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_crash_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_damage_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub f_sprite_damage_stage2_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_damage_stage1_count: Option<i32>,
-    #[cfg(schema_since = "0.5.0")]
+    #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
     pub e_sprite_damage_stage2_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_crash_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_crash_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sprite_damage_count: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sprite_damage_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
     pub f_sprite_non_normal_count: Option<i32>,
     #[cfg(schema_since = "0.5.0")]
@@ -1441,71 +2097,200 @@ impl CarrierBaseAssault {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::CarrierBaseAssault {
+            use: [
+                f_damage,
+                e_damage,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_since = "0.7.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_since = "0.7.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_non_normal_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_crash_stage1_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_crash_stage2_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_crash_stage1_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_crash_stage2_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_damage_stage1_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                f_sprite_damage_stage2_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_damage_stage1_count,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+                e_sprite_damage_stage2_count,
+            ],
+            ignore: [
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_until = "0.7.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_until = "0.7.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_non_normal_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_crash_stage1_count, // deprecated always-None; replaced by f_sprite_crash_count in 0.7.0
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_crash_stage2_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_crash_stage1_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_crash_stage2_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_damage_stage1_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                f_sprite_damage_stage2_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_damage_stage1_count,
+                #[cfg(any(schema_until = "0.5.0", schema_since = "0.7.0"))]
+                e_sprite_damage_stage2_count,
+            ],
+        });
+
+        unpack_interface!(f_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: f_plane_from,
+                touch_plane: f_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: f_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: f_loss_plane2,
+                damages: f_damages,
+                cl: f_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: f_sp,
+                rai_flag: f_rai_flag,
+                bak_flag: f_bak_flag,
+                protect_flag: f_protect_flag,
+                now_hps: f_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0
+            ],
+        });
+
+        unpack_interface!(e_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: e_plane_from,
+                touch_plane: e_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: e_loss_plane1,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane2: e_loss_plane2,
+                damages: e_damages,
+                cl: e_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: e_sp,
+                rai_flag: e_rai_flag,
+                bak_flag: e_bak_flag,
+                protect_flag: e_protect_flag,
+                now_hps: e_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane2,  // raw API plane loss hidden on screen; masked in v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0
+            ],
+        });
+
         let new_data = Self {
             env_uuid,
             uuid,
-            f_plane_from: data.f_damage.plane_from.into_i32(),
-            f_touch_plane: data.f_damage.touch_plane.into_i32(),
-            f_loss_plane1: data.f_damage.loss_plane1 as i32,
-            f_loss_plane2: data.f_damage.loss_plane2 as i32,
-            f_damages: data.f_damage.damages.into_i32(),
-            f_cl: data.f_damage.cl.into_i32(),
-            f_rai_flag: data.f_damage.rai_flag.into_i32(),
-            f_bak_flag: data.f_damage.bak_flag.into_i32(),
-            f_protect_flag: data.f_damage.protect_flag,
-            f_now_hps: data
-                .f_damage
-                .now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
-            e_plane_from: data.e_damage.plane_from.into_i32(),
-            e_touch_plane: data.e_damage.touch_plane.into_i32(),
-            e_loss_plane1: data.e_damage.loss_plane1 as i32,
-            e_loss_plane2: data.e_damage.loss_plane2 as i32,
-            e_damages: data.e_damage.damages.into_i32(),
-            e_cl: data.e_damage.cl.into_i32(),
-            e_rai_flag: data.e_damage.rai_flag.into_i32(),
-            e_bak_flag: data.e_damage.bak_flag.into_i32(),
-            e_protect_flag: data.e_damage.protect_flag,
-            e_now_hps: data
-                .e_damage
-                .now_hps
-                .into_iter()
-                .map(|value| value as i32)
-                .collect(),
+            f_plane_from: f_plane_from.into_i32(),
+            f_touch_plane: f_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane1: f_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane2: f_loss_plane2 as i32,
+            f_damages: f_damages.into_i32(),
+            f_cl: f_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            f_sp: f_sp.into_i32(),
+            f_rai_flag: f_rai_flag.into_i32(),
+            f_bak_flag: f_bak_flag.into_i32(),
+            f_protect_flag,
+            f_now_hps: f_now_hps.into_iter().map(|value| value as i32).collect(),
+            e_plane_from: e_plane_from.into_i32(),
+            e_touch_plane: e_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane1: e_loss_plane1 as i32,
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane2: e_loss_plane2 as i32,
+            e_damages: e_damages.into_i32(),
+            e_cl: e_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            e_sp: e_sp.into_i32(),
+            e_rai_flag: e_rai_flag.into_i32(),
+            e_bak_flag: e_bak_flag.into_i32(),
+            e_protect_flag,
+            e_now_hps: e_now_hps.into_iter().map(|value| value as i32).collect(),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_fly_count: data.f_sprite_fly_count.map(|value| value as i32),
+            f_sprite_fly_count: f_sprite_fly_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_fly_count: data.e_sprite_fly_count.map(|value| value as i32),
+            e_sprite_fly_count: e_sprite_fly_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_crash_stage1_count: f_sprite_crash_stage1_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_crash_stage2_count: f_sprite_crash_stage2_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_crash_stage1_count: e_sprite_crash_stage1_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_crash_stage2_count: e_sprite_crash_stage2_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_damage_stage1_count: f_sprite_damage_stage1_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            f_sprite_damage_stage2_count: f_sprite_damage_stage2_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_damage_stage1_count: e_sprite_damage_stage1_count.map(|value| value as i32),
+            #[cfg(all(schema_since = "0.5.0", schema_until = "0.7.0"))]
+            e_sprite_damage_stage2_count: e_sprite_damage_stage2_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_crash_count: f_sprite_crash_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_crash_count: e_sprite_crash_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            f_sprite_damage_count: f_sprite_damage_count.map(|value| value as i32),
+            #[cfg(schema_since = "0.7.0")]
+            e_sprite_damage_count: e_sprite_damage_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_crash_stage1_count: data.f_sprite_crash_stage1_count.map(|value| value as i32),
+            f_sprite_non_normal_count: f_sprite_non_normal_count.map(|v| v as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_crash_stage2_count: data.f_sprite_crash_stage2_count.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_crash_stage1_count: data.e_sprite_crash_stage1_count.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_crash_stage2_count: data.e_sprite_crash_stage2_count.map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_damage_stage1_count: data
-                .f_sprite_damage_stage1_count
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_damage_stage2_count: data
-                .f_sprite_damage_stage2_count
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_damage_stage1_count: data
-                .e_sprite_damage_stage1_count
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_damage_stage2_count: data
-                .e_sprite_damage_stage2_count
-                .map(|value| value as i32),
-            #[cfg(schema_since = "0.5.0")]
-            f_sprite_non_normal_count: data.f_sprite_non_normal_count.map(|v| v as i32),
-            #[cfg(schema_since = "0.5.0")]
-            e_sprite_non_normal_count: data.e_sprite_non_normal_count.map(|v| v as i32),
+            e_sprite_non_normal_count: e_sprite_non_normal_count.map(|v| v as i32),
         };
 
         table.carrierbase_assault.push(new_data);
@@ -1563,8 +2348,15 @@ impl SupportHourai {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::SupportHourai {
+            use: [cl_list, damage, deck_id, protect_flag, now_hps],
+            ignore: [
+                ship_id, // support ships are linked via Battle.support_deck_id -> SupportDeck
+            ],
+        });
+
         let decks = load_decks_prefer_cache();
-        let deck = decks.deck_ports.get(&data.deck_id)?;
+        let deck = decks.deck_ports.get(&deck_id)?;
         let ship_ids = deck.ship.as_deref().filter(|ship| !ship.is_empty())?;
 
         let ships = load_ships_prefer_cache();
@@ -1589,10 +2381,10 @@ impl SupportHourai {
             f_damage: vec![0i32; deck_len],
             f_protect_flag: vec![false; deck_len],
             f_now_hps: new_f_now_hps,
-            e_cl: data.cl_list.into_i32(),
-            e_damage: data.damage.into_i32(),
-            e_protect_flag: data.protect_flag,
-            e_now_hps: data.now_hps.into_i32(),
+            e_cl: cl_list.into_i32(),
+            e_damage: damage.into_i32(),
+            e_protect_flag: protect_flag,
+            e_now_hps: now_hps.into_i32(),
         };
 
         table.support_hourai.push(new_data);
@@ -1634,8 +2426,15 @@ impl NightSupportHourai {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::SupportHourai {
+            use: [cl_list, damage, deck_id, protect_flag, now_hps],
+            ignore: [
+                ship_id, // support ships are linked via Battle.support_deck_id -> SupportDeck
+            ],
+        });
+
         let decks = load_decks_prefer_cache();
-        let deck = decks.deck_ports.get(&data.deck_id)?;
+        let deck = decks.deck_ports.get(&deck_id)?;
         let ship_ids = deck.ship.as_deref().filter(|ship| !ship.is_empty())?;
 
         let ships = load_ships_prefer_cache();
@@ -1660,10 +2459,10 @@ impl NightSupportHourai {
             f_damage: vec![0i32; deck_len],
             f_protect_flag: vec![false; deck_len],
             f_now_hps: new_f_now_hps,
-            e_cl: data.cl_list.into_i32(),
-            e_damage: data.damage.into_i32(),
-            e_protect_flag: data.protect_flag,
-            e_now_hps: data.now_hps.into_i32(),
+            e_cl: cl_list.into_i32(),
+            e_damage: damage.into_i32(),
+            e_protect_flag: protect_flag,
+            e_now_hps: now_hps.into_i32(),
         };
 
         table.night_support_hourai.push(new_data);
@@ -1687,18 +2486,24 @@ pub struct SupportAirattack {
     pub uuid: SupportAirattackId,
     pub f_plane_from: Option<Vec<i32>>,
     pub f_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub f_loss_plane: i32,
     pub f_damages: Option<Vec<i32>>,
     pub f_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub f_sp: Option<Vec<Option<Vec<i32>>>>,
     pub f_rai_flag: Option<Vec<Option<i32>>>,
     pub f_bak_flag: Option<Vec<Option<i32>>>,
     pub f_protect_flag: Option<Vec<bool>>,
     pub f_now_hps: Vec<i32>,
     pub e_plane_from: Option<Vec<i32>>,
     pub e_touch_plane: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub e_loss_plane: i32,
     pub e_damages: Option<Vec<i32>>,
     pub e_cl: Option<Vec<i32>>,
+    #[cfg(schema_since = "0.7.0")]
+    pub e_sp: Option<Vec<Option<Vec<i32>>>>,
     pub e_rai_flag: Option<Vec<Option<i32>>>,
     pub e_bak_flag: Option<Vec<Option<i32>>>,
     pub e_protect_flag: Option<Vec<bool>>,
@@ -1727,8 +2532,51 @@ impl SupportAirattack {
         data: kc_api_interface::battle::SupportAiratack,
         env_uuid: EnvInfoId,
     ) -> Option<Self> {
+        unpack_interface!(data => kc_api_interface::battle::SupportAiratack {
+            use: [
+                deck_id,
+                f_damage,
+                e_damage,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_since = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_since = "0.5.0")]
+                e_sprite_non_normal_count,
+            ],
+            ignore: [
+                ship_id, // support ships are linked via Battle.support_deck_id -> SupportDeck
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_fly_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_fly_count,
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_crash_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_crash_count,
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_damage_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_damage_count,
+                #[cfg(schema_until = "0.5.0")]
+                f_sprite_non_normal_count,
+                #[cfg(schema_until = "0.5.0")]
+                e_sprite_non_normal_count,
+            ],
+        });
+
         let decks = load_decks_prefer_cache();
-        let deck = decks.deck_ports.get(&data.deck_id)?;
+        let deck = decks.deck_ports.get(&deck_id)?;
         let ship_ids = deck.ship.as_deref().filter(|ship_ids| !ship_ids.is_empty())?;
 
         let ships = load_ships_prefer_cache();
@@ -1744,46 +2592,101 @@ impl SupportAirattack {
             })
             .collect();
 
-        let f_damage = data.f_damage;
-        let e_damage = data.e_damage;
+        unpack_interface!(f_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: f_plane_from,
+                touch_plane: f_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: f_loss_plane1,
+                damages: f_damages,
+                cl: f_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: f_sp,
+                rai_flag: f_rai_flag,
+                bak_flag: f_bak_flag,
+                protect_flag: f_protect_flag,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                loss_plane2,  // support airstrike uses single-stage loss
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0
+                now_hps,      // replaced by support fleet ship nowhps above
+            ],
+        });
+
+        unpack_interface!(e_damage => kc_api_interface::battle::AirDamage {
+            use: [
+                plane_from: e_plane_from,
+                touch_plane: e_touch_plane,
+                #[cfg(schema_until = "0.7.0")]
+                loss_plane1: e_loss_plane1,
+                damages: e_damages,
+                cl: e_cl,
+                #[cfg(schema_since = "0.7.0")]
+                sp: e_sp,
+                rai_flag: e_rai_flag,
+                bak_flag: e_bak_flag,
+                protect_flag: e_protect_flag,
+                now_hps: e_now_hps,
+            ],
+            ignore: [
+                total_plane1, // internal denominator used to compute sprite counts
+                total_plane2, // internal denominator (unused in main.js)
+                #[cfg(schema_since = "0.7.0")]
+                loss_plane1,  // raw API plane loss hidden on screen; masked in v0.7.0
+                loss_plane2,  // support airstrike uses single-stage loss
+                #[cfg(schema_until = "0.7.0")]
+                sp,           // persisted starting in v0.7.0
+            ],
+        });
 
         Some(Self {
             env_uuid,
             uuid,
-            f_plane_from: f_damage.plane_from.into_i32(),
-            f_touch_plane: f_damage.touch_plane.into_i32(),
-            f_loss_plane: f_damage.loss_plane1 as i32,
-            f_damages: f_damage.damages.into_i32(),
-            f_cl: f_damage.cl.into_i32(),
-            f_rai_flag: f_damage.rai_flag.into_i32(),
-            f_bak_flag: f_damage.bak_flag.into_i32(),
-            f_protect_flag: f_damage.protect_flag,
+            f_plane_from: f_plane_from.into_i32(),
+            f_touch_plane: f_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            f_loss_plane: f_loss_plane1 as i32,
+            f_damages: f_damages.into_i32(),
+            f_cl: f_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            f_sp: f_sp.into_i32(),
+            f_rai_flag: f_rai_flag.into_i32(),
+            f_bak_flag: f_bak_flag.into_i32(),
+            f_protect_flag,
             f_now_hps: new_f_now_hps,
-            e_plane_from: e_damage.plane_from.into_i32(),
-            e_touch_plane: e_damage.touch_plane.into_i32(),
-            e_loss_plane: e_damage.loss_plane1 as i32,
-            e_damages: e_damage.damages.into_i32(),
-            e_cl: e_damage.cl.into_i32(),
-            e_rai_flag: e_damage.rai_flag.into_i32(),
-            e_bak_flag: e_damage.bak_flag.into_i32(),
-            e_protect_flag: e_damage.protect_flag,
-            e_now_hps: e_damage.now_hps.into_i32(),
+            e_plane_from: e_plane_from.into_i32(),
+            e_touch_plane: e_touch_plane.into_i32(),
+            #[cfg(schema_until = "0.7.0")]
+            e_loss_plane: e_loss_plane1 as i32,
+            e_damages: e_damages.into_i32(),
+            e_cl: e_cl.into_i32(),
+            #[cfg(schema_since = "0.7.0")]
+            e_sp: e_sp.into_i32(),
+            e_rai_flag: e_rai_flag.into_i32(),
+            e_bak_flag: e_bak_flag.into_i32(),
+            e_protect_flag,
+            e_now_hps: e_now_hps.into_i32(),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_fly_count: data.f_sprite_fly_count.map(|value| value as i32),
+            f_sprite_fly_count: f_sprite_fly_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_fly_count: data.e_sprite_fly_count.map(|value| value as i32),
+            e_sprite_fly_count: e_sprite_fly_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_crash_count: data.f_sprite_crash_count.map(|value| value as i32),
+            f_sprite_crash_count: f_sprite_crash_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_crash_count: data.e_sprite_crash_count.map(|value| value as i32),
+            e_sprite_crash_count: e_sprite_crash_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_damage_count: data.f_sprite_damage_count.map(|value| value as i32),
+            f_sprite_damage_count: f_sprite_damage_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_damage_count: data.e_sprite_damage_count.map(|value| value as i32),
+            e_sprite_damage_count: e_sprite_damage_count.map(|value| value as i32),
             #[cfg(schema_since = "0.5.0")]
-            f_sprite_non_normal_count: data.f_sprite_non_normal_count.map(|v| v as i32),
+            f_sprite_non_normal_count: f_sprite_non_normal_count.map(|v| v as i32),
             #[cfg(schema_since = "0.5.0")]
-            e_sprite_non_normal_count: data.e_sprite_non_normal_count.map(|v| v as i32),
+            e_sprite_non_normal_count: e_sprite_non_normal_count.map(|v| v as i32),
         })
     }
 
@@ -1841,22 +2744,15 @@ impl FriendlySupportHouraiList {
         env_uuid: EnvInfoId,
     ) -> Option<()> {
         let new_hourai_list = Uuid::new_v7(ts);
-        let kc_api_interface::battle::FriendlySupportHourai { flare_pos, hougeki } = data;
+        unpack_interface!(data => kc_api_interface::battle::FriendlySupportHourai {
+            use: [flare_pos, hougeki],
+        });
 
         let result =
             FriendlySupportHourai::new_ret_option(ts, new_hourai_list, hougeki, table, env_uuid);
         let new_hourai_list_wrap = result.map(|()| new_hourai_list);
 
-        let new_f_flare_pos = flare_pos
-            .first()
-            .copied()
-            .filter(|&value| value != -1)
-            .map(|value| value as i32);
-        let new_e_flare_pos = flare_pos
-            .get(1)
-            .copied()
-            .filter(|&value| value != -1)
-            .map(|value| value as i32);
+        let (new_f_flare_pos, new_e_flare_pos) = unpack_sentinel_pair(Some(&flare_pos));
 
         let new_data = Self {
             env_uuid,
@@ -1894,6 +2790,10 @@ pub struct FriendlySupportHourai {
     pub uuid: FriendlySupportHouraiId,
     pub index: i32,
     pub at: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub sp_type: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub is_night_carrier_attack: Option<bool>,
     pub df: Option<Vec<i32>>,
     pub cl: Option<Vec<i32>>,
     pub damage: Option<Vec<i32>>,
@@ -1908,11 +2808,35 @@ impl FriendlySupportHourai {
     pub fn new_ret_option(
         _ts: uuid::Timestamp,
         uuid: Uuid,
-        mut data: kc_api_interface::battle::MidnightHougeki,
+        data: kc_api_interface::battle::MidnightHougeki,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
-        let at_list = data.at_list.as_deref()?;
+        unpack_interface!(data => kc_api_interface::battle::MidnightHougeki {
+            use: [
+                at_list,
+                df_list,
+                cl_list,
+                damage,
+                at_eflag,
+                si_list,
+                #[cfg(schema_since = "0.7.0")]
+                sp_list,
+                #[cfg(schema_since = "0.7.0")]
+                n_mother_list,
+                protect_flag: mut protect_flag,
+                f_now_hps,
+                e_now_hps,
+            ],
+            ignore: [
+                #[cfg(schema_until = "0.7.0")]
+                sp_list,       // added as `sp_type` starting in schema v0.7.0
+                #[cfg(schema_until = "0.7.0")]
+                n_mother_list, // added as `is_night_carrier_attack` starting in schema v0.7.0
+            ],
+        });
+
+        let at_list = at_list.as_deref()?;
         table.friendly_support_hourai.reserve(at_list.len());
         for (i, &at) in at_list.iter().enumerate() {
             let new_data = Self {
@@ -1920,17 +2844,22 @@ impl FriendlySupportHourai {
                 uuid,
                 index: i as i32,
                 at: Some(at as i32),
-                df: data.df_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                cl: data.cl_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                damage: data.damage.as_deref().map(|v| v[i].as_slice().into_i32()),
-                at_eflag: data.at_eflag.as_deref().map(|values| values[i] as i32),
-                si: data.si_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                protect_flag: data
-                    .protect_flag
+                #[cfg(schema_since = "0.7.0")]
+                sp_type: sp_list.as_deref().and_then(|v| v.get(i).map(|&x| x as i32)),
+                #[cfg(schema_since = "0.7.0")]
+                is_night_carrier_attack: n_mother_list
+                    .as_deref()
+                    .and_then(|v| v.get(i).map(|&x| x == 1)),
+                df: df_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                cl: cl_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                damage: damage.as_deref().map(|v| v[i].as_slice().into_i32()),
+                at_eflag: at_eflag.as_deref().map(|values| values[i] as i32),
+                si: si_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                protect_flag: protect_flag
                     .as_deref_mut()
                     .map(|x| std::mem::take(&mut x[i])),
-                f_now_hps: Some(data.f_now_hps[i].as_slice().into_i32()),
-                e_now_hps: Some(data.e_now_hps[i].as_slice().into_i32()),
+                f_now_hps: Some(f_now_hps[i].as_slice().into_i32()),
+                e_now_hps: Some(e_now_hps[i].as_slice().into_i32()),
             };
 
             table.friendly_support_hourai.push(new_data);
@@ -1973,8 +2902,28 @@ impl BattleResult {
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        unpack_interface!(data => kc_api_interface::battle::BattleResult {
+            use: [
+                win_rank,
+                drop_ship_id,
+                #[cfg(schema_since = "0.6.0")]
+                mvp_ship_indexes,
+                landing_hp_now,
+                landing_hp_max,
+                landing_sub_value,
+            ],
+            ignore: [
+                escape_flag,     // post-battle FCF prompt state (already reflected in next cell Battle.f_escape_idx)
+                escape_idx,      // FCF candidate index (already reflected in next cell Battle.f_escape_idx)
+                tow_idx,         // FCF escort candidate index (already reflected in next cell Battle.f_escape_idx)
+                escape_accepted, // realtime UI flag only
+                #[cfg(schema_until = "0.6.0")]
+                mvp_ship_indexes,
+            ],
+        });
+
         #[cfg(schema_since = "0.6.0")]
-        let mvp_ship_indexes = data.mvp_ship_indexes.as_ref().map(|indexes| {
+        let mvp_ship_indexes = mvp_ship_indexes.as_ref().map(|indexes| {
             indexes
                 .iter()
                 .map(|index| *index as i32)
@@ -1984,13 +2933,13 @@ impl BattleResult {
         let new_data = Self {
             env_uuid,
             uuid,
-            win_rank: data.win_rank,
-            drop_ship_id: data.drop_ship_id.map(|id| id as i32),
+            win_rank,
+            drop_ship_id: drop_ship_id.map(|id| id as i32),
             #[cfg(schema_since = "0.6.0")]
             mvp_ship_indexes,
-            landing_hp_now: data.landing_hp_now.map(|hp| hp as i32),
-            landing_hp_max: data.landing_hp_max.map(|hp| hp as i32),
-            landing_sub_value: data.landing_sub_value.map(|value| value as i32),
+            landing_hp_now: landing_hp_now.map(|hp| hp as i32),
+            landing_hp_max: landing_hp_max.map(|hp| hp as i32),
+            landing_sub_value: landing_sub_value.map(|value| value as i32),
         };
 
         table.battle_result.push(new_data);
@@ -2024,6 +2973,8 @@ pub struct Battle {
     pub support_deck_id: Option<SupportDeckId>,
     pub f_formation: Option<i32>,
     pub e_formation: Option<i32>,
+    #[cfg(schema_since = "0.7.0")]
+    pub engagement: Option<i32>,
     pub f_total_damages: Option<Vec<i32>>,
     pub e_total_damages: Option<Vec<i32>>,
     pub friend_total_damages: Option<Vec<i32>>,
@@ -2078,7 +3029,7 @@ impl Battle {
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        mut data: kc_api_interface::battle::Battle,
+        data: kc_api_interface::battle::Battle,
         table: &mut PortTable,
         dedup: &mut DedupCache,
         env_uuid: EnvInfoId,
@@ -2090,9 +3041,65 @@ impl Battle {
             EnemyDeck::new_ret_option(ts, uuid, &data, table, env_uuid).map(|()| uuid)
         };
 
-        let new_battle_order: Vec<i32> = data
-            .battle_order
-            .take()
+        unpack_interface!(data => kc_api_interface::battle::Battle {
+            use: [
+                battle_order,
+                timestamp,
+                midnight_timestamp,
+                cell_id,
+                #[cfg(schema_until = "0.5.0")]
+                deck_id,
+                formation,
+                f_total_damages,
+                e_total_damages,
+                friend_total_damages,
+                midnight_f_total_damages,
+                midnight_e_total_damages,
+                reconnaissance,
+                escape_idx,
+                smoke_type,
+                combat_ration,
+                balloon_flag,
+                air_base_assault,
+                carrier_base_assault,
+                air_base_air_attacks,
+                opening_air_attack,
+                support_attack,
+                #[cfg(schema_since = "0.5.0")]
+                night_support_attack,
+                opening_taisen,
+                opening_raigeki,
+                hougeki,
+                closing_raigeki,
+                friendly_force_attack,
+                midnight_flare_pos,
+                midnight_touchplane,
+                midnight_hougeki,
+                f_nowhps,
+                e_nowhps,
+                midnight_f_nowhps,
+                midnight_e_nowhps,
+                #[cfg(schema_since = "0.5.0")]
+                battle_result,
+            ],
+            ignore: [
+                enemy_ship_id,   // persisted via EnemyDeck::new_ret_option above
+                e_lv,            // persisted via EnemyDeck::new_ret_option above
+                e_params,        // persisted via EnemyDeck::new_ret_option above
+                f_params,        // already stored on OwnShip (f_deck_before_id / f_deck_after_id)
+                e_slot,          // persisted via EnemyDeck::new_ret_option above
+                e_hp_max,        // persisted via EnemyDeck::new_ret_option above
+                e_combined_flag, // persisted via EnemyDeck::new_ret_option above
+                #[cfg(schema_since = "0.5.0")]
+                deck_id,         // OwnDeck moved to Cells.f_deck_before_id / f_deck_after_id in 0.5.0
+                #[cfg(schema_until = "0.5.0")]
+                night_support_attack,
+                #[cfg(schema_until = "0.5.0")]
+                battle_result,
+            ],
+        });
+
+        let new_battle_order: Vec<i32> = battle_order
             .map(|order| {
                 order
                     .into_iter()
@@ -2102,14 +3109,13 @@ impl Battle {
             .unwrap_or_default();
 
         #[cfg(schema_until = "0.5.0")]
-        let new_f_deck_id = data.deck_id.and_then(|deck_id| {
+        let new_f_deck_id = deck_id.and_then(|deck_id| {
             dedup.new_ret_uuid("own_deck", deck_id, ts, |uuid| {
                 let cache = true;
                 OwnDeck::new_ret_option(ts, uuid, deck_id, table, env_uuid, cache)
             })
         });
 
-        let friendly_force_attack = data.friendly_force_attack.take();
         let new_friend_deck_id = {
             let uuid = Uuid::new_v7(ts);
             friendly_force_attack
@@ -2120,9 +3126,6 @@ impl Battle {
                 .map(|()| uuid)
         };
 
-        let support_attack = data.support_attack.take();
-        #[cfg(schema_since = "0.5.0")]
-        let night_support_attack = data.night_support_attack.take();
         let new_support_deck_id = {
             let support_deck_source = support_attack.as_ref().and_then(|attack| {
                 attack
@@ -2152,8 +3155,7 @@ impl Battle {
 
         let new_air_base_assault = {
             let uuid = Uuid::new_v7(ts);
-            data.air_base_assault
-                .take()
+            air_base_assault
                 .and_then(|assult| {
                     AirBaseAssult::new_ret_option(ts, uuid, assult, table, dedup, env_uuid)
                 })
@@ -2161,8 +3163,7 @@ impl Battle {
         };
         let new_carrier_base_assault = {
             let uuid = Uuid::new_v7(ts);
-            data.carrier_base_assault
-                .take()
+            carrier_base_assault
                 .and_then(|assult| {
                     CarrierBaseAssault::new_ret_option(ts, uuid, assult, table, env_uuid)
                 })
@@ -2170,8 +3171,7 @@ impl Battle {
         };
         let new_air_base_air_attacks = {
             let uuid = Uuid::new_v7(ts);
-            data.air_base_air_attacks
-                .take()
+            air_base_air_attacks
                 .and_then(|attacks| {
                     AirBaseAirAttackList::new_ret_option(ts, uuid, attacks, table, dedup, env_uuid)
                 })
@@ -2179,8 +3179,7 @@ impl Battle {
         };
         let new_opening_air_attack = {
             let uuid = Uuid::new_v7(ts);
-            data.opening_air_attack
-                .take()
+            opening_air_attack
                 .and_then(|attack| {
                     OpeningAirAttackList::new_ret_option(ts, uuid, attack, table, env_uuid)
                 })
@@ -2188,7 +3187,12 @@ impl Battle {
         };
 
         let (support_hourai_data, support_airattack_data) = match support_attack {
-            Some(attack) => (attack.support_hourai, attack.support_airatack),
+            Some(attack) => {
+                unpack_interface!(attack => kc_api_interface::battle::SupportAttack {
+                    use: [support_hourai, support_airatack],
+                });
+                (support_hourai, support_airatack)
+            }
             None => (None, None),
         };
         let new_support_hourai = {
@@ -2208,7 +3212,12 @@ impl Battle {
 
         #[cfg(schema_since = "0.6.0")]
         let (night_support_hourai_data, night_support_airattack_data) = match night_support_attack {
-            Some(attack) => (attack.hourai, attack.airatack),
+            Some(attack) => {
+                unpack_interface!(attack => kc_api_interface::battle::NightSupportAttack {
+                    use: [hourai, airatack],
+                });
+                (hourai, airatack)
+            }
             None => (None, None),
         };
         #[cfg(schema_since = "0.6.0")]
@@ -2237,29 +3246,25 @@ impl Battle {
 
         let new_opening_taisen = {
             let uuid = Uuid::new_v7(ts);
-            data.opening_taisen
-                .take()
+            opening_taisen
                 .map(|taisen| OpeningTaisenList::new_ret_option(ts, uuid, taisen, table, env_uuid))
                 .map(|_| uuid)
         };
         let new_opening_raigeki = {
             let uuid = Uuid::new_v7(ts);
-            data.opening_raigeki
-                .take()
+            opening_raigeki
                 .map(|raigeki| OpeningRaigeki::new_ret_option(ts, uuid, raigeki, table, env_uuid))
                 .map(|_| uuid)
         };
         let new_hougeki = {
             let uuid = Uuid::new_v7(ts);
-            data.hougeki
-                .take()
+            hougeki
                 .and_then(|hougeki| HougekiList::new_ret_option(ts, uuid, hougeki, table, env_uuid))
                 .map(|()| uuid)
         };
         let new_closing_raigeki = {
             let uuid = Uuid::new_v7(ts);
-            data.closing_raigeki
-                .take()
+            closing_raigeki
                 .map(|raigeki| ClosingRaigeki::new_ret_option(ts, uuid, raigeki, table, env_uuid))
                 .map(|_| uuid)
         };
@@ -2267,7 +3272,13 @@ impl Battle {
             let uuid = Uuid::new_v7(ts);
             friendly_force_attack
                 .and_then(|attack| {
-                    attack.support_hourai.and_then(|hourai| {
+                    unpack_interface!(attack => kc_api_interface::battle::FriendlyForceAttack {
+                        use: [support_hourai],
+                        ignore: [
+                            fleet_info, // persisted via FriendDeck::new_ret_option above
+                        ],
+                    });
+                    support_hourai.and_then(|hourai| {
                         FriendlySupportHouraiList::new_ret_option(ts, uuid, hourai, table, env_uuid)
                     })
                 })
@@ -2278,9 +3289,9 @@ impl Battle {
             MidnightHougekiList::new_ret_option(
                 ts,
                 uuid,
-                data.midnight_hougeki.take(),
-                data.midnight_flare_pos.as_deref(),
-                data.midnight_touchplane.as_deref(),
+                midnight_hougeki,
+                midnight_flare_pos.as_deref(),
+                midnight_touchplane.as_deref(),
                 table,
                 env_uuid,
             )
@@ -2288,68 +3299,70 @@ impl Battle {
         };
 
         #[cfg(schema_since = "0.6.0")]
-        let new_f_nowhps = data.f_nowhps;
+        let new_f_nowhps = f_nowhps;
         #[cfg(schema_until = "0.6.0")]
-        let new_f_nowhps = data
-            .f_nowhps
+        let new_f_nowhps = f_nowhps
             .map(|v| v.into_iter().map(|x| x.unwrap_or(-1)).collect::<Vec<i64>>());
 
         #[cfg(schema_since = "0.6.0")]
-        let new_e_nowhps = data.e_nowhps;
+        let new_e_nowhps = e_nowhps;
         #[cfg(schema_until = "0.6.0")]
-        let new_e_nowhps = data
-            .e_nowhps
+        let new_e_nowhps = e_nowhps
             .map(|v| v.into_iter().map(|x| x.unwrap_or(-1)).collect::<Vec<i64>>());
 
         #[cfg(schema_since = "0.6.0")]
-        let new_midnight_f_nowhps = data.midnight_f_nowhps;
+        let new_midnight_f_nowhps = midnight_f_nowhps;
         #[cfg(schema_until = "0.6.0")]
-        let new_midnight_f_nowhps = data
-            .midnight_f_nowhps
+        let new_midnight_f_nowhps = midnight_f_nowhps
             .map(|v| v.into_iter().map(|x| x.unwrap_or(-1)).collect::<Vec<i64>>());
 
         #[cfg(schema_since = "0.6.0")]
-        let new_midnight_e_nowhps = data.midnight_e_nowhps;
+        let new_midnight_e_nowhps = midnight_e_nowhps;
         #[cfg(schema_until = "0.6.0")]
-        let new_midnight_e_nowhps = data
-            .midnight_e_nowhps
+        let new_midnight_e_nowhps = midnight_e_nowhps
             .map(|v| v.into_iter().map(|x| x.unwrap_or(-1)).collect::<Vec<i64>>());
 
         #[cfg(schema_since = "0.5.0")]
         let new_battle_result = {
             let uuid = Uuid::new_v7(ts);
-            data.battle_result
-                .take()
+            battle_result
                 .and_then(|result| BattleResult::new_ret_option(ts, uuid, result, table, env_uuid))
                 .map(|()| uuid)
         };
+
+        let (f_formation, e_formation, engagement) = unpack_formation(formation.as_deref());
+        #[cfg(schema_until = "0.7.0")]
+        let _ = engagement;
+        let (f_reconnaissance, e_reconnaissance) = unpack_reconnaissance(reconnaissance.as_deref());
 
         let new_data = Self {
             env_uuid,
             uuid,
             index: index as i32,
             battle_order: new_battle_order,
-            timestamp: data.timestamp,
-            midnight_timestamp: data.midnight_timestamp,
-            cell_id: data.cell_id as i32,
+            timestamp,
+            midnight_timestamp,
+            cell_id: cell_id as i32,
             #[cfg(schema_until = "0.5.0")]
             f_deck_id: new_f_deck_id,
             e_deck_id: new_e_deck_id,
             friend_deck_id: new_friend_deck_id,
             support_deck_id: new_support_deck_id,
-            f_formation: data.formation.as_deref().map(|formation| formation[0] as i32),
-            e_formation: data.formation.as_deref().map(|formation| formation[1] as i32),
-            f_total_damages: data.f_total_damages.into_i32(),
-            e_total_damages: data.e_total_damages.into_i32(),
-            friend_total_damages: data.friend_total_damages.into_i32(),
-            midnight_f_total_damages: data.midnight_f_total_damages.into_i32(),
-            midnight_e_total_damages: data.midnight_e_total_damages.into_i32(),
-            f_reconnaissance: data.reconnaissance.as_deref().map(|recon| recon[0] as i32),
-            e_reconnaissance: data.reconnaissance.as_deref().map(|recon| recon[1] as i32),
-            f_escape_idx: data.escape_idx.into_i32(),
-            smoke_type: data.smoke_type.map(|value| value as i32),
-            f_combat_ration: data.combat_ration.into_i32(),
-            balloon_flag: data.balloon_flag.map(|value| value as i32),
+            f_formation,
+            e_formation,
+            #[cfg(schema_since = "0.7.0")]
+            engagement,
+            f_total_damages: f_total_damages.into_i32(),
+            e_total_damages: e_total_damages.into_i32(),
+            friend_total_damages: friend_total_damages.into_i32(),
+            midnight_f_total_damages: midnight_f_total_damages.into_i32(),
+            midnight_e_total_damages: midnight_e_total_damages.into_i32(),
+            f_reconnaissance,
+            e_reconnaissance,
+            f_escape_idx: escape_idx.into_i32(),
+            smoke_type: smoke_type.map(|value| value as i32),
+            f_combat_ration: combat_ration.into_i32(),
+            balloon_flag: balloon_flag.map(|value| value as i32),
             air_base_assault: new_air_base_assault,
             carrier_base_assault: new_carrier_base_assault,
             air_base_air_attacks: new_air_base_air_attacks,

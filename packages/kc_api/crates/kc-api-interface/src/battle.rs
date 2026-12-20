@@ -788,6 +788,9 @@ pub struct MidnightHougeki {
     pub at_eflag: Option<Vec<i64>>,
     pub si_list: Option<Vec<Vec<Option<i64>>>>,
     pub sp_list: Option<Vec<i64>>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub n_mother_list: Option<Vec<i64>>,
     pub protect_flag: Option<Vec<Vec<bool>>>,
     pub f_now_hps: Vec<Vec<i64>>,
     pub e_now_hps: Vec<Vec<i64>>,

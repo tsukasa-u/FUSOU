@@ -952,10 +952,14 @@ pub fn calc_air_damage(
     let e_damages_combined: Option<Vec<f32>> =
         stage3_combined.and_then(|s3| s3.api_edam.as_deref().map(calc_floor));
 
+    // In main.js, stage3 `api_fcl_flag` / `api_ecl_flag` is 0 (normal) or 1 (critical),
+    // and `getHitType` converts it to `flag + 1` (1 = normal, 2 = critical) before
+    // `LayerDamage.show` applies the <=0 / <15 / >=40 screen-display clamping.
     let calc_cl = |damages: Option<&[f32]>, cl_flag: &[i64]| -> Vec<i64> {
+        let hit_types: Vec<i64> = cl_flag.iter().map(|&flag| flag + 1).collect();
         match damages {
-            Some(d) => calc_critical(d, cl_flag),
-            None => calc_critical(&vec![0_f32; cl_flag.len()], cl_flag),
+            Some(d) => calc_critical(d, &hit_types),
+            None => calc_critical(&vec![0_f32; hit_types.len()], &hit_types),
         }
     };
 
@@ -1157,6 +1161,61 @@ impl From<kcapi_common::common_battle::ApiOpeningTaisen> for InterfaceWrapper<Op
     }
 }
 
+/// Aggregates attacker-indexed opening-torpedo hit types onto defender indices,
+/// matching `main.js` `PhaseRaigeki._damageEffect` (`deobfuscated.js` L224964-225015)
+/// where all torpedoes hitting the same defender combine via `max(hit)` before
+/// `LayerDamage.show(defender_damage, hit)`.
+fn aggregate_opening_raigeki_cl_by_defender(
+    target_lists: &[Option<Vec<i64>>],
+    cl_lists: &[Option<Vec<i64>>],
+    defender_count: usize,
+) -> Vec<i64> {
+    let mut defender_cl = vec![0_i64; defender_count];
+    for (atk_idx, targets_opt) in target_lists.iter().enumerate() {
+        let Some(targets) = targets_opt.as_deref() else {
+            continue;
+        };
+        let cls = cl_lists
+            .get(atk_idx)
+            .and_then(|opt| opt.as_deref())
+            .unwrap_or(&[]);
+        for (shot_idx, &target) in targets.iter().enumerate() {
+            let Ok(def_idx) = usize::try_from(target) else {
+                continue;
+            };
+            if def_idx < defender_count {
+                let cl = cls.get(shot_idx).copied().unwrap_or(0);
+                if cl > defender_cl[def_idx] {
+                    defender_cl[def_idx] = cl;
+                }
+            }
+        }
+    }
+    defender_cl
+}
+
+/// Aggregates attacker-indexed closing-torpedo hit types onto defender indices,
+/// matching `main.js` `PhaseRaigeki._damageEffect` (`deobfuscated.js` L224964-225015).
+fn aggregate_closing_raigeki_cl_by_defender(
+    targets: &[i64],
+    cls: &[i64],
+    defender_count: usize,
+) -> Vec<i64> {
+    let mut defender_cl = vec![0_i64; defender_count];
+    for (atk_idx, &target) in targets.iter().enumerate() {
+        let Ok(def_idx) = usize::try_from(target) else {
+            continue;
+        };
+        if def_idx < defender_count {
+            let cl = cls.get(atk_idx).copied().unwrap_or(0);
+            if cl > defender_cl[def_idx] {
+                defender_cl[def_idx] = cl;
+            }
+        }
+    }
+    defender_cl
+}
+
 impl From<kcapi_common::common_battle::ApiOpeningAtack> for InterfaceWrapper<OpeningRaigeki> {
     fn from(opening_raigeki: kcapi_common::common_battle::ApiOpeningAtack) -> Self {
         let f_damages: Vec<f32> = calc_floor(&opening_raigeki.api_fdam);
@@ -1169,22 +1228,20 @@ impl From<kcapi_common::common_battle::ApiOpeningAtack> for InterfaceWrapper<Ope
         let e_damages: Vec<f32> = calc_floor(&opening_raigeki.api_edam);
         let e_protect_flag: Vec<bool> = calc_fleet_protect_flag(&opening_raigeki.api_edam);
 
-        let f_cl_list = calc_critical(
-            &f_damages,
-            &opening_raigeki
-                .api_fcl_list_items
-                .iter()
-                .map(|fcl_list| fcl_list.as_deref().map_or(0, calc_max_critical))
-                .collect::<Vec<i64>>(),
+        // `api_ecl_list_items` / `api_erai_list_items` are enemy attackers targeting friend defenders (`f_damages`),
+        // and `api_fcl_list_items` / `api_frai_list_items` are friend attackers targeting enemy defenders (`e_damages`).
+        let f_raw_cl = aggregate_opening_raigeki_cl_by_defender(
+            &opening_raigeki.api_erai_list_items,
+            &opening_raigeki.api_ecl_list_items,
+            f_damages.len(),
         );
-        let e_cl_list = calc_critical(
-            &e_damages,
-            &opening_raigeki
-                .api_ecl_list_items
-                .iter()
-                .map(|ecl_list| ecl_list.as_deref().map_or(0, calc_max_critical))
-                .collect::<Vec<i64>>(),
+        let e_raw_cl = aggregate_opening_raigeki_cl_by_defender(
+            &opening_raigeki.api_frai_list_items,
+            &opening_raigeki.api_fcl_list_items,
+            e_damages.len(),
         );
+        let f_cl_list = calc_critical(&f_damages, &f_raw_cl);
+        let e_cl_list = calc_critical(&e_damages, &e_raw_cl);
 
         Self(OpeningRaigeki {
             fdam: f_damages,
@@ -1206,15 +1263,28 @@ impl From<kcapi_common::common_battle::ApiOpeningAtack> for InterfaceWrapper<Ope
 impl From<kcapi_common::common_battle::ApiRaigeki> for InterfaceWrapper<ClosingRaigeki> {
     fn from(closing_raigeki: kcapi_common::common_battle::ApiRaigeki) -> Self {
         let f_damages: Vec<f32> = calc_floor(&closing_raigeki.api_fdam);
-        let f_cl = calc_critical(&f_damages, &closing_raigeki.api_fcl);
         // In main.js PhaseRaigeki._damageEffect, torpedoes strike simultaneously and
         // `showShieldAtBanner` only renders on flagship index 0 based on `hasShield_f()`
         // (`api_fdam`) / `hasShield_e()` (`api_edam`). Broadcast fleet-wide so DB and UI
         // match screen observability without leaking which individual ship protected.
         let f_protect_flag: Vec<bool> = calc_fleet_protect_flag(&closing_raigeki.api_fdam);
         let e_damages: Vec<f32> = calc_floor(&closing_raigeki.api_edam);
-        let e_cl = calc_critical(&e_damages, &closing_raigeki.api_ecl);
         let e_protect_flag: Vec<bool> = calc_fleet_protect_flag(&closing_raigeki.api_edam);
+
+        // `api_ecl` / `api_erai` are enemy attackers targeting friend defenders (`f_damages`),
+        // and `api_fcl` / `api_frai` are friend attackers targeting enemy defenders (`e_damages`).
+        let f_raw_cl = aggregate_closing_raigeki_cl_by_defender(
+            &closing_raigeki.api_erai,
+            &closing_raigeki.api_ecl,
+            f_damages.len(),
+        );
+        let e_raw_cl = aggregate_closing_raigeki_cl_by_defender(
+            &closing_raigeki.api_frai,
+            &closing_raigeki.api_fcl,
+            e_damages.len(),
+        );
+        let f_cl = calc_critical(&f_damages, &f_raw_cl);
+        let e_cl = calc_critical(&e_damages, &e_raw_cl);
 
         let f_now_hps: Vec<i64> = vec![0; f_damages.len()];
         let e_now_hps: Vec<i64> = vec![0; e_damages.len()];
@@ -1476,6 +1546,7 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
             at_eflag: hougeki.api_at_eflag,
             si_list,
             sp_list: hougeki.api_sp_list,
+            n_mother_list: hougeki.api_n_mother_list,
             protect_flag,
             f_now_hps,
             e_now_hps,
@@ -2606,14 +2677,27 @@ impl From<kcapi_main::api_req_sortie::airbattle::ApiData> for InterfaceWrapper<B
 //     }
 // }
 
+/// Maps raw API `(damage, hit_type)` to the screen-displayed hit type,
+/// matching `main.js` `LayerDamage.show` verbatim:
+/// - `damage <= 0` -> `0` (`"MISS"` texture; groups MISS and 0-damage)
+/// - `damage >= 40` -> `2` (forced CRITICAL display)
+/// - `0 < damage < 15 && cl == 2` -> `1` (CRITICAL suppressed to normal display)
+/// - otherwise -> `cl` (15..=39 preserves true normal/critical)
 fn calc_critical(damages: &[f32], cl_list: &[i64]) -> Vec<i64> {
     cl_list
         .iter()
         .enumerate()
-        .map(|(idx, cl)| match damages[idx] {
-            n if n < 15_f32 => 1,
-            n if n >= 40_f32 => 2,
-            _ => *cl,
+        .map(|(idx, &cl)| {
+            let dmg = damages.get(idx).copied().unwrap_or(0.0).floor();
+            if dmg <= 0.0 {
+                0
+            } else if dmg >= 40.0 {
+                2
+            } else if dmg < 15.0 && cl == 2 {
+                1
+            } else {
+                cl
+            }
         })
         .collect()
 }
@@ -2638,10 +2722,6 @@ fn calc_si_list(si_list: &[Option<DuoType<i64, String>>]) -> Vec<Option<i64>> {
 
 fn calc_protect_flag(damages: &[f32]) -> Vec<bool> {
     damages.iter().copied().map(has_fractional_part).collect()
-}
-
-fn calc_max_critical(cl_list: &[i64]) -> i64 {
-    cl_list.iter().max().copied().unwrap_or(0)
 }
 
 fn remove_m1<T>(vec: &[T], df_list: &[i64]) -> Vec<T>
@@ -2827,5 +2907,92 @@ mod protect_flag_tests {
                 false, false, false, false, false, false,
             ]
         );
+    }
+
+    #[test]
+    fn calc_critical_matches_main_js_layer_damage_show() {
+        // <= 0.0 -> 0 (MISS and 0-damage unified as 0 regardless of raw cl)
+        assert_eq!(
+            calc_critical(&[0.0, 0.0, 0.0, -1.0], &[0, 1, 2, 2]),
+            vec![0, 0, 0, 0]
+        );
+        // 1..=14 -> cl==2 suppressed to 1, cl==1 stays 1
+        assert_eq!(
+            calc_critical(&[1.0, 14.0, 14.0], &[1, 1, 2]),
+            vec![1, 1, 1]
+        );
+        // 15..=39 -> unambiguous window preserves true cl
+        assert_eq!(
+            calc_critical(&[15.0, 15.0, 39.0, 39.0], &[1, 2, 1, 2]),
+            vec![1, 2, 1, 2]
+        );
+        // >= 40 -> forced critical display (2)
+        assert_eq!(
+            calc_critical(&[40.0, 40.0, 120.0], &[1, 2, 1]),
+            vec![2, 2, 2]
+        );
+    }
+
+    #[test]
+    fn air_stage3_cl_flag_shifts_by_one_before_layer_damage_clamping() {
+        let stage3: kcapi_common::common_air::ApiStage3 = serde_json::from_value(json!({
+            "api_frai_flag": [0, 0, 0, 0, 0],
+            "api_erai_flag": [0, 0, 0, 0, 0],
+            "api_fbak_flag": [1, 1, 1, 1, 1],
+            "api_ebak_flag": [1, 1, 1, 1, 1],
+            // stage3 flags are 0 (normal) / 1 (crit)
+            "api_fcl_flag": [0, 1, 0, 1, 0],
+            "api_ecl_flag": [1, 0, 1, 0, 1],
+            "api_fdam": [0.0, 10.0, 25.0, 25.0, 45.0],
+            "api_edam": [0.0, 12.0, 20.0, 30.0, 50.0]
+        }))
+        .unwrap();
+
+        let (f_dmg, e_dmg) = calc_air_damage(None, None, None, Some(&stage3), None);
+        // f_dam: 0->0(MISS), 10(crit)->1, 25(norm)->1, 25(crit)->2, 45(norm)->2
+        assert_eq!(f_dmg.cl, Some(vec![0, 1, 1, 2, 2]));
+        // e_dam: 0->0(MISS), 12(norm)->1, 20(crit)->2, 30(norm)->1, 50(crit)->2
+        assert_eq!(e_dmg.cl, Some(vec![0, 1, 2, 1, 2]));
+    }
+
+    #[test]
+    fn raigeki_aggregates_attacker_cl_onto_defender_side_matching_main_js() {
+        // ClosingRaigeki:
+        // - Friend attacker 1 hits enemy defender 3 (dmg 25.0, cl 2 -> e_cl[3] == 2)
+        // - Friend attacker 2 hits enemy defender 3 (dmg 0.0, cl 0) -> max stays 2
+        // - Enemy attacker 0 hits friend defender 2 (dmg 22.1, cl 1 -> f_cl[2] == 1)
+        // - Friend attacker 0 does not fire and takes 0 dmg -> f_cl[0] == 0
+        let closing: kcapi_common::common_battle::ApiRaigeki = serde_json::from_value(json!({
+            "api_frai": [-1, 3, 3, -1, -1, -1],
+            "api_erai": [2, -1, -1, -1, -1, -1],
+            "api_fdam": [0.0, 0.0, 22.1, 0.0, 0.0, 0.0],
+            "api_edam": [0.0, 0.0, 0.0, 25.0, 0.0, 0.0],
+            "api_fydam": [0.0, 25.0, 0.0, 0.0, 0.0, 0.0],
+            "api_eydam": [22.1, 0.0, 0.0, 0.0, 0.0, 0.0],
+            "api_fcl": [0, 2, 0, 0, 0, 0],
+            "api_ecl": [1, 0, 0, 0, 0, 0]
+        }))
+        .unwrap();
+        let converted_closing: ClosingRaigeki = InterfaceWrapper::from(closing).unwrap();
+        assert_eq!(converted_closing.fcl, vec![0, 0, 1, 0, 0, 0]);
+        assert_eq!(converted_closing.ecl, vec![0, 0, 0, 2, 0, 0]);
+
+        // OpeningRaigeki with asymmetric side sizes (8 friend slots vs 6 enemy slots):
+        // - Friend attacker 0 fires two torpedoes hitting enemy defender 1 (cl 1 and cl 2) -> total dmg 28.0 -> e_cl[1] == 2
+        // - Enemy attacker 0 hits friend defender 5 for 12.0 (raw cl 2 suppressed to 1 because < 15)
+        let opening: kcapi_common::common_battle::ApiOpeningAtack = serde_json::from_value(json!({
+            "api_frai_list_items": [[1, 1], null, null, null, null, null, null, null],
+            "api_fcl_list_items": [[1, 2], null, null, null, null, null, null, null],
+            "api_fydam_list_items": [[13.0, 15.0], null, null, null, null, null, null, null],
+            "api_erai_list_items": [[5], null, null, null, null, null],
+            "api_ecl_list_items": [[2], null, null, null, null, null],
+            "api_eydam_list_items": [[12.0], null, null, null, null, null],
+            "api_fdam": [0.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0],
+            "api_edam": [0.0, 28.0, 0.0, 0.0, 0.0, 0.0]
+        }))
+        .unwrap();
+        let converted_opening: OpeningRaigeki = InterfaceWrapper::from(opening).unwrap();
+        assert_eq!(converted_opening.fcl_list, vec![0, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!(converted_opening.ecl_list, vec![0, 2, 0, 0, 0, 0]);
     }
 }

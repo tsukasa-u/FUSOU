@@ -51,6 +51,7 @@ const SCHEMA_NAMES: Readonly<Record<string, string>> = {
   mst_use_item: "MstUseItem",
   mst_use_items: "MstUseItem",
   night_support_airattack: "NightSupportAirattack",
+  night_support_hourai: "NightSupportHourai",
   opening_airattack: "OpeningAirAttack",
   opening_airattack_list: "OpeningAirAttackList",
   opening_raigeki: "OpeningRaigeki",

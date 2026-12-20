@@ -122,8 +122,9 @@ def define_core_relationships(graph: JoinGraph) -> None:
     # OwnSlotitem -> SlotItemMaster
     graph.add(Tables.OwnSlotitem.TABLE, Tables.OwnSlotitem.MST_SLOTITEM_ID, Tables.SlotItemMaster.TABLE, Tables.SlotItemMaster.ID)
     
-    # EnemySlotitem -> SlotItemMaster
-    graph.add(Tables.EnemySlotitem.TABLE, Tables.EnemySlotitem.MST_SLOTITEM_ID, Tables.SlotItemMaster.TABLE, Tables.SlotItemMaster.ID)
+    # EnemySlotitem -> SlotItemMaster (only present in legacy schemas <= v0.6.1; v0.7.0+ exposes screen-only icon_type)
+    if hasattr(Tables.EnemySlotitem, "MST_SLOTITEM_ID"):
+        graph.add(Tables.EnemySlotitem.TABLE, Tables.EnemySlotitem.MST_SLOTITEM_ID, Tables.SlotItemMaster.TABLE, Tables.SlotItemMaster.ID)
     
     # FriendSlotitem -> SlotItemMaster
     graph.add(Tables.FriendSlotitem.TABLE, Tables.FriendSlotitem.MST_SLOTITEM_ID, Tables.SlotItemMaster.TABLE, Tables.SlotItemMaster.ID)
@@ -179,6 +180,14 @@ def define_core_relationships(graph: JoinGraph) -> None:
     
     # Battle -> SupportAirattack
     graph.add(Tables.Battle.TABLE, Tables.Battle.SUPPORT_AIRATTACK, Tables.SupportAirattack.TABLE, Tables.SupportAirattack.UUID)
+
+    # Battle -> NightSupportHourai (v0.7.0+)
+    if hasattr(Tables, "NightSupportHourai"):
+        graph.add(Tables.Battle.TABLE, Tables.Battle.NIGHT_SUPPORT_HOURAI, Tables.NightSupportHourai.TABLE, Tables.NightSupportHourai.UUID)
+
+    # Battle -> NightSupportAirattack (v0.7.0+)
+    if hasattr(Tables, "NightSupportAirattack"):
+        graph.add(Tables.Battle.TABLE, Tables.Battle.NIGHT_SUPPORT_AIRATTACK, Tables.NightSupportAirattack.TABLE, Tables.NightSupportAirattack.UUID)
     
     # Battle -> FriendlySupportHouraiList
     graph.add(Tables.Battle.TABLE, Tables.Battle.FRIENDLY_FORCE_ATTACK, Tables.FriendlySupportHouraiList.TABLE, Tables.FriendlySupportHouraiList.UUID)

@@ -1,0 +1,139 @@
+"""Tests for deterministic client-side AA visual effect derivation helpers."""
+
+import pandas as pd
+
+import fusou_datasets as fd
+from fusou_datasets._visuals import (
+    AA_VISUAL_LABELS,
+    DANMAKU_ELIGIBLE_STYPES,
+    classify_ship_aa_visual_type,
+    derive_aa_visual_effects,
+    resolve_air_damage_aa_banner,
+)
+
+
+def _item(mst_id: int, equip_type: int, icon_type: int, tyku: int = 0) -> dict:
+    return {
+        "id": mst_id,
+        "type": [0, 0, equip_type, icon_type, 0],
+        "tyku": tyku,
+    }
+
+
+def test_classify_ship_aa_visual_type_priority_matches_main_js():
+    sanshiki = _item(35, equip_type=18, icon_type=18, tyku=5)
+    funshin_kai2 = _item(274, equip_type=21, icon_type=15, tyku=8)
+    funshin = _item(51, equip_type=21, icon_type=15, tyku=2)
+    high_angle = _item(122, equip_type=1, icon_type=16, tyku=10)
+    aa_gun = _item(39, equip_type=21, icon_type=15, tyku=6)
+    aa_radar = _item(27, equip_type=12, icon_type=11, tyku=2)
+    surface_radar = _item(28, equip_type=12, icon_type=11, tyku=0)
+
+    # Type 6: Type 3 Shell + Funshinhou Kai 2 on eligible ship (BBV=10)
+    assert classify_ship_aa_visual_type(10, [sanshiki, funshin_kai2]) == 6
+    # Type 5: Type 3 Shell + Funshinhou Kai 2 on ineligible ship (BB=9) -> falls back to Type 3 Shell
+    assert classify_ship_aa_visual_type(9, [sanshiki, funshin_kai2]) == 5
+    # Type 5: Type 3 Shell alone
+    assert classify_ship_aa_visual_type(9, [sanshiki, high_angle]) == 5
+    # Type 4: Funshinhou Kai 2 alone on all 6 eligible ship types
+    for stype in DANMAKU_ELIGIBLE_STYPES:
+        assert classify_ship_aa_visual_type(stype, [funshin_kai2]) == 4
+    # Ineligible ship with Funshinhou Kai 2 (equip_type=21) falls through to type 1 (AA machine gun)
+    assert classify_ship_aa_visual_type(2, [funshin_kai2]) == 1
+    # Type 3: 12cm 30-tube Rocket Launcher (mst_id=51) beats high-angle gun
+    assert classify_ship_aa_visual_type(2, [funshin, high_angle]) == 3
+    # Type 2: High-angle gun (icon_type=16) beats AA machine gun
+    assert classify_ship_aa_visual_type(2, [high_angle, aa_gun]) == 2
+    # Type 1: AA machine gun or AA radar (tyku > 0)
+    assert classify_ship_aa_visual_type(2, [aa_gun]) == 1
+    assert classify_ship_aa_visual_type(2, [aa_radar]) == 1
+    # Type 0: Surface radar (tyku == 0) does NOT trigger AA visual
+    assert classify_ship_aa_visual_type(2, [surface_radar]) == 0
+    # Sunk or escaped ships always return 0
+    assert classify_ship_aa_visual_type(10, [sanshiki, funshin_kai2], nowhp=0) == 0
+    assert classify_ship_aa_visual_type(10, [sanshiki, funshin_kai2], escaped=True) == 0
+
+
+def test_resolve_air_damage_aa_banner_matches_main_js():
+    # Type 6: 0 dmg -> danmaku (suppresses MISS); >0 dmg -> sanshiki
+    assert resolve_air_damage_aa_banner(6, 0.0) == {
+        "show_danmaku": True,
+        "show_sanshiki": False,
+        "suppress_miss_text": True,
+    }
+    assert resolve_air_damage_aa_banner(6, 12.1) == {
+        "show_danmaku": False,
+        "show_sanshiki": True,
+        "suppress_miss_text": False,
+    }
+    # Type 5: always sanshiki regardless of damage
+    assert resolve_air_damage_aa_banner(5, 0.0) == {
+        "show_danmaku": False,
+        "show_sanshiki": True,
+        "suppress_miss_text": False,
+    }
+    assert resolve_air_damage_aa_banner(5, 45.0) == {
+        "show_danmaku": False,
+        "show_sanshiki": True,
+        "suppress_miss_text": False,
+    }
+    # Type 4: 0 dmg -> danmaku; >0 dmg -> neither
+    assert resolve_air_damage_aa_banner(4, 0.0) == {
+        "show_danmaku": True,
+        "show_sanshiki": False,
+        "suppress_miss_text": True,
+    }
+    assert resolve_air_damage_aa_banner(4, 5.0) == {
+        "show_danmaku": False,
+        "show_sanshiki": False,
+        "suppress_miss_text": False,
+    }
+    # No enemy planes -> no banner
+    assert resolve_air_damage_aa_banner(6, 0.0, has_enemy_planes=False) == {
+        "show_danmaku": False,
+        "show_sanshiki": False,
+        "suppress_miss_text": False,
+    }
+
+
+def test_derive_aa_visual_effects_dataframe():
+    own_ship_df = pd.DataFrame(
+        [
+            {"uuid": "fleet-1", "index": 0, "ship_id": 553, "slot": "slot-0", "slot_ex": "ex-0", "nowhp": 90},
+            {"uuid": "fleet-1", "index": 1, "ship_id": 150, "slot": "slot-1", "slot_ex": None, "nowhp": 70},
+            {"uuid": "fleet-1", "index": 2, "ship_id": 150, "slot": "slot-2", "slot_ex": None, "nowhp": 0},
+        ]
+    )
+    own_slotitem_df = pd.DataFrame(
+        [
+            {"uuid": "slot-0", "mst_slotitem_id": 35},   # Type 3 Shell
+            {"uuid": "ex-0", "mst_slotitem_id": 274},    # Funshinhou Kai 2 in reinforcement expansion
+            {"uuid": "slot-1", "mst_slotitem_id": 122},  # 10cm High-Angle
+            {"uuid": "slot-2", "mst_slotitem_id": 35},   # Sunk ship
+        ]
+    )
+    mst_ship_df = pd.DataFrame(
+        [
+            {"id": 553, "stype": 10},  # Ise Kai Ni (BBV)
+            {"id": 150, "stype": 2},   # Destroyer
+        ]
+    )
+    mst_slotitem_df = pd.DataFrame(
+        [
+            {"id": 35, "type": [0, 0, 18, 18, 0], "tyku": 5},
+            {"id": 274, "type": [0, 0, 21, 15, 0], "tyku": 8},
+            {"id": 122, "type": [0, 0, 1, 16, 0], "tyku": 10},
+        ]
+    )
+
+    result = fd.derive_aa_visual_effects(
+        own_ship_df, own_slotitem_df, mst_ship_df, mst_slotitem_df
+    )
+    assert list(result["aa_visual_type"]) == [6, 2, 0]
+    assert list(result["aa_visual_label"]) == [
+        AA_VISUAL_LABELS[6],
+        AA_VISUAL_LABELS[2],
+        AA_VISUAL_LABELS[0],
+    ]
+    assert list(result["can_show_danmaku"]) == [True, False, False]
+    assert list(result["can_show_sanshiki"]) == [True, False, False]

@@ -131,6 +131,10 @@ impl<K: Copy + Ord + 'static> From<Vec<(K, Vec<u8>)>> for TableEncode<K> {
 ///
 /// Entry format:
 /// `Variant => field_name: RustType => getter_name => "table_name"`
+/// (or with legacy schema exclusion: `... => skip_schema_until = "X.Y.Z"`).
+///
+/// Unconditional schema skipping is intentionally forbidden so a newly added
+/// table can never be silently omitted from `print_schema` / `fingerprints.json`.
 ///
 /// What is generated from each entry:
 /// - `PortTableEnum` variant (`Copy + Ord` so it works as a `BTreeMap` key)
@@ -149,7 +153,7 @@ macro_rules! define_port_table_schema {
     (
         $(
             $(#[$meta:meta])*
-            $variant:ident => $field:ident : $ty:ty => $getter:ident => $name:literal $(=> $skip:ident)?,
+            $variant:ident => $field:ident : $ty:ty => $getter:ident => $name:literal $(=> skip_schema_until = $skip_until:literal)?,
         )+
     ) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -187,7 +191,7 @@ macro_rules! define_port_table_schema {
                         $(#[$meta])*
                         PortTableEnum::$variant => {
                             $(
-                                let _ = stringify!($skip);
+                                #[cfg(schema_until = $skip_until)]
                                 return None;
                             )?
                             #[allow(unreachable_code)]
@@ -418,9 +422,9 @@ define_port_table_schema! {
     MidnightHougeki => midnight_hougeki: MidnightHougeki => get_table_name => "midnight_hougeki",
     MidnightHougekiList => midnight_hougeki_list: MidnightHougekiList => get_table_name => "midnight_hougeki_list",
     #[cfg(schema_since = "0.5.0")]
-    NightSupportHourai => night_support_hourai: NightSupportHourai => get_table_name => "night_support_hourai" => skip_schema,
+    NightSupportHourai => night_support_hourai: NightSupportHourai => get_table_name => "night_support_hourai" => skip_schema_until = "0.7.0",
     #[cfg(schema_since = "0.5.0")]
-    NightSupportAirattack => night_support_airattack: SupportAirattack => get_night_table_name => "night_support_airattack" => skip_schema,
+    NightSupportAirattack => night_support_airattack: SupportAirattack => get_night_table_name => "night_support_airattack" => skip_schema_until = "0.7.0",
     OpeningAirAttack => opening_airattack: OpeningAirAttack => get_table_name => "opening_airattack",
     OpeningAirAttackList => opening_airattack_list: OpeningAirAttackList => get_table_name => "opening_airattack_list",
     OpeningRaigeki => opening_raigeki: OpeningRaigeki => get_table_name => "opening_raigeki",
@@ -728,6 +732,52 @@ mod schema_invariants {
             assert_eq!(PortTableEnum::from_str(v.table_name()), Ok(v));
         }
         assert!(PortTableEnum::from_str("__not_a_real_table__").is_err());
+    }
+
+    #[test]
+    fn port_table_schema_json_has_no_unexpected_skips() {
+        let skipped: Vec<&'static str> = PortTableEnum::variants()
+            .iter()
+            .copied()
+            .filter(|v| v.get_schema_json().is_none())
+            .map(PortTableEnum::table_name)
+            .collect();
+
+        #[cfg(schema_since = "0.7.0")]
+        {
+            assert!(
+                skipped.is_empty(),
+                "No PortTable variant may skip schema emission in >= 0.7.0, found skipped: {skipped:?}"
+            );
+            assert_eq!(
+                PortTableEnum::all_schemas_json().len(),
+                PortTableEnum::variants().len()
+            );
+        }
+
+        #[cfg(schema_until = "0.7.0")]
+        {
+            const LEGACY_SKIP_ALLOWLIST: &[&str] =
+                &["night_support_hourai", "night_support_airattack"];
+            for name in &skipped {
+                assert!(
+                    LEGACY_SKIP_ALLOWLIST.contains(name),
+                    "Unexpected PortTable variant skipped from schema JSON: {name}"
+                );
+            }
+            assert_eq!(
+                PortTableEnum::all_schemas_json().len() + skipped.len(),
+                PortTableEnum::variants().len()
+            );
+        }
+    }
+
+    #[test]
+    fn get_data_table_all_variants_emit_schema_json() {
+        assert_eq!(
+            GetDataTableEnum::all_schemas_json().len(),
+            GetDataTableEnum::variants().len()
+        );
     }
 
     #[test]

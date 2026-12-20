@@ -15,6 +15,7 @@ use crate::models::battle::DestructionBattle;
 #[cfg(schema_since = "0.5.1")]
 use crate::models::battle::DestructionBattleId;
 use crate::models::env_info::EnvInfoId;
+use crate::models::unpack_interface;
 use crate::dedup::DedupCache;
 use crate::table::PortTable;
 #[cfg(schema_since = "0.6.0")]
@@ -110,24 +111,49 @@ impl Cells {
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        #[cfg_attr(not(schema_since = "0.5.1"), allow(unused_mut))]
-        mut data: kc_api_interface::cells::Cells,
+        data: kc_api_interface::cells::Cells,
         table: &mut PortTable,
         dedup: &mut DedupCache,
         env_uuid: EnvInfoId,
     ) {
+        unpack_interface!(data => kc_api_interface::cells::Cells {
+            use: [
+                maparea_id,
+                mapinfo_no,
+                #[cfg(all(schema_since = "0.5.0", schema_until = "0.5.1"))]
+                cells: cells_map,
+                #[cfg(schema_since = "0.5.1")]
+                cells: mut cells_map,
+                cell_index,
+                #[cfg(schema_since = "0.5.0")]
+                event_map,
+                battles,
+            ],
+            ignore: [
+                bosscell_no, // static map metadata
+                bosscomp,    // per-account clear state
+                deck_id,     // resolved from battle.deck_id
+                cell_labels, // UI display labels
+                cell_data,   // static map graph layout
+                #[cfg(schema_until = "0.5.0")]
+                cells,
+                #[cfg(schema_until = "0.5.0")]
+                event_map,
+            ],
+        });
+
         let new_battle = Uuid::new_v7(ts);
 
         #[cfg(schema_since = "0.5.0")]
-        let deck_id = data.battles.values().find_map(|battle| battle.deck_id);
+        let deck_id = battles.values().find_map(|battle| battle.deck_id);
 
         #[cfg(schema_since = "0.6.0")]
         let new_airbase_id = {
-            let mut battle_indexes = data.battles.keys().copied().collect::<Vec<_>>();
+            let mut battle_indexes = battles.keys().copied().collect::<Vec<_>>();
             battle_indexes.sort_unstable();
 
             let base_no_from_battle = battle_indexes.into_iter().find_map(|battle_index| {
-                let battle = data.battles.get(&battle_index)?;
+                let battle = battles.get(&battle_index)?;
                 battle
                     .air_base_air_attacks
                     .as_ref()
@@ -140,8 +166,8 @@ impl Cells {
             });
 
             #[cfg(schema_since = "0.5.1")]
-            let base_no_from_destruction = data.cell_index.iter().find_map(|cell_no| {
-                let cell = data.cells.get(cell_no)?;
+            let base_no_from_destruction = cell_index.iter().find_map(|cell_no| {
+                let cell = cells_map.get(cell_no)?;
                 let destruction_battle = cell.destruction_battle.as_ref()?;
                 let map_squadron_plane =
                     destruction_battle.air_base_attack.map_squadron_plane.as_ref()?;
@@ -161,12 +187,12 @@ impl Cells {
                 })
         };
 
-        let mut battle_index = Vec::with_capacity(data.battles.len());
+        let mut battle_index = Vec::with_capacity(battles.len());
         #[cfg(schema_since = "0.5.1")]
         let mut battle_index_by_cell_no: HashMap<i64, usize> =
-            HashMap::with_capacity(data.battles.len());
+            HashMap::with_capacity(battles.len());
 
-        for (idx, (battle_key, battle)) in data.battles.into_iter().enumerate() {
+        for (idx, (battle_key, battle)) in battles.into_iter().enumerate() {
             battle_index.push(battle_key as i32);
             #[cfg(schema_since = "0.5.1")]
             battle_index_by_cell_no.insert(battle.cell_id, idx);
@@ -178,8 +204,8 @@ impl Cells {
             let destruction_battle_uuid = Uuid::new_v7(ts);
             let mut has_destruction_battle = false;
 
-            for cell_no in &data.cell_index {
-                let Some(cell) = data.cells.get_mut(cell_no) else {
+            for cell_no in &cell_index {
+                let Some(cell) = cells_map.get_mut(cell_no) else {
                     continue;
                 };
                 let Some(destruction_battle) = cell.destruction_battle.take() else {
@@ -228,15 +254,15 @@ impl Cells {
         };
 
         #[cfg(schema_since = "0.5.0")]
-        let mut happening_counts = Vec::with_capacity(data.cell_index.len());
+        let mut happening_counts = Vec::with_capacity(cell_index.len());
         #[cfg(schema_since = "0.5.0")]
-        let mut happening_mst_ids = Vec::with_capacity(data.cell_index.len());
+        let mut happening_mst_ids = Vec::with_capacity(cell_index.len());
         #[cfg(schema_since = "0.5.0")]
-        let mut happening_dentans = Vec::with_capacity(data.cell_index.len());
+        let mut happening_dentans = Vec::with_capacity(cell_index.len());
         #[cfg(schema_since = "0.5.0")]
-        let mut itemget_ids = Vec::with_capacity(data.cell_index.len());
+        let mut itemget_ids = Vec::with_capacity(cell_index.len());
         #[cfg(schema_since = "0.5.0")]
-        let mut itemget_counts = Vec::with_capacity(data.cell_index.len());
+        let mut itemget_counts = Vec::with_capacity(cell_index.len());
 
         #[cfg(schema_since = "0.5.0")]
         let mut has_happening = false;
@@ -244,14 +270,17 @@ impl Cells {
         let mut has_itemget = false;
 
         #[cfg(schema_since = "0.5.0")]
-        for cell_no in &data.cell_index {
-            let cell = data.cells.get(cell_no);
+        for cell_no in &cell_index {
+            let cell = cells_map.get(cell_no);
 
             if let Some(happening) = cell.and_then(|c| c.happening.as_ref()) {
+                unpack_interface!(happening => kc_api_interface::cells::Happening {
+                    use: [count, mst_id, dentan],
+                });
                 has_happening = true;
-                happening_counts.push(Some(happening.count as i32));
-                happening_mst_ids.push(Some(happening.mst_id as i32));
-                happening_dentans.push(Some(happening.dentan as i32));
+                happening_counts.push(Some(*count as i32));
+                happening_mst_ids.push(Some(*mst_id as i32));
+                happening_dentans.push(Some(*dentan as i32));
             } else {
                 happening_counts.push(None);
                 happening_mst_ids.push(None);
@@ -262,8 +291,21 @@ impl Cells {
                 if !items.is_empty() {
                     has_itemget = true;
                 }
-                itemget_ids.push(items.iter().map(|x| x.id as i32).collect());
-                itemget_counts.push(items.iter().map(|x| x.getcount as i32).collect());
+                let mut ids = Vec::with_capacity(items.len());
+                let mut counts = Vec::with_capacity(items.len());
+                for item in items {
+                    unpack_interface!(item => kc_api_interface::cells::Itemget {
+                        use: [id, getcount],
+                        ignore: [
+                            usemst,  // derivable from master item category
+                            icon_id, // UI icon asset ID
+                        ],
+                    });
+                    ids.push(*id as i32);
+                    counts.push(*getcount as i32);
+                }
+                itemget_ids.push(ids);
+                itemget_counts.push(counts);
             } else {
                 itemget_ids.push(Vec::new());
                 itemget_counts.push(Vec::new());
@@ -271,35 +313,39 @@ impl Cells {
         }
 
         #[cfg(schema_since = "0.5.0")]
-        let event_map_max_maphp = data.event_map.as_ref().map(|x| x.max_maphp as i32);
-        #[cfg(schema_since = "0.5.0")]
-        let event_map_now_maphp = data.event_map.as_ref().map(|x| x.now_maphp as i32);
-        #[cfg(schema_since = "0.5.0")]
-        let event_map_dmg = data.event_map.as_ref().map(|x| x.dmg as i32);
-        #[cfg(schema_since = "0.5.0")]
-        let event_map_gauge_type = data
-            .event_map
-            .as_ref()
-            .and_then(|x| x.gauge_type)
-            .map(|x| x as i32);
-        #[cfg(schema_since = "0.5.0")]
-        let event_map_gauge_num = data
-            .event_map
-            .as_ref()
-            .and_then(|x| x.gauge_num)
-            .map(|x| x as i32);
-        #[cfg(schema_since = "0.5.0")]
-        let event_map_state = data
-            .event_map
-            .as_ref()
-            .and_then(|x| x.state)
-            .map(|x| x as i32);
-        #[cfg(schema_since = "0.5.0")]
-        let event_map_selected_rank = data
-            .event_map
-            .as_ref()
-            .and_then(|x| x.selected_rank)
-            .map(|x| x as i32);
+        let (
+            event_map_max_maphp,
+            event_map_now_maphp,
+            event_map_dmg,
+            event_map_gauge_type,
+            event_map_gauge_num,
+            event_map_state,
+            event_map_selected_rank,
+        ) = match event_map {
+            Some(ev) => {
+                unpack_interface!(ev => kc_api_interface::cells::Eventmap {
+                    use: [
+                        max_maphp,
+                        now_maphp,
+                        dmg,
+                        gauge_type,
+                        gauge_num,
+                        state,
+                        selected_rank,
+                    ],
+                });
+                (
+                    Some(max_maphp as i32),
+                    Some(now_maphp as i32),
+                    Some(dmg as i32),
+                    gauge_type.map(|x| x as i32),
+                    gauge_num.map(|x| x as i32),
+                    state.map(|x| x as i32),
+                    selected_rank.map(|x| x as i32),
+                )
+            }
+            None => (None, None, None, None, None, None, None),
+        };
 
         #[cfg(schema_since = "0.6.1")]
         let new_support_deck_ids = {
@@ -347,13 +393,9 @@ impl Cells {
         let new_data = Self {
             env_uuid,
             uuid,
-            maparea_id: data.maparea_id as i32,
-            mapinfo_no: data.mapinfo_no as i32,
-            cell_index: data
-                .cell_index
-                .iter()
-                .map(|&index| index as i32)
-                .collect(),
+            maparea_id: maparea_id as i32,
+            mapinfo_no: mapinfo_no as i32,
+            cell_index: cell_index.iter().map(|&index| index as i32).collect(),
             battle_index,
             battles: new_battle,
             #[cfg(schema_since = "0.6.0")]
