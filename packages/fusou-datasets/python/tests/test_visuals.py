@@ -137,3 +137,84 @@ def test_derive_aa_visual_effects_dataframe():
     ]
     assert list(result["can_show_danmaku"]) == [True, False, False]
     assert list(result["can_show_sanshiki"]) == [True, False, False]
+
+
+def _seed_own_ship_cache(tmp_path, monkeypatch, *, include_deps: bool = True, split: str = "train"):
+    from fusou_datasets._cache import _save_to_cache
+
+    monkeypatch.setitem(fd._config, "cache_dir", str(tmp_path))
+    monkeypatch.setitem(fd._config, "table_version", "0.7.0")
+    monkeypatch.setitem(fd._config, "period_tag", "2026-12")
+
+    own_ship_df = pd.DataFrame(
+        [
+            {"uuid": "fleet-1", "index": 0, "ship_id": 553, "slot": "slot-0", "slot_ex": "ex-0", "nowhp": 90},
+            {"uuid": "fleet-1", "index": 1, "ship_id": 150, "slot": "slot-1", "slot_ex": None, "nowhp": 70},
+        ]
+    )
+    _save_to_cache("own_ship", "2026-12", "0.7.0", own_ship_df, [{"id": "s1"}], split=split)
+
+    if include_deps:
+        own_slot_df = pd.DataFrame(
+            [
+                {"uuid": "slot-0", "mst_slotitem_id": 35},
+                {"uuid": "ex-0", "mst_slotitem_id": 274},
+                {"uuid": "slot-1", "mst_slotitem_id": 122},
+            ]
+        )
+        _save_to_cache("own_slotitem", "2026-12", "0.7.0", own_slot_df, [{"id": "sl1"}], split=split)
+
+        master_dir = tmp_path / "master" / "0.7.0" / "2026-12"
+        master_dir.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame([{"id": 553, "stype": 10}, {"id": 150, "stype": 2}]).to_parquet(
+            master_dir / "mst_ships.parquet", index=False
+        )
+        pd.DataFrame(
+            [
+                {"id": 35, "type": [0, 0, 18, 18, 0], "tyku": 5},
+                {"id": 274, "type": [0, 0, 21, 15, 0], "tyku": 8},
+                {"id": 122, "type": [0, 0, 1, 16, 0], "tyku": 10},
+            ]
+        ).to_parquet(master_dir / "mst_slot_items.parquet", index=False)
+
+
+def test_load_own_ship_auto_attaches_aa_visuals_from_cache(tmp_path, monkeypatch):
+    _seed_own_ship_cache(tmp_path, monkeypatch, include_deps=True, split="train")
+
+    df = fd.load("own_ship", offline=True, split="train")
+    assert list(df["aa_visual_type"]) == [6, 2]
+    assert list(df["aa_visual_label"]) == [
+        AA_VISUAL_LABELS[6],
+        AA_VISUAL_LABELS[2],
+    ]
+    assert list(df["can_show_danmaku"]) == [True, False]
+    assert list(df["can_show_sanshiki"]) == [True, False]
+
+
+def test_load_own_ship_opt_out_skips_aa_visuals(tmp_path, monkeypatch):
+    _seed_own_ship_cache(tmp_path, monkeypatch, include_deps=False, split="train")
+
+    df = fd.load("own_ship", offline=True, split="train", include_aa_visuals=False)
+    assert "aa_visual_type" not in df.columns
+    assert len(df) == 2
+
+
+def test_load_own_ship_missing_deps_warns_and_returns_base_df(tmp_path, monkeypatch):
+    import pytest
+
+    _seed_own_ship_cache(tmp_path, monkeypatch, include_deps=False, split="train")
+
+    with pytest.warns(UserWarning, match="Could not auto-attach AA visual columns"):
+        df = fd.load("own_ship", offline=True, split="train")
+    assert "aa_visual_type" not in df.columns
+    assert list(df["ship_id"]) == [553, 150]
+
+
+def test_verification_dataset_own_ship_auto_attaches_aa_visuals(tmp_path, monkeypatch):
+    _seed_own_ship_cache(tmp_path, monkeypatch, include_deps=True, split="validation")
+
+    ds = fd.VerificationDataset("own_ship", split="validation", offline=True)
+    df = ds.filter(aa_visual_type=6).to_dataframe()
+    assert len(df) == 1
+    assert df["ship_id"].iloc[0] == 553
+    assert bool(df["can_show_danmaku"].iloc[0]) is True

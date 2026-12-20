@@ -27,6 +27,8 @@ Fusou Datasets SDK v{__version__} - Quick Guide
    df_train = fd.load("cells", split="train")
    df_val   = fd.load("cells", split="validation")
    df_local = fd.load("cells", offline=True)
+   # Note: fd.load("own_ship") automatically appends AA visual columns
+   # (aa_visual_type, aa_visual_label, can_show_danmaku, can_show_sanshiki).
 
 3. Equipment Synergy & Ship Growth:
    synergy = fd.load_synergy(period_tag="latest")
@@ -130,8 +132,10 @@ from ._synergy import (
 from ._query_builder import DatasetQuery
 from ._verification import VerificationDataset
 from ._visuals import (
+    AA_VISUAL_COLUMNS,
     AA_VISUAL_LABELS,
     DANMAKU_ELIGIBLE_STYPES,
+    attach_aa_visual_effects,
     classify_ship_aa_visual_type,
     derive_aa_visual_effects,
     resolve_air_damage_aa_banner,
@@ -172,8 +176,10 @@ __all__ = [
     # Fluent Query & Verification
     "DatasetQuery",
     "VerificationDataset",
+    "AA_VISUAL_COLUMNS",
     "AA_VISUAL_LABELS",
     "DANMAKU_ELIGIBLE_STYPES",
+    "attach_aa_visual_effects",
     "classify_ship_aa_visual_type",
     "derive_aa_visual_effects",
     "resolve_air_damage_aa_banner",

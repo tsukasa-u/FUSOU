@@ -221,6 +221,91 @@ def list_period_tags(_retry: bool = True) -> Dict[str, Any]:
     return {}
 
 
+def _maybe_attach_own_ship_aa_visuals(
+    df: pd.DataFrame,
+    *,
+    table: str,
+    include_aa_visuals: bool,
+    period_tag: str,
+    limit: int,
+    show_progress: bool,
+    force_download: bool,
+    offline: bool,
+    scope: str,
+    split: SplitLiteral,
+    table_version: Optional[str],
+) -> pd.DataFrame:
+    """
+    Auto-enrich ``own_ship`` DataFrames with deterministic client-side AA visual
+    effect columns (``aa_visual_type``, ``aa_visual_label``, ``can_show_danmaku``,
+    ``can_show_sanshiki``). Falls back gracefully with a warning if auxiliary
+    tables (``own_slotitem``, ``mst_ships``, ``mst_slot_items``) are unavailable.
+    """
+    if table != "own_ship" or not include_aa_visuals:
+        return df
+    if "aa_visual_type" in df.columns:
+        return df
+
+    from ._visuals import attach_aa_visual_effects
+
+    if df.empty:
+        return attach_aa_visual_effects(
+            df, pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+        )
+
+    import warnings
+    from ._master import load_master
+
+    master_period = "latest" if period_tag == "all" else period_tag
+
+    def _load_master_with_fallback(master_table: str) -> pd.DataFrame:
+        try:
+            return load_master(
+                master_table,
+                period_tag=master_period,
+                table_version=table_version,
+                offline=offline,
+                force_download=force_download,
+            )
+        except DatasetNotFoundError:
+            if table_version is not None:
+                return load_master(
+                    master_table,
+                    period_tag=master_period,
+                    table_version=None,
+                    offline=offline,
+                    force_download=force_download,
+                )
+            raise
+
+    try:
+        own_slotitem_df = load(
+            "own_slotitem",
+            period_tag=period_tag,
+            limit=limit,
+            show_progress=show_progress,
+            force_download=force_download,
+            offline=offline,
+            scope=scope,
+            split=split,
+            table_version=table_version,
+            include_aa_visuals=False,
+        )
+        mst_ship_df = _load_master_with_fallback("mst_ships")
+        mst_slotitem_df = _load_master_with_fallback("mst_slot_items")
+        return attach_aa_visual_effects(df, own_slotitem_df, mst_ship_df, mst_slotitem_df)
+    except Exception as exc:
+        warnings.warn(
+            f"Could not auto-attach AA visual columns to 'own_ship' ({exc}). "
+            "Returning base 'own_ship' columns only. Ensure 'own_slotitem', "
+            "'mst_ships', and 'mst_slot_items' are available, or pass "
+            "include_aa_visuals=False to disable automatic enrichment.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return df
+
+
 def load(
     table: TableInput,
     period_tag: Optional[str] = None,
@@ -230,7 +315,8 @@ def load(
     offline: bool = False,
     scope: str = "all",
     split: SplitLiteral = "train",
-    table_version: Optional[str] = None
+    table_version: Optional[str] = None,
+    include_aa_visuals: bool = True,
 ) -> pd.DataFrame:
     if period_tag is None:
         period_tag = _config.get("period_tag", "latest")
@@ -247,13 +333,32 @@ def load(
         force_download: Force re-download even if cached
         offline: Use cached data without server validation
         scope: "all" (all users' data, default) or "own" (your uploads only)
-        table_version: Table version to load (e.g., "0.4")
+        table_version: Table version to load (e.g., "0.7.0")
+        include_aa_visuals: When True (default) and loading ``own_ship``,
+            automatically appends deterministic client-side AA visual effect
+            columns (``aa_visual_type``, ``aa_visual_label``,
+            ``can_show_danmaku``, ``can_show_sanshiki``).
         
     Returns:
         pd.DataFrame: Combined data from all matching files
     """
     table = resolve_table_name(table)
     cache_dir = _config.get("cache_dir")
+
+    def _finalize(df: pd.DataFrame, effective_version: Optional[str]) -> pd.DataFrame:
+        return _maybe_attach_own_ship_aa_visuals(
+            df,
+            table=table,
+            include_aa_visuals=include_aa_visuals,
+            period_tag=period_tag,
+            limit=limit,
+            show_progress=show_progress,
+            force_download=force_download,
+            offline=offline,
+            scope=scope,
+            split=split,
+            table_version=effective_version,
+        )
     
     if scope not in ("own", "all"):
         raise ValueError(f"scope must be 'own' or 'all', got '{scope}'")
@@ -275,7 +380,7 @@ def load(
         if cache_path and data_path and manifest_path and data_path.exists() and manifest_path.exists():
             if offline:
                 print(f"[Cache] Loading {table} from cache (offline)", file=sys.stderr)
-                return pd.read_parquet(data_path)
+                return _finalize(pd.read_parquet(data_path), table_version or resolved_cache_version)
             
             try:
                 url = f"/data/{table}?period_tag={period_tag}&limit={limit}&scope={scope}&split={split}"
@@ -305,7 +410,7 @@ def load(
                     
                     if manifest.get("hash") == current_hash:
                         print(f"[Cache] Loading {table} from cache (valid)", file=sys.stderr)
-                        return pd.read_parquet(data_path)
+                        return _finalize(pd.read_parquet(data_path), detected_version or table_version or resolved_cache_version)
                     else:
                         prev_sigs = manifest.get("file_signatures")
                         curr_sigs = _compute_file_signatures(files)
@@ -336,12 +441,12 @@ def load(
                                 else:
                                     df = _sort_combined_dataframe(pd.concat([cached_df, delta_df], ignore_index=True))
                                 _save_to_cache(table, period_tag, target_version, df, files, split=split)
-                                return df
+                                return _finalize(df, target_version)
 
                         print(f"[Cache] Data updated, re-downloading {table}", file=sys.stderr)
                         df = _download_files(files, table, show_progress)
                         _save_to_cache(table, period_tag, target_version, df, files, split=split)
-                        return df
+                        return _finalize(df, target_version)
             except Exception as e:
                 print(f"[Cache] Validation failed, re-downloading: {e}", file=sys.stderr)
         elif offline:
@@ -385,8 +490,9 @@ def load(
                 files = _filter_files_by_version(files, detected_version)
         
         df = _download_files(files, table, show_progress)
-        _save_to_cache(table, period_tag, detected_version or table_version or "unknown", df, files, split=split)
-        return df
+        effective_version = detected_version or table_version or "unknown"
+        _save_to_cache(table, period_tag, effective_version, df, files, split=split)
+        return _finalize(df, detected_version or table_version)
     else:
         _raise_api_error(resp, f"Failed to load table '{table}'")
     return pd.DataFrame()

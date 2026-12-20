@@ -34,6 +34,13 @@ AA_GUN_EQUIP_TYPE = 21        # EquipType._21_TAIKU_KIJU (api_type[2])
 HIGH_ANGLE_ICON_TYPE = 16     # High-angle gun icon (api_type[3])
 RADAR_ICON_TYPE = 11          # Radar icon (api_type[3])
 
+AA_VISUAL_COLUMNS: tuple[str, ...] = (
+    "aa_visual_type",
+    "aa_visual_label",
+    "can_show_danmaku",
+    "can_show_sanshiki",
+)
+
 AA_VISUAL_LABELS: Dict[int, str] = {
     0: "none",
     1: "aa_gun_or_radar",
@@ -317,3 +324,35 @@ def derive_aa_visual_effects(
             "can_show_sanshiki",
         ],
     )
+
+
+def attach_aa_visual_effects(
+    own_ship_df: pd.DataFrame,
+    own_slotitem_df: pd.DataFrame,
+    mst_ship_df: pd.DataFrame,
+    mst_slotitem_df: pd.DataFrame,
+    *,
+    escaped_ship_indices: Optional[Sequence[int]] = None,
+) -> pd.DataFrame:
+    """
+    Return a copy of ``own_ship_df`` enriched with ``aa_visual_type``,
+    ``aa_visual_label``, ``can_show_danmaku``, and ``can_show_sanshiki``.
+    """
+    enriched = own_ship_df.copy()
+    if own_ship_df.empty:
+        enriched["aa_visual_type"] = pd.Series(dtype="int64")
+        enriched["aa_visual_label"] = pd.Series(dtype="object")
+        enriched["can_show_danmaku"] = pd.Series(dtype="bool")
+        enriched["can_show_sanshiki"] = pd.Series(dtype="bool")
+        return enriched
+
+    derived = derive_aa_visual_effects(
+        own_ship_df,
+        own_slotitem_df,
+        mst_ship_df,
+        mst_slotitem_df,
+        escaped_ship_indices=escaped_ship_indices,
+    )
+    for col in AA_VISUAL_COLUMNS:
+        enriched[col] = derived[col].to_numpy()
+    return enriched

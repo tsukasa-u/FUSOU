@@ -1010,7 +1010,7 @@ $$
 > **検証上の重要な注意点（`showDanmaku` と `showSanshiki` の誤解釈防止）**:
 > - `TaskAirWarAntiAircraft`（L229553–229560）と `TaskAirWarDamageNumber`（L229979–229984）は、敵機が飛来した（`plane_from_e.length > 0`）すべての航空戦で `floor(stage3_f.getDamage(ship.index)) <= 0` を判定している。そのため **`type 4 / 6` の艦は、敵航空攻撃のターゲットにされなかった場合や通常回避した場合でも `showDanmaku` が表示され `"MISS"` 表示が抑止される**。噴進弾幕の実際の無効化率を検証する際は、必ず対象艦の `f_rai_flag == 1 || f_bak_flag == 1`（被タゲ）と併せて集計する必要がある。
 > - `type 5` の `showSanshiki` は撃墜成功の有無と無関係に必ず表示される純粋な装飾演出である。
-> - これらは `own_ship`・`own_slotitem`・`mst_ships`・`mst_slot_items` と Stage 3 ダメージから完全に再構成できるため、FUSOU では Avro スキーマを冗長化せず **`fusou_datasets.derive_aa_visual_effects` / `resolve_air_damage_aa_banner` ヘルパー関数** として提供する。
+> - これらは `own_ship`・`own_slotitem`・`mst_ships`・`mst_slot_items` と Stage 3 ダメージから完全に再構成できるため、FUSOU では Avro スキーマを冗長化せず、`fusou_datasets.load("own_ship")`（および `VerificationDataset("own_ship")`）実行時に **`aa_visual_type` / `aa_visual_label` / `can_show_danmaku` / `can_show_sanshiki` の 4 カラムをデフォルトで自動付与**する（不要時は `include_aa_visuals=False` で無効化可能。個別呼び出し用に `derive_aa_visual_effects` / `resolve_air_damage_aa_banner` も提供）。
 
 #### 4. 反跳爆撃（`api_f/e_sp_list` → `f_sp` / `e_sp`, `BOUNCE_BOM`）
 

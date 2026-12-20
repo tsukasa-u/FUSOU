@@ -40,7 +40,8 @@ class VerificationDataset:
         table_version: Optional[str] = None,
         scope: str = "all",
         split: str = "validation",
-        offline: bool = False
+        offline: bool = False,
+        include_aa_visuals: bool = True,
     ):
         # Disambiguate if first argument is a table name or period_tag
         if table_or_period_tag and (
@@ -61,6 +62,7 @@ class VerificationDataset:
         self.scope = scope
         self.split = split
         self.offline = offline
+        self.include_aa_visuals = include_aa_visuals
         self._cached_dfs: Dict[str, pd.DataFrame] = {}
         self._delegate_query: Optional[DatasetQuery] = None
 
@@ -79,7 +81,8 @@ class VerificationDataset:
                     table_version=self.table_version,
                     scope=self.scope,
                     split=self.split,
-                    offline=self.offline
+                    offline=self.offline,
+                    include_aa_visuals=self.include_aa_visuals,
                 )
                 self._cached_dfs[key] = df
             self._delegate_query = DatasetQuery(self._cached_dfs[key])
@@ -123,7 +126,8 @@ class VerificationDataset:
                 table_version=self.table_version,
                 scope=self.scope,
                 split="train",
-                offline=self.offline
+                offline=self.offline,
+                include_aa_visuals=self.include_aa_visuals,
             )
             self._cached_dfs[key] = df
         return DatasetQuery(self._cached_dfs[key])
@@ -145,7 +149,8 @@ class VerificationDataset:
                 table_version=self.table_version,
                 scope=self.scope,
                 split="validation",
-                offline=self.offline
+                offline=self.offline,
+                include_aa_visuals=self.include_aa_visuals,
             )
             self._cached_dfs[key] = df
         return DatasetQuery(self._cached_dfs[key])
