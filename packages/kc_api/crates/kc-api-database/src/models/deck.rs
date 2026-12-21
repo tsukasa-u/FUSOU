@@ -1117,3 +1117,293 @@ impl FriendDeck {
         Some(())
     }
 }
+
+#[cfg(schema_since = "0.7.0")]
+fn build_canonical_slot_by_icon_type(
+    mst_slots: &MstSlotItems,
+) -> std::collections::HashMap<i32, i64> {
+    let mut canonical: std::collections::HashMap<i32, i64> = std::collections::HashMap::new();
+    for (&slot_id, item) in &mst_slots.mst_slot_items {
+        if let Some(&icon_type) = item.r#type.get(3) {
+            if icon_type > 0 {
+                let candidate = i64::from(slot_id);
+                canonical
+                    .entry(icon_type)
+                    .and_modify(|cur| {
+                        if candidate < *cur {
+                            *cur = candidate;
+                        }
+                    })
+                    .or_insert(candidate);
+            }
+        }
+    }
+    canonical
+}
+
+#[cfg(schema_since = "0.7.0")]
+fn canonicalize_slots_to_icon_representatives(
+    slots: &mut [i64],
+    mst_slots: &MstSlotItems,
+    canonical_by_icon: &std::collections::HashMap<i32, i64>,
+) {
+    for slot_id in slots.iter_mut() {
+        if *slot_id <= 0 {
+            *slot_id = -1;
+            continue;
+        }
+        let icon_type = i32::try_from(*slot_id)
+            .ok()
+            .and_then(|id| mst_slots.mst_slot_items.get(&id))
+            .and_then(|item| item.r#type.get(3).copied());
+        *slot_id = icon_type
+            .and_then(|icon| canonical_by_icon.get(&icon).copied())
+            .unwrap_or(-1);
+    }
+}
+
+#[cfg(schema_since = "0.7.0")]
+fn mask_air_damage_for_ipc(damage: &mut kc_api_interface::battle::AirDamage) {
+    damage.total_plane1 = 0;
+    damage.loss_plane1 = 0;
+    damage.total_plane2 = 0;
+    damage.loss_plane2 = 0;
+}
+
+#[cfg(schema_since = "0.7.0")]
+fn mask_visible_seiku_for_ipc(seiku: Option<i64>) -> Option<i64> {
+    seiku.filter(|v| matches!(v, 1 | 2 | 4))
+}
+
+#[cfg(schema_since = "0.7.0")]
+fn any_alive_friendly_has_balloon(battle: &kc_api_interface::battle::Battle) -> bool {
+    const FRIEND_BALLOON_ID: i64 = 513;
+    let Some(deck_id) = battle.deck_id else {
+        return false;
+    };
+    let decks = {
+        let cached = DeckPorts::load_cashe();
+        if cached.deck_ports.is_empty() {
+            DeckPorts::load()
+        } else {
+            cached
+        }
+    };
+    let ships = {
+        let cached = Ships::load_cashe();
+        if cached.ships.is_empty() {
+            Ships::load()
+        } else {
+            cached
+        }
+    };
+    let slot_items = kc_api_interface::slot_item::SlotItems::load();
+    let mut deck_ids = vec![deck_id];
+    if decks.combined_flag.unwrap_or(0) > 0 && deck_id == 1 {
+        deck_ids.push(2);
+    }
+    for (fleet_pos, d_id) in deck_ids.into_iter().enumerate() {
+        let Some(ship_ids) = decks.deck_ports.get(&d_id).and_then(|d| d.ship.as_deref()) else {
+            continue;
+        };
+        for (slot_pos, &ship_id) in ship_ids.iter().enumerate() {
+            if ship_id <= 0 {
+                continue;
+            }
+            let flat_idx = fleet_pos * 6 + slot_pos;
+            let alive = battle
+                .f_nowhps
+                .as_deref()
+                .and_then(|hps| hps.get(flat_idx).copied().flatten())
+                .is_none_or(|hp| hp > 0);
+            if !alive {
+                continue;
+            }
+            if let Some(ship) = ships.ships.get(&ship_id) {
+                let mut eq_ids: Vec<i64> = ship.slot.clone().unwrap_or_default();
+                if let Some(ex) = ship.slot_ex {
+                    if ex > 0 {
+                        eq_ids.push(ex);
+                    }
+                }
+                if eq_ids.into_iter().any(|eq_id| {
+                    slot_items
+                        .slot_items
+                        .get(&eq_id)
+                        .is_some_and(|item| item.slotitem_id == FRIEND_BALLOON_ID)
+                }) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Applies `schema_v0_7_0` screen-only masking rules to a cloned `Battle` before
+/// emitting it over Tauri IPC to the live `FUSOU-APP` WebView.
+///
+/// Mirrors the Avro DB masking rules:
+/// - Enemy and NPC friendly reinforcement `lv`, `params`, and `slot` are revealed
+///   ONLY for ships that actually opened `CutinStatusBox`, with revealed slots
+///   canonicalized to a category-representative item (preserving `icon_type` only)
+///   and `slot_ex` always masked.
+/// - `reconnaissance[1]` (enemy search result) is masked to `-1`.
+/// - `air_superiority` keeps only visible codes `1 | 2 | 4` on `opening_air_attack`
+///   and is masked to `None` on LBAS sorties (`air_base_air_attacks`, `air_base_assault`).
+/// - Raw aircraft counts/losses (`total_plane1/2`, `loss_plane1/2`) are zeroed on all `AirDamage`.
+/// - `balloon_flag` is normalized to `1` iff balloons actually launch on screen (day balloon cell
+///   with at least one alive friendly `513` or enemy `1640` balloon carrier).
+#[cfg(schema_since = "0.7.0")]
+pub fn mask_battle_for_screen_only_ipc(battle: &mut kc_api_interface::battle::Battle) {
+    let revealed_enemies = collect_enemy_cutin_status_revealed(battle);
+    let revealed_friends = collect_friend_cutin_status_revealed(battle);
+    let mst_slots = MstSlotItems::load();
+    let canonical_by_icon = build_canonical_slot_by_icon_type(&mst_slots);
+
+    // Resolve observable balloon launch state before masking enemy slots.
+    if battle.balloon_flag == Some(1) {
+        const ENEMY_BALLOON_ID: i64 = 1640;
+        let launched = battle.timestamp.is_some()
+            && (any_alive_friendly_has_balloon(battle)
+                || battle.e_slot.as_deref().is_some_and(|slots| {
+                    slots.iter().enumerate().any(|(idx, ship_slots)| {
+                        let alive = battle
+                            .e_nowhps
+                            .as_deref()
+                            .and_then(|hps| hps.get(idx).copied().flatten())
+                            .is_none_or(|hp| hp > 0);
+                        alive && ship_slots.contains(&ENEMY_BALLOON_ID)
+                    })
+                }));
+        if !launched {
+            battle.balloon_flag = Some(0);
+        }
+    }
+
+    // 1. Mask unrevealed enemy ships & canonicalize revealed enemy slots to icon_type representative.
+    if let Some(e_lv) = battle.e_lv.as_mut() {
+        for (idx, lv) in e_lv.iter_mut().enumerate() {
+            if !revealed_enemies.contains(&idx) {
+                *lv = -1;
+            }
+        }
+    }
+    if let Some(e_params) = battle.e_params.as_mut() {
+        for (idx, params) in e_params.iter_mut().enumerate() {
+            if !revealed_enemies.contains(&idx) {
+                params.fill(-1);
+            }
+        }
+    }
+    if let Some(e_slot) = battle.e_slot.as_mut() {
+        for (idx, slots) in e_slot.iter_mut().enumerate() {
+            if revealed_enemies.contains(&idx) {
+                canonicalize_slots_to_icon_representatives(slots, &mst_slots, &canonical_by_icon);
+            } else {
+                slots.fill(-1);
+            }
+        }
+    }
+
+    // 2. Mask unrevealed NPC friendly reinforcement ships & always mask slot_ex.
+    if let Some(friendly_attack) = battle.friendly_force_attack.as_mut() {
+        let info = &mut friendly_attack.fleet_info;
+        info.slot_ex.fill(-1);
+        for (idx, lv) in info.ship_lv.iter_mut().enumerate() {
+            if !revealed_friends.contains(&idx) {
+                *lv = -1;
+            }
+        }
+        for (idx, params) in info.params.iter_mut().enumerate() {
+            if !revealed_friends.contains(&idx) {
+                params.fill(-1);
+            }
+        }
+        for (idx, slots) in info.slot.iter_mut().enumerate() {
+            if revealed_friends.contains(&idx) {
+                canonicalize_slots_to_icon_representatives(slots, &mst_slots, &canonical_by_icon);
+            } else {
+                slots.fill(-1);
+            }
+        }
+    }
+
+    // 3. Mask enemy reconnaissance (`api_search[1]`).
+    if let Some(recon) = battle.reconnaissance.as_mut() {
+        if let Some(e_recon) = recon.get_mut(1) {
+            *e_recon = -1;
+        }
+    }
+
+    // 4. Mask air superiority & zero raw aircraft count/loss fields across all air phases.
+    if let Some(air_waves) = battle.opening_air_attack.as_mut() {
+        for air in air_waves.iter_mut().flatten() {
+            air.air_superiority = mask_visible_seiku_for_ipc(air.air_superiority);
+            mask_air_damage_for_ipc(&mut air.f_damage);
+            mask_air_damage_for_ipc(&mut air.e_damage);
+        }
+    }
+    if let Some(air_base_attacks) = battle.air_base_air_attacks.as_mut() {
+        for attack in &mut air_base_attacks.attacks {
+            attack.air_superiority = None;
+            mask_air_damage_for_ipc(&mut attack.f_damage);
+            mask_air_damage_for_ipc(&mut attack.e_damage);
+        }
+    }
+    if let Some(assault) = battle.air_base_assault.as_mut() {
+        assault.air_superiority = None;
+        mask_air_damage_for_ipc(&mut assault.f_damage);
+        mask_air_damage_for_ipc(&mut assault.e_damage);
+    }
+    if let Some(carrier_assault) = battle.carrier_base_assault.as_mut() {
+        mask_air_damage_for_ipc(&mut carrier_assault.f_damage);
+        mask_air_damage_for_ipc(&mut carrier_assault.e_damage);
+    }
+    if let Some(support) = battle.support_attack.as_mut() {
+        if let Some(air) = support.support_airatack.as_mut() {
+            mask_air_damage_for_ipc(&mut air.f_damage);
+            mask_air_damage_for_ipc(&mut air.e_damage);
+        }
+    }
+    if let Some(night_support) = battle.night_support_attack.as_mut() {
+        if let Some(air) = night_support.airatack.as_mut() {
+            mask_air_damage_for_ipc(&mut air.f_damage);
+            mask_air_damage_for_ipc(&mut air.e_damage);
+        }
+    }
+}
+
+/// Applies `schema_v0_7_0` screen-only masking rules to a `DestructionBattle` before IPC emission.
+#[cfg(schema_since = "0.7.0")]
+pub fn mask_destruction_battle_for_screen_only_ipc(
+    db: &mut kc_api_interface::cells::DestructionBattle,
+) {
+    db.ship_lv.fill(-1);
+    for slots in &mut db.e_slot {
+        slots.fill(-1);
+    }
+    db.air_base_attack.air_superiority =
+        mask_visible_seiku_for_ipc(db.air_base_attack.air_superiority);
+    mask_air_damage_for_ipc(&mut db.air_base_attack.f_damage);
+    mask_air_damage_for_ipc(&mut db.air_base_attack.e_damage);
+}
+
+/// Applies `schema_v0_7_0` screen-only masking rules to a `Cell` before IPC emission.
+#[cfg(schema_since = "0.7.0")]
+pub fn mask_cell_for_screen_only_ipc(cell: &mut kc_api_interface::cells::Cell) {
+    if let Some(db) = cell.destruction_battle.as_mut() {
+        mask_destruction_battle_for_screen_only_ipc(db);
+    }
+}
+
+/// Applies `schema_v0_7_0` screen-only masking rules to `Cells` before IPC emission.
+#[cfg(schema_since = "0.7.0")]
+pub fn mask_cells_for_screen_only_ipc(cells: &mut kc_api_interface::cells::Cells) {
+    for cell in cells.cells.values_mut() {
+        mask_cell_for_screen_only_ipc(cell);
+    }
+    for battle in cells.battles.values_mut() {
+        mask_battle_for_screen_only_ipc(battle);
+    }
+}

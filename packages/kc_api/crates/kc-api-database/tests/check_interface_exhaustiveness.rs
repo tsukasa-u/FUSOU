@@ -1781,3 +1781,371 @@ fn schema_v0_7_0_masks_friend_deck_and_fixes_airbase_and_destruction_cells() {
         .encode()
         .expect("friend/airbase/destruction PortTable Avro encode must succeed");
 }
+
+#[cfg(schema_since = "0.7.0")]
+#[test]
+fn live_ipc_screen_only_masking_aligns_with_v0_7_0_rules() {
+    use kc_api_database::models::deck::{
+        mask_battle_for_screen_only_ipc, mask_cell_for_screen_only_ipc,
+    };
+    use kc_api_interface::battle as ib;
+    use kc_api_interface::cells as ic;
+    use kc_api_interface::mst_ship::{MstShip, MstShips};
+    use kc_api_interface::mst_slot_item::{MstSlotItem, MstSlotItems};
+
+    let make_mst_ship = |id: i32, stype: i32| MstShip {
+        id,
+        sortno: Some(id),
+        sort_id: id,
+        name: format!("ship_{id}"),
+        yomi: String::new(),
+        stype,
+        ctype: 1,
+        afterlv: None,
+        aftershipid: None,
+        taik: None,
+        souk: None,
+        houg: None,
+        raig: None,
+        tyku: None,
+        luck: None,
+        soku: 10,
+        leng: Some(1),
+        slot_num: 4,
+        maxeq: None,
+        buildtime: None,
+        broken: None,
+        powup: None,
+        backs: None,
+        getmes: None,
+        afterfuel: None,
+        afterbull: None,
+        fuel_max: None,
+        bull_max: None,
+        voicef: None,
+        tais: None,
+    };
+    let make_mst_slot = |id: i32, equip_type_sp: i32, icon_type: i32| MstSlotItem {
+        id,
+        sortno: id,
+        name: format!("slot_{id}"),
+        r#type: vec![1, 1, equip_type_sp, icon_type, 0],
+        taik: 0,
+        souk: 0,
+        houg: 10,
+        raig: 0,
+        soku: 0,
+        baku: 0,
+        tyku: 0,
+        tais: 0,
+        atap: 0,
+        houm: 0,
+        raim: 0,
+        houk: 0,
+        raik: 0,
+        bakk: 0,
+        saku: 0,
+        sakb: 0,
+        luck: 0,
+        leng: 1,
+        rare: 1,
+        taibaku: 0,
+        geigeki: 0,
+        broken: vec![0, 0, 0, 0],
+        usebull: String::new(),
+        version: None,
+        cost: None,
+        distance: None,
+    };
+
+    let mut ships_map = MstShips::load();
+    ships_map.mst_ships.insert(9701, make_mst_ship(9701, 2)); // DD
+    ships_map.restore();
+
+    let mut slots_map = MstSlotItems::load();
+    slots_map.mst_slot_items.insert(1, make_mst_slot(1, 1, 1));        // canonical icon_type=1
+    slots_map.mst_slot_items.insert(9751, make_mst_slot(9751, 1, 1));  // enemy gun icon_type=1
+    slots_map.restore();
+
+    let mut battle = ib::Battle {
+        battle_order: None,
+        timestamp: Some(1_700_000_600),
+        midnight_timestamp: None,
+        cell_id: 1,
+        deck_id: Some(1),
+        formation: Some(vec![1, 1, 1]),
+        enemy_ship_id: Some(vec![9701, 9701]),
+        e_lv: Some(vec![50, 60]),
+        e_params: Some(vec![vec![40, 30, 20, 10], vec![99, 88, 77, 66]]),
+        f_params: None,
+        e_slot: Some(vec![vec![9751, -1], vec![9751, 1640]]),
+        e_hp_max: Some(vec![Some(40), Some(50)]),
+        e_combined_flag: Some(0),
+        f_total_damages: None,
+        e_total_damages: None,
+        friend_total_damages: None,
+        midnight_f_total_damages: None,
+        midnight_e_total_damages: None,
+        reconnaissance: Some(vec![1, 4]),
+        escape_idx: None,
+        smoke_type: Some(0),
+        combat_ration: None,
+        balloon_flag: Some(1),
+        air_base_assault: None,
+        carrier_base_assault: None,
+        air_base_air_attacks: Some(ib::AirBaseAirAttacks {
+            attacks: vec![ib::AirBaseAirAttack {
+                air_superiority: Some(2),
+                stage_flag: vec![1, 0, 1],
+                squadron_plane: Some(vec![Some(1)]),
+                squadron_count: Some(vec![Some(18)]),
+                f_damage: ib::AirDamage {
+                    plane_from: None,
+                    touch_plane: None,
+                    total_plane1: 18,
+                    loss_plane1: 3,
+                    total_plane2: 15,
+                    loss_plane2: 2,
+                    damages: Some(vec![0.0]),
+                    cl: Some(vec![0]),
+                    sp: None,
+                    rai_flag: None,
+                    bak_flag: None,
+                    protect_flag: None,
+                    now_hps: vec![40],
+                },
+                e_damage: ib::AirDamage {
+                    plane_from: None,
+                    touch_plane: None,
+                    total_plane1: 10,
+                    loss_plane1: 4,
+                    total_plane2: 6,
+                    loss_plane2: 1,
+                    damages: Some(vec![0.0]),
+                    cl: Some(vec![0]),
+                    sp: None,
+                    rai_flag: None,
+                    bak_flag: None,
+                    protect_flag: None,
+                    now_hps: vec![40],
+                },
+                base_id: 1,
+                f_sprite_fly_count: Some(4),
+                e_sprite_fly_count: Some(2),
+                f_sprite_crash_count: Some(1),
+                e_sprite_crash_count: Some(1),
+                f_sprite_damage_count: Some(0),
+                e_sprite_damage_count: Some(0),
+                f_sprite_non_normal_count: Some(1),
+                e_sprite_non_normal_count: Some(1),
+            }],
+        }),
+        opening_air_attack: Some(vec![Some(ib::OpeningAirAttack {
+            air_superiority: Some(3), // Air Denial -> non-visible, must mask to None
+            air_fire: None,
+            f_damage: ib::AirDamage {
+                plane_from: None,
+                touch_plane: None,
+                total_plane1: 20,
+                loss_plane1: 5,
+                total_plane2: 15,
+                loss_plane2: 2,
+                damages: Some(vec![0.0]),
+                cl: Some(vec![0]),
+                sp: None,
+                rai_flag: None,
+                bak_flag: None,
+                protect_flag: None,
+                now_hps: vec![40],
+            },
+            e_damage: ib::AirDamage {
+                plane_from: None,
+                touch_plane: None,
+                total_plane1: 20,
+                loss_plane1: 2,
+                total_plane2: 18,
+                loss_plane2: 1,
+                damages: Some(vec![0.0]),
+                cl: Some(vec![0]),
+                sp: None,
+                rai_flag: None,
+                bak_flag: None,
+                protect_flag: None,
+                now_hps: vec![40],
+            },
+            f_sprite_fly_count: Some(4),
+            e_sprite_fly_count: Some(4),
+            f_sprite_crash_count: Some(1),
+            e_sprite_crash_count: Some(0),
+            f_sprite_damage_count: Some(0),
+            e_sprite_damage_count: Some(0),
+            f_sprite_non_normal_count: Some(1),
+            e_sprite_non_normal_count: Some(0),
+            f_sprite_crash_count_stage1: None,
+            f_sprite_crash_count_stage2: None,
+            e_sprite_crash_count_stage1: None,
+            e_sprite_crash_count_stage2: None,
+            f_sprite_damage_count_stage1: None,
+            f_sprite_damage_count_stage2: None,
+            e_sprite_damage_count_stage1: None,
+            e_sprite_damage_count_stage2: None,
+        })]),
+        support_attack: None,
+        night_support_attack: None,
+        opening_taisen: None,
+        opening_raigeki: None,
+        hougeki: Some(vec![Some(ib::Hougeki {
+            at_list: vec![0],
+            at_type: vec![2], // Enemy 0 day double -> revealed; Enemy 1 never attacks -> masked
+            df_list: vec![vec![0, 0]],
+            cl_list: vec![vec![1, 1]],
+            damage: vec![vec![20.0, 20.0]],
+            at_eflag: vec![1],
+            si_list: vec![vec![Some(9751), Some(9751)]],
+            protect_flag: vec![vec![false, false]],
+            f_now_hps: vec![vec![40]],
+            e_now_hps: vec![vec![40, 50]],
+        })]),
+        closing_raigeki: None,
+        friendly_force_attack: Some(ib::FriendlyForceAttack {
+            fleet_info: ib::FriendlyForceInfo {
+                ship_id: vec![9701, 9701],
+                ship_lv: vec![99, 80],
+                now_hps: vec![30, 30],
+                max_hps: vec![30, 30],
+                slot: vec![vec![9751, -1], vec![9751, -1]],
+                slot_ex: vec![9751, 9751],
+                params: vec![vec![60, 70, 50, 40], vec![55, 65, 45, 35]],
+            },
+            support_hourai: Some(ib::FriendlySupportHourai {
+                flare_pos: vec![-1, -1],
+                hougeki: ib::MidnightHougeki {
+                    at_list: Some(vec![0]),
+                    df_list: Some(vec![vec![0, 0]]),
+                    cl_list: Some(vec![vec![1, 1]]),
+                    damage: Some(vec![vec![20.0, 20.0]]),
+                    at_eflag: Some(vec![0]),
+                    si_list: Some(vec![vec![Some(9751), Some(9751)]]),
+                    sp_list: Some(vec![1]), // Friend 0 gun double -> revealed; Friend 1 masked
+                    n_mother_list: Some(vec![0]),
+                    protect_flag: Some(vec![vec![false, false]]),
+                    f_now_hps: vec![vec![30, 30]],
+                    e_now_hps: vec![vec![40, 50]],
+                },
+            }),
+        }),
+        midnight_flare_pos: None,
+        midnight_touchplane: None,
+        midnight_hougeki: None,
+        f_nowhps: Some(vec![Some(40)]),
+        e_nowhps: Some(vec![Some(40), Some(50)]),
+        midnight_f_nowhps: None,
+        midnight_e_nowhps: None,
+        battle_result: None,
+    };
+
+    mask_battle_for_screen_only_ipc(&mut battle);
+
+    // Enemy 0 revealed (slot canonicalized to icon_type representative 1, NOT raw 9751), Enemy 1 masked
+    assert_eq!(battle.e_lv, Some(vec![50, -1]));
+    assert_eq!(battle.e_params, Some(vec![vec![40, 30, 20, 10], vec![-1, -1, -1, -1]]));
+    assert_eq!(battle.e_slot, Some(vec![vec![1, -1], vec![-1, -1]]));
+    // Enemy balloon 1640 on alive enemy on day balloon cell kept balloon_flag == Some(1)
+    assert_eq!(battle.balloon_flag, Some(1));
+
+    // Friend 0 revealed (slot canonicalized to 1), Friend 1 masked, slot_ex always masked
+    let fi = &battle.friendly_force_attack.as_ref().unwrap().fleet_info;
+    assert_eq!(fi.ship_lv, vec![99, -1]);
+    assert_eq!(fi.params, vec![vec![60, 70, 50, 40], vec![-1, -1, -1, -1]]);
+    assert_eq!(fi.slot, vec![vec![1, -1], vec![-1, -1]]);
+    assert_eq!(fi.slot_ex, vec![-1, -1]);
+
+    // Enemy search masked, air_superiority masked on Air Denial (3) & LBAS, raw loss_plane zeroed
+    assert_eq!(battle.reconnaissance, Some(vec![1, -1]));
+    let air = battle.opening_air_attack.as_ref().unwrap()[0].as_ref().unwrap();
+    assert_eq!(air.air_superiority, None);
+    assert_eq!(air.f_damage.loss_plane1, 0);
+    assert_eq!(air.e_damage.total_plane1, 0);
+    let lbas = &battle.air_base_air_attacks.as_ref().unwrap().attacks[0];
+    assert_eq!(lbas.air_superiority, None);
+    assert_eq!(lbas.f_damage.loss_plane1, 0);
+
+    // DestructionBattle on Cell always masks ship_lv & e_slot and non-visible seiku
+    let mut cell = ic::Cell {
+        timestamp: Some(1_700_000_600),
+        rashin_id: 0,
+        no: 2,
+        color_no: 2,
+        event_id: 2,
+        event_kind: 0,
+        next: 1,
+        e_deck_info: None,
+        limit_state: 0,
+        itemget: None,
+        m1: None,
+        happening: None,
+        destruction_battle: Some(ic::DestructionBattle {
+            formation: vec![1, 1, 1],
+            ship_ke: vec![9701],
+            ship_lv: vec![88],
+            e_nowhps: vec![50],
+            e_maxhps: vec![50],
+            e_slot: vec![vec![9751]],
+            f_nowhps: vec![200],
+            f_maxhps: vec![200],
+            air_base_attack: ic::AirBaseAttack {
+                air_superiority: Some(0), // Parity -> non-visible, mask to None
+                plane_from: vec![None, None],
+                stage_flag: vec![1, 0, 1],
+                map_squadron_plane: None,
+                f_damage: ib::AirDamage {
+                    plane_from: None,
+                    touch_plane: None,
+                    total_plane1: 18,
+                    loss_plane1: 4,
+                    total_plane2: 14,
+                    loss_plane2: 0,
+                    damages: Some(vec![0.0]),
+                    cl: Some(vec![0]),
+                    sp: None,
+                    rai_flag: None,
+                    bak_flag: None,
+                    protect_flag: None,
+                    now_hps: vec![200],
+                },
+                e_damage: ib::AirDamage {
+                    plane_from: None,
+                    touch_plane: None,
+                    total_plane1: 10,
+                    loss_plane1: 5,
+                    total_plane2: 5,
+                    loss_plane2: 0,
+                    damages: Some(vec![0.0]),
+                    cl: Some(vec![0]),
+                    sp: None,
+                    rai_flag: None,
+                    bak_flag: None,
+                    protect_flag: None,
+                    now_hps: vec![50],
+                },
+                f_sprite_fly_count: Some(1),
+                e_sprite_fly_count: Some(1),
+                f_sprite_crash_count: Some(0),
+                e_sprite_crash_count: Some(0),
+                f_sprite_damage_count: Some(0),
+                e_sprite_damage_count: Some(0),
+                f_sprite_non_normal_count: Some(0),
+                e_sprite_non_normal_count: Some(0),
+            },
+            lost_kind: 4,
+            f_total_damages: None,
+            e_total_damages: None,
+        }),
+    };
+    mask_cell_for_screen_only_ipc(&mut cell);
+    let db = cell.destruction_battle.as_ref().unwrap();
+    assert_eq!(db.ship_lv, vec![-1]);
+    assert_eq!(db.e_slot, vec![vec![-1]]);
+    assert_eq!(db.air_base_attack.air_superiority, None);
+    assert_eq!(db.air_base_attack.f_damage.loss_plane1, 0);
+}

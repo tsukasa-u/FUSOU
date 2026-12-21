@@ -387,20 +387,54 @@ export function BattlesComponent() {
   };
 
   const display_combat_ration = () => {
-    const rations = () => battle_selected()?.combat_ration ?? [];
+    const COMBAT_RATION_IDS = new Set([145, 150, 241]);
+    const rationEntries = () => {
+      const indices = battle_selected()?.combat_ration ?? [];
+      const deckId = battle_selected()?.deck_id;
+      return indices.map((shipIdx) => {
+        const targetDeck = shipIdx >= 6 && deckId === 1 ? 2 : deckId;
+        const slotPos = shipIdx >= 6 && deckId === 1 ? shipIdx - 6 : shipIdx;
+        const shipId =
+          targetDeck != null ? deck_ship_id()[targetDeck]?.[slotPos] : undefined;
+        const shipEntry =
+          shipId != null && shipId > 0
+            ? store_data_set_deck_ship()[shipId]
+            : undefined;
+        const shipName = shipEntry?.mst_ship?.name ?? `#${shipIdx + 1}`;
+        const equippedRation = Object.values(
+          shipEntry?.mst_slot_items?.mst_slot_items ?? {},
+        ).find((item) => item != null && COMBAT_RATION_IDS.has(item.id));
+        return {
+          shipIdx,
+          shipName,
+          rationItemId: equippedRation?.id ?? 145,
+        };
+      });
+    };
     return (
       <div class="inline-flex items-center shrink-0">
         <span>Combat Ration :</span>
         <span class="w-1" />
-        <div class="w-14 shrink-0 flex items-center justify-center gap-1">
+        <div class="min-w-14 shrink-0 flex items-center justify-center gap-1">
           <For
-            each={rations()}
+            each={rationEntries()}
             fallback={
               <EmptySlot kind="equip" size="xs" label="No combat ration" />
             }
           >
-            {(ration) => (
-              <ConnectedCompactEquip si={ration} name_flag={false} />
+            {(entry) => (
+              <div
+                class="inline-flex items-center gap-0.5"
+                title={entry.shipName}
+              >
+                <ConnectedCompactEquip
+                  si={entry.rationItemId}
+                  name_flag={false}
+                />
+                <span class="text-[11px] truncate max-w-20">
+                  {entry.shipName}
+                </span>
+              </div>
             )}
           </For>
         </div>
@@ -409,40 +443,17 @@ export function BattlesComponent() {
   };
 
   const display_balloon = () => {
-    const balloon_id = 513;
-    const deck_id = battle_selected()?.deck_id;
-    let baloon_flag = false;
-    if (deck_id) {
-      const f_ship_ids = deck_ship_id()
-        [deck_id].map((ship_id) => ship_id)
-        .filter((id) => id > 0);
-      const f_mst_slot_item = f_ship_ids
-        ?.map((ship_id) =>
-          Object.values(
-            store_data_set_deck_ship()[ship_id]?.mst_slot_items
-              ?.mst_slot_items ?? {},
-          ),
-        )
-        .flat();
-      const f_balloon =
-        f_mst_slot_item.findIndex((slot_item) => slot_item?.id == balloon_id) !=
-        -1;
-      const e_mst_slot_item = store_data_set_param_ship()
-        .e_mst_slot_items.filter((slot_item) => slot_item)
-        .map((slot_item) => Object.values(slot_item!.mst_slot_items))
-        .flat();
-      const e_balloon =
-        e_mst_slot_item.findIndex((slot_item) => slot_item?.id == balloon_id) !=
-        -1;
-      baloon_flag = f_balloon || e_balloon;
-    }
+    const isDayBalloonLaunched = () => {
+      const battle = battle_selected();
+      return battle?.balloon_flag == 1 && battle?.timestamp != null;
+    };
     return (
       <div class="inline-flex items-center shrink-0">
         <span>Balloon :</span>
         <span class="w-1" />
         <div class="w-14 shrink-0 flex items-center justify-center">
           <Show
-            when={battle_selected()?.balloon_flag == 1 && baloon_flag}
+            when={isDayBalloonLaunched()}
             fallback={<EmptyValue widthClass="w-full" align="center" />}
           >
             <span>launched</span>

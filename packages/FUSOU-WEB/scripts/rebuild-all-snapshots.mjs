@@ -406,6 +406,9 @@ function fleetRows(battle, decks, ships, slotItems, side) {
         }
       }
     }
+  } else if (side === "friend") {
+    const deckId = String(battle["friend_deck_id"] ?? "");
+    selectedGroups = groupIds(decks.find((row) => String(row["uuid"] ?? "") === deckId)?.["ship_ids"]);
   } else {
     const deckId = String(battle["e_deck_id"] ?? "");
     selectedGroups = groupIds(decks.find((row) => String(row["uuid"] ?? "") === deckId)?.["ship_ids"]);
@@ -422,10 +425,14 @@ function fleetRows(battle, decks, ships, slotItems, side) {
     current.push(row);
     slotsByGroup.set(group, current);
   }
-  return groupRows.map((row) => ({
-    ...row,
-    slot_items: typeof row["slot"] === "string" ? slotsByGroup.get(row["slot"]) ?? [] : []
-  }));
+  return groupRows.map((row) => {
+    const mainSlots = typeof row["slot"] === "string" ? slotsByGroup.get(row["slot"]) ?? [] : [];
+    const exSlots = typeof row["slot_ex"] === "string" ? slotsByGroup.get(row["slot_ex"]) ?? [] : [];
+    return {
+      ...row,
+      slot_items: exSlots.length > 0 ? [...mainSlots, ...exSlots] : mainSlots
+    };
+  });
 }
 function indexedFleet(rows, masterShips, masterSlotItems, side) {
   const ships = new Map(masterShips.map((row) => [Number(row["id"] ?? 0), row]));
@@ -481,6 +488,9 @@ function resolveBattleDetail(options) {
     enemyDeck: scopeRows(options.tables.enemyDeck, options.envUuid),
     enemyShip: scopeRows(options.tables.enemyShip, options.envUuid),
     enemySlotItem: scopeRows(options.tables.enemySlotItem, options.envUuid),
+    friendDeck: scopeRows(options.tables.friendDeck ?? [], options.envUuid),
+    friendShip: scopeRows(options.tables.friendShip ?? [], options.envUuid),
+    friendSlotItem: scopeRows(options.tables.friendSlotItem ?? [], options.envUuid),
     midnightHougekiLists: scopeRows(options.tables.midnightHougekiLists, options.envUuid),
     midnightHougekis: scopeRows(options.tables.midnightHougekis, options.envUuid),
     openingTaisenLists: scopeRows(options.tables.openingTaisenLists, options.envUuid),
@@ -579,6 +589,44 @@ function resolveBattleDetail(options) {
     (midnight.list?.["f_flare_pos"] != null || midnight.list?.["e_flare_pos"] != null
       ? [midnight.list?.["f_flare_pos"] ?? -1, midnight.list?.["e_flare_pos"] ?? -1]
       : null);
+  const friendShips = fleetRows(
+    battle,
+    scopedTables.friendDeck ?? [],
+    scopedTables.friendShip ?? [],
+    scopedTables.friendSlotItem ?? [],
+    "friend"
+  );
+  const inlineFriendFleetInfo =
+    battle["friendly_force_attack"] && typeof battle["friendly_force_attack"] === "object"
+      ? battle["friendly_force_attack"]["fleet_info"] ?? null
+      : null;
+  const resolvedFriendFleetInfo =
+    inlineFriendFleetInfo ??
+    (friendShips.length > 0
+      ? {
+          ship_id: friendShips.map((s) => Number(s["mst_ship_id"] ?? 0)),
+          ship_lv: friendShips.map((s) => normalizeNullableNumber(s["lv"])),
+          now_hps: friendShips.map((s) => normalizeNullableNumber(s["nowhp"])),
+          max_hps: friendShips.map((s) => normalizeNullableNumber(s["maxhp"])),
+          params: friendShips.map((s) => [
+            normalizeNullableNumber(s["karyoku"]),
+            normalizeNullableNumber(s["raisou"]),
+            normalizeNullableNumber(s["taiku"]),
+            normalizeNullableNumber(s["soukou"])
+          ]),
+          slot: friendShips.map((s) =>
+            (Array.isArray(s["slot_items"]) ? s["slot_items"] : [])
+              .map((item) => {
+                const mstId = Number(item["mst_slotitem_id"] ?? 0);
+                if (Number.isFinite(mstId) && mstId > 0) return mstId;
+                const iconType = Number(item["icon_type"] ?? 0);
+                if (Number.isFinite(iconType) && iconType > 0) return { icon_type: iconType };
+                return null;
+              })
+              .filter((entry) => entry !== null)
+          )
+        }
+      : null);
   const mergedBattle = {
     ...battle,
     timestamp: normalizeTimestamp(battle["timestamp"]) ?? normalizeTimestamp(battle["midnight_timestamp"]),
@@ -593,8 +641,8 @@ function resolveBattleDetail(options) {
     night_support_hourai: nightSupportHourai,
     night_support_airattack: nightSupportAirattack,
     night_support_attack: nightSupportHourai || nightSupportAirattack ? { hourai: nightSupportHourai, airatack: nightSupportAirattack } : null,
-    friendly_force_attack: friendlySupport ? {
-      fleet_info: battle["friendly_force_attack"] && typeof battle["friendly_force_attack"] === "object" ? battle["friendly_force_attack"]["fleet_info"] ?? null : null,
+    friendly_force_attack: friendlySupport || resolvedFriendFleetInfo ? {
+      fleet_info: resolvedFriendFleetInfo,
       support_hourai: friendlySupport
     } : battle["friendly_force_attack"] ?? null,
     midnight_touchplane: midnightTouchPlane,
@@ -775,6 +823,9 @@ async function rebuildSnapshotsForPeriod(options) {
     enemyDeck: tableRecords["enemy_deck"] || [],
     enemyShip: tableRecords["enemy_ship"] || [],
     enemySlotItem: tableRecords["enemy_slotitem"] || [],
+    friendDeck: tableRecords["friend_deck"] || [],
+    friendShip: tableRecords["friend_ship"] || [],
+    friendSlotItem: tableRecords["friend_slotitem"] || [],
     midnightHougekiLists: tableRecords["midnight_hougeki_list"] || [],
     midnightHougekis: tableRecords["midnight_hougeki"] || [],
     openingTaisenLists: tableRecords["opening_taisen_list"] || [],

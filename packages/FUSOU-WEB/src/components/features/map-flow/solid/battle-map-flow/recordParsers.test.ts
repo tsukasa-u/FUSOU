@@ -30,13 +30,13 @@ describe("battle record parsers", () => {
     expect(battleResultOf(records[0]!)).toBeNull();
   });
 
-  it("normalizes mvp_ship_indexes from post-0.6.0 schema array", () => {
+  it("normalizes 1-based mvp_ship_indexes from post-0.6.0 schema array", () => {
     const records = parseBattleRecords([
       {
         cell_id: 1,
         battle_result: {
           win_rank: "S",
-          mvp_ship_indexes: [0, 2],
+          mvp_ship_indexes: [1, 3],
         },
       },
     ]);
@@ -44,17 +44,18 @@ describe("battle record parsers", () => {
     const result = battleResultOf(records[0]!);
     expect(result).toMatchObject({
       win_rank: "S",
-      mvp_ship_indexes: [0, 2],
+      mvp_ship_indexes: [1, 3],
     });
   });
 
-  it("falls back to api_mvp / mvp (1-indexed) to 0-indexed mvp_ship_indexes for pre-0.6.0 schema", () => {
+  it("falls back to 1-based api_mvp / mvp consistently with DB mvp_ship_indexes", () => {
     const records = parseBattleRecords([
       {
         cell_id: 1,
         battle_result: {
           win_rank: "S",
           api_mvp: 2,
+          api_mvp_combined: 4,
         },
       },
       {
@@ -67,9 +68,9 @@ describe("battle record parsers", () => {
     ]);
 
     const res1 = battleResultOf(records[0]!);
-    expect(res1?.mvp_ship_indexes).toEqual([1]);
+    expect(res1?.mvp_ship_indexes).toEqual([2, 4]);
 
     const res2 = battleResultOf(records[1]!);
-    expect(res2?.mvp_ship_indexes).toEqual([0]);
+    expect(res2?.mvp_ship_indexes).toEqual([1]);
   });
 });

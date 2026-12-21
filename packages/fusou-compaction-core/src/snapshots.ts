@@ -75,11 +75,23 @@ export function normalizeBattleResult(raw: unknown): JsonRecord | null {
 
   let mvpIndexes: number[] | undefined = undefined;
   if (Array.isArray(obj["mvp_ship_indexes"])) {
-    mvpIndexes = obj["mvp_ship_indexes"].map(Number).filter((n) => Number.isSafeInteger(n) && n >= 0);
+    // Canonical DB schema (v0.6.0+) stores 1-based fleet ship indices (1..=6; [main, escort] for combined fleets).
+    mvpIndexes = obj["mvp_ship_indexes"]
+      .filter((v) => v !== null && v !== undefined && v !== "")
+      .map(Number)
+      .filter((n) => Number.isSafeInteger(n) && n >= 1);
   } else {
     const rawMvp = Number(obj["api_mvp"] ?? obj["mvp"]);
-    if (Number.isSafeInteger(rawMvp) && rawMvp > 0) {
-      mvpIndexes = [rawMvp - 1]; // 0-based: 0 = 旗艦, 1 = 2番艦...
+    const rawMvpCombined = Number(obj["api_mvp_combined"]);
+    const fallback: number[] = [];
+    if (Number.isSafeInteger(rawMvp) && rawMvp >= 1) {
+      fallback.push(rawMvp);
+    }
+    if (Number.isSafeInteger(rawMvpCombined) && rawMvpCombined >= 1) {
+      fallback.push(rawMvpCombined);
+    }
+    if (fallback.length > 0) {
+      mvpIndexes = fallback;
     }
   }
 

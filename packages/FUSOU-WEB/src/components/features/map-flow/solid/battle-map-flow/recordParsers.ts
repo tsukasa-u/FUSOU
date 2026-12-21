@@ -54,13 +54,23 @@ function parseBattleResult(value: unknown): BattleResultData | string | null {
   if (!winRank) return null;
   let mvpIndexes: number[] | undefined = undefined;
   if (Array.isArray(value["mvp_ship_indexes"])) {
+    // Canonical DB schema (v0.6.0+) stores 1-based fleet ship indices (1..=6; [main, escort] for combined fleets).
     mvpIndexes = value["mvp_ship_indexes"]
+      .filter((v) => v !== null && v !== undefined && v !== "")
       .map(Number)
-      .filter((n) => Number.isSafeInteger(n) && n >= 0);
+      .filter((n) => Number.isSafeInteger(n) && n >= 1);
   } else {
     const rawMvp = Number(value["api_mvp"] ?? value["mvp"]);
-    if (Number.isSafeInteger(rawMvp) && rawMvp > 0) {
-      mvpIndexes = [rawMvp - 1];
+    const rawMvpCombined = Number(value["api_mvp_combined"]);
+    const fallback: number[] = [];
+    if (Number.isSafeInteger(rawMvp) && rawMvp >= 1) {
+      fallback.push(rawMvp);
+    }
+    if (Number.isSafeInteger(rawMvpCombined) && rawMvpCombined >= 1) {
+      fallback.push(rawMvpCombined);
+    }
+    if (fallback.length > 0) {
+      mvpIndexes = fallback;
     }
   }
   return {

@@ -457,4 +457,105 @@ describe("resolveBattleDetail", () => {
       ],
     });
   });
+
+  it("resolves friend_deck / friend_ship / friend_slotitem (v0.7.0 icon_type & masked rows) into friendly_force_attack.fleet_info", () => {
+    const result = resolveBattleDetail({
+      periodTag: "2026-12-21",
+      envUuid: "target-env",
+      battleIndex: 0,
+      tables: tables({
+        battle: [
+          {
+            env_uuid: "target-env",
+            index: 0,
+            cell_id: 101,
+            friend_deck_id: "friend-deck-1",
+            friendly_force_attack: "fsh-list-1",
+          },
+        ],
+        friendDeck: [
+          { env_uuid: "target-env", uuid: "friend-deck-1", ship_ids: "friend-ships-1" },
+        ],
+        friendShip: [
+          {
+            env_uuid: "target-env",
+            uuid: "friend-ships-1",
+            index: 0,
+            mst_ship_id: 541,
+            lv: 99,
+            nowhp: 50,
+            maxhp: 50,
+            karyoku: 75,
+            raisou: 80,
+            taiku: 60,
+            soukou: 55,
+            slot: "friend-slots-0",
+          },
+          {
+            env_uuid: "target-env",
+            uuid: "friend-ships-1",
+            index: 1,
+            mst_ship_id: 542,
+            lv: null,
+            nowhp: 30,
+            maxhp: 30,
+            karyoku: null,
+            raisou: null,
+            taiku: null,
+            soukou: null,
+            slot: null,
+          },
+        ],
+        friendSlotItem: [
+          { env_uuid: "target-env", uuid: "friend-slots-0", index: 0, icon_type: 1 },
+          { env_uuid: "target-env", uuid: "friend-slots-0", index: 1, icon_type: 5 },
+        ],
+        friendlySupportHouraiLists: [
+          {
+            env_uuid: "target-env",
+            uuid: "fsh-list-1",
+            f_flare_pos: 1,
+            e_flare_pos: -1,
+            hourai_list: "fsh-rows-1",
+          },
+        ],
+        friendlySupportHourai: [
+          {
+            env_uuid: "target-env",
+            uuid: "fsh-rows-1",
+            index: 0,
+            at: 0,
+            at_eflag: 0,
+            df: [0],
+            cl: [1],
+            damage: [25],
+            si: [1],
+            f_now_hps: [50, 30],
+            e_now_hps: [55],
+          },
+        ],
+      }),
+      masterShips: [
+        { id: 541, name: "長門改二" },
+        { id: 542, name: "雪風改" },
+      ],
+      masterSlotItems: [],
+    });
+
+    const ffa = result?.payload.battle?.["friendly_force_attack"] as Record<string, unknown>;
+    expect(ffa).toBeTruthy();
+    expect(ffa["fleet_info"]).toEqual({
+      ship_id: [541, 542],
+      ship_lv: [99, null],
+      now_hps: [50, 30],
+      max_hps: [50, 30],
+      params: [
+        [75, 80, 60, 55],
+        [null, null, null, null],
+      ],
+      slot: [[{ icon_type: 1 }, { icon_type: 5 }], []],
+    });
+    expect((ffa["support_hourai"] as Record<string, unknown>)?.["flare_pos"]).toEqual([1, -1]);
+    expect(result?.payload.refs?.mst_ship?.map((s) => s["id"])).toEqual([541, 542]);
+  });
 });

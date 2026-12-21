@@ -65,8 +65,10 @@ export const ComponentShipMaskedTable: Component<
   const mst_ship = () => props.mst_ship ?? default_mst_ship;
   const mst_slot_items = () => props.mst_slot_items ?? default_mst_slot_items;
   const size = () => props.size ?? "sm";
-  const ship_param = () => props.ship_param ?? [0, 0, 0, 0];
-  const ship_slot = () => props.ship_slot ?? [0, 0, 0, 0, 0];
+  const ship_param = () => props.ship_param ?? [-1, -1, -1, -1];
+  const ship_slot = () => props.ship_slot ?? [-1, -1, -1, -1, -1];
+  const formatMaskedStat = (value: number | undefined): string | number =>
+    value != null && Number.isFinite(value) && value >= 0 ? value : "unknown";
 
   const equipmentTemplete = (slot: number) => {
     if (slot > 0) {
@@ -156,17 +158,17 @@ export const ComponentShipMaskedTable: Component<
                 </td>
                 <th class="truncate flex-1 w-2">Firepower</th>
                 <td class="flex-none w-12 flex justify-end pr-4">
-                  {ship_param()[0] ?? 0}
+                  {formatMaskedStat(ship_param()[0])}
                 </td>
               </tr>
               <tr class="flex rounded">
                 <th class="truncate flex-1 w-2">Armor</th>
                 <td class="flex-none w-12 flex justify-end pr-4">
-                  {ship_param()[3] ?? 0}
+                  {formatMaskedStat(ship_param()[3])}
                 </td>
                 <th class="truncate flex-1 w-2">Torpedo</th>
                 <td class="flex-none w-12 flex justify-end pr-4">
-                  {ship_param()[1] ?? 0}
+                  {formatMaskedStat(ship_param()[1])}
                 </td>
               </tr>
               <tr class="flex rounded">
@@ -174,7 +176,7 @@ export const ComponentShipMaskedTable: Component<
                 <td class="flex-none w-12 flex justify-end pr-4">unknown</td>
                 <th class="truncate flex-1 w-2">Anti-Air</th>
                 <td class="flex-none w-12 flex justify-end pr-4">
-                  {ship_param()[2] ?? 0}
+                  {formatMaskedStat(ship_param()[2])}
                 </td>
               </tr>
               <tr class="flex rounded">

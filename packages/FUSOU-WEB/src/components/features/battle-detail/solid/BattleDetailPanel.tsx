@@ -348,15 +348,27 @@ function resolveFriendlyForceShips(
         : `艦ID:${shipId}`;
     const rawSlot = Array.isArray(slots[i]) ? (slots[i] as unknown[]) : [];
     const equipments: EquipmentInfo[] = rawSlot
-      .map((s) => Number(s))
-      .filter((id) => Number.isFinite(id) && id > 0)
-      .map((slotItemId) => {
+      .flatMap((entry): EquipmentInfo[] => {
+        if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+          const iconType = Number((entry as Record<string, unknown>)["icon_type"] ?? 0);
+          if (Number.isFinite(iconType) && iconType > 0) {
+            return [{
+              name: `装備種別:${iconType}`,
+              level: null,
+              iconType,
+              slotItemId: null,
+            }];
+          }
+          return [];
+        }
+        const slotItemId = Number(entry);
+        if (!Number.isFinite(slotItemId) || slotItemId <= 0) return [];
         const slotMst = mstSlotItemMap?.get(slotItemId);
         const iconType =
           slotMst && Array.isArray(slotMst["type"]) && slotMst["type"][3] != null
             ? Number(slotMst["type"][3])
             : null;
-        return {
+        return [{
           name:
             slotMst && typeof slotMst["name"] === "string" && slotMst["name"]
               ? slotMst["name"]
@@ -364,7 +376,7 @@ function resolveFriendlyForceShips(
           level: null,
           iconType,
           slotItemId,
-        };
+        }];
       });
     const statRow = Array.isArray(params[i]) ? (params[i] as unknown[]) : [];
     ships.push({

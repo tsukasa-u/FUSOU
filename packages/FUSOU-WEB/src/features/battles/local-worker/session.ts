@@ -497,6 +497,9 @@ export class LocalWorkerSession {
       enemyDeck,
       enemyShip,
       enemySlotItem,
+      friendDeck,
+      friendShip,
+      friendSlotItem,
       midnightHougekiLists,
       openingTaisenLists,
       hougekiLists,
@@ -516,6 +519,15 @@ export class LocalWorkerSession {
         : Promise.resolve([]),
       hasReference(context.battle["e_deck_id"])
         ? load("enemy_slotitem", [context.battle["e_deck_id"]])
+        : Promise.resolve([]),
+      hasReference(context.battle["friend_deck_id"])
+        ? load("friend_deck", [context.battle["friend_deck_id"]])
+        : Promise.resolve([]),
+      hasReference(context.battle["friend_deck_id"])
+        ? load("friend_ship", [context.battle["friend_deck_id"]])
+        : Promise.resolve([]),
+      hasReference(context.battle["friend_deck_id"])
+        ? load("friend_slotitem", [context.battle["friend_deck_id"]])
         : Promise.resolve([]),
       load("midnight_hougeki_list", [context.battle["midnight_hougeki"]]),
       load("opening_taisen_list", [context.battle["opening_taisen"]]),
@@ -640,6 +652,9 @@ export class LocalWorkerSession {
       enemyDeck,
       enemyShip,
       enemySlotItem,
+      friendDeck,
+      friendShip,
+      friendSlotItem,
       midnightHougekiLists,
       midnightHougekis,
       openingTaisenLists,

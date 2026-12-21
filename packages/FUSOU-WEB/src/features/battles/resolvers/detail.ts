@@ -13,6 +13,9 @@ export type BattleDetailTables = {
   enemyDeck: JsonRecord[];
   enemyShip: JsonRecord[];
   enemySlotItem: JsonRecord[];
+  friendDeck?: JsonRecord[];
+  friendShip?: JsonRecord[];
+  friendSlotItem?: JsonRecord[];
   midnightHougekiLists: JsonRecord[];
   midnightHougekis: JsonRecord[];
   openingTaisenLists: JsonRecord[];
@@ -261,7 +264,7 @@ function fleetRows(
   decks: JsonRecord[],
   ships: JsonRecord[],
   slotItems: JsonRecord[],
-  side: "own" | "enemy",
+  side: "own" | "enemy" | "friend",
 ): JsonRecord[] {
   const hpSnapshot = (
     side === "own"
@@ -308,6 +311,9 @@ function fleetRows(
         selectedGroups = [candidateGroups.keys().next().value!];
       }
     }
+  } else if (side === "friend") {
+    const deckId = String(battle["friend_deck_id"] ?? "");
+    selectedGroups = groupIds(decks.find((row) => String(row["uuid"] ?? "") === deckId)?.["ship_ids"]);
   } else {
     const deckId = String(battle["e_deck_id"] ?? "");
     selectedGroups = groupIds(decks.find((row) => String(row["uuid"] ?? "") === deckId)?.["ship_ids"]);
@@ -415,6 +421,9 @@ export function resolveBattleDetail(
     enemyDeck: scopeRows(options.tables.enemyDeck, options.envUuid),
     enemyShip: scopeRows(options.tables.enemyShip, options.envUuid),
     enemySlotItem: scopeRows(options.tables.enemySlotItem, options.envUuid),
+    friendDeck: scopeRows(options.tables.friendDeck ?? [], options.envUuid),
+    friendShip: scopeRows(options.tables.friendShip ?? [], options.envUuid),
+    friendSlotItem: scopeRows(options.tables.friendSlotItem ?? [], options.envUuid),
     midnightHougekiLists: scopeRows(options.tables.midnightHougekiLists, options.envUuid),
     midnightHougekis: scopeRows(options.tables.midnightHougekis, options.envUuid),
     openingTaisenLists: scopeRows(options.tables.openingTaisenLists, options.envUuid),
@@ -525,6 +534,45 @@ export function resolveBattleDetail(
       ? [midnight.list?.["f_flare_pos"] ?? -1, midnight.list?.["e_flare_pos"] ?? -1]
       : null);
 
+  const friendShips = fleetRows(
+    battle,
+    scopedTables.friendDeck ?? [],
+    scopedTables.friendShip ?? [],
+    scopedTables.friendSlotItem ?? [],
+    "friend",
+  );
+  const inlineFriendFleetInfo =
+    battle["friendly_force_attack"] && typeof battle["friendly_force_attack"] === "object"
+      ? ((battle["friendly_force_attack"] as JsonRecord)["fleet_info"] ?? null)
+      : null;
+  const resolvedFriendFleetInfo =
+    inlineFriendFleetInfo ??
+    (friendShips.length > 0
+      ? {
+          ship_id: friendShips.map((s) => Number(s["mst_ship_id"] ?? 0)),
+          ship_lv: friendShips.map((s) => normalizeNullableNumber(s["lv"])),
+          now_hps: friendShips.map((s) => normalizeNullableNumber(s["nowhp"])),
+          max_hps: friendShips.map((s) => normalizeNullableNumber(s["maxhp"])),
+          params: friendShips.map((s) => [
+            normalizeNullableNumber(s["karyoku"]),
+            normalizeNullableNumber(s["raisou"]),
+            normalizeNullableNumber(s["taiku"]),
+            normalizeNullableNumber(s["soukou"]),
+          ]),
+          slot: friendShips.map((s) =>
+            (Array.isArray(s["slot_items"]) ? (s["slot_items"] as JsonRecord[]) : [])
+              .map((item) => {
+                const mstId = Number(item["mst_slotitem_id"] ?? 0);
+                if (Number.isFinite(mstId) && mstId > 0) return mstId;
+                const iconType = Number(item["icon_type"] ?? 0);
+                if (Number.isFinite(iconType) && iconType > 0) return { icon_type: iconType };
+                return null;
+              })
+              .filter((entry) => entry !== null),
+          ),
+        }
+      : null);
+
   const mergedBattle: JsonRecord = {
     ...battle,
     timestamp:
@@ -546,15 +594,13 @@ export function resolveBattleDetail(
     night_support_hourai: nightSupportHourai,
     night_support_airattack: nightSupportAirattack,
     night_support_attack: nightSupportHourai || nightSupportAirattack ? { hourai: nightSupportHourai, airatack: nightSupportAirattack } : null,
-    friendly_force_attack: friendlySupport
-      ? {
-          fleet_info:
-            battle["friendly_force_attack"] && typeof battle["friendly_force_attack"] === "object"
-              ? (battle["friendly_force_attack"] as JsonRecord)["fleet_info"] ?? null
-              : null,
-          support_hourai: friendlySupport,
-        }
-      : battle["friendly_force_attack"] ?? null,
+    friendly_force_attack:
+      friendlySupport || resolvedFriendFleetInfo
+        ? {
+            fleet_info: resolvedFriendFleetInfo,
+            support_hourai: friendlySupport,
+          }
+        : battle["friendly_force_attack"] ?? null,
     midnight_touchplane: midnightTouchPlane,
     midnight_flare_pos: midnightFlarePos,
     midnight_hougeki: midnight.details.length > 0 ? midnight.details : battle["midnight_hougeki"],
@@ -571,14 +617,14 @@ export function resolveBattleDetail(
   const ownShips = fleetRows(mergedBattle, scopedTables.ownDeck, scopedTables.ownShip, scopedTables.ownSlotItem, "own");
   const enemyShips = fleetRows(mergedBattle, scopedTables.enemyDeck, scopedTables.enemyShip, scopedTables.enemySlotItem, "enemy");
   const relevantShipIds = new Set<number>();
-  for (const row of [...scopedTables.ownShip, ...scopedTables.enemyShip]) {
+  for (const row of [...scopedTables.ownShip, ...scopedTables.enemyShip, ...(scopedTables.friendShip ?? [])]) {
     const shipId = Number(row["ship_id"] ?? row["mst_ship_id"] ?? 0);
     if (shipId > 0) relevantShipIds.add(shipId);
   }
   const dropShipId = Number((battleResult as JsonRecord | null)?.["drop_ship_id"] ?? 0);
   if (dropShipId > 0) relevantShipIds.add(dropShipId);
   const relevantSlotItemIds = new Set<number>();
-  for (const row of [...scopedTables.ownSlotItem, ...scopedTables.enemySlotItem]) {
+  for (const row of [...scopedTables.ownSlotItem, ...scopedTables.enemySlotItem, ...(scopedTables.friendSlotItem ?? [])]) {
     const slotItemId = Number(row["mst_slotitem_id"] ?? 0);
     if (slotItemId > 0) relevantSlotItemIds.add(slotItemId);
   }
@@ -623,6 +669,9 @@ export function resolveBattleDetail(
       enemy_deck: scopedTables.enemyDeck,
       enemy_ship: scopedTables.enemyShip,
       enemy_slotitem: scopedTables.enemySlotItem,
+      friend_deck: scopedTables.friendDeck ?? [],
+      friend_ship: scopedTables.friendShip ?? [],
+      friend_slotitem: scopedTables.friendSlotItem ?? [],
       midnight_hougeki_list: linkedValue(midnight.list),
       midnight_hougeki: midnight.details,
       opening_taisen_list: linkedValue(openingTaisen.list),

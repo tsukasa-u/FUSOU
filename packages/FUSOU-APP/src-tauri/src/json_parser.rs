@@ -16,6 +16,9 @@ static RE_METADATA: LazyLock<Regex> =
 use crate::events;
 use crate::storage::submit_data;
 
+use kc_api::database::models::deck::{
+    mask_battle_for_screen_only_ipc, mask_cell_for_screen_only_ipc, mask_cells_for_screen_only_ipc,
+};
 use kc_api::interface::air_base::AirBases;
 use kc_api::interface::deck_port::DeckPorts;
 use kc_api::interface::interface::{Add, EmitData, Identifier, Set};
@@ -35,15 +38,17 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
             Add::Battle(data) => {
                 let cell_id = data.cell_id;
                 data.add_or();
-                let merged_battle = Cells::load()
+                let mut merged_battle = Cells::load()
                     .battles
                     .get(&cell_id)
                     .cloned()
                     .unwrap_or(*data);
+                mask_battle_for_screen_only_ipc(&mut merged_battle);
                 let _ = handle.emit_to("main", events::ADD_KCS_BATTLE, merged_battle);
             }
-            Add::Cell(data) => {
+            Add::Cell(mut data) => {
                 data.add_or();
+                mask_cell_for_screen_only_ipc(&mut data);
                 let _ = handle.emit_to("main", events::ADD_KCS_CELL, data);
             }
             Add::QuestEvent(data) => {
@@ -135,6 +140,7 @@ pub fn emit_data(handle: &tauri::AppHandle, emit_data: EmitData) {
             Set::Cells(mut data) => {
                 crate::map_cell_labels::apply_to_cells(&mut data);
                 data.restore();
+                mask_cells_for_screen_only_ipc(&mut data);
                 let _ = handle.emit_to("main", events::SET_KCS_CELLS, data);
             }
             Set::MstMapAreas(data) => {

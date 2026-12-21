@@ -22,7 +22,7 @@ test('buildOverviewSnapshot joins battles and cells correctly with UUID links', 
         { uuid: 'battle-1', cell_id: 2, battle_result: 'result-uuid-1', f_formation: 1, air_superiority: 1 },
       ],
       battleResults: [
-        { uuid: 'result-uuid-1', win_rank: 'S', drop_ship_id: 101, mvp_ship_indexes: [0] },
+        { uuid: 'result-uuid-1', win_rank: 'S', drop_ship_id: 101, mvp_ship_indexes: [1] },
       ],
       enemyDecks: [{ uuid: 'deck-1', name: '深海護衛空母群' }],
       enemyShips: [{ uuid: 'ship-1', mst_ship_id: 1501 }],
@@ -56,7 +56,7 @@ test('buildOverviewSnapshot joins battles and cells correctly with UUID links', 
   // battle_result linked via result-uuid-1 correctly!
   assert.ok(overview.battles[0].battle_result);
   assert.equal(overview.battles[0].battle_result.win_rank, 'S');
-  assert.deepEqual(overview.battles[0].battle_result.mvp_ship_indexes, [0]);
+  assert.deepEqual(overview.battles[0].battle_result.mvp_ship_indexes, [1]);
   assert.equal(overview.battles[0].battle_result.drop_ship_id, 101);
 
   // Cells for sortie 1 are included
@@ -110,10 +110,10 @@ test('compressBrotli compresses and can be decompressed losslessly', async () =>
   assert.deepEqual(parsed, payload);
 });
 
-test("normalizeBattleResult normalizes api_mvp to 0-based mvp_ship_indexes", () => {
-  const res = normalizeBattleResult({ win_rank: "S", api_mvp: 1, drop_ship_id: 101 });
+test("normalizeBattleResult preserves 1-based api_mvp consistently with DB mvp_ship_indexes", () => {
+  const res = normalizeBattleResult({ win_rank: "S", api_mvp: 1, api_mvp_combined: 3, drop_ship_id: 101 });
   assert.equal(res.win_rank, "S");
-  assert.deepEqual(res.mvp_ship_indexes, [0]);
+  assert.deepEqual(res.mvp_ship_indexes, [1, 3]);
 });
 
 test("buildOverviewSnapshot resolves cell and battleResult with array battles and index alignment", () => {
