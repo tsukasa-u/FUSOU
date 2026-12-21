@@ -81,6 +81,7 @@ df.head()
 
 ## 次のステップ
 
+- [画面可視情報・データセットマスキング仕様](/docs/policy/screen_only_data_specification) - ゲーム画面で確認可能な情報の範囲・`cond_state`・スプライト計算・マスキング根拠の詳細
 - [API リファレンス](./api_reference) - 全関数の仕様・引数・戻り値
 - [認証とDevice Trust](./authentication) - APIキーおよび端末認証の詳細
 - [サンプルコード集](./examples) - マスタデータ取得、期間比較、pandas・matplotlib による可視化例

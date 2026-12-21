@@ -37,3 +37,7 @@ tags: [policy, security, communication]
 - 機能停止または制限
 - 修正と再発防止策の実施
 - 必要に応じた告知
+
+## 5. 関連ポリシー
+
+- [画面可視情報・データセットマスキング仕様（Screen-Only Specification）](/docs/policy/screen_only_data_specification): 通常のゲーム画面で確認できる情報のみをアプリ表示・データセット記録対象とするための変換・マスキング仕様。

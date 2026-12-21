@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "groups": {
     "kcApiData": {
-      "inputHash": "105fa4311cb282c41501339f28758a369e7b611ed7c98cca039db7fd671447bd",
+      "inputHash": "3727e61dd7f9d91dd5931e4ba04677723ad5fc60dbff226b6dcbc7ec1fd3846c",
       "outputs": {
         "packages/FUSOU-WEB/src/data/avro-schema-registry.json": "5d9e5605a00011183078b0820568135bc0e78bc9c52074a7b110517be7a18138",
         "packages/FUSOU-WEB/src/data/graphs/database_dot.json": "1b856c3a7d50cf68f0a06229aa93703ac9b0d48fde298e58194a2183ea6af43a",
@@ -11,7 +11,7 @@
         "packages/FUSOU-WEB/src/data/graphs/db_v0_5_1.json": "682efbd39a192ee3cb6327bf998dbe05764cd3de3c2d425723be3a908cff26b9",
         "packages/FUSOU-WEB/src/data/graphs/db_v0_6_0.json": "4e4474599cb24b53d6fac15977d3da8047f444bc9806c1815fbf88c542b63f65",
         "packages/FUSOU-WEB/src/data/graphs/db_v0_6_1.json": "ff8dfe92be1d3aebe4a4744dcfb2277cbcb3a9efb3109f82cc0e6416d454e351",
-        "packages/FUSOU-WEB/src/data/graphs/db_v0_7_0.json": "a6a7e8bfb31f5955ba56432209642a1208208e3ba8648cabbef432ae452b42b6",
+        "packages/FUSOU-WEB/src/data/graphs/db_v0_7_0.json": "ff5ce9e804781279b48c67080f8cd595a37571583ee69e49b9dea8f589f8787d",
         "packages/FUSOU-WEB/src/data/graphs/db_versions.json": "d6881591f872922196a32e72054bda3193e2b892212cc65a54267f98d3d56feb",
         "packages/FUSOU-WEB/src/data/graphs/endpoints_by_group.json": "b7b3528680685f6af485443a9205b1ccf18d83316ab72ee57b7e959cbe629d42",
         "packages/configs/fingerprints.json": "0172329e6e8c3bd7129737a535df832c8fc8f8184c0dec143117a9fc5450c2a4",

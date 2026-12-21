@@ -48,10 +48,10 @@ tags: ["formulas", "pipeline", "dag", "dag-graph", "event-bonus", "fit-guns", "s
 
 | カテゴリ | 画面観測項目（UI表示） | 観測可能な値の形式 | 画面表示タイミング | 対応内部変数 / 数学モデル |
 | :--- | :--- | :--- | :--- | :--- |
-| **ダメージ演出** | ダメージポップアップ数値 | $0 \sim 9999$ の整数値（$0$ は「MISS」と同一表示） | 被弾アニメーション時 | 最終表示ダメージ $D_{\text{disp}}$（詳細は [`others.md` §8-5](./others.md#8-5-ダメージ表示クリティカルmiss-判定仕様layerdamageshow--航空戦-stage3-1)） |
+| **ダメージ演出** | ダメージポップアップ数値 | $0 \sim 9999$ の整数値（$0$ は「MISS」と同一表示） | 被弾アニメーション時 | 最終表示ダメージ $D_{\text{disp}}$（詳細は [`screen_only_data_specification.md` §4](../contents/policy/screen_only_data_specification.md#4-ダメージ表示クリティカルmiss-判定仕様layerdamageshow)） |
 | **命中演出** | 「MISS」テキスト表示 | テキストポップアップ（噴進弾幕対象艦は 0 ダメ時抑止） | 攻撃回避時 / 0ダメージ時 | 回避または 0 ダメージ（画面上は不可分、FUSOU `cl = 0`） |
 | **命中演出** | 「CRITICAL HIT」演出 | 金色テキスト＋効果音（$15 \le D \le 39$ のみ無歪、$40$ 以上強制ON、$14$ 以下強制OFF） | クリティカル命中時 | クランプ済み画面クリティカル判定（`LayerDamage.show` 準拠） |
-| **敵・友軍ステータス・装備アイコン** | `CutinStatusBox` 表示 | レベル＋4値（火力・雷装・対空・装甲）＋全スロットの装備アイコン種別（`iconType`、5スロ艦対応、`slot_ex` 非表示） | 敵・NPC友軍の通常砲撃・非魚雷連撃・夜間瑞雲CI時のみ（空母・潜水・ロケラン・各種CI・基地空襲は非表示） | `CutinStatusBox` 露出艦限定の `lv`, `params` および `mst_slotitem.type[3]`（詳細は [`others.md` §8-6](./others.md#8-6-敵艦友軍艦隊パラメータ装備スロット露出仕様cutinstatusboxおよび画面等価匿名化ポリシー)） |
+| **敵・友軍ステータス・装備アイコン** | `CutinStatusBox` 表示 | レベル＋4値（火力・雷装・対空・装甲）＋全スロットの装備アイコン種別（`iconType`、5スロ艦対応、`slot_ex` 非表示） | 敵・NPC友軍の通常砲撃・非魚雷連撃・夜間瑞雲CI時のみ（空母・潜水・ロケラン・各種CI・基地空襲は非表示） | `CutinStatusBox` 露出艦限定の `lv`, `params` および `mst_slotitem.type[3]`（詳細は [`screen_only_data_specification.md` §6](../contents/policy/screen_only_data_specification.md#6-敵艦友軍艦隊のパラメータ装備露出cutinstatusboxと匿名化ポリシー)） |
 | **制空状態** | 制空権確保・航空優勢・制空権喪失バナー | 3値＋空白（拮抗・劣勢は非表示、基地出撃は全非表示） | 本隊航空戦・基地防空戦の Stage 1 直後 | `TaskAirWarShowSeiku` 可視化コード `1/2/4`（`0/3` および基地出撃は `None`） |
 | **HPゲージ** | HP残量数値・HPバー | 現在HP / 最大HP（整数） | 攻撃ごとにリアルタイム減少 | $\text{HP}_{\text{now}} = \max(0, \text{HP}_{\text{prev}} - D_{\text{disp}})$ |
 | **損傷状態** | 小破・中破・大破・撃沈表示 | アイコン・被弾グラフィック | HP残量割合に応じて即座に遷移 | $\text{HP} / \text{MaxHP} \le 0.75, 0.50, 0.25, 0.0$ |
@@ -69,7 +69,7 @@ tags: ["formulas", "pipeline", "dag", "dag-graph", "event-bonus", "fit-guns", "s
 | **夜戦新CI** | 主魚電、魚見電、魚魚水CI演出 | 専用カットインバナー | 夜戦手番時 | カスケード優先度判定による選定CI種別 |
 | **夜間航空** | 夜間空母・夜戦夜攻CI演出 | 夜戦発艦アニメーション | 夜戦手番時 | 夜間航空攻撃（CVCI）判定 |
 | **触接演出** | 「触接中」表示・攻撃機エフェクト | 幕間バナー | 航空戦Stage 1直後 | 触接機体命中値（+1: 1.12, +2: 1.17, +3: 1.20倍） |
-| **噴進弾幕** | 「対空噴進弾幕 成功」表示（`showDanmaku`） | 対空ロケット斉射（`"MISS"` 抑止） | 航空戦Stage 2直後 | 対象6艦種＋噴進砲改二かつ `floor(dmg) <= 0` でクライアント決定論表示（非タゲ・自然回避でも発火するため被タゲ判定との併用必須、[`others.md` §8-8](./others.md#8-8-航空戦の制空表示対空演出三式弾噴進弾幕反跳爆撃仕様)） |
+| **噴進弾幕** | 「対空噴進弾幕 成功」表示（`showDanmaku`） | 対空ロケット斉射（`"MISS"` 抑止） | 航空戦Stage 2直後 | 対象6艦種＋噴進砲改二かつ `floor(dmg) <= 0` でクライアント決定論表示（非タゲ・自然回避でも発火するため被タゲ判定との併用必須、[`screen_only_data_specification.md` §8-2](../contents/policy/screen_only_data_specification.md#8-2-対空演出三式弾噴進弾幕高角砲機銃-type-16)） |
 | **輸送作戦TP** | リザルト画面のTPゲージ減少量 | 整数値のTPゲージ減少 | ボス戦勝利後のリザルト画面 | $\text{TP}_{\text{cleared}}$（艦種・装備・勝利ランク依存） |
 
 ---

@@ -746,7 +746,10 @@ for (const version of VERSIONS) {
   if (result) {
     const masterNodes = buildMasterDataNodesFromAvro(version);
 
-    // Merge DOT edges (richer relationship data) into Avro version data
+    // Merge DOT edges (richer relationship data) into Avro version data,
+    // preserving Avro-inferred edges whose (source, label) are missing from DOT
+    // (e.g. battle.night_support_airattack -> night_support_airattack when two tables
+    // share the same Rust recordName "SupportAirattack").
     if (dotMerge) {
       // Filter DOT edges to only include nodes present in this version
       const nodeIds = new Set(result.nodes.map((n) => n.id));
@@ -756,12 +759,23 @@ for (const version of VERSIONS) {
           new Set((n.data?.fields || []).map((f) => f.name)),
         ]),
       );
-      result.edges = dotMerge.edges.filter(
+      const validDotEdges = dotMerge.edges.filter(
         (e) =>
           nodeIds.has(e.source) &&
           nodeIds.has(e.target) &&
           fieldNamesByNode.get(e.source)?.has(e.label),
       );
+      const coveredSourceLabels = new Set(
+        validDotEdges.map((e) => `${e.source}|${e.label}`),
+      );
+      const fallbackAvroEdges = (result.edges || []).filter(
+        (e) =>
+          nodeIds.has(e.source) &&
+          nodeIds.has(e.target) &&
+          fieldNamesByNode.get(e.source)?.has(e.label) &&
+          !coveredSourceLabels.has(`${e.source}|${e.label}`),
+      );
+      result.edges = [...validDotEdges, ...fallbackAvroEdges];
       // Enrich nodes with isEnvRef from DOT
       result.nodes = enrichAvroNodes(result.nodes, dotMerge.envRefFields);
     }

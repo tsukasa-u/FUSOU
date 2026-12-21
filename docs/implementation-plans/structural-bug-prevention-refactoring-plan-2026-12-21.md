@@ -90,7 +90,7 @@ flowchart TD
 
 ---
 
-## 4. 段階的実装フェーズ（Phase 1〜Phase 5）
+## 4. 段階的実装フェーズ（Phase 1〜Phase 6）
 
 ### Phase 1: Avro スキーマからの TypeScript 型自動生成と `Record<string, unknown>` 段階排除（最優先・最大効果）
 
@@ -236,18 +236,46 @@ flowchart TD
 
 ---
 
+### Phase 6: Rustdoc 連携による 1 対 1 データ辞書（開発者向け＆Python データセットユーザー向け専用ページ）自動生成とスキーマグラフ孤立検証
+
+**目的**: 「各テーブル・各カラムに何が格納されているか（値域・コード定義・マスキング条件・結合キー）」がソースコードから 1 対 1 で自動生成される仕組みを構築し、開発者（Rust）と分析ユーザー（Python `fusou-datasets`）の双方が迷わず正確にデータを使える状態にする。
+
+#### 実装内容
+1. **Rust 側 doc コメント（rustdoc）を唯一のドキュメント定義元（SSOT）にする**
+   - `packages/kc_api/crates/kc-api-database/src/models/*.rs` の全テーブル構造体・全フィールドに統一フォーマットの `///` doc コメントを記載する（意味・取りうる値域/コード表・`0-based`/`1-based` 規約・`main.js` 根拠リンク・画面等価マスキング条件・導入/廃止バージョン）。
+   - 開発者向けには `cargo doc --workspace --no-deps`（`rustdoc`）でそのまま参照・CI ビルド検証（`RUSTDOCFLAGS="-D warnings"`）できるようにする。
+   - `syn` AST 抽出または `apache-avro` の `doc` 属性出力を `print_schema` / `sync-rust-artifacts.mjs` に組み込み、Rust の `///` doc コメントを `generated-schemas/schema_v*.json`（または併設の `schema_docs_v*.json`）へ 1 対 1 自動転記する。
+   - `check_interface_exhaustiveness.rs` に「`kc-api-database` の全テーブル・全公開フィールドに doc コメントが存在すること」を検証するテストを追加し、新カラム追加時のドキュメント漏れを自動防止する。
+2. **`fusou-datasets` ユーザー向け「データ辞書（Data Dictionary）」専用ページの自動生成**
+   - `FUSOU-WEB` にデータセット利用者専用ページ（例：`/docs/guide/fusou_datasets/data_dictionary` または `/docs/datasets/tables`）を新設し、Rust から抽出したメタデータ＋`relationships.py`＋`own_ship` 自動付与の仮想カラム（`aa_visual_*`）を統合して以下を自動生成・表示する:
+     - **テーブル一覧・検索・バージョン切替**（`v0.4`〜`v0.7.0`）
+     - **全カラム 1 対 1 リファレンス表**: カラム名 / Python 定数 (`Tables.<Table>.<COL>`) / 型・nullable / 格納される値とコード表（例：`sp_type` 0..1000、`is_night_carrier_attack`、`f_sp`/`e_sp` 反跳爆撃、`cond_state` 0..5、`air_superiority` 1/2/4）/ 画面等価マスキング条件 / 結合先テーブル
+     - **そのままコピーできる `fusou_datasets` クエリ・結合例**（`fd.load(...)`, `VerificationDataset(...)`）
+   - Python SDK（`fusou-datasets`）側にも生成済みメタデータを同梱し、`fd.describe_table("midnight_hougeki")` / `fd.describe_column("opening_airattack", "f_sp")` のように Notebook / CLI から即座にカラム定義を確認できる API を追加する。
+3. **スキーマグラフ（`/docs/api-schema`）の孤立ノード修正＆自動検証**
+   - `packages/FUSOU-WEB/scripts/convert-schema-to-reactflow.mjs` の DOT マージ／エッジ推論を修正し、現在 `db_v0_7_0.json` で `battle` からのエッジが欠落して孤立している `night_support_airattack`（`recordName: SupportAirattack`）を `battle.night_support_airattack -> night_support_airattack.uuid` として正しく接続する。
+   - `sync-rust-artifacts.mjs --check`（およびテスト）に **孤立テーブル検知（`env_info` 以外のテーブルで入出力エッジが 0 本ならエラー）** を追加し、今後テーブル追加時にグラフ接続漏れが起きないようにする。
+
+#### 完了条件
+- `kc-api-database` の全テーブル・全カラムに `///` doc コメントが整備され、`cargo doc --no-deps` が警告ゼロで通ること。
+- `FUSOU-WEB` のデータ辞書ページと `fusou-datasets` の `describe_table()` が Rust ソースから自動生成され、手動転記なしで 1 対 1 同期されていること。
+- `/docs/api-schema` の `db_v0_7_0.json` で `night_support_airattack` を含む全テーブルが孤立ノード 0 件で正しく接続されていること。
+
+---
+
 ## 5. 優先順位・スケジュール見積もり
 
 | Phase | 対象領域 | 優先度 | 想定工数 | 効果（再発防止インパクト） | スキーマ変更 |
 | :---: | :--- | :---: | :---: | :--- | :---: |
 | **Phase 1** | Avro → TS 型自動生成 & `sync-rust-artifacts` 統合 | **P0（最優先）** | 2–3 日 | Web / Compaction 系のカラム名・型・null バグをコンパイル時に根絶 | なし |
-| **Phase 2** | 共通リゾルバ化・`rebuild-all-snapshots` 統合・UI 残存ギャップ修正 | **P0（最優先）** | 2–3 日 | 既知の友軍 UI・糧食表示・MVP 規約ズレ・900 行重複を一掃 | なし |
+| **Phase 2** | 共通リゾルバ化・`rebuild-all-snapshots` 統合・UI 残存ギャップ修正 | **P0（最優先）** | 2–3 日 | 950 行重複を一掃（UI ギャップ 4 件は先行修正済） | なし |
 | **Phase 5 (先行)** | クロス言語 Avro 契約テスト（Rust → TS → Python）& 稀少フィクスチャ | **P1（高）** | 1–2 日 | Phase 3/4 の大改修を安全に進めるための回帰ネット | なし |
+| **Phase 6** | Rustdoc → 1 対 1 データ辞書専用ページ＆`describe_table` 自動生成＋孤立ノード検証 | **P1（高）** | 2–3 日 | 開発者・データセット利用者双方の仕様把握コストと誤解を根絶 | なし |
 | **Phase 3** | Rust `BattleBuilder` による 10 戦闘エンドポイント共通化 | **P1（高）** | 2–3 日 | エンドポイント別の修正漏れ・誤適用リグレッションを根絶 | なし |
 | **Phase 4** | 単一 `ScreenProjection` ホワイトリスト境界化 | **P2（中）** | 2–3 日 | 将来の新仕様追加時の画面非表示値リークを構造的に防止 | なし |
 
 > [!TIP]
-> **推奨実行順**: `Phase 1 → Phase 2 → Phase 5（契約テスト先行）→ Phase 3 → Phase 4` の順で進めると、まず既知の残存 UI ギャップと TS 型安全性を直した上で、強固なクロス言語回帰ネットを張ってから Rust 内部の大規模共通化（Phase 3/4）に着手できるため、リグレッションリスクを最小化できる。
+> **推奨実行順**: `Phase 1 → Phase 2 → Phase 5（契約テスト先行）→ Phase 6（データ辞書＆孤立ノード検証）→ Phase 3 → Phase 4` の順で進めると、型安全性・回帰ネット・1 対 1 ドキュメント基盤を先に整えた上で Rust 内部の大規模共通化に着手でき、開発効率とユーザー理解の両方を最大化できる。
 
 ---
 

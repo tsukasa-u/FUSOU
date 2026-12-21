@@ -97,6 +97,14 @@
       "targetHandle": "midnight_hougeki_list-uuid"
     },
     {
+      "id": "e-battle-night_support_airattack-night_support_airattack",
+      "label": "night_support_airattack",
+      "source": "battle",
+      "sourceHandle": "battle-night_support_airattack",
+      "target": "night_support_airattack",
+      "targetHandle": "night_support_airattack-uuid"
+    },
+    {
       "id": "e-battle-night_support_hourai-night_support_hourai",
       "label": "night_support_hourai",
       "source": "battle",
