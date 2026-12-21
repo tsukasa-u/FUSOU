@@ -384,7 +384,9 @@
           "engagement"
         ],
         "changedFields": [],
-        "removedFields": [],
+        "removedFields": [
+          "e_reconnaissance"
+        ],
         "status": "changed"
       },
       "carrierbase_assault": {

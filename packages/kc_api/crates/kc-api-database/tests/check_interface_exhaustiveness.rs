@@ -753,7 +753,8 @@ fn schema_v0_7_0_enforces_screen_only_masking_and_observable_fields() {
     // Enemy CutinStatusBox masking:
     // Battle enemies are table.enemy_ship[0..3]; DestructionBattle enemy is table.enemy_ship[3].
     assert_eq!(table.enemy_ship.len(), 4);
-    // idx 0 (DD 1501): showed CutinStatusBox -> params & slot icon_types revealed
+    // idx 0 (DD 1501): showed CutinStatusBox -> lv, params & slot icon_types revealed
+    assert_eq!(table.enemy_ship[0].lv, Some(1));
     assert_eq!(table.enemy_ship[0].karyoku, Some(5));
     assert_eq!(table.enemy_ship[0].raisou, Some(10));
     assert_eq!(table.enemy_ship[0].taiku, Some(6));
@@ -768,19 +769,22 @@ fn schema_v0_7_0_enforces_screen_only_masking_and_observable_fields() {
         .collect();
     assert_eq!(revealed_icons, vec![1, 5]);
 
-    // idx 1 (DD 1502): never attacked -> params & slots masked to None
+    // idx 1 (DD 1502): never attacked -> lv, params & slots masked to None
+    assert_eq!(table.enemy_ship[1].lv, None);
     assert_eq!(table.enemy_ship[1].karyoku, None);
     assert_eq!(table.enemy_ship[1].raisou, None);
     assert_eq!(table.enemy_ship[1].taiku, None);
     assert_eq!(table.enemy_ship[1].soukou, None);
     assert_eq!(table.enemy_ship[1].slot, None);
 
-    // idx 2 (CV 1510): carrier attack skips CutinStatusBox -> params & slots masked to None
+    // idx 2 (CV 1510): carrier attack skips CutinStatusBox -> lv, params & slots masked to None
+    assert_eq!(table.enemy_ship[2].lv, None);
     assert_eq!(table.enemy_ship[2].karyoku, None);
     assert_eq!(table.enemy_ship[2].soukou, None);
     assert_eq!(table.enemy_ship[2].slot, None);
 
-    // idx 3 (DestructionBattle enemy): air raid never shows CutinStatusBox -> slot masked to None
+    // idx 3 (DestructionBattle enemy): air raid never shows CutinStatusBox -> lv & slot masked to None
+    assert_eq!(table.enemy_ship[3].lv, None);
     assert_eq!(table.enemy_ship[3].slot, None);
 
     // Seiku visibility masking: 0 (Parity) -> None, 2 (AS) -> Some(2), 3 (AD) -> None
@@ -1391,6 +1395,8 @@ fn cutin_status_box_exhaustive_matrix_and_balloon_and_own_ship_roundtrip() {
     );
     assert_eq!(table.battle[1].balloon_flag, Some(1));
     assert_eq!(table.battle[1].e_balloon_count, None); // night-only: no balloons flown
+    assert_eq!(table.battle[1].engagement, None);      // night-only: PhaseFormation never runs
+    assert_eq!(table.enemy_ship[6].lv, None);          // unknown friendly deck -> fail closed
     assert_eq!(table.enemy_ship[6].karyoku, None);     // unknown friendly deck -> fail closed
 
     table.encode().expect("matrix PortTable Avro encode must succeed");

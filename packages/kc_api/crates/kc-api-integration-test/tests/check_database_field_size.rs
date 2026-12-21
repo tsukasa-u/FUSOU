@@ -243,7 +243,13 @@ fn verify_port_table_v0_7_0_invariants(table: &PortTable, stats: &mut RealReplay
     // 2. Battle engagement & e_balloon_count invariants
     for b in &table.battle {
         stats.battles += 1;
-        if let Some(eng) = b.engagement {
+        if b.timestamp.is_none() {
+            assert!(
+                b.engagement.is_none(),
+                "night-only battle must mask engagement as None, got {:?}",
+                b.engagement
+            );
+        } else if let Some(eng) = b.engagement {
             assert!(
                 (1..=4).contains(&eng),
                 "unexpected Battle.engagement={eng}"
@@ -309,6 +315,12 @@ fn verify_port_table_v0_7_0_invariants(table: &PortTable, stats: &mut RealReplay
             }
         } else {
             stats.enemy_ships_masked += 1;
+            assert!(
+                e_ship.lv.is_none(),
+                "masked enemy_ship (mst_ship_id={:?}) must not leak lv={:?}",
+                e_ship.mst_ship_id,
+                e_ship.lv
+            );
             assert!(
                 e_ship.slot.is_none(),
                 "masked enemy_ship (mst_ship_id={:?}) must not retain slot UUID",

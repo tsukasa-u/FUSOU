@@ -14,11 +14,34 @@ use kc_api_interface::battle::{
 };
 use kc_api_interface::cells::KCS_CELLS_INDEX;
 
-fn merge_optional_vec<T>(mut base: Vec<T>, extra: Option<Vec<T>>) -> Vec<T> {
-    if let Some(extra) = extra {
-        base.extend(extra);
+fn combine_padded_6<T: Clone>(mut base: Vec<T>, extra: Vec<T>, pad: T) -> Vec<T> {
+    // In main.js BattleCommonModel (deobfuscated.js L212669-212699, L212871),
+    // combined escort ships always occupy fixed slots 6..12 regardless of main-fleet size.
+    if base.len() < 6 {
+        base.resize(6, pad);
     }
+    base.extend(extra);
     base
+}
+
+fn merge_optional_vec_padded_6<T: Clone>(
+    base: Vec<T>,
+    extra: Option<Vec<T>>,
+    pad: T,
+) -> Vec<T> {
+    match extra {
+        Some(extra) => combine_padded_6(base, extra, pad),
+        None => base,
+    }
+}
+
+/// Masks `api_formation[2]` (engagement) to `-1` for phases where `main.js`
+/// never runs `PhaseFormation` (`sp_midnight`, `ld_airbattle`).
+fn mask_formation_engagement(mut formation: Vec<i64>) -> Vec<i64> {
+    if let Some(eng) = formation.get_mut(2) {
+        *eng = -1;
+    }
+    formation
 }
 
 impl From<kcapi_main::api_req_combined_battle::battleresult::ApiData> for InterfaceWrapper<BattleResult> {
@@ -177,12 +200,32 @@ impl From<kcapi_main::api_req_combined_battle::ec_battle::ApiData> for Interface
             cell_id: cell_no,
             deck_id: Some(battle.api_deck_id),
             formation: Some(battle.api_formation),
-            enemy_ship_id: Some([battle.api_ship_ke, battle.api_ship_ke_combined].concat()),
-            e_lv: Some([battle.api_ship_lv, battle.api_ship_lv_combined].concat()),
-            e_params: Some([battle.api_e_param, battle.api_e_param_combined].concat()),
+            enemy_ship_id: Some(combine_padded_6(
+                battle.api_ship_ke,
+                battle.api_ship_ke_combined,
+                -1,
+            )),
+            e_lv: Some(combine_padded_6(
+                battle.api_ship_lv,
+                battle.api_ship_lv_combined,
+                -1,
+            )),
+            e_params: Some(combine_padded_6(
+                battle.api_e_param,
+                battle.api_e_param_combined,
+                Vec::new(),
+            )),
             f_params: Some(battle.api_f_param),
-            e_slot: Some([battle.api_e_slot, battle.api_e_slot_combined].concat()),
-            e_hp_max: Some(wrap_hps([battle.api_e_maxhps, battle.api_e_maxhps_combined].concat())),
+            e_slot: Some(combine_padded_6(
+                battle.api_e_slot,
+                battle.api_e_slot_combined,
+                Vec::new(),
+            )),
+            e_hp_max: Some(wrap_hps(combine_padded_6(
+                battle.api_e_maxhps,
+                battle.api_e_maxhps_combined,
+                -1,
+            ))),
             e_combined_flag: Some(1),
             f_total_damages: None,
             e_total_damages: None,
@@ -209,7 +252,11 @@ impl From<kcapi_main::api_req_combined_battle::ec_battle::ApiData> for Interface
             midnight_touchplane: None,
             midnight_hougeki: None,
             f_nowhps: Some(wrap_hps(battle.api_f_nowhps)),
-            e_nowhps: Some(wrap_hps([battle.api_e_nowhps, battle.api_e_nowhps_combined].concat())),
+            e_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_e_nowhps,
+                battle.api_e_nowhps_combined,
+                -1,
+            ))),
             midnight_f_nowhps: None,
             midnight_e_nowhps: None,
             battle_result: None,
@@ -248,7 +295,8 @@ impl From<kcapi_main::api_req_combined_battle::ec_midnight_battle::ApiData>
             BattleType::MidnightHougeki(()),
         ];
 
-        let escape_idx_combined: Option<Vec<i64>> = calc_escape_idx(battle.api_escape_idx, None);
+        let escape_idx_combined: Option<Vec<i64>> =
+            calc_escape_idx(battle.api_escape_idx, battle.api_escape_idx_combined);
 
         let mut ret = Self(Battle {
             battle_order: Some(battle_order),
@@ -257,12 +305,36 @@ impl From<kcapi_main::api_req_combined_battle::ec_midnight_battle::ApiData>
             cell_id: cell_no,
             deck_id: Some(battle.api_deck_id),
             formation: Some(battle.api_formation),
-            enemy_ship_id: Some([battle.api_ship_ke, battle.api_ship_ke_combined].concat()),
-            e_lv: Some([battle.api_ship_lv, battle.api_ship_lv_combined].concat()),
-            e_params: Some([battle.api_e_param, battle.api_e_param_combined].concat()),
-            f_params: Some(battle.api_f_param),
-            e_slot: Some([battle.api_e_slot, battle.api_e_slot_combined].concat()),
-            e_hp_max: Some(wrap_hps([battle.api_e_maxhps, battle.api_e_maxhps_combined].concat())),
+            enemy_ship_id: Some(combine_padded_6(
+                battle.api_ship_ke,
+                battle.api_ship_ke_combined,
+                -1,
+            )),
+            e_lv: Some(combine_padded_6(
+                battle.api_ship_lv,
+                battle.api_ship_lv_combined,
+                -1,
+            )),
+            e_params: Some(combine_padded_6(
+                battle.api_e_param,
+                battle.api_e_param_combined,
+                Vec::new(),
+            )),
+            f_params: Some(merge_optional_vec_padded_6(
+                battle.api_f_param,
+                battle.api_f_param_combined,
+                Vec::new(),
+            )),
+            e_slot: Some(combine_padded_6(
+                battle.api_e_slot,
+                battle.api_e_slot_combined,
+                Vec::new(),
+            )),
+            e_hp_max: Some(wrap_hps(combine_padded_6(
+                battle.api_e_maxhps,
+                battle.api_e_maxhps_combined,
+                -1,
+            ))),
             e_combined_flag: Some(1),
             f_total_damages: None,
             e_total_damages: None,
@@ -290,8 +362,16 @@ impl From<kcapi_main::api_req_combined_battle::ec_midnight_battle::ApiData>
             midnight_hougeki,
             f_nowhps: None,
             e_nowhps: None,
-            midnight_f_nowhps: Some(wrap_hps(battle.api_f_nowhps)),
-            midnight_e_nowhps: Some(wrap_hps([battle.api_e_nowhps, battle.api_e_nowhps_combined].concat())),
+            midnight_f_nowhps: Some(wrap_hps(merge_optional_vec_padded_6(
+                battle.api_f_nowhps,
+                battle.api_f_nowhps_combined,
+                -1,
+            ))),
+            midnight_e_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_e_nowhps,
+                battle.api_e_nowhps_combined,
+                -1,
+            ))),
             battle_result: None,
         })
         .unwrap();
@@ -330,6 +410,8 @@ impl From<kcapi_main::api_req_combined_battle::battle_water::ApiData> for Interf
             .lock()
             .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
+        // Matches main.js PhaseDay_Suijo (deobfuscated.js L221070-221092):
+        // hougeki1 -> hougeki2 -> hougeki3 -> closing torpedo.
         let battle_order: Vec<BattleType> = kc_api_interface::battle_order_checked![
             BattleType::AirBaseAssult(()),
             BattleType::CarrierBaseAssault(()),
@@ -339,9 +421,9 @@ impl From<kcapi_main::api_req_combined_battle::battle_water::ApiData> for Interf
             BattleType::OpeningTaisen(()),
             BattleType::OpeningRaigeki(()),
             BattleType::Hougeki(0),
-            BattleType::ClosingRaigeki(()),
             BattleType::Hougeki(1),
             BattleType::Hougeki(2),
+            BattleType::ClosingRaigeki(()),
         ];
 
         let escape_idx_combined: Option<Vec<i64>> =
@@ -357,7 +439,11 @@ impl From<kcapi_main::api_req_combined_battle::battle_water::ApiData> for Interf
             enemy_ship_id: Some(battle.api_ship_ke),
             e_lv: Some(battle.api_ship_lv),
             e_params: Some(battle.api_e_param),
-            f_params: Some([battle.api_f_param, battle.api_f_param_combined].concat()),
+            f_params: Some(combine_padded_6(
+                battle.api_f_param,
+                battle.api_f_param_combined,
+                Vec::new(),
+            )),
             e_slot: Some(battle.api_e_slot),
             e_hp_max: Some(wrap_hps(battle.api_e_maxhps)),
             e_combined_flag: Some(0),
@@ -385,7 +471,11 @@ impl From<kcapi_main::api_req_combined_battle::battle_water::ApiData> for Interf
             midnight_flare_pos: None,
             midnight_touchplane: None,
             midnight_hougeki: None,
-            f_nowhps: Some(wrap_hps([battle.api_f_nowhps, battle.api_f_nowhps_combined].concat())),
+            f_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_f_nowhps,
+                battle.api_f_nowhps_combined,
+                -1,
+            ))),
             e_nowhps: Some(wrap_hps(battle.api_e_nowhps)),
             midnight_f_nowhps: None,
             midnight_e_nowhps: None,
@@ -454,7 +544,11 @@ impl From<kcapi_main::api_req_combined_battle::battle::ApiData> for InterfaceWra
             enemy_ship_id: Some(battle.api_ship_ke),
             e_lv: Some(battle.api_ship_lv),
             e_params: Some(battle.api_e_param),
-            f_params: Some([battle.api_f_param, battle.api_f_param_combined].concat()),
+            f_params: Some(combine_padded_6(
+                battle.api_f_param,
+                battle.api_f_param_combined,
+                Vec::new(),
+            )),
             e_slot: Some(battle.api_e_slot),
             e_hp_max: Some(wrap_hps(battle.api_e_maxhps)),
             e_combined_flag: Some(0),
@@ -482,7 +576,11 @@ impl From<kcapi_main::api_req_combined_battle::battle::ApiData> for InterfaceWra
             midnight_flare_pos: None,
             midnight_touchplane: None,
             midnight_hougeki: None,
-            f_nowhps: Some(wrap_hps([battle.api_f_nowhps, battle.api_f_nowhps_combined].concat())),
+            f_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_f_nowhps,
+                battle.api_f_nowhps_combined,
+                -1,
+            ))),
             e_nowhps: Some(wrap_hps(battle.api_e_nowhps)),
             midnight_f_nowhps: None,
             midnight_e_nowhps: None,
@@ -526,6 +624,8 @@ impl From<kcapi_main::api_req_combined_battle::each_battle_water::ApiData>
             .lock()
             .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
+        // Matches main.js PhaseDay_Suijo_vs12 (deobfuscated.js L221229-221251):
+        // hougeki1 -> hougeki2 -> hougeki3 -> closing torpedo.
         let battle_order: Vec<BattleType> = kc_api_interface::battle_order_checked![
             BattleType::AirBaseAssult(()),
             BattleType::CarrierBaseAssault(()),
@@ -535,9 +635,9 @@ impl From<kcapi_main::api_req_combined_battle::each_battle_water::ApiData>
             BattleType::OpeningTaisen(()),
             BattleType::OpeningRaigeki(()),
             BattleType::Hougeki(0),
-            BattleType::ClosingRaigeki(()),
             BattleType::Hougeki(1),
             BattleType::Hougeki(2),
+            BattleType::ClosingRaigeki(()),
         ];
 
         let escape_idx_combined: Option<Vec<i64>> =
@@ -550,12 +650,36 @@ impl From<kcapi_main::api_req_combined_battle::each_battle_water::ApiData>
             cell_id: cell_no,
             deck_id: Some(battle.api_deck_id),
             formation: Some(battle.api_formation),
-            enemy_ship_id: Some([battle.api_ship_ke, battle.api_ship_ke_combined].concat()),
-            e_lv: Some([battle.api_ship_lv, battle.api_ship_lv_combined].concat()),
-            e_params: Some([battle.api_e_param, battle.api_e_param_combined].concat()),
-            f_params: Some([battle.api_f_param, battle.api_f_param_combined].concat()),
-            e_slot: Some([battle.api_e_slot, battle.api_e_slot_combined].concat()),
-            e_hp_max: Some(wrap_hps([battle.api_e_maxhps, battle.api_e_maxhps_combined].concat())),
+            enemy_ship_id: Some(combine_padded_6(
+                battle.api_ship_ke,
+                battle.api_ship_ke_combined,
+                -1,
+            )),
+            e_lv: Some(combine_padded_6(
+                battle.api_ship_lv,
+                battle.api_ship_lv_combined,
+                -1,
+            )),
+            e_params: Some(combine_padded_6(
+                battle.api_e_param,
+                battle.api_e_param_combined,
+                Vec::new(),
+            )),
+            f_params: Some(combine_padded_6(
+                battle.api_f_param,
+                battle.api_f_param_combined,
+                Vec::new(),
+            )),
+            e_slot: Some(combine_padded_6(
+                battle.api_e_slot,
+                battle.api_e_slot_combined,
+                Vec::new(),
+            )),
+            e_hp_max: Some(wrap_hps(combine_padded_6(
+                battle.api_e_maxhps,
+                battle.api_e_maxhps_combined,
+                -1,
+            ))),
             e_combined_flag: Some(1),
             f_total_damages: None,
             e_total_damages: None,
@@ -581,8 +705,16 @@ impl From<kcapi_main::api_req_combined_battle::each_battle_water::ApiData>
             midnight_flare_pos: None,
             midnight_touchplane: None,
             midnight_hougeki: None,
-            f_nowhps: Some(wrap_hps([battle.api_f_nowhps, battle.api_f_nowhps_combined].concat())),
-            e_nowhps: Some(wrap_hps([battle.api_e_nowhps, battle.api_e_nowhps_combined].concat())),
+            f_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_f_nowhps,
+                battle.api_f_nowhps_combined,
+                -1,
+            ))),
+            e_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_e_nowhps,
+                battle.api_e_nowhps_combined,
+                -1,
+            ))),
             midnight_f_nowhps: None,
             midnight_e_nowhps: None,
             battle_result: None,
@@ -623,6 +755,8 @@ impl From<kcapi_main::api_req_combined_battle::each_battle::ApiData> for Interfa
             .lock()
             .map_or(0, |cells| *cells.last().unwrap_or(&0));
 
+        // Matches main.js PhaseDay_Kido_vs12 (deobfuscated.js L220904-220926):
+        // hougeki1 -> hougeki2 -> closing torpedo -> hougeki3.
         let battle_order: Vec<BattleType> = kc_api_interface::battle_order_checked![
             BattleType::AirBaseAssult(()),
             BattleType::CarrierBaseAssault(()),
@@ -632,8 +766,8 @@ impl From<kcapi_main::api_req_combined_battle::each_battle::ApiData> for Interfa
             BattleType::OpeningTaisen(()),
             BattleType::OpeningRaigeki(()),
             BattleType::Hougeki(0),
-            BattleType::ClosingRaigeki(()),
             BattleType::Hougeki(1),
+            BattleType::ClosingRaigeki(()),
             BattleType::Hougeki(2),
         ];
 
@@ -647,12 +781,36 @@ impl From<kcapi_main::api_req_combined_battle::each_battle::ApiData> for Interfa
             cell_id: cell_no,
             deck_id: Some(battle.api_deck_id),
             formation: Some(battle.api_formation),
-            enemy_ship_id: Some([battle.api_ship_ke, battle.api_ship_ke_combined].concat()),
-            e_lv: Some([battle.api_ship_lv, battle.api_ship_lv_combined].concat()),
-            e_params: Some([battle.api_e_param, battle.api_e_param_combined].concat()),
-            f_params: Some([battle.api_f_param, battle.api_f_param_combined].concat()),
-            e_slot: Some([battle.api_e_slot, battle.api_e_slot_combined].concat()),
-            e_hp_max: Some(wrap_hps([battle.api_e_maxhps, battle.api_e_maxhps_combined].concat())),
+            enemy_ship_id: Some(combine_padded_6(
+                battle.api_ship_ke,
+                battle.api_ship_ke_combined,
+                -1,
+            )),
+            e_lv: Some(combine_padded_6(
+                battle.api_ship_lv,
+                battle.api_ship_lv_combined,
+                -1,
+            )),
+            e_params: Some(combine_padded_6(
+                battle.api_e_param,
+                battle.api_e_param_combined,
+                Vec::new(),
+            )),
+            f_params: Some(combine_padded_6(
+                battle.api_f_param,
+                battle.api_f_param_combined,
+                Vec::new(),
+            )),
+            e_slot: Some(combine_padded_6(
+                battle.api_e_slot,
+                battle.api_e_slot_combined,
+                Vec::new(),
+            )),
+            e_hp_max: Some(wrap_hps(combine_padded_6(
+                battle.api_e_maxhps,
+                battle.api_e_maxhps_combined,
+                -1,
+            ))),
             e_combined_flag: Some(1),
             f_total_damages: None,
             e_total_damages: None,
@@ -678,8 +836,16 @@ impl From<kcapi_main::api_req_combined_battle::each_battle::ApiData> for Interfa
             midnight_flare_pos: None,
             midnight_touchplane: None,
             midnight_hougeki: None,
-            f_nowhps: Some(wrap_hps([battle.api_f_nowhps, battle.api_f_nowhps_combined].concat())),
-            e_nowhps: Some(wrap_hps([battle.api_e_nowhps, battle.api_e_nowhps_combined].concat())),
+            f_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_f_nowhps,
+                battle.api_f_nowhps_combined,
+                -1,
+            ))),
+            e_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_e_nowhps,
+                battle.api_e_nowhps_combined,
+                -1,
+            ))),
             midnight_f_nowhps: None,
             midnight_e_nowhps: None,
             battle_result: None,
@@ -729,16 +895,29 @@ impl From<kcapi_main::api_req_combined_battle::ld_airbattle::ApiData> for Interf
                 || airbattle.api_e_nowhps_combined.is_some(),
         );
         let enemy_ship_id: Vec<i64> =
-            merge_optional_vec(airbattle.api_ship_ke, airbattle.api_ship_ke_combined);
-        let e_lv: Vec<i64> = merge_optional_vec(airbattle.api_ship_lv, airbattle.api_ship_lv_combined);
-        let e_params: Vec<Vec<i64>> =
-            merge_optional_vec(airbattle.api_e_param, airbattle.api_e_param_combined);
-        let e_slot: Vec<Vec<i64>> =
-            merge_optional_vec(airbattle.api_e_slot, airbattle.api_e_slot_combined);
-        let e_hp_max: Vec<i64> =
-            merge_optional_vec(airbattle.api_e_maxhps, airbattle.api_e_maxhps_combined);
-        let e_nowhps: Vec<i64> =
-            merge_optional_vec(airbattle.api_e_nowhps, airbattle.api_e_nowhps_combined);
+            merge_optional_vec_padded_6(airbattle.api_ship_ke, airbattle.api_ship_ke_combined, -1);
+        let e_lv: Vec<i64> =
+            merge_optional_vec_padded_6(airbattle.api_ship_lv, airbattle.api_ship_lv_combined, -1);
+        let e_params: Vec<Vec<i64>> = merge_optional_vec_padded_6(
+            airbattle.api_e_param,
+            airbattle.api_e_param_combined,
+            Vec::new(),
+        );
+        let e_slot: Vec<Vec<i64>> = merge_optional_vec_padded_6(
+            airbattle.api_e_slot,
+            airbattle.api_e_slot_combined,
+            Vec::new(),
+        );
+        let e_hp_max: Vec<i64> = merge_optional_vec_padded_6(
+            airbattle.api_e_maxhps,
+            airbattle.api_e_maxhps_combined,
+            -1,
+        );
+        let e_nowhps: Vec<i64> = merge_optional_vec_padded_6(
+            airbattle.api_e_nowhps,
+            airbattle.api_e_nowhps_combined,
+            -1,
+        );
 
         let mut ret = Self(Battle {
             battle_order: Some(battle_order),
@@ -746,11 +925,16 @@ impl From<kcapi_main::api_req_combined_battle::ld_airbattle::ApiData> for Interf
             midnight_timestamp: None,
             cell_id: cell_no,
             deck_id: Some(airbattle.api_deck_id),
-            formation: Some(airbattle.api_formation),
+            // PhaseFormation skips engagement on air raids (`isAirRaid()`, L223713)
+            formation: Some(mask_formation_engagement(airbattle.api_formation)),
             enemy_ship_id: Some(enemy_ship_id),
             e_lv: Some(e_lv),
             e_params: Some(e_params),
-            f_params: Some([airbattle.api_f_param, airbattle.api_f_param_combined].concat()),
+            f_params: Some(combine_padded_6(
+                airbattle.api_f_param,
+                airbattle.api_f_param_combined,
+                Vec::new(),
+            )),
             e_slot: Some(e_slot),
             e_hp_max: Some(wrap_hps(e_hp_max)),
             e_combined_flag: Some(e_combined_flag),
@@ -778,7 +962,11 @@ impl From<kcapi_main::api_req_combined_battle::ld_airbattle::ApiData> for Interf
             midnight_flare_pos: None,
             midnight_touchplane: None,
             midnight_hougeki: None,
-            f_nowhps: Some(wrap_hps([airbattle.api_f_nowhps, airbattle.api_f_nowhps_combined].concat())),
+            f_nowhps: Some(wrap_hps(combine_padded_6(
+                airbattle.api_f_nowhps,
+                airbattle.api_f_nowhps_combined,
+                -1,
+            ))),
             e_nowhps: Some(wrap_hps(e_nowhps)),
             midnight_f_nowhps: None,
             midnight_e_nowhps: None,
@@ -820,7 +1008,11 @@ impl From<kcapi_main::api_req_combined_battle::midnight_battle::ApiData>
             enemy_ship_id: Some(battle.api_ship_ke),
             e_lv: Some(battle.api_ship_lv),
             e_params: Some(battle.api_e_param),
-            f_params: Some([battle.api_f_param, battle.api_f_param_combined].concat()),
+            f_params: Some(combine_padded_6(
+                battle.api_f_param,
+                battle.api_f_param_combined,
+                Vec::new(),
+            )),
             e_slot: Some(battle.api_e_slot),
             e_hp_max: Some(wrap_hps(battle.api_e_maxhps)),
             e_combined_flag: Some(0),
@@ -850,7 +1042,11 @@ impl From<kcapi_main::api_req_combined_battle::midnight_battle::ApiData>
             midnight_hougeki,
             f_nowhps: None,
             e_nowhps: None,
-            midnight_f_nowhps: Some(wrap_hps([battle.api_f_nowhps, battle.api_f_nowhps_combined].concat())),
+            midnight_f_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_f_nowhps,
+                battle.api_f_nowhps_combined,
+                -1,
+            ))),
             midnight_e_nowhps: Some(wrap_hps(battle.api_e_nowhps)),
             battle_result: None,
         })
@@ -889,11 +1085,16 @@ impl From<kcapi_main::api_req_combined_battle::sp_midnight::ApiData> for Interfa
             midnight_timestamp: Some(Local::now().timestamp()),
             cell_id: cell_no,
             deck_id: Some(battle.api_deck_id),
-            formation: Some(battle.api_formation),
+            // Night-only sp_midnight never runs PhaseFormation (L221300-221410)
+            formation: Some(mask_formation_engagement(battle.api_formation)),
             enemy_ship_id: Some(battle.api_ship_ke),
             e_lv: Some(battle.api_ship_lv),
             e_params: Some(battle.api_e_param),
-            f_params: Some([battle.api_f_param, battle.api_f_param_combined].concat()),
+            f_params: Some(combine_padded_6(
+                battle.api_f_param,
+                battle.api_f_param_combined,
+                Vec::new(),
+            )),
             e_slot: Some(battle.api_e_slot),
             e_hp_max: Some(wrap_hps(battle.api_e_maxhps)),
             e_combined_flag: Some(0),
@@ -923,7 +1124,11 @@ impl From<kcapi_main::api_req_combined_battle::sp_midnight::ApiData> for Interfa
             midnight_hougeki,
             f_nowhps: None,
             e_nowhps: None,
-            midnight_f_nowhps: Some(wrap_hps([battle.api_f_nowhps, battle.api_f_nowhps_combined].concat())),
+            midnight_f_nowhps: Some(wrap_hps(combine_padded_6(
+                battle.api_f_nowhps,
+                battle.api_f_nowhps_combined,
+                -1,
+            ))),
             midnight_e_nowhps: Some(wrap_hps(battle.api_e_nowhps)),
             battle_result: None,
         })
@@ -936,17 +1141,18 @@ impl From<kcapi_main::api_req_combined_battle::sp_midnight::ApiData> for Interfa
 
 #[cfg(test)]
 mod tests {
-    use super::merge_optional_vec;
+    use super::{combine_padded_6, merge_optional_vec_padded_6};
 
     #[test]
     fn merge_optional_vec_keeps_base_when_extra_none() {
-        let merged = merge_optional_vec(vec![1, 2, 3], None);
+        let merged = merge_optional_vec_padded_6(vec![1, 2, 3], None, -1);
         assert_eq!(merged, vec![1, 2, 3]);
     }
 
     #[test]
-    fn merge_optional_vec_appends_when_extra_present() {
-        let merged = merge_optional_vec(vec![1, 2, 3], Some(vec![4, 5]));
-        assert_eq!(merged, vec![1, 2, 3, 4, 5]);
+    fn merge_optional_vec_pads_main_to_six_when_extra_present() {
+        let merged = merge_optional_vec_padded_6(vec![1, 2, 3], Some(vec![4, 5]), -1);
+        assert_eq!(merged, vec![1, 2, 3, -1, -1, -1, 4, 5]);
+        assert_eq!(combine_padded_6(vec![10, 20], vec![30], -1)[6], 30);
     }
 }

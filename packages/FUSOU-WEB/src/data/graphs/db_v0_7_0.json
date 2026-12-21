@@ -1243,14 +1243,6 @@
             "isFk": false,
             "isKey": false,
             "isUuid": false,
-            "name": "e_reconnaissance",
-            "type": "int?"
-          },
-          {
-            "isEnvRef": false,
-            "isFk": false,
-            "isKey": false,
-            "isUuid": false,
             "name": "e_total_damages",
             "type": "int[]?"
           },

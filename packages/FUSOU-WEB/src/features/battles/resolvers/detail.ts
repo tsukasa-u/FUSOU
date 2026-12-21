@@ -328,6 +328,13 @@ function fleetRows(
     current.push(row);
     slotsByGroup.set(group, current);
   }
+  for (const rows of slotsByGroup.values()) {
+    rows.sort(
+      (left, right) =>
+        battleRowIndexForSort(left["index"]) -
+        battleRowIndexForSort(right["index"]),
+    );
+  }
   return groupRows.map((row) => ({
     ...row,
     slot_items: typeof row["slot"] === "string" ? slotsByGroup.get(row["slot"]) ?? [] : [],
@@ -483,7 +490,21 @@ export function resolveBattleDetail(
   const nightSupportAirattack = resolve(scopedTables.nightSupportAirattack, battle["night_support_airattack"]);
   const destructionBattle = resolveDestructionBattle(cell?.["destruction_battles"]);
   const friendlyList = resolve(scopedTables.friendlySupportHouraiLists, battle["friendly_force_attack"]);
-  const friendlySupport = resolve(scopedTables.friendlySupportHourai, friendlyList?.["friendly_support_hourai"]);
+  const friendlySupportRef =
+    friendlyList?.["hourai_list"] ?? friendlyList?.["friendly_support_hourai"];
+  const friendlySupportRows =
+    typeof friendlySupportRef === "string"
+      ? rowsByUuid(scopedTables.friendlySupportHourai, friendlySupportRef)
+      : [];
+  const friendlySupport =
+    friendlySupportRows.length === 1 && friendlySupportRows[0]?.["hougeki"]
+      ? friendlySupportRows[0]
+      : friendlySupportRows.length > 0
+        ? {
+            flare_pos: friendlyList?.["flare_pos"] ?? null,
+            hougeki: friendlySupportRows,
+          }
+        : null;
 
   const mergedBattle: JsonRecord = {
     ...battle,

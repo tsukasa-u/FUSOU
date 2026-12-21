@@ -86,6 +86,27 @@ describe("pure TS avro-validator", () => {
     expect(hinted.tableVersion).toBe("0.6.0");
     expect(hinted.tableName).toBe("enemy_slotitem");
 
+    // v0.7.0 support_airattack and night_support_airattack share an identical canonical schema;
+    // hintTableName must disambiguate both without dropping support_airattack from the index.
+    const supportAirV070 = get_schema_json("support_airattack", "v0_7_0");
+    const matchedSupportAir = await matchClientSchema(
+      supportAirV070,
+      "0.7.0",
+      "support_airattack",
+    );
+    expect(matchedSupportAir.matched).toBe(true);
+    expect(matchedSupportAir.tableVersion).toBe("0.7.0");
+    expect(matchedSupportAir.tableName).toBe("support_airattack");
+
+    const matchedNightSupportAir = await matchClientSchema(
+      supportAirV070,
+      "0.7.0",
+      "night_support_airattack",
+    );
+    expect(matchedNightSupportAir.matched).toBe(true);
+    expect(matchedNightSupportAir.tableVersion).toBe("0.7.0");
+    expect(matchedNightSupportAir.tableName).toBe("night_support_airattack");
+
     // Version-specific schema falls back to canonical match when hint points to incompatible version
     const enemyDeckV04 = get_schema_json("enemy_deck", "v0_4");
     const fallback = await matchClientSchema(enemyDeckV04, "0.6.0");

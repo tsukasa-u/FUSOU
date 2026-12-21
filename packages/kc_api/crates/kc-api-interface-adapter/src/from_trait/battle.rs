@@ -140,15 +140,18 @@ fn build_friend_ship_sprite_capacity(
     let deck = decks.deck_ports.get(&deck_id)?;
 
     let main_ship_ids: &[i64] = deck.ship.as_deref().unwrap_or(&[]);
-    let escort_ship_ids: &[i64] = if should_include_friend_escort(decks.combined_flag, deck_id) {
-        decks
-            .deck_ports
-            .get(&2)
-            .and_then(|d| d.ship.as_deref())
-            .unwrap_or(&[])
-    } else {
-        &[]
-    };
+    // `deck_port.rs` already concatenates deck 2 onto deck 1 (len > 6) when combined_flag > 0;
+    // avoid double-appending the escort fleet in that case.
+    let escort_ship_ids: &[i64] =
+        if should_include_friend_escort(decks.combined_flag, deck_id) && main_ship_ids.len() <= 6 {
+            decks
+                .deck_ports
+                .get(&2)
+                .and_then(|d| d.ship.as_deref())
+                .unwrap_or(&[])
+        } else {
+            &[]
+        };
 
     let ships = Ships::load();
     let slot_items = SlotItems::load();
@@ -656,7 +659,11 @@ pub(super) fn apply_sprite_metrics(battle: &mut Battle) {
     let has_support_air = battle
         .support_attack
         .as_ref()
-        .is_some_and(|attack| attack.support_airatack.is_some());
+        .is_some_and(|attack| attack.support_airatack.is_some())
+        || battle
+            .night_support_attack
+            .as_ref()
+            .is_some_and(|attack| attack.airatack.is_some());
     let e_air_war = if battle.opening_air_attack.is_some() || has_support_air {
         build_enemy_ship_sprite_capacity(battle.e_slot.as_deref(), SpritePlaneTypeSet::AirWar)
     } else {
@@ -1054,7 +1061,8 @@ pub fn calc_air_damage(
             touch_plane: stage1.and_then(|s1| {
                 s1.api_touch_plane
                     .as_deref()
-                    .and_then(|tp| (tp[0] != -1).then_some(tp[0]))
+                    .and_then(|tp| tp.first().copied())
+                    .filter(|&v| v != -1)
             }),
             total_plane1: stage1.map_or(0, |s1| s1.api_f_count),
             loss_plane1: stage1.map_or(0, |s1| s1.api_f_lostcount),
@@ -1073,7 +1081,8 @@ pub fn calc_air_damage(
             touch_plane: stage1.and_then(|s1| {
                 s1.api_touch_plane
                     .as_deref()
-                    .and_then(|tp| (tp[1] != -1).then_some(tp[1]))
+                    .and_then(|tp| tp.get(1).copied())
+                    .filter(|&v| v != -1)
             }),
             total_plane1: stage1.map_or(0, |s1| s1.api_e_count),
             loss_plane1: stage1.map_or(0, |s1| s1.api_e_lostcount),
@@ -1951,7 +1960,9 @@ pub fn calc_dmg(battle: &mut Battle) {
 
                     if let Some(support_hourai) = support_attack.support_hourai.as_mut() {
                         e_nowhps.iter().enumerate().for_each(|(idx, &e_nowhp)| {
-                            support_hourai.now_hps[idx] = e_nowhp - e_total_damages[idx];
+                            if let Some(slot) = support_hourai.now_hps.get_mut(idx) {
+                                *slot = e_nowhp - e_total_damages[idx];
+                            }
                         });
 
                         support_hourai
@@ -2078,10 +2089,14 @@ pub fn calc_dmg(battle: &mut Battle) {
                     day_flag = true;
 
                     f_nowhps.iter().enumerate().for_each(|(idx, &f_nowhp)| {
-                        closing_taigeki.f_now_hps[idx] = f_nowhp - f_total_damages[idx];
+                        if let Some(slot) = closing_taigeki.f_now_hps.get_mut(idx) {
+                            *slot = f_nowhp - f_total_damages[idx];
+                        }
                     });
                     e_nowhps.iter().enumerate().for_each(|(idx, &e_nowhp)| {
-                        closing_taigeki.e_now_hps[idx] = e_nowhp - e_total_damages[idx];
+                        if let Some(slot) = closing_taigeki.e_now_hps.get_mut(idx) {
+                            *slot = e_nowhp - e_total_damages[idx];
+                        }
                     });
 
                     closing_taigeki
@@ -2154,7 +2169,9 @@ pub fn calc_dmg(battle: &mut Battle) {
                             .iter()
                             .enumerate()
                             .for_each(|(idx, &e_nowhp)| {
-                                hourai.now_hps[idx] = e_nowhp - midnight_e_total_damages[idx];
+                                if let Some(slot) = hourai.now_hps.get_mut(idx) {
+                                    *slot = e_nowhp - midnight_e_total_damages[idx];
+                                }
                             });
 
                         hourai.damage.iter().enumerate().for_each(|(idx, &x)| {
@@ -2357,6 +2374,7 @@ impl From<kcapi_main::api_req_sortie::battle::ApiData> for InterfaceWrapper<Batt
             BattleType::OpeningRaigeki(()),
             BattleType::Hougeki(0),
             BattleType::Hougeki(1),
+            BattleType::Hougeki(2),
             BattleType::ClosingRaigeki(()),
         ];
 
@@ -2517,7 +2535,14 @@ impl From<kcapi_main::api_req_battle_midnight::sp_midnight::ApiData> for Interfa
             midnight_timestamp: Some(Local::now().timestamp()),
             cell_id: cell_no,
             deck_id: Some(battle.api_deck_id),
-            formation: Some(battle.api_formation),
+            // Night-only sp_midnight never runs PhaseFormation (L221300-221410)
+            formation: Some({
+                let mut f = battle.api_formation;
+                if let Some(eng) = f.get_mut(2) {
+                    *eng = -1;
+                }
+                f
+            }),
             enemy_ship_id: Some(battle.api_ship_ke),
             e_lv: Some(battle.api_ship_lv),
             e_params: Some(battle.api_e_param),
@@ -2596,7 +2621,14 @@ impl From<kcapi_main::api_req_sortie::ld_airbattle::ApiData> for InterfaceWrappe
             midnight_timestamp: None,
             cell_id: cell_no,
             deck_id: Some(airbattle.api_deck_id),
-            formation: Some(airbattle.api_formation),
+            // PhaseFormation skips engagement on air raids (`isAirRaid()`, L223713)
+            formation: Some({
+                let mut f = airbattle.api_formation;
+                if let Some(eng) = f.get_mut(2) {
+                    *eng = -1;
+                }
+                f
+            }),
             enemy_ship_id: Some(airbattle.api_ship_ke),
             e_lv: Some(airbattle.api_ship_lv),
             e_params: Some(airbattle.api_e_param),
@@ -2677,7 +2709,14 @@ impl From<kcapi_main::api_req_sortie::airbattle::ApiData> for InterfaceWrapper<B
             midnight_timestamp: None,
             cell_id: cell_no,
             deck_id: Some(airbattle.api_deck_id),
-            formation: Some(airbattle.api_formation),
+            // PhaseFormation skips engagement on air raids (`isAirRaid()`, L223713)
+            formation: Some({
+                let mut f = airbattle.api_formation;
+                if let Some(eng) = f.get_mut(2) {
+                    *eng = -1;
+                }
+                f
+            }),
             enemy_ship_id: Some(airbattle.api_ship_ke),
             e_lv: Some(airbattle.api_ship_lv),
             e_params: Some(airbattle.api_e_param),
@@ -2762,8 +2801,8 @@ fn calc_floor(damages: &[f32]) -> Vec<f32> {
 
 fn parse_si_item(si: &DuoType<i64, String>) -> Option<i64> {
     match si {
-        DuoType::Type1(num) => (*num != -1).then_some(*num),
-        DuoType::Type2(string) => string.parse::<i64>().ok(),
+        DuoType::Type1(num) => (*num > 0).then_some(*num),
+        DuoType::Type2(string) => string.parse::<i64>().ok().filter(|&n| n > 0),
     }
 }
 

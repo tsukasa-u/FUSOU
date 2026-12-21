@@ -340,7 +340,13 @@ fn resolve_friendly_submarines(deck_id: Option<i64>, mst_ships: &MstShips) -> Ve
         }
     };
 
-    let combined = decks.combined_flag.unwrap_or(0) > 0 && deck_id == 1;
+    let main_len = decks
+        .deck_ports
+        .get(&deck_id)
+        .and_then(|d| d.ship.as_deref())
+        .map_or(0, <[i64]>::len);
+    // `deck_port.rs` already concatenates deck 2 onto deck 1 (len > 6) when combined_flag > 0.
+    let combined = decks.combined_flag.unwrap_or(0) > 0 && deck_id == 1 && main_len <= 6;
     let mut deck_ids = vec![deck_id];
     if combined {
         deck_ids.push(2);
@@ -377,13 +383,13 @@ fn resolve_friendly_submarines(deck_id: Option<i64>, mst_ships: &MstShips) -> Ve
 /// Determines which enemy ship indices displayed `CutinStatusBox` on screen during `battle`,
 /// following `main.js` (`CutinAttack` + `CutinDouble1..4` + `_getNormalAttackType`).
 ///
-/// `CutinStatusBox` reveals raw `(karyoku, raisou, taiku, soukou)` and slot category
+/// `CutinStatusBox` reveals raw `(lv, karyoku, raisou, taiku, soukou)` and slot category
 /// icons (`IconWeapon(slot.iconType)`) ONLY when an enemy executes:
-/// - Day `at_type == 2` (`PhaseAttackDouble`) with at least one non-empty `si`
-/// - Day `at_type == 0` (`PhaseAttackNormal` / `Rocket` / `Kakuza`) with non-empty `si[0]`
-/// - Night `sp == 1` (`PhaseAttackDouble`) with at least one non-empty `si`
-/// - Night `sp == 1000` (`PhaseAttackSpType4KaTsu`) with non-empty `si[0]`
-/// - Night `sp == 0` (`PhaseAttackNormal` / `Rocket` / `Kakuza`, `yasen_kubo != 1`) with non-empty `si[0]`
+/// - Day `at_type == 2` (`PhaseAttackDouble`) with at least one valid `si[0..2]`
+/// - Day `at_type == 0` (`PhaseAttackNormal` / `Kakuza`) with valid `si[0]`
+/// - Night `sp == 1` (`PhaseAttackDouble`) with at least one valid `si[0..2]`
+/// - Night `sp == 1000` (`PhaseAttackSpType4KaTsu`) with valid `si[0]`
+/// - Night `sp == 0` (`PhaseAttackNormal` / `Kakuza`, `yasen_kubo != 1`) with valid `si[0]`
 #[cfg(schema_since = "0.7.0")]
 pub(crate) fn collect_enemy_cutin_status_revealed(
     battle: &kc_api_interface::battle::Battle,
@@ -470,7 +476,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
                 let si_row = round.si_list.get(i).map_or(&[][..], Vec::as_slice);
                 let df_first = round.df_list.get(i).and_then(|d| d.first().copied());
                 let shows_box = match at_type {
-                    2 => si_row.iter().flatten().any(|&s| has_known_slot(s)),
+                    2 => si_row.iter().take(2).flatten().any(|&s| has_known_slot(s)),
                     0 => is_normal_shelling_status_box(
                         at_idx,
                         df_first,
@@ -512,7 +518,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
             let si_row = si_list.get(i).map_or(&[][..], Vec::as_slice);
             let df_first = df_list.get(i).and_then(|d| d.first().copied());
             let shows_box = match sp {
-                1 => si_row.iter().flatten().any(|&s| has_known_slot(s)),
+                1 => si_row.iter().take(2).flatten().any(|&s| has_known_slot(s)),
                 1000 => si_row.first().copied().flatten().is_some_and(has_known_slot),
                 0 => is_normal_shelling_status_box(
                     at_idx,
@@ -610,9 +616,24 @@ impl EnemyDeck {
                         }),
                     );
 
+                    #[cfg(schema_until = "0.7.0")]
+                    let lv_value = data
+                        .e_lv
+                        .as_deref()
+                        .and_then(|lv| lv.get(ship_id_index).copied())
+                        .map(|v| v as i32);
+
                     #[cfg(schema_since = "0.7.0")]
-                    let (slot_values, param_values) =
+                    let (lv_value, slot_values, param_values) =
                         if revealed_enemy_indices.contains(&ship_id_index) {
+                            // In main.js, enemy `.level` is ONLY rendered inside CutinStatusBox
+                            // (deobfuscated.js L252944), never on BannerInfoEnemy (L261945-262086).
+                            let lv = data
+                                .e_lv
+                                .as_deref()
+                                .and_then(|lv| lv.get(ship_id_index).copied())
+                                .filter(|&v| v > 0)
+                                .map(|v| v as i32);
                             let icon_types = data
                                 .e_slot
                                 .as_deref()
@@ -624,13 +645,13 @@ impl EnemyDeck {
                                 .as_deref()
                                 .and_then(|param| param.get(ship_id_index))
                                 .map(|p| p.iter().map(|&value| value as i32).collect());
-                            (icon_types, params)
+                            (lv, icon_types, params)
                         } else {
-                            (None, None)
+                            (None, None, None)
                         };
 
                     let props: EnemyShipProps = (
-                        data.e_lv.as_deref().map(|lv| lv[ship_id_index] as i32),
+                        lv_value,
                         max_hp,
                         max_hp,
                         slot_values,
@@ -679,18 +700,21 @@ impl EnemyDeck {
                 .enumerate()
                 .fold(false, |has_any, (ship_id_index, ship_id)| {
                     #[cfg(schema_until = "0.7.0")]
-                    let slot_values = data.e_slot.get(ship_id_index).map(|slot| {
-                        slot.iter().map(|&value| value as i32).collect::<Vec<_>>()
-                    });
-                    // Base air raids never display `CutinStatusBox`; enemy slots are not revealed.
-                    #[cfg(schema_since = "0.7.0")]
-                    let slot_values = None;
-
-                    let props: EnemyShipProps = (
+                    let (lv_value, slot_values) = (
                         data.ship_lv
                             .get(ship_id_index)
                             .copied()
                             .map(|value| value as i32),
+                        data.e_slot.get(ship_id_index).map(|slot| {
+                            slot.iter().map(|&value| value as i32).collect::<Vec<_>>()
+                        }),
+                    );
+                    // Base air raids never display `CutinStatusBox`; enemy lv and slots are not revealed.
+                    #[cfg(schema_since = "0.7.0")]
+                    let (lv_value, slot_values) = (None, None);
+
+                    let props: EnemyShipProps = (
+                        lv_value,
                         data.e_nowhps
                             .get(ship_id_index)
                             .copied()

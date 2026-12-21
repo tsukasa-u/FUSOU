@@ -276,15 +276,31 @@ impl StorageProvider for LocalFileSystemProvider {
                         mapinfo_no
                     );
 
-                    // Read selected file contents
-                    let mut file_contents = Vec::new();
+                    // Read selected file contents, filtering out legacy-schema Avro files
+                    // (e.g. pre-upgrade v0.6.1 files sitting in the same period directory)
+                    // so current-schema files continue to compact without failing permanently.
+                    let mut compatible_paths = Vec::new();
+                    let mut compatible_contents = Vec::new();
                     for file_path in &files_to_process {
                         let content = fs::read(file_path).await?;
-                        file_contents.push(content);
+                        if integrate_by_table_name(table_name, std::slice::from_ref(&content)).is_ok() {
+                            compatible_paths.push(file_path.clone());
+                            compatible_contents.push(content);
+                        } else {
+                            tracing::debug!(
+                                "Skipping incompatible/legacy Avro file {:?} for table {} during local integration",
+                                file_path,
+                                table_name
+                            );
+                        }
+                    }
+
+                    if compatible_contents.len() < 2 {
+                        continue;
                     }
 
                     // Integrate using common utility
-                    match integrate_by_table_name(table_name, &file_contents) {
+                    match integrate_by_table_name(table_name, &compatible_contents) {
                         Ok(content) if !content.is_empty() => {
                             // Write integrated file
                             let integrated_path = table_dir.join(&file_name);
@@ -297,8 +313,8 @@ impl StorageProvider for LocalFileSystemProvider {
                                 .await
                                 .map_err(|e| StorageError::Io(std::io::Error::other(e.to_string())))?;
 
-                            // Delete original files
-                            for file_path in &files_to_process {
+                            // Delete only the original files that were integrated
+                            for file_path in &compatible_paths {
                                 if let Err(e) = fs::remove_file(file_path).await {
                                     tracing::warn!("Failed to delete file {:?}: {}", file_path, e);
                                 }

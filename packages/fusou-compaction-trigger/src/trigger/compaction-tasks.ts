@@ -492,7 +492,7 @@ export const backfillCompaction = task({
       tableNames,
       chunkLimit,
       periodTag: payload.period_tag,
-      tableVersion: payload.table_version ?? "0.6.0",
+      tableVersion: payload.table_version ?? "0.7.0",
     });
 
     return {

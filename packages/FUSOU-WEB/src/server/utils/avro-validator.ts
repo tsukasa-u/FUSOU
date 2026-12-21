@@ -85,12 +85,15 @@ function ensureRegistryIndex(): {
       `${verEntry.version}(table:${verEntry.table_version})`,
     );
 
-    // Track first matched table per (canonicalForm, version) to keep version disambiguation deterministic
-    const seenCanonicalInVersion = new Set<string>();
+    // Keep all table names per (canonicalForm, version) so tables sharing an identical Avro
+    // schema (e.g. `support_airattack` and `night_support_airattack` in v0.7.0) can be
+    // disambiguated cleanly via `hintTableName` instead of dropping one table from the index.
+    const seenTableInVersion = new Set<string>();
     for (const [tableName, poolIdx] of Object.entries(verEntry.tables)) {
       const canonical = canonicalByPoolIndex[poolIdx];
-      if (!canonical || seenCanonicalInVersion.has(canonical)) continue;
-      seenCanonicalInVersion.add(canonical);
+      const dedupKey = `${canonical}\0${tableName}`;
+      if (!canonical || seenTableInVersion.has(dedupKey)) continue;
+      seenTableInVersion.add(dedupKey);
 
       const list = canonicalIndex.get(canonical);
       const matchEntry: CanonicalMatchEntry = {
@@ -159,6 +162,7 @@ export function get_schema_json(tableName: string, version: string): string {
 export function matchClientSchemaSync(
   schemaJson: string,
   hintTableVersion: string = "",
+  hintTableName: string = "",
 ): SchemaMatchInfo {
   let canonicalClient: string;
   try {
@@ -179,6 +183,21 @@ export function matchClientSchemaSync(
     };
   }
 
+  if (hintTableVersion && hintTableName) {
+    const exact = matches.find(
+      (m) =>
+        m.tableVersion === hintTableVersion && m.tableName === hintTableName,
+    );
+    if (exact) {
+      return {
+        matched: true,
+        version: exact.version,
+        tableVersion: exact.tableVersion,
+        tableName: exact.tableName,
+      };
+    }
+  }
+
   if (hintTableVersion) {
     const hinted = matches.find((m) => m.tableVersion === hintTableVersion);
     if (hinted) {
@@ -187,6 +206,18 @@ export function matchClientSchemaSync(
         version: hinted.version,
         tableVersion: hinted.tableVersion,
         tableName: hinted.tableName,
+      };
+    }
+  }
+
+  if (hintTableName) {
+    const hintedByTable = matches.find((m) => m.tableName === hintTableName);
+    if (hintedByTable) {
+      return {
+        matched: true,
+        version: hintedByTable.version,
+        tableVersion: hintedByTable.tableVersion,
+        tableName: hintedByTable.tableName,
       };
     }
   }
@@ -203,8 +234,13 @@ export function matchClientSchemaSync(
 export async function matchClientSchema(
   schemaJson: string,
   hintTableVersion?: string,
+  hintTableName?: string,
 ): Promise<SchemaMatchInfo> {
-  return matchClientSchemaSync(schemaJson, hintTableVersion ?? "");
+  return matchClientSchemaSync(
+    schemaJson,
+    hintTableVersion ?? "",
+    hintTableName ?? "",
+  );
 }
 
 /**
@@ -253,6 +289,7 @@ export async function validateAvroOCF(
 export async function validateAvroOCFSmart(
   data: Uint8Array,
   hintTableVersion?: string,
+  hintTableName?: string,
 ): Promise<AvroValidationResult> {
   if (data.length < 4) {
     return {
@@ -286,6 +323,7 @@ export async function validateAvroOCFSmart(
   const matchResult = matchClientSchemaSync(
     clientSchemaJson,
     hintTableVersion ?? "",
+    hintTableName ?? "",
   );
   if (!matchResult.matched) {
     return {

@@ -1926,6 +1926,7 @@ app.post("/upload", async (c) => {
             const decodeResult = await validateAvroOCFSmart(
               slice,
               tableVersion,
+              tname,
             );
             if (!decodeResult.valid) {
               console.error(
@@ -1936,6 +1937,17 @@ app.post("/upload", async (c) => {
                 {
                   error: "Schema validation failed",
                   details: decodeResult.errorMessage,
+                },
+                400,
+              );
+            }
+            if (decodeResult.tableName && decodeResult.tableName !== tname) {
+              console.error(
+                `[battle-data] Table schema mismatch for ${tname}: matched=${decodeResult.tableName}`,
+              );
+              return c.json(
+                {
+                  error: `Table schema mismatch: expected ${tname}, got ${decodeResult.tableName}`,
                 },
                 400,
               );
@@ -3494,7 +3506,7 @@ app.get("/detail-env", async (c) => {
                   openingAirattacks: bundle.tables["opening_airattack"] || [],
                   openingRaigeki: bundle.tables["opening_raigeki"] || [],
                   closingRaigeki: bundle.tables["closing_raigeki"] || [],
-                  airbaseAssault: bundle.tables["airbase_assault"] || [],
+                  airbaseAssault: bundle.tables["airbase_assult"] || bundle.tables["airbase_assault"] || [],
                   airbaseAirattackLists: bundle.tables["airbase_airattack_list"] || [],
                   airbaseAirattacks: bundle.tables["airbase_airattack"] || [],
                   carrierbaseAssault: bundle.tables["carrierbase_assault"] || [],
@@ -3759,7 +3771,7 @@ app.get("/detail", async (c) => {
                 openingAirattacks: bundle.tables["opening_airattack"] || [],
                 openingRaigeki: bundle.tables["opening_raigeki"] || [],
                 closingRaigeki: bundle.tables["closing_raigeki"] || [],
-                airbaseAssault: bundle.tables["airbase_assault"] || [],
+                airbaseAssault: bundle.tables["airbase_assult"] || bundle.tables["airbase_assault"] || [],
                 airbaseAirattackLists: bundle.tables["airbase_airattack_list"] || [],
                 airbaseAirattacks: bundle.tables["airbase_airattack"] || [],
                 carrierbaseAssault: bundle.tables["carrierbase_assault"] || [],
@@ -3959,17 +3971,27 @@ app.get("/dev/local-records", async (c) => {
       "own_deck",
       "own_ship",
       "own_slotitem",
+      "airbase_airattack",
+      "airbase_airattack_list",
+      "airbase_assult",
       "carrierbase_assault",
       "closing_raigeki",
+      "destruction_battle",
+      "friendly_support_hourai",
+      "friendly_support_hourai_list",
       "hougeki",
       "hougeki_list",
       "midnight_hougeki",
       "midnight_hougeki_list",
+      "night_support_airattack",
+      "night_support_hourai",
       "opening_airattack",
       "opening_airattack_list",
       "opening_raigeki",
       "opening_taisen",
       "opening_taisen_list",
+      "support_airattack",
+      "support_hourai",
     ]);
 
     if (!tableAllowlist.has(table)) {
@@ -4211,7 +4233,7 @@ app.post("/internal/rebuild-detail-snapshots", async (c) => {
               openingAirattacks: bundle.tables["opening_airattack"] || [],
               openingRaigeki: bundle.tables["opening_raigeki"] || [],
               closingRaigeki: bundle.tables["closing_raigeki"] || [],
-              airbaseAssault: bundle.tables["airbase_assault"] || [],
+              airbaseAssault: bundle.tables["airbase_assult"] || bundle.tables["airbase_assault"] || [],
               airbaseAirattackLists: bundle.tables["airbase_airattack_list"] || [],
               airbaseAirattacks: bundle.tables["airbase_airattack"] || [],
               carrierbaseAssault: bundle.tables["carrierbase_assault"] || [],

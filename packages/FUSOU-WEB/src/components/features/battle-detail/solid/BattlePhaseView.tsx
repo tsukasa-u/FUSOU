@@ -448,6 +448,30 @@ function extractPhaseTactics(
     };
   }
 
+  if (key === "SupportAttack" || key === "NightSupportAttack") {
+    const container = jsonRecordOf(phaseData);
+    const supportAir =
+      jsonRecordOf(container?.["support_airatack"]) ??
+      jsonRecordOf(container?.["support_airattack"]) ??
+      jsonRecordOf(container?.["airatack"]) ??
+      jsonRecordOf(
+        key === "NightSupportAttack"
+          ? battle["night_support_airattack"]
+          : battle["support_airattack"],
+      );
+    if (!supportAir) return null;
+    const spriteCounts = readSpriteCounts(supportAir);
+    if (!spriteCounts) return null;
+    return {
+      airSuperiority: null,
+      fTouchPlane: null,
+      eTouchPlane: null,
+      aaciShipIdx: null,
+      aaciUseItems: [],
+      spriteCounts,
+    };
+  }
+
   if (key === "FriendlyForceAttack") {
     const ff = jsonRecordOf(battle["friendly_force_attack"]);
     const sh = jsonRecordOf(ff?.["support_hourai"]);
@@ -1004,6 +1028,16 @@ function buildSalvoForSupportPhase(
     });
   }
 
+  const isAirSupport = valid.every((ev) => ev.type === "air");
+  const salvoLabel =
+    key === "NightSupportAttack"
+      ? isAirSupport
+        ? "夜間航空支援"
+        : "夜間支援砲撃"
+      : isAirSupport
+        ? "航空支援"
+        : "砲撃支援";
+
   return [
     {
       id: `${key}-salvo`,
@@ -1013,7 +1047,7 @@ function buildSalvoForSupportPhase(
       attackerMstShipIds: shipIds,
       attackerPlaneIds: [],
       defenderSide: "enemy",
-      salvoLabel: key === "NightSupportAttack" ? "夜間支援砲撃" : "砲撃支援",
+      salvoLabel,
       totalDmg: targets.reduce((s, t) => s + t.damage, 0),
       targets,
     },

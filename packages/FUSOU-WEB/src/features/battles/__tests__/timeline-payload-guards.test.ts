@@ -205,4 +205,39 @@ describe("timeline payload guards", () => {
       afterState: "不明",
     })).not.toContain("MISS");
   });
+
+  it("extracts events from Avro DB night_support_hourai and night_support_airattack rows", () => {
+    const houraiEvents = buildTimelineEvents({
+      battle_order: [11],
+      night_support_attack: {
+        hourai: {
+          f_damage: [0, 32, 0],
+          f_cl: [0, 2, 0],
+          f_now_hps: [40, 30, 50],
+        },
+        airatack: null,
+      },
+    });
+    expect(houraiEvents).toMatchObject([
+      { type: "shelling", actorRole: "support", defenderIdx: 0, damage: 0, crit: false },
+      { type: "shelling", actorRole: "support", defenderIdx: 1, damage: 32, crit: true, sunk: true },
+      { type: "shelling", actorRole: "support", defenderIdx: 2, damage: 0, crit: false },
+    ]);
+
+    const airEvents = buildTimelineEvents({
+      battle_order: [{ NightSupportAttack: 0 }],
+      night_support_attack: {
+        hourai: null,
+        airatack: {
+          e_damages: [0, 48],
+          e_cl: [0, 2],
+          e_now_hps: [50, 40],
+        },
+      },
+    });
+    expect(airEvents.filter((ev) => ev.type === "air")).toMatchObject([
+      { type: "air", actorRole: "support", defenderSide: "enemy", defenderIdx: 0, damage: 0 },
+      { type: "air", actorRole: "support", defenderSide: "enemy", defenderIdx: 1, damage: 48 },
+    ]);
+  });
 });

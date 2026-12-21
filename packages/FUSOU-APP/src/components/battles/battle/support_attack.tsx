@@ -335,13 +335,6 @@ export function SupportAttackComponent(props: SupportAttackProps) {
         <div>
           <SpriteMotionCounts counts={support_airatack} />
         </div>
-        <div>
-          Loss Plane (S1+S2): {support_airatack.f_damage.loss_plane1}+
-          {support_airatack.f_damage.loss_plane2}
-          {" / "}
-          {support_airatack.e_damage.loss_plane1}+
-          {support_airatack.e_damage.loss_plane2}
-        </div>
       </div>
     );
   };

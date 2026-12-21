@@ -926,8 +926,11 @@ $$
 
 #### 3. 露出する情報と FUSOU `v0.7.0` でのマスキング根拠
 
-1. **パラメータ4値（`karyoku`, `raisou`, `taiku`, `soukou`）**: `CutinStatusBox` に数値としてそのまま描画されるため、露出条件を満たした敵艦に限り `EnemyShip` に記録し、未露出の敵艦はすべて `None` にマスクする。
+1. **レベル・パラメータ4値（`lv`, `karyoku`, `raisou`, `taiku`, `soukou`）**: `CutinStatusBox.prototype.initilize`（L252944）でのみ敵艦のレベルおよびステータス4値が数値描画され、`BannerInfoEnemy`（L261945–262086）には描画されない。そのため `schema_v0_7_0` では `CutinStatusBox` 露出条件を満たした敵艦に限り `EnemyShip` に `lv` とパラメータ4値を記録し、未露出艦および基地空襲（`DestructionBattle`）の敵艦はすべて `None` にマスクする。
 2. **装備スロット（`mst_slotitem_id` → `icon_type`）**: `CutinStatusBox._updateSlot`（L253008–253034）は装備済み全スロット分（5スロ艦は幅広背景に自動切替）の**装備種別アイコン**（`IconWeapon(slot.iconType)`、すなわち `mst_slotitem.type[3]`）のみを描画し、装備名や固有 `mst_slotitem_id` は描画しない。そのため `schema_v0_7_0` では `EnemySlotItem` から `mst_slotitem_id` を削除し、画面から視認可能な `icon_type` のみを `CutinStatusBox` 露出艦に限って保持する（`DestructionBattle` は常に `slot = None`、マスタ未キャッシュ時は安全側フェイルクローズで `None`）。
+3. **敵側索敵結果（`e_reconnaissance`）および交戦形態（`engagement`）の表示条件**:
+   - `PhaseSakuteki`（L225295–225566）は味方索敵（`api_search[0]`）の演出のみを描画し、敵側索敵コード（`api_search[1]`）は一切画面表示されないため、`schema_v0_7_0` では `Battle.e_reconnaissance` を除外する。
+   - `PhaseFormation`（L223710–223716）は空襲戦（`ld_airbattle`: `isAirRaid()`）および開幕夜戦（`sp_midnight`: `PhaseNight`）で交戦形態を表示しないため、`Battle.engagement` は昼通常・航空戦等でのみ記録し、`ld_airbattle` / `sp_midnight` では `None` にマスクする。
 
 ---
 

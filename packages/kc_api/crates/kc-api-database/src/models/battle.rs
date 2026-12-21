@@ -101,9 +101,14 @@ impl<T: Copy + IntoI32> IntoI32 for &[T] {
 }
 
 /// Exhaustively unpacks `[f_formation, e_formation, engagement]` from `api_formation`.
+/// Engagement values `<= 0` (e.g. `-1` masked for `sp_midnight` / `ld_airbattle`) map to `None`.
 fn unpack_formation(formation: Option<&[i64]>) -> (Option<i32>, Option<i32>, Option<i32>) {
     match formation {
-        Some([f, e, engagement, ..]) => (Some(*f as i32), Some(*e as i32), Some(*engagement as i32)),
+        Some([f, e, engagement, ..]) => (
+            Some(*f as i32),
+            Some(*e as i32),
+            (*engagement > 0).then_some(*engagement as i32),
+        ),
         Some([f, e]) => (Some(*f as i32), Some(*e as i32), None),
         Some([f]) => (Some(*f as i32), None, None),
         _ => (None, None, None),
@@ -2981,6 +2986,7 @@ pub struct Battle {
     pub midnight_f_total_damages: Option<Vec<i32>>,
     pub midnight_e_total_damages: Option<Vec<i32>>,
     pub f_reconnaissance: Option<i32>,
+    #[cfg(schema_until = "0.7.0")]
     pub e_reconnaissance: Option<i32>,
     pub f_escape_idx: Option<Vec<i32>>,
     pub smoke_type: Option<i32>,
@@ -3361,9 +3367,15 @@ impl Battle {
         };
 
         let (f_formation, e_formation, engagement) = unpack_formation(formation.as_deref());
+        // Night-only battles (`timestamp == None`) never run PhaseFormation (L221300-221410).
+        #[cfg(schema_since = "0.7.0")]
+        let engagement = if timestamp.is_some() { engagement } else { None };
         #[cfg(schema_until = "0.7.0")]
         let _ = engagement;
+        // PhaseSakuteki (L225295-225566) never renders enemy reconnaissance (`api_search[1]`).
         let (f_reconnaissance, e_reconnaissance) = unpack_reconnaissance(reconnaissance.as_deref());
+        #[cfg(schema_since = "0.7.0")]
+        let _ = e_reconnaissance;
 
         let new_data = Self {
             env_uuid,
@@ -3388,6 +3400,7 @@ impl Battle {
             midnight_f_total_damages: midnight_f_total_damages.into_i32(),
             midnight_e_total_damages: midnight_e_total_damages.into_i32(),
             f_reconnaissance,
+            #[cfg(schema_until = "0.7.0")]
             e_reconnaissance,
             f_escape_idx: escape_idx.into_i32(),
             smoke_type: smoke_type.map(|value| value as i32),

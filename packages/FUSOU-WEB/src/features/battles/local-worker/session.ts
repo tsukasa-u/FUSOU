@@ -612,12 +612,19 @@ export class LocalWorkerSession {
     const airbaseAirattacks = airbaseAttackUuids.length
       ? await load("airbase_airattack", airbaseAttackUuids)
       : [];
-    const friendlyDetailUuid = detailReference(
-      friendlySupportHouraiLists,
-      context.battle["friendly_force_attack"],
-      query.battleIndex,
-      "friendly_support_hourai",
-    );
+    const friendlyDetailUuid =
+      detailReference(
+        friendlySupportHouraiLists,
+        context.battle["friendly_force_attack"],
+        query.battleIndex,
+        "hourai_list",
+      ) ??
+      detailReference(
+        friendlySupportHouraiLists,
+        context.battle["friendly_force_attack"],
+        query.battleIndex,
+        "friendly_support_hourai",
+      );
     const friendlySupportHourai = friendlyDetailUuid
       ? await load("friendly_support_hourai", [friendlyDetailUuid])
       : [];

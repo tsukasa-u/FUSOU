@@ -239,7 +239,6 @@ class Tables:
         MIDNIGHT_F_TOTAL_DAMAGES = Column('midnight_f_total_damages', 'battle', avro_type='array[int]', is_array=True, is_nullable=True)
         MIDNIGHT_E_TOTAL_DAMAGES = Column('midnight_e_total_damages', 'battle', avro_type='array[int]', is_array=True, is_nullable=True)
         F_RECONNAISSANCE = Column('f_reconnaissance', 'battle', avro_type='int', is_array=False, is_nullable=True)
-        E_RECONNAISSANCE = Column('e_reconnaissance', 'battle', avro_type='int', is_array=False, is_nullable=True)
         F_ESCAPE_IDX = Column('f_escape_idx', 'battle', avro_type='array[int]', is_array=True, is_nullable=True)
         SMOKE_TYPE = Column('smoke_type', 'battle', avro_type='int', is_array=False, is_nullable=True)
         F_COMBAT_RATION = Column('f_combat_ration', 'battle', avro_type='array[int]', is_array=True, is_nullable=True)

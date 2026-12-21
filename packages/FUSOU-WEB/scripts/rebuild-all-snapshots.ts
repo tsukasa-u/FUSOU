@@ -47,15 +47,15 @@ export async function rebuildSnapshotsForPeriod(options: {
   bucketName: string;
 }) {
   const { periodTag, masterShips, masterSlotItems, s3, bucketName } = options;
-  const tableVersion = options.tableVersion || "0.6.0";
+  const tableVersion = options.tableVersion || "0.7.0";
 
   console.log("\n========================================================");
   console.log("[rebuild-snapshots] Processing period: " + periodTag + " (version: " + tableVersion + ")");
   console.log("========================================================");
 
-  // 1. Discover period Avro files from D1
+  // 1. Discover period Avro files from D1 (scoped by tableVersion to prevent cross-version overwrites)
   const d1Output = execSync(
-    "pnpm --filter fusou-web exec wrangler d1 execute dev-kc-battle-index --remote --json --command \"SELECT file_path FROM archived_files WHERE file_path LIKE '%/" + periodTag + "/period/%' AND file_path NOT LIKE 'compacted/%'\"",
+    "pnpm --filter fusou-web exec wrangler d1 execute dev-kc-battle-index --remote --json --command \"SELECT file_path FROM archived_files WHERE file_path LIKE '" + tableVersion + "/" + periodTag + "/period/%' AND file_path NOT LIKE 'compacted/%'\"",
     { encoding: "utf-8" }
   );
   const d1Parsed = JSON.parse(d1Output);
@@ -104,7 +104,7 @@ export async function rebuildSnapshotsForPeriod(options: {
     openingAirattacks: tableRecords["opening_airattack"] || [],
     openingRaigeki: tableRecords["opening_raigeki"] || [],
     closingRaigeki: tableRecords["closing_raigeki"] || [],
-    airbaseAssault: tableRecords["airbase_assault"] || [],
+    airbaseAssault: tableRecords["airbase_assult"] || tableRecords["airbase_assault"] || [],
     airbaseAirattackLists: tableRecords["airbase_airattack_list"] || [],
     airbaseAirattacks: tableRecords["airbase_airattack"] || [],
     carrierbaseAssault: tableRecords["carrierbase_assault"] || [],

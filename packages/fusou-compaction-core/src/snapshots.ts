@@ -252,8 +252,9 @@ export function buildOverviewSnapshot(
       if (Array.isArray(sortie.enemyShips)) {
         for (const ship of sortie.enemyShips) {
           const u = String(ship["uuid"] || "");
-          if (!u || !seenShipUuids.has(u)) {
-            if (u) seenShipUuids.add(u);
+          const key = u ? `${u}:${ship["index"] ?? ""}` : "";
+          if (!key || !seenShipUuids.has(key)) {
+            if (key) seenShipUuids.add(key);
             snapshotEnemyShips.push(ship);
           }
         }
@@ -280,8 +281,9 @@ export function buildOverviewSnapshot(
   if (Array.isArray(options?.existingEnemyShips)) {
     for (const ship of options.existingEnemyShips) {
       const u = String(ship["uuid"] || "");
-      if (!u || !seenShipUuids.has(u)) {
-        if (u) seenShipUuids.add(u);
+      const key = u ? `${u}:${ship["index"] ?? ""}` : "";
+      if (!key || !seenShipUuids.has(key)) {
+        if (key) seenShipUuids.add(key);
         snapshotEnemyShips.push(ship);
       }
     }

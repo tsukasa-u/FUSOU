@@ -552,7 +552,16 @@ function resolveBattleDetail(options) {
   const nightSupportAirattack = resolve(scopedTables.nightSupportAirattack, battle["night_support_airattack"]);
   const destructionBattle = resolveDestructionBattle(cell?.["destruction_battles"]);
   const friendlyList = resolve(scopedTables.friendlySupportHouraiLists, battle["friendly_force_attack"]);
-  const friendlySupport = resolve(scopedTables.friendlySupportHourai, friendlyList?.["friendly_support_hourai"]);
+  const friendlySupportRef = friendlyList?.["hourai_list"] ?? friendlyList?.["friendly_support_hourai"];
+  const friendlySupportRows = rowsByUuid(scopedTables.friendlySupportHourai, friendlySupportRef);
+  const friendlySupport = friendlySupportRows.length === 1 && friendlySupportRows[0]?.["hougeki"]
+    ? friendlySupportRows[0]
+    : friendlySupportRows.length > 0
+      ? {
+          flare_pos: friendlyList?.["flare_pos"] ?? null,
+          hougeki: friendlySupportRows
+        }
+      : null;
   const mergedBattle = {
     ...battle,
     timestamp: normalizeTimestamp(battle["timestamp"]) ?? normalizeTimestamp(battle["midnight_timestamp"]),
@@ -697,12 +706,12 @@ async function pMap(items, fn, concurrency = 15) {
 }
 async function rebuildSnapshotsForPeriod(options) {
   const { periodTag, masterShips, masterSlotItems, s3, bucketName } = options;
-  const tableVersion = options.tableVersion || "0.6.0";
+  const tableVersion = options.tableVersion || "0.7.0";
   console.log("\n========================================================");
   console.log("[rebuild-snapshots] Processing period: " + periodTag + " (version: " + tableVersion + ")");
   console.log("========================================================");
   const d1Output = execSync(
-    `pnpm --filter fusou-web exec wrangler d1 execute dev-kc-battle-index --remote --json --command "SELECT file_path FROM archived_files WHERE file_path LIKE '%/` + periodTag + `/period/%' AND file_path NOT LIKE 'compacted/%'"`,
+    `pnpm --filter fusou-web exec wrangler d1 execute dev-kc-battle-index --remote --json --command "SELECT file_path FROM archived_files WHERE file_path LIKE '` + tableVersion + `/` + periodTag + `/period/%' AND file_path NOT LIKE 'compacted/%'"`,
     { encoding: "utf-8" }
   );
   const d1Parsed = JSON.parse(d1Output);
@@ -746,7 +755,7 @@ async function rebuildSnapshotsForPeriod(options) {
     openingAirattacks: tableRecords["opening_airattack"] || [],
     openingRaigeki: tableRecords["opening_raigeki"] || [],
     closingRaigeki: tableRecords["closing_raigeki"] || [],
-    airbaseAssault: tableRecords["airbase_assault"] || [],
+    airbaseAssault: tableRecords["airbase_assult"] || tableRecords["airbase_assault"] || [],
     airbaseAirattackLists: tableRecords["airbase_airattack_list"] || [],
     airbaseAirattacks: tableRecords["airbase_airattack"] || [],
     carrierbaseAssault: tableRecords["carrierbase_assault"] || [],

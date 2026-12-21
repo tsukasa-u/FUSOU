@@ -622,6 +622,83 @@ export function buildTimelineEvents(
   }
 
   const rawOrder = unknownArrayOf(battle["battle_order"]);
+  const extractSupportHouraiEvents = (
+    hourai: Record<string, unknown> | null,
+    label: string,
+  ) => {
+    if (!hourai) return;
+    // Support both kc-api-interface IPC (`damage`, `now_hps`, `cl_list`) and
+    // Avro DB schemas (`f_damage`/`e_damage`, `f_now_hps`/`e_now_hps`, `f_cl`/`e_cl`).
+    const rawDamages = hourai["damage"] ?? hourai["f_damage"] ?? hourai["e_damage"];
+    if (!rawDamages) return;
+    const dmgs = unknownArrayOf(rawDamages);
+    const eNow = nullableNumberArray(
+      hourai["now_hps"] ?? hourai["f_now_hps"] ?? hourai["e_now_hps"],
+    );
+    const shipIds = unknownArrayOf(hourai["ship_id"]);
+    const cls = unknownArrayOf(
+      hourai["cl_list"] ?? hourai["f_cl"] ?? hourai["e_cl"],
+    );
+    for (let i = 0; i < dmgs.length; i++) {
+      const dmg = safeNumberOrNull(dmgs[i]);
+      if (dmg === null || dmg < 0) continue;
+      const beforeHp = eNow[i] ?? null;
+      const shipId = safeNumberOrNull(shipIds[i]);
+      events.push({
+        phase: label,
+        type: "shelling",
+        actorRole: "support",
+        affectsHp: false,
+        attackerSide: "friend",
+        attackerIdx: null,
+        attackerGroup: [],
+        defenderSide: "enemy",
+        defenderIdx: i,
+        damage: dmg,
+        crit: safeNumber(cls[i]) >= 2,
+        sunk:
+          beforeHp !== null &&
+          Math.max(0, beforeHp - dmg) <= 0 &&
+          beforeHp > 0,
+        slotItems: [],
+        fHps: [],
+        eHps: eNow,
+        ...(shipId !== null && shipId > 0 ? { attackerMstShipId: shipId } : {}),
+      });
+    }
+  };
+
+  const extractSupportAirattackEvents = (
+    air: Record<string, unknown> | null,
+    label: string,
+  ) => {
+    if (!air) return;
+    const ed = jsonRecordOf(air["e_damage"]);
+    const fd = jsonRecordOf(air["f_damage"]);
+    const eDamages = ed ? ed["damages"] : air["e_damages"];
+    const fDamages = fd ? fd["damages"] : air["f_damages"];
+    if (!eDamages && !fDamages) return;
+    extractAirAttackEvents(
+      {
+        e_damages: eDamages,
+        f_damages: fDamages,
+        e_now_hps: ed ? ed["now_hps"] : air["e_now_hps"],
+        f_now_hps: fd ? fd["now_hps"] : air["f_now_hps"],
+        e_cl: ed ? ed["cl"] : air["e_cl"],
+        f_cl: fd ? fd["cl"] : air["f_cl"],
+        e_plane_from: [],
+        f_plane_from: [],
+      },
+      label,
+      undefined,
+      {
+        actorRole: "support",
+        affectsHp: false,
+        airBatchId: ++airBatchSeq,
+      },
+    );
+  };
+
   const hasObjectOrder =
     Array.isArray(rawOrder) &&
     rawOrder.length > 0 &&
@@ -713,117 +790,13 @@ export function buildTimelineEvents(
         const airatack =
           jsonRecordOf(sa["support_airatack"]) ??
           jsonRecordOf(sa["support_airattack"]);
-        if (hourai?.["damage"]) {
-          const dmgs = unknownArrayOf(hourai["damage"]);
-          const eNow = nullableNumberArray(hourai["now_hps"]);
-          const shipIds = unknownArrayOf(hourai["ship_id"]);
-          const cls = unknownArrayOf(hourai["cl_list"]);
-          for (let i = 0; i < dmgs.length; i++) {
-            const dmg = safeNumberOrNull(dmgs[i]);
-            if (dmg === null || dmg < 0) continue;
-            const beforeHp = eNow[i] ?? null;
-            events.push({
-              phase: phaseLabel,
-              type: "shelling",
-              actorRole: "support",
-              affectsHp: false,
-              attackerSide: "friend",
-              attackerIdx: null,
-              attackerGroup: [],
-              defenderSide: "enemy",
-              defenderIdx: i,
-              damage: dmg,
-              crit: safeNumber(cls[i]) >= 2,
-              sunk: beforeHp !== null && Math.max(0, beforeHp - dmg) <= 0 && beforeHp > 0,
-              slotItems: [],
-              fHps: [],
-              eHps: eNow,
-              ...(safeNumberOrNull(shipIds[i]) !== null && safeNumber(shipIds[i]) > 0
-                ? { attackerMstShipId: safeNumber(shipIds[i]) }
-                : {}),
-            });
-          }
-        }
-        if (airatack?.["e_damage"]) {
-          const ed = jsonRecordOf(airatack["e_damage"]);
-          const fd = jsonRecordOf(airatack["f_damage"]);
-          if (!ed) continue;
-          extractAirAttackEvents(
-            {
-              e_damages: ed["damages"],
-              f_damages: fd?.["damages"],
-              e_now_hps: ed["now_hps"],
-              f_now_hps: fd?.["now_hps"],
-              e_plane_from: [],
-              f_plane_from: [],
-            },
-            phaseLabel,
-            undefined,
-            {
-              actorRole: "support",
-              affectsHp: false,
-              airBatchId: ++airBatchSeq,
-            },
-          );
-        }
+        extractSupportHouraiEvents(hourai, phaseLabel);
+        extractSupportAirattackEvents(airatack, phaseLabel);
       } else if (key === "NightSupportAttack") {
         const night = normalizeNightSupportAttack(battle);
         if (!night) continue;
-        const hourai = jsonRecordOf(night["hourai"]);
-        if (hourai?.["damage"]) {
-          const dmgs = unknownArrayOf(hourai["damage"]);
-          const eNow = nullableNumberArray(hourai["now_hps"]);
-          const shipIds = unknownArrayOf(hourai["ship_id"]);
-          const cls = unknownArrayOf(hourai["cl_list"]);
-          for (let i = 0; i < dmgs.length; i++) {
-            const dmg = safeNumberOrNull(dmgs[i]);
-            if (dmg === null || dmg < 0) continue;
-            const beforeHp = eNow[i] ?? null;
-            events.push({
-              phase: phaseLabel,
-              type: "shelling",
-              actorRole: "support",
-              affectsHp: false,
-              attackerSide: "friend",
-              attackerIdx: null,
-              attackerGroup: [],
-              defenderSide: "enemy",
-              defenderIdx: i,
-              damage: dmg,
-              crit: safeNumber(cls[i]) >= 2,
-              sunk: beforeHp !== null && Math.max(0, beforeHp - dmg) <= 0 && beforeHp > 0,
-              slotItems: [],
-              fHps: [],
-              eHps: eNow,
-              ...(safeNumberOrNull(shipIds[i]) !== null && safeNumber(shipIds[i]) > 0
-                ? { attackerMstShipId: safeNumber(shipIds[i]) }
-                : {}),
-            });
-          }
-        }
-        const nightAir = jsonRecordOf(night["airatack"]);
-        if (nightAir?.["e_damage"]) {
-          const ed = jsonRecordOf(nightAir["e_damage"]);
-          const fd = jsonRecordOf(nightAir["f_damage"]);
-          if (!ed) continue;
-          extractAirAttackEvents(
-            {
-              e_damages: ed["damages"],
-              f_damages: fd?.["damages"],
-              e_now_hps: ed["now_hps"],
-              f_now_hps: fd?.["now_hps"],
-              e_plane_from: [],
-              f_plane_from: [],
-            },
-            phaseLabel,
-            undefined,
-            {
-              actorRole: "support",
-              affectsHp: false,
-              airBatchId: ++airBatchSeq,
-            },
-          );
-        }
+        extractSupportHouraiEvents(jsonRecordOf(night["hourai"]), phaseLabel);
+        extractSupportAirattackEvents(jsonRecordOf(night["airatack"]), phaseLabel);
       } else if (key === "FriendlyForceAttack") {
         const ffa = jsonRecordOf(battle["friendly_force_attack"]);
         const fleetInfo = jsonRecordOf(ffa?.["fleet_info"]);
@@ -971,11 +944,17 @@ export function buildTimelineEvents(
     // Support attack
     const sa = jsonRecordOf(battle["support_attack"]) ?? battle;
     const hourai = jsonRecordOf(sa["support_hourai"]);
-    if (hourai?.["damage"]) {
-      const dmgs = nullableNumberArray(hourai["damage"]);
-      const eNow = nullableNumberArray(hourai["now_hps"]);
+    const rawHouraiDamages =
+      hourai?.["damage"] ?? hourai?.["f_damage"] ?? hourai?.["e_damage"];
+    if (hourai && rawHouraiDamages) {
+      const dmgs = nullableNumberArray(rawHouraiDamages);
+      const eNow = nullableNumberArray(
+        hourai["now_hps"] ?? hourai["f_now_hps"] ?? hourai["e_now_hps"],
+      );
       const shipIds = nullableNumberArray(hourai["ship_id"]);
-      const cls = nullableNumberArray(hourai["cl_list"]);
+      const cls = nullableNumberArray(
+        hourai["cl_list"] ?? hourai["f_cl"] ?? hourai["e_cl"],
+      );
       for (let i = 0; i < dmgs.length; i++) {
         const dmg = dmgs[i] ?? null;
         if (dmg === null || dmg < 0) continue;
@@ -1006,16 +985,20 @@ export function buildTimelineEvents(
     const supportAir =
       jsonRecordOf(sa["support_airatack"]) ??
       jsonRecordOf(sa["support_airattack"]);
-    if (supportAir?.["e_damage"]) {
+    if (supportAir) {
       const ed = jsonRecordOf(supportAir["e_damage"]);
       const fd = jsonRecordOf(supportAir["f_damage"]);
-      if (ed) {
+      const eDamages = ed ? ed["damages"] : supportAir["e_damages"];
+      const fDamages = fd ? fd["damages"] : supportAir["f_damages"];
+      if (eDamages || fDamages) {
         extractAirAttackEvents(
           {
-            e_damages: ed["damages"],
-            f_damages: fd?.["damages"],
-            e_now_hps: ed["now_hps"],
-            f_now_hps: fd?.["now_hps"],
+            e_damages: eDamages,
+            f_damages: fDamages,
+            e_now_hps: ed ? ed["now_hps"] : supportAir["e_now_hps"],
+            f_now_hps: fd ? fd["now_hps"] : supportAir["f_now_hps"],
+            e_cl: ed ? ed["cl"] : supportAir["e_cl"],
+            f_cl: fd ? fd["cl"] : supportAir["f_cl"],
             e_plane_from: [],
             f_plane_from: [],
           },
@@ -1114,12 +1097,18 @@ export function buildTimelineEvents(
     // Night support attack (immediately before midnight hougeki)
     const night = normalizeNightSupportAttack(battle);
     const nightHourai = jsonRecordOf(night?.["hourai"]);
-    if (nightHourai?.["damage"]) {
+    const rawNightHouraiDamages =
+      nightHourai?.["damage"] ?? nightHourai?.["f_damage"] ?? nightHourai?.["e_damage"];
+    if (nightHourai && rawNightHouraiDamages) {
       const hourai = nightHourai;
-      const dmgs = unknownArrayOf(hourai["damage"]);
-      const eNow = nullableNumberArray(hourai["now_hps"]);
+      const dmgs = unknownArrayOf(rawNightHouraiDamages);
+      const eNow = nullableNumberArray(
+        hourai["now_hps"] ?? hourai["f_now_hps"] ?? hourai["e_now_hps"],
+      );
       const shipIds = unknownArrayOf(hourai["ship_id"]);
-      const cls = unknownArrayOf(hourai["cl_list"]);
+      const cls = unknownArrayOf(
+        hourai["cl_list"] ?? hourai["f_cl"] ?? hourai["e_cl"],
+      );
       for (let i = 0; i < dmgs.length; i++) {
         const dmg = safeNumberOrNull(dmgs[i]);
         if (dmg === null || dmg < 0) continue;
@@ -1147,16 +1136,20 @@ export function buildTimelineEvents(
       }
     }
     const nightAir = jsonRecordOf(night?.["airatack"]);
-    if (nightAir?.["e_damage"]) {
+    if (nightAir) {
       const ed = jsonRecordOf(nightAir["e_damage"]);
       const fd = jsonRecordOf(nightAir["f_damage"]);
-      if (ed) {
+      const eDamages = ed ? ed["damages"] : nightAir["e_damages"];
+      const fDamages = fd ? fd["damages"] : nightAir["f_damages"];
+      if (eDamages || fDamages) {
         extractAirAttackEvents(
           {
-            e_damages: ed["damages"],
-            f_damages: fd?.["damages"],
-            e_now_hps: ed["now_hps"],
-            f_now_hps: fd?.["now_hps"],
+            e_damages: eDamages,
+            f_damages: fDamages,
+            e_now_hps: ed ? ed["now_hps"] : nightAir["e_now_hps"],
+            f_now_hps: fd ? fd["now_hps"] : nightAir["f_now_hps"],
+            e_cl: ed ? ed["cl"] : nightAir["e_cl"],
+            f_cl: fd ? fd["cl"] : nightAir["f_cl"],
             e_plane_from: [],
             f_plane_from: [],
           },
