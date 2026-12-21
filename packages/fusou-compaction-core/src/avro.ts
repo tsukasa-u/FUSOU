@@ -981,7 +981,7 @@ export function getAvroRecordPrimaryKey(
     case "hougeki":
       return `${uuid}:${Number(record["index_1"] ?? 0)}:${Number(record["index_2"] ?? 0)}`;
     case "cells":
-      return `${uuid}:${Number(record["cell_index"] ?? record["cell_id"] ?? 0)}`;
+      return uuid;
     case "airbase":
       return `${uuid}:${Number(record["base_no"] ?? 0)}`;
     default:

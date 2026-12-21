@@ -2402,7 +2402,11 @@ impl From<kcapi_main::api_req_sortie::battle::ApiData> for InterfaceWrapper<Batt
             reconnaissance: Some(battle.api_search),
             escape_idx: escape_idx_combined,
             smoke_type: Some(battle.api_smoke_type),
-            combat_ration: battle.api_combat_ration,
+            combat_ration: resolve_combat_ration_indices(
+                battle.api_deck_id,
+                battle.api_combat_ration,
+                false,
+            ),
             balloon_flag: Some(battle.api_balloon_cell),
             air_base_assault,
             carrier_base_assault,
@@ -2700,8 +2704,7 @@ impl From<kcapi_main::api_req_sortie::airbattle::ApiData> for InterfaceWrapper<B
             BattleType::OpeningAirAttack(1),
         ];
 
-        // let escape_idx_combined: Option<Vec<i64>> = calc_escape_idx(airbattle.api_escape_idx, None);
-        let escape_idx_combined: Option<Vec<i64>> = None;
+        let escape_idx_combined: Option<Vec<i64>> = calc_escape_idx(airbattle.api_escape_idx, None);
 
         let mut ret = Self(Battle {
             battle_order: Some(battle_order),
@@ -2709,14 +2712,9 @@ impl From<kcapi_main::api_req_sortie::airbattle::ApiData> for InterfaceWrapper<B
             midnight_timestamp: None,
             cell_id: cell_no,
             deck_id: Some(airbattle.api_deck_id),
-            // PhaseFormation skips engagement on air raids (`isAirRaid()`, L223713)
-            formation: Some({
-                let mut f = airbattle.api_formation;
-                if let Some(eng) = f.get_mut(2) {
-                    *eng = -1;
-                }
-                f
-            }),
+            // `api_req_sortie/airbattle` IS an aerial exchange (`isAirBattle()`),
+            // where `PhaseFormation` displays engagement normally.
+            formation: Some(airbattle.api_formation),
             enemy_ship_id: Some(airbattle.api_ship_ke),
             e_lv: Some(airbattle.api_ship_lv),
             e_params: Some(airbattle.api_e_param),
@@ -2825,6 +2823,58 @@ where
         .zip(df_list.iter())
         .filter_map(|(y, &df)| if df == -1 { None } else { Some(y.clone()) })
         .collect()
+}
+
+/// Converts per-account ship instance IDs (`ship.mem_id`) in `api_combat_ration`
+/// into 0-based fleet ship indices (`0..11`) using the sortieing `DeckPorts` snapshot.
+/// Unresolved IDs are dropped so per-account `mem_id` values never leak into `Battle.f_combat_ration`.
+pub(crate) fn resolve_combat_ration_indices(
+    deck_id: i64,
+    combat_ration: Option<Vec<i64>>,
+    include_combined_escort: bool,
+) -> Option<Vec<i64>> {
+    let ids = combat_ration?;
+    if ids.is_empty() {
+        return None;
+    }
+    let decks = {
+        let cached = DeckPorts::load_cashe();
+        if cached.deck_ports.is_empty() {
+            DeckPorts::load()
+        } else {
+            cached
+        }
+    };
+    let mut mem_to_idx: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    if let Some(ships) = decks
+        .deck_ports
+        .get(&deck_id)
+        .and_then(|d| d.ship.as_deref())
+    {
+        for (idx, &mem_id) in ships.iter().enumerate() {
+            if mem_id > 0 {
+                mem_to_idx.insert(mem_id, idx as i64);
+            }
+        }
+    }
+    if include_combined_escort && deck_id == 1 {
+        if let Some(escort_ships) = decks.deck_ports.get(&2).and_then(|d| d.ship.as_deref()) {
+            for (idx, &mem_id) in escort_ships.iter().enumerate() {
+                if mem_id > 0 {
+                    mem_to_idx.insert(mem_id, 6 + idx as i64);
+                }
+            }
+        }
+    }
+    let resolved: Vec<i64> = ids
+        .into_iter()
+        .filter_map(|mem_id| mem_to_idx.get(&mem_id).copied())
+        .collect();
+    if resolved.is_empty() {
+        None
+    } else {
+        Some(resolved)
+    }
 }
 
 pub fn calc_escape_idx(

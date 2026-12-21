@@ -40,6 +40,7 @@ function CompactStackedHp(props: {
     return Number.isFinite(m) && m > 0 ? m : 1;
   });
   const clampedNow = createMemo(() => {
+    if (props.now === null || props.now === undefined) return 0;
     const n = Number(props.now);
     return Number.isFinite(n) ? Math.max(0, Math.min(safeMax(), n)) : 0;
   });

@@ -198,6 +198,12 @@ struct RealReplayTelemetry {
     enemy_ships_revealed: usize,
     enemy_ships_masked: usize,
     enemy_slot_icon_rows: usize,
+    friend_ships_total: usize,
+    friend_ships_revealed: usize,
+    friend_ships_masked: usize,
+    friend_slot_icon_rows: usize,
+    cells_with_airbase: usize,
+    battles_with_combat_ration: usize,
     opening_air_total: usize,
     opening_air_seiku_visible: usize,
     opening_air_seiku_masked: usize,
@@ -270,9 +276,22 @@ fn verify_port_table_v0_7_0_invariants(table: &PortTable, stats: &mut RealReplay
                 b.e_balloon_count
             );
         }
+        if let Some(rations) = &b.f_combat_ration {
+            stats.battles_with_combat_ration += 1;
+            for &idx in rations {
+                assert!(
+                    (0..12).contains(&idx),
+                    "Battle.f_combat_ration={idx} must be a 0-based fleet index (0..12), never a raw ship mem_id!"
+                );
+            }
+        }
     }
 
-    // 3. EnemyShip CutinStatusBox masking, MstShips carrier/sub leak check, & EnemySlotItem icon_type sanity
+    for c in &table.cells {
+        if c.airbase_id.is_some() {
+            stats.cells_with_airbase += 1;
+        }
+    }
     let mst_ships = kc_api_interface::mst_ship::MstShips::load();
     let mut slot_icons_by_uuid: std::collections::HashMap<Uuid, Vec<i32>> =
         std::collections::HashMap::new();
@@ -331,6 +350,51 @@ fn verify_port_table_v0_7_0_invariants(table: &PortTable, stats: &mut RealReplay
             assert!(
                 slot_icons_by_uuid.contains_key(&slot_uuid),
                 "enemy_ship.slot UUID has no matching enemy_slotitem rows"
+            );
+        }
+    }
+
+    // 3b. FriendShip CutinStatusBox masking & FriendSlotItem icon_type sanity
+    let mut friend_slot_icons_by_uuid: std::collections::HashMap<Uuid, Vec<i32>> =
+        std::collections::HashMap::new();
+    for slot in &table.friend_slotitem {
+        assert!(
+            (0..=100).contains(&slot.icon_type),
+            "FriendSlotItem.icon_type={} looks like a leaked raw mst_slotitem_id!",
+            slot.icon_type
+        );
+        stats.friend_slot_icon_rows += 1;
+        friend_slot_icons_by_uuid
+            .entry(slot.uuid)
+            .or_default()
+            .push(slot.icon_type);
+    }
+    for f_ship in &table.friend_ship {
+        stats.friend_ships_total += 1;
+        let has_params = f_ship.karyoku.is_some()
+            || f_ship.raisou.is_some()
+            || f_ship.taiku.is_some()
+            || f_ship.soukou.is_some();
+        if has_params {
+            stats.friend_ships_revealed += 1;
+        } else {
+            stats.friend_ships_masked += 1;
+            assert!(
+                f_ship.lv.is_none(),
+                "masked friend_ship (mst_ship_id={:?}) must not leak lv={:?}",
+                f_ship.mst_ship_id,
+                f_ship.lv
+            );
+            assert!(
+                f_ship.slot.is_none(),
+                "masked friend_ship (mst_ship_id={:?}) must not retain slot UUID",
+                f_ship.mst_ship_id
+            );
+        }
+        if let Some(slot_uuid) = f_ship.slot {
+            assert!(
+                friend_slot_icons_by_uuid.contains_key(&slot_uuid),
+                "friend_ship.slot UUID has no matching friend_slotitem rows"
             );
         }
     }

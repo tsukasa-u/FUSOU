@@ -16,7 +16,7 @@ import fusou_datasets as fd
 # Configure session defaults
 fd.configure(
     period_tag="latest",
-    table_version="0.6.0",
+    table_version="0.7.0",
     cache_dir="./data/cache",
     api_key="your_api_key",
 )
@@ -42,7 +42,7 @@ fd.configure(
     api_key="your_key",
     cache_dir="./data/cache",
     period_tag="latest",
-    table_version="0.6.0",
+    table_version="0.7.0",
 )
 
 # Inspect current configuration
@@ -53,7 +53,7 @@ Or via environment variables:
 ```bash
 export FUSOU_API_KEY="your_key"
 export FUSOU_PERIOD_TAG="latest"
-export FUSOU_TABLE_VERSION="0.6.0"
+export FUSOU_TABLE_VERSION="0.7.0"
 export FUSOU_CACHE_DIR="./data/cache"
 ```
 
@@ -125,7 +125,10 @@ results = (
 | `save_api_key(key)` | Persist API key to ~/.fusou-datasets/settings.json |
 | `list_tables()` | List available dataset tables |
 | `list_period_tags()` | List available period tags |
-| `load(table, ...)` | Load dataset as DataFrame (split: train, validation, test) |
+| `load(table, ...)` | Load dataset as DataFrame (`split`: train/validation/test; `include_aa_visuals=True` auto-attaches AA visual columns on `own_ship`) |
+| `derive_aa_visual_effects(...)` | Compute deterministic client AA visual types (Type 3 shell / rocket barrage / HA gun / AA gun) |
+| `resolve_air_damage_aa_banner(...)` | Resolve Stage 3 per-hit `showDanmaku` / `showSanshiki` banner & `"MISS"` suppression |
+| `classify_ship_aa_visual_type(...)` | Classify a single ship's AA visual type (`0..6`) matching `main.js` `_getAntiAircraftAbility` |
 | `load_synergy(...)` | Load equipment synergy rules and bonuses |
 | `load_growth_snapshot(...)` | Load ship parameter growth curves |
 | `load_speed_observation(...)` | Load speed observation records |

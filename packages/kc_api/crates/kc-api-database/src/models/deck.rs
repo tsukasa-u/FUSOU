@@ -380,16 +380,80 @@ fn resolve_friendly_submarines(deck_id: Option<i64>, mst_ships: &MstShips) -> Ve
     is_sub
 }
 
+/// Anti-ground rocket equipment IDs (`PhaseHougeki._hasRocketEffect`, `main.js`).
+/// When the defender is an installation (`soku == 0`) and the attacker carries any
+/// of these items, `main.js` dispatches `PhaseAttackRocket` with `slot = -1`, so
+/// `CutinStatusBox` does NOT open.
+#[cfg(schema_since = "0.7.0")]
+const ROCKET_EFFECT_SLOT_IDS: &[i64] = &[126, 346, 347, 348, 349];
+
+/// Carrier master ship IDs allowed to perform normal night gunnery shelling in `main.js`
+/// (`PhaseHougeki._normal`), which displays `CutinStatusBox` when `yasen_kubo != 1`.
+#[cfg(schema_since = "0.7.0")]
+const NIGHT_GUNNERY_CARRIER_MST_IDS: &[i32] = &[
+    432, 353, 433, 529, 536, 646, 735, 889, 966, 1025, 1030,
+];
+
+#[cfg(schema_since = "0.7.0")]
+fn resolve_friendly_installations(deck_id: Option<i64>, mst_ships: &MstShips) -> Vec<Option<bool>> {
+    let Some(deck_id) = deck_id else {
+        return Vec::new();
+    };
+    let decks = DeckPorts::load();
+    let ships = Ships::load();
+    let mut is_inst = Vec::new();
+    let mut deck_ids = vec![deck_id];
+    if decks.combined_flag.unwrap_or(0) > 0 && deck_id == 1 {
+        deck_ids.push(2);
+    }
+    for (fleet_pos, d_id) in deck_ids.into_iter().enumerate() {
+        if fleet_pos == 1 && is_inst.len() < 6 {
+            is_inst.resize(6, None);
+        }
+        if let Some(ship_ids) = decks.deck_ports.get(&d_id).and_then(|d| d.ship.as_deref()) {
+            for &ship_id in ship_ids {
+                if ship_id <= 0 {
+                    continue;
+                }
+                let inst = ships
+                    .ships
+                    .get(&ship_id)
+                    .and_then(|s| s.ship_id)
+                    .and_then(|mst_id| i32::try_from(mst_id).ok())
+                    .and_then(|id| mst_ships.mst_ships.get(&id))
+                    .map(|mst| mst.soku == 0);
+                is_inst.push(inst);
+            }
+        }
+    }
+    is_inst
+}
+
+#[cfg(schema_since = "0.7.0")]
+fn has_rocket_effect(
+    attacker_slots: Option<&[i64]>,
+    defender_is_installation: Option<bool>,
+) -> bool {
+    if !defender_is_installation.unwrap_or(false) {
+        return false;
+    }
+    attacker_slots.is_some_and(|slots| {
+        slots
+            .iter()
+            .any(|slot_id| ROCKET_EFFECT_SLOT_IDS.contains(slot_id))
+    })
+}
+
 /// Determines which enemy ship indices displayed `CutinStatusBox` on screen during `battle`,
 /// following `main.js` (`CutinAttack` + `CutinDouble1..4` + `_getNormalAttackType`).
 ///
 /// `CutinStatusBox` reveals raw `(lv, karyoku, raisou, taiku, soukou)` and slot category
 /// icons (`IconWeapon(slot.iconType)`) ONLY when an enemy executes:
-/// - Day `at_type == 2` (`PhaseAttackDouble`) with at least one valid `si[0..2]`
-/// - Day `at_type == 0` (`PhaseAttackNormal` / `Kakuza`) with valid `si[0]`
-/// - Night `sp == 1` (`PhaseAttackDouble`) with at least one valid `si[0..2]`
+/// - Day `at_type == 2` (`PhaseAttackDouble`) with `(slot1 ?? slot2)` known & non-torpedo
+/// - Day `at_type == 0` (`PhaseAttackNormal` / `Kakuza`) with valid `si[0]` & not rocket
+/// - Night `sp == 1` (`PhaseAttackDouble`) with `(slot1 ?? slot2)` known & non-torpedo (`_doubleR()` skips cutin)
 /// - Night `sp == 1000` (`PhaseAttackSpType4KaTsu`) with valid `si[0]`
-/// - Night `sp == 0` (`PhaseAttackNormal` / `Kakuza`, `yasen_kubo != 1`) with valid `si[0]`
+/// - Night `sp == 0` (`PhaseAttackNormal` / `Kakuza`, `yasen_kubo != 1`) with valid `si[0]` & not rocket
 #[cfg(schema_since = "0.7.0")]
 pub(crate) fn collect_enemy_cutin_status_revealed(
     battle: &kc_api_interface::battle::Battle,
@@ -402,6 +466,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
     let mst_ships = MstShips::load();
     let mst_slots = MstSlotItems::load();
     let friendly_is_sub = resolve_friendly_submarines(battle.deck_id, &mst_ships);
+    let friendly_is_inst = resolve_friendly_installations(battle.deck_id, &mst_ships);
 
     let has_known_slot = |slot_id: i64| -> bool {
         slot_id > 0
@@ -410,12 +475,25 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
                 .is_some_and(|id| mst_slots.mst_slot_items.contains_key(&id))
     };
 
+    let is_double_status_box = |si_row: &[Option<i64>]| -> bool {
+        // In main.js PhaseAttackDouble._double(), `slot = slot1 ?? slot2`.
+        // If `slot` is a torpedo (equipTypeSp 5 or 32), `_doubleR()` runs without `_cutin.start()`.
+        si_row
+            .iter()
+            .take(2)
+            .flatten()
+            .copied()
+            .find(|&s| has_known_slot(s))
+            .is_some_and(|s| !is_torpedo_slot_or_unknown(s, &mst_slots))
+    };
+
     let is_normal_shelling_status_box = |at_idx: usize,
                                          df_idx: Option<i64>,
                                          si_first: Option<i64>,
                                          is_night: bool,
                                          yasen_kubo: bool,
-                                         defenders_is_sub: &[Option<bool>]|
+                                         defenders_is_sub: &[Option<bool>],
+                                         defenders_is_inst: &[Option<bool>]|
      -> bool {
         let Some(slot_id) = si_first else {
             return false;
@@ -450,13 +528,25 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
             return false;
         }
         if is_carrier_stype(mst.stype) {
-            let is_night_gunnery_abyssal =
-                is_night && matches!(mst.name.as_str(), "リコリス棲姫" | "深海海月姫");
+            let is_night_gunnery_abyssal = is_night
+                && (NIGHT_GUNNERY_CARRIER_MST_IDS.contains(&e_mst_id)
+                    || matches!(mst.name.as_str(), "リコリス棲姫" | "深海海月姫"));
             if !is_night_gunnery_abyssal {
                 return false;
             }
         }
         if is_torpedo_slot_or_unknown(slot_id, &mst_slots) {
+            return false;
+        }
+        let attacker_slots = battle
+            .e_slot
+            .as_deref()
+            .and_then(|s| s.get(at_idx))
+            .map(Vec::as_slice);
+        if has_rocket_effect(
+            attacker_slots,
+            defenders_is_inst.get(df).copied().flatten(),
+        ) {
             return false;
         }
         true
@@ -476,7 +566,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
                 let si_row = round.si_list.get(i).map_or(&[][..], Vec::as_slice);
                 let df_first = round.df_list.get(i).and_then(|d| d.first().copied());
                 let shows_box = match at_type {
-                    2 => si_row.iter().take(2).flatten().any(|&s| has_known_slot(s)),
+                    2 => is_double_status_box(si_row),
                     0 => is_normal_shelling_status_box(
                         at_idx,
                         df_first,
@@ -484,6 +574,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
                         false,
                         false,
                         &friendly_is_sub,
+                        &friendly_is_inst,
                     ),
                     _ => false,
                 };
@@ -496,7 +587,8 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
 
     // Night shelling phases (`MidnightHougeki` and `FriendlySupportHourai.hougeki`)
     let mut inspect_night = |night: &kc_api_interface::battle::MidnightHougeki,
-                             defenders_is_sub: &[Option<bool>]| {
+                             defenders_is_sub: &[Option<bool>],
+                             defenders_is_inst: &[Option<bool>]| {
         let Some(at_list) = night.at_list.as_deref() else {
             return;
         };
@@ -518,7 +610,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
             let si_row = si_list.get(i).map_or(&[][..], Vec::as_slice);
             let df_first = df_list.get(i).and_then(|d| d.first().copied());
             let shows_box = match sp {
-                1 => si_row.iter().take(2).flatten().any(|&s| has_known_slot(s)),
+                1 => is_double_status_box(si_row),
                 1000 => si_row.first().copied().flatten().is_some_and(has_known_slot),
                 0 => is_normal_shelling_status_box(
                     at_idx,
@@ -527,6 +619,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
                     true,
                     yasen_kubo,
                     defenders_is_sub,
+                    defenders_is_inst,
                 ),
                 _ => false,
             };
@@ -537,7 +630,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
     };
 
     if let Some(midnight) = battle.midnight_hougeki.as_ref() {
-        inspect_night(midnight, &friendly_is_sub);
+        inspect_night(midnight, &friendly_is_sub, &friendly_is_inst);
     }
     if let Some(friendly_attack) = battle.friendly_force_attack.as_ref() {
         if let Some(friendly_night) = friendly_attack.support_hourai.as_ref() {
@@ -552,7 +645,155 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
                         .map(|mst| is_submarine_stype(mst.stype))
                 })
                 .collect();
-            inspect_night(&friendly_night.hougeki, &friend_fleet_is_sub);
+            let friend_fleet_is_inst: Vec<Option<bool>> = friendly_attack
+                .fleet_info
+                .ship_id
+                .iter()
+                .map(|&mst_id| {
+                    i32::try_from(mst_id)
+                        .ok()
+                        .and_then(|id| mst_ships.mst_ships.get(&id))
+                        .map(|mst| mst.soku == 0)
+                })
+                .collect();
+            inspect_night(
+                &friendly_night.hougeki,
+                &friend_fleet_is_sub,
+                &friend_fleet_is_inst,
+            );
+        }
+    }
+
+    revealed
+}
+
+/// Determines which NPC friendly reinforcement ship indices displayed `CutinStatusBox`
+/// on screen during `PhaseAllyAttack` (`FriendlySupportHourai.hougeki`).
+///
+/// Mirrors `collect_enemy_cutin_status_revealed` for `at_eflag == 0`: `PhaseAllyAttack._opening`
+/// only renders `Banner` (`mst_id`, `nowhp`, `maxhp`), never `lv`, `params`, `slot`, or `slot_ex`.
+/// `CutinStatusBox` reveals `lv`, `karyoku..soukou`, and slot `icon_type` (`mst_slotitem.type[3]`)
+/// only on qualifying night attacks (`sp == 1` non-torpedo double, `sp == 1000`, or `sp == 0`
+/// non-torpedo non-rocket non-ASW shelling).
+#[cfg(schema_since = "0.7.0")]
+pub(crate) fn collect_friend_cutin_status_revealed(
+    battle: &kc_api_interface::battle::Battle,
+) -> std::collections::HashSet<usize> {
+    let mut revealed = std::collections::HashSet::new();
+    let Some(friendly_attack) = battle.friendly_force_attack.as_ref() else {
+        return revealed;
+    };
+    let Some(friendly_night) = friendly_attack.support_hourai.as_ref() else {
+        return revealed;
+    };
+    let night = &friendly_night.hougeki;
+    let Some(at_list) = night.at_list.as_deref() else {
+        return revealed;
+    };
+
+    let mst_ships = MstShips::load();
+    let mst_slots = MstSlotItems::load();
+    let friend_ship_ids = &friendly_attack.fleet_info.ship_id;
+    let friend_slots = &friendly_attack.fleet_info.slot;
+    let enemy_ship_ids = battle.enemy_ship_id.as_deref().unwrap_or(&[]);
+
+    let enemy_is_sub: Vec<Option<bool>> = enemy_ship_ids
+        .iter()
+        .map(|&mst_id| {
+            i32::try_from(mst_id)
+                .ok()
+                .and_then(|id| mst_ships.mst_ships.get(&id))
+                .map(|mst| is_submarine_stype(mst.stype))
+        })
+        .collect();
+    let enemy_is_inst: Vec<Option<bool>> = enemy_ship_ids
+        .iter()
+        .map(|&mst_id| {
+            i32::try_from(mst_id)
+                .ok()
+                .and_then(|id| mst_ships.mst_ships.get(&id))
+                .map(|mst| mst.soku == 0)
+        })
+        .collect();
+
+    let has_known_slot = |slot_id: i64| -> bool {
+        slot_id > 0
+            && i32::try_from(slot_id)
+                .ok()
+                .is_some_and(|id| mst_slots.mst_slot_items.contains_key(&id))
+    };
+
+    let is_double_status_box = |si_row: &[Option<i64>]| -> bool {
+        si_row
+            .iter()
+            .take(2)
+            .flatten()
+            .copied()
+            .find(|&s| has_known_slot(s))
+            .is_some_and(|s| !is_torpedo_slot_or_unknown(s, &mst_slots))
+    };
+
+    let at_eflag = night.at_eflag.as_deref().unwrap_or(&[]);
+    let sp_list = night.sp_list.as_deref().unwrap_or(&[]);
+    let n_mother_list = night.n_mother_list.as_deref().unwrap_or(&[]);
+    let si_list = night.si_list.as_deref().unwrap_or(&[]);
+    let df_list = night.df_list.as_deref().unwrap_or(&[]);
+
+    for (i, &at_raw) in at_list.iter().enumerate() {
+        if at_eflag.get(i).copied() != Some(0) {
+            continue;
+        }
+        let Ok(at_idx) = usize::try_from(at_raw) else {
+            continue;
+        };
+        let sp = sp_list.get(i).copied().unwrap_or(0);
+        let yasen_kubo = n_mother_list.get(i).copied() == Some(1);
+        let si_row = si_list.get(i).map_or(&[][..], Vec::as_slice);
+        let df_first = df_list.get(i).and_then(|d| d.first().copied());
+        let shows_box = match sp {
+            1 => is_double_status_box(si_row),
+            1000 => si_row.first().copied().flatten().is_some_and(has_known_slot),
+            0 => {
+                let Some(slot_id) = si_row.first().copied().flatten() else {
+                    continue;
+                };
+                if slot_id <= 0 || yasen_kubo {
+                    false
+                } else if let Some(df) = df_first.and_then(|d| usize::try_from(d).ok()) {
+                    if enemy_is_sub.get(df).copied().flatten().unwrap_or(true) {
+                        false
+                    } else if let Some(mst) = friend_ship_ids
+                        .get(at_idx)
+                        .copied()
+                        .and_then(|id| i32::try_from(id).ok())
+                        .and_then(|id| mst_ships.mst_ships.get(&id))
+                    {
+                        let blocked_carrier = is_carrier_stype(mst.stype)
+                            && !(NIGHT_GUNNERY_CARRIER_MST_IDS.contains(&mst.id)
+                                || matches!(mst.name.as_str(), "リコリス棲姫" | "深海海月姫"));
+                        if is_submarine_stype(mst.stype)
+                            || blocked_carrier
+                            || is_torpedo_slot_or_unknown(slot_id, &mst_slots)
+                        {
+                            false
+                        } else {
+                            let attacker_slots = friend_slots.get(at_idx).map(Vec::as_slice);
+                            !has_rocket_effect(
+                                attacker_slots,
+                                enemy_is_inst.get(df).copied().flatten(),
+                            )
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if shows_box {
+            revealed.insert(at_idx);
         }
     }
 
@@ -772,17 +1013,37 @@ pub struct FriendDeck {
 }
 
 impl FriendDeck {
-    #[allow(clippy::unnecessary_wraps)]
     pub fn new_ret_option(
         ts: uuid::Timestamp,
         uuid: Uuid,
-        data: &kc_api_interface::battle::FriendlyForceInfo,
+        battle: &kc_api_interface::battle::Battle,
         table: &mut PortTable,
         env_uuid: EnvInfoId,
     ) -> Option<()> {
+        let friendly_attack = battle.friendly_force_attack.as_ref()?;
+        let data = &friendly_attack.fleet_info;
+
         unpack_interface!(data => kc_api_interface::battle::FriendlyForceInfo {
-            use: [slot_ex, max_hps, ship_id, params, ship_lv, now_hps, slot],
+            use: [
+                #[cfg(schema_until = "0.7.0")]
+                slot_ex,
+                max_hps,
+                ship_id,
+                params,
+                ship_lv,
+                now_hps,
+                slot,
+            ],
+            ignore: [
+                #[cfg(schema_since = "0.7.0")]
+                slot_ex, // CutinStatusBox never renders reinforcement slot_ex on screen
+            ],
         });
+
+        #[cfg(schema_since = "0.7.0")]
+        let revealed_friend_indices = collect_friend_cutin_status_revealed(battle);
+        #[cfg(schema_since = "0.7.0")]
+        let mst_slots = MstSlotItems::load();
 
         let new_ship_ids = Uuid::new_v7(ts);
         let has_ship =
@@ -790,23 +1051,47 @@ impl FriendDeck {
                 .iter()
                 .enumerate()
                 .fold(false, |has_any, (ship_id_index, ship_id)| {
+                    let now_hp = now_hps.get(ship_id_index).copied().map(|v| v as i32);
+                    let max_hp = max_hps.get(ship_id_index).copied().map(|v| v as i32);
+
+                    #[cfg(schema_until = "0.7.0")]
+                    let (lv_value, slot_values, slot_ex_value, param_values) = (
+                        ship_lv.get(ship_id_index).copied().map(|v| v as i32),
+                        slot.get(ship_id_index)
+                            .map(|s| s.iter().map(|&value| value as i32).collect()),
+                        slot_ex.get(ship_id_index).copied().map(|v| v as i32),
+                        params
+                            .get(ship_id_index)
+                            .map(|p| p.iter().map(|&value| value as i32).collect()),
+                    );
+
+                    #[cfg(schema_since = "0.7.0")]
+                    let (lv_value, slot_values, slot_ex_value, param_values) =
+                        if revealed_friend_indices.contains(&ship_id_index) {
+                            let lv = ship_lv
+                                .get(ship_id_index)
+                                .copied()
+                                .filter(|&v| v > 0)
+                                .map(|v| v as i32);
+                            let icon_types = slot
+                                .get(ship_id_index)
+                                .map(|s| resolve_enemy_slot_icon_types(s, &mst_slots))
+                                .filter(|v| !v.is_empty());
+                            let p = params
+                                .get(ship_id_index)
+                                .map(|vals| vals.iter().map(|&value| value as i32).collect());
+                            (lv, icon_types, None, p)
+                        } else {
+                            (None, None, None, None)
+                        };
+
                     let friend_props: FriendShipProps = (
-                        Some(ship_lv[ship_id_index] as i32),
-                        Some(now_hps[ship_id_index] as i32),
-                        Some(max_hps[ship_id_index] as i32),
-                        Some(
-                            slot[ship_id_index]
-                                .iter()
-                                .map(|&value| value as i32)
-                                .collect(),
-                        ),
-                        Some(slot_ex[ship_id_index] as i32),
-                        Some(
-                            params[ship_id_index]
-                                .iter()
-                                .map(|&value| value as i32)
-                                .collect(),
-                        ),
+                        lv_value,
+                        now_hp,
+                        max_hp,
+                        slot_values,
+                        slot_ex_value,
+                        param_values,
                         *ship_id as i32,
                     );
                     has_any

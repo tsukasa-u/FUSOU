@@ -246,10 +246,12 @@ export function HpDeltaBar(props: HpDeltaBarProps): JSX.Element {
     return Number.isFinite(m) && m > 0 ? m : 1;
   });
   const clampedBefore = createMemo(() => {
+    if (props.before === null || props.before === undefined) return 0;
     const b = Number(props.before);
     return Number.isFinite(b) ? Math.max(0, Math.min(safeMax(), b)) : 0;
   });
   const clampedAfter = createMemo(() => {
+    if (props.after === null || props.after === undefined) return 0;
     const a = Number(props.after);
     return Number.isFinite(a) ? Math.max(0, Math.min(safeMax(), a)) : 0;
   });
@@ -350,8 +352,8 @@ export function InlineHpMeter(props: {
 }): JSX.Element {
   const safeCurrent = () => formatNullableNumber(props.current);
   const safeMax = () => formatNullableNumber(props.max);
-  const currentNumber = () => Number(props.current);
-  const maxNumber = () => Number(props.max);
+  const currentNumber = () => (props.current === null || props.current === undefined ? Number.NaN : Number(props.current));
+  const maxNumber = () => (props.max === null || props.max === undefined ? Number.NaN : Number(props.max));
   const pct = () =>
     Number.isFinite(currentNumber()) &&
     Number.isFinite(maxNumber()) &&
@@ -379,8 +381,8 @@ export function CompactHpBadge(props: {
 }): JSX.Element {
   const safeCurrent = () => formatNullableNumber(props.current);
   const safeMax = () => formatNullableNumber(props.max);
-  const currentNumber = () => Number(props.current);
-  const maxNumber = () => Number(props.max);
+  const currentNumber = () => (props.current === null || props.current === undefined ? Number.NaN : Number(props.current));
+  const maxNumber = () => (props.max === null || props.max === undefined ? Number.NaN : Number(props.max));
   const pct = () =>
     Number.isFinite(currentNumber()) &&
     Number.isFinite(maxNumber()) &&

@@ -25,7 +25,7 @@
       "table_name": "enemy_slotitem"
     },
     {
-      "schema": "{\"type\":\"record\",\"name\":\"FriendSlotItem\",\"fields\":[{\"name\":\"env_uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"index\",\"type\":\"int\"},{\"name\":\"mst_slotitem_id\",\"type\":\"int\"}]}",
+      "schema": "{\"type\":\"record\",\"name\":\"FriendSlotItem\",\"fields\":[{\"name\":\"env_uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"index\",\"type\":\"int\"},{\"name\":\"icon_type\",\"type\":\"int\"}]}",
       "table_name": "friend_slotitem"
     },
     {
@@ -37,7 +37,7 @@
       "table_name": "enemy_ship"
     },
     {
-      "schema": "{\"type\":\"record\",\"name\":\"FriendShip\",\"fields\":[{\"name\":\"env_uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"index\",\"type\":\"int\"},{\"name\":\"mst_ship_id\",\"type\":\"int\"},{\"name\":\"lv\",\"type\":[\"null\",\"int\"]},{\"name\":\"nowhp\",\"type\":[\"null\",\"int\"]},{\"name\":\"maxhp\",\"type\":[\"null\",\"int\"]},{\"name\":\"slot\",\"type\":[\"null\",{\"type\":\"string\",\"logicalType\":\"uuid\"}]},{\"name\":\"slotnum\",\"type\":[\"null\",\"int\"]},{\"name\":\"karyoku\",\"type\":[\"null\",\"int\"]},{\"name\":\"raisou\",\"type\":[\"null\",\"int\"]},{\"name\":\"taiku\",\"type\":[\"null\",\"int\"]},{\"name\":\"soukou\",\"type\":[\"null\",\"int\"]}]}",
+      "schema": "{\"type\":\"record\",\"name\":\"FriendShip\",\"fields\":[{\"name\":\"env_uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"uuid\",\"type\":{\"type\":\"string\",\"logicalType\":\"uuid\"}},{\"name\":\"index\",\"type\":\"int\"},{\"name\":\"mst_ship_id\",\"type\":\"int\"},{\"name\":\"lv\",\"type\":[\"null\",\"int\"]},{\"name\":\"nowhp\",\"type\":[\"null\",\"int\"]},{\"name\":\"maxhp\",\"type\":[\"null\",\"int\"]},{\"name\":\"slot\",\"type\":[\"null\",{\"type\":\"string\",\"logicalType\":\"uuid\"}]},{\"name\":\"karyoku\",\"type\":[\"null\",\"int\"]},{\"name\":\"raisou\",\"type\":[\"null\",\"int\"]},{\"name\":\"taiku\",\"type\":[\"null\",\"int\"]},{\"name\":\"soukou\",\"type\":[\"null\",\"int\"]}]}",
       "table_name": "friend_ship"
     },
     {

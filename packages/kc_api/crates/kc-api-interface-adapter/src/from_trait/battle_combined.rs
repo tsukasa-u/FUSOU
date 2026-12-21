@@ -5,7 +5,10 @@ use chrono::Local;
 use crate::InterfaceWrapper;
 use kc_api_dto::endpoints as kcapi_main;
 
-use super::battle::{apply_sprite_metrics, calc_dmg, calc_escape_idx, parse_landing_hp, unwrap_into, wrap_hps};
+use super::battle::{
+    apply_sprite_metrics, calc_dmg, calc_escape_idx, parse_landing_hp,
+    resolve_combat_ration_indices, unwrap_into, wrap_hps,
+};
 use kc_api_interface::battle::{BattleResult, BattleType};
 use kc_api_interface::battle::{
     AirBaseAirAttacks, AirBaseAssult, Battle, CarrierBaseAssault, ClosingRaigeki,
@@ -235,7 +238,11 @@ impl From<kcapi_main::api_req_combined_battle::ec_battle::ApiData> for Interface
             reconnaissance: Some(battle.api_search),
             escape_idx: escape_idx_combined,
             smoke_type: Some(battle.api_smoke_type),
-            combat_ration: battle.api_combat_ration,
+            combat_ration: resolve_combat_ration_indices(
+                battle.api_deck_id,
+                battle.api_combat_ration,
+                false,
+            ),
             balloon_flag: Some(battle.api_balloon_cell),
             air_base_assault,
             carrier_base_assault,
@@ -455,7 +462,11 @@ impl From<kcapi_main::api_req_combined_battle::battle_water::ApiData> for Interf
             reconnaissance: Some(battle.api_search),
             escape_idx: escape_idx_combined,
             smoke_type: Some(battle.api_smoke_type),
-            combat_ration: battle.api_combat_ration,
+            combat_ration: resolve_combat_ration_indices(
+                battle.api_deck_id,
+                battle.api_combat_ration,
+                true,
+            ),
             balloon_flag: Some(battle.api_balloon_cell),
             air_base_assault,
             carrier_base_assault,
@@ -560,7 +571,11 @@ impl From<kcapi_main::api_req_combined_battle::battle::ApiData> for InterfaceWra
             reconnaissance: Some(battle.api_search),
             escape_idx: escape_idx_combined,
             smoke_type: Some(battle.api_smoke_type),
-            combat_ration: battle.api_combat_ration,
+            combat_ration: resolve_combat_ration_indices(
+                battle.api_deck_id,
+                battle.api_combat_ration,
+                true,
+            ),
             balloon_flag: Some(battle.api_balloon_cell),
             air_base_assault,
             carrier_base_assault,
@@ -689,7 +704,11 @@ impl From<kcapi_main::api_req_combined_battle::each_battle_water::ApiData>
             reconnaissance: Some(battle.api_search),
             escape_idx: escape_idx_combined,
             smoke_type: Some(battle.api_smoke_type),
-            combat_ration: battle.api_combat_ration,
+            combat_ration: resolve_combat_ration_indices(
+                battle.api_deck_id,
+                battle.api_combat_ration,
+                true,
+            ),
             balloon_flag: Some(battle.api_balloon_cell),
             air_base_assault,
             carrier_base_assault,
@@ -820,7 +839,11 @@ impl From<kcapi_main::api_req_combined_battle::each_battle::ApiData> for Interfa
             reconnaissance: Some(battle.api_search),
             escape_idx: escape_idx_combined,
             smoke_type: Some(battle.api_smoke_type),
-            combat_ration: battle.api_combat_ration,
+            combat_ration: resolve_combat_ration_indices(
+                battle.api_deck_id,
+                battle.api_combat_ration,
+                true,
+            ),
             balloon_flag: Some(battle.api_balloon_cell),
             air_base_assault,
             carrier_base_assault,
@@ -859,10 +882,9 @@ impl From<kcapi_main::api_req_combined_battle::each_battle::ApiData> for Interfa
 
 impl From<kcapi_main::api_req_combined_battle::ld_airbattle::ApiData> for InterfaceWrapper<Battle> {
     fn from(airbattle: kcapi_main::api_req_combined_battle::ld_airbattle::ApiData) -> Self {
-        // let air_base_air_attacks: Option<AirBaseAirAttacks> = airbattle
-        //     .api_air_base_attack
-        //     .map(|air_base_air_attack| air_base_air_attack.into());
-        let air_base_air_attacks: Option<AirBaseAirAttacks> = None;
+        let air_base_air_attacks: Option<AirBaseAirAttacks> = airbattle
+            .api_air_base_attack
+            .map(unwrap_into);
         let opening_air_attack: Option<Vec<Option<OpeningAirAttack>>> =
             Some(vec![Some(unwrap_into(airbattle.api_kouku))]);
 

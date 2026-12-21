@@ -433,7 +433,6 @@ class Tables:
         NOWHP = Column('nowhp', 'friend_ship', avro_type='int', is_array=False, is_nullable=True)
         MAXHP = Column('maxhp', 'friend_ship', avro_type='int', is_array=False, is_nullable=True)
         SLOT = Column('slot', 'friend_ship', avro_type='string', is_array=False, is_nullable=True)
-        SLOTNUM = Column('slotnum', 'friend_ship', avro_type='int', is_array=False, is_nullable=True)
         KARYOKU = Column('karyoku', 'friend_ship', avro_type='int', is_array=False, is_nullable=True)
         RAISOU = Column('raisou', 'friend_ship', avro_type='int', is_array=False, is_nullable=True)
         TAIKU = Column('taiku', 'friend_ship', avro_type='int', is_array=False, is_nullable=True)
@@ -444,7 +443,7 @@ class Tables:
         ENV_UUID = Column('env_uuid', 'friend_slotitem', avro_type='string', is_array=False, is_nullable=False)
         UUID = Column('uuid', 'friend_slotitem', avro_type='string', is_array=False, is_nullable=False)
         INDEX = Column('index', 'friend_slotitem', avro_type='int', is_array=False, is_nullable=False)
-        MST_SLOTITEM_ID = Column('mst_slotitem_id', 'friend_slotitem', avro_type='int', is_array=False, is_nullable=False)
+        ICON_TYPE = Column('icon_type', 'friend_slotitem', avro_type='int', is_array=False, is_nullable=False)
 
     class FriendlySupportHourai(TableMeta):
         TABLE = 'friendly_support_hourai'

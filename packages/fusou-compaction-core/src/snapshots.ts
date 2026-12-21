@@ -185,7 +185,10 @@ export function buildOverviewSnapshot(
       let cell = cellByBattleUuid.get(battleUuid);
       if (!cell) {
         for (const c of sortie.cells) {
-          if (Array.isArray(c["battle_index"]) && c["battle_index"].map(Number).includes(battleIndex)) {
+          if (
+            Array.isArray(c["battle_index"]) &&
+            c["battle_index"].some((v) => v !== null && v !== undefined && Number(v) === battleIndex)
+          ) {
             cell = c;
             break;
           }
@@ -195,9 +198,12 @@ export function buildOverviewSnapshot(
       // If cell_id is not directly in battle, check cell.battle_index & cell.cell_index alignment
       let derivedCellId: number | null = null;
       if (cell && Array.isArray(cell["battle_index"]) && Array.isArray(cell["cell_index"])) {
-        const pos = cell["battle_index"].map(Number).indexOf(battleIndex);
+        const pos = cell["battle_index"].findIndex(
+          (v) => v !== null && v !== undefined && Number(v) === battleIndex,
+        );
         if (pos >= 0 && pos < cell["cell_index"].length) {
-          const cid = Number(cell["cell_index"][pos]);
+          const rawCid = cell["cell_index"][pos];
+          const cid = rawCid === null || rawCid === undefined ? Number.NaN : Number(rawCid);
           if (Number.isFinite(cid)) derivedCellId = cid;
         }
       }

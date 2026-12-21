@@ -899,38 +899,49 @@ $$
 
 ---
 
-### 8-6. 敵艦パラメータ・装備スロット露出仕様（`CutinStatusBox`）
+### 8-6. 敵艦・友軍艦隊パラメータ・装備スロット露出仕様（`CutinStatusBox`）および画面等価・匿名化ポリシー
 
 #### 1. スコープと根拠コード
 
 - 対象コード: `packages/kcs-script-tools/output/deobfuscated.js`
-  - `CutinStatusBox`: L252882–253100（ステータス4値と `IconWeapon(slot.iconType)` 全スロット・5スロ艦対応の描画）
+  - `CutinStatusBox`: L252882–253100（ステータス4値と `IconWeapon(slot.iconType)` 全スロット・5スロ艦対応の描画。補強増設 `slot_ex` は一切描画しない）
   - `CutinAttack`: L230763（通常砲撃カットインからの `CutinStatusBox` 生成）
-  - `CutinDouble1..4`: L231747, L231890, L232085（連撃カットインからの `CutinStatusBox` 生成）
+  - `CutinDouble1..4`: L231747, L231890, L232085（連撃カットインからの `CutinStatusBox` 生成。魚雷連撃は `PhaseAttackDouble._doubleR()` により `_cutin.start()` を呼ばないため非表示）
+  - `PhaseAllyAttack._opening` (L226236) / `PhaseAllyAirAttack._opening` (L223115): 友軍艦隊バナーには `mst_id`, `nowhp`, `maxhp` のみ表示（`lv`, `params`, `slot`, `slot_ex` は非表示）
+  - `PhaseHougeki._hasRocketEffect` / `PhaseAttackRocket` (L216058): 陸上型（`soku == 0`）に対するロケラン装備（`mst_id ∈ {126, 346, 347, 348, 349}`）通常攻撃は `slot = -1` となり `CutinStatusBox` 非表示
+  - `PhaseRation._createDic` (L221828–221899): `api_combat_ration` はアカウント固有の艦娘個体ID（`ship.mem_id`）配列
   - 昼戦 `_getNormalAttackType`: L224414–224445 / 夜戦 `_getNormalAttackType`: L227367–227398
   - `SlotitemModel.iconType` (`api_type[3]`): L28944–28951
-- 対応する FUSOU 実装: `packages/kc_api/crates/kc-api-database/src/models/deck.rs`（`collect_enemy_cutin_status_revealed`, `resolve_enemy_slot_icon_types`）および `models/slotitem.rs`（`EnemySlotItem.icon_type`）
+- 対応する FUSOU 実装:
+  - `packages/kc_api/crates/kc-api-database/src/models/deck.rs`（`collect_enemy_cutin_status_revealed`, `collect_friend_cutin_status_revealed`, `resolve_enemy_slot_icon_types`）
+  - `packages/kc_api/crates/kc-api-database/src/models/slotitem.rs`（`EnemySlotItem.icon_type`, `FriendSlotItem.icon_type`）
+  - `packages/kc_api/crates/kc-api-database/src/models/ship.rs`（`FriendShip` の `slotnum` 除外）
+  - `packages/kc_api/crates/kc-api-interface-adapter/src/from_trait/battle.rs`（`resolve_combat_ration_indices`）
 
 #### 2. `CutinStatusBox` が画面に描画される厳密条件
 
-艦これの戦闘画面では、敵艦のステータスおよび装備アイコンは**戦闘開始時には一切表示されず**、その敵艦が以下のいずれかの攻撃を実行して **`CutinStatusBox`（画面左/右のステータス付きカットイン枠）** が開かれた場合にのみ画面上に露出する。
+艦これの戦闘画面では、敵艦および NPC 友軍艦隊のステータス・レベル・装備アイコンは**戦闘開始時（バナー表示）には一切表示されず**、その艦が以下のいずれかの攻撃を実行して **`CutinStatusBox`（画面左/右のステータス付きカットイン枠）** が開かれた場合にのみ画面上に露出する。
 
 | 攻撃フェーズ・種別 | `CutinStatusBox` 表示 | 根拠 |
 | :--- | :---: | :--- |
-| **昼砲撃 通常攻撃 (`at_type == 0`)** — 水上艦（非潜水・非空母）による砲撃 / 上陸用舟艇・内火艇攻撃 | **表示される** | `PhaseHougeki._normal` → `CutinAttack`（空母系 `stype in {7,11,18}` の艦載機発艦・潜水艦 `stype in {13,14}` の魚雷攻撃・および `slot = -1` を渡す `PhaseAttackRocket` L216058 は `CutinStatusBox` 非表示） |
-| **昼砲撃 連撃 (`at_type == 2`)** | **表示される** | `CutinDouble1..4` が `CutinStatusBox` を描画 |
+| **昼砲撃 通常攻撃 (`at_type == 0`)** — 水上艦（非潜水・非空母）による砲撃 / 上陸用舟艇・内火艇攻撃 | **表示される** | `PhaseHougeki._normal` → `CutinAttack`（空母系 `stype ∈ {7,11,18}` の艦載機発艦、潜水艦 `stype ∈ {13,14}` の魚雷攻撃、対潜攻撃、および陸上型に対するロケラン通常攻撃 `PhaseAttackRocket` は非表示） |
+| **昼砲撃 連撃 (`at_type == 2`)** — 非魚雷連撃 | **表示される** | `CutinDouble1..4` が `CutinStatusBox` を描画 |
 | **昼砲撃 弾着CI (`at_type == 3..6`) / 空母CVCI (`at_type == 7`) / 特殊砲撃 (`at_type >= 100`)** | **非表示** | 専用装備カットイン（装備カードのみ表示で `CutinStatusBox` なし） |
-| **夜戦 通常攻撃 (`sp_list == 0`)** — 非空母夜襲 (`n_mother_list != 1`) かつ非潜水・非魚雷通常攻撃 | **表示される** | `PhaseHougekiNight._normal` → `CutinAttack`（雷撃演出へ分岐する潜水艦・雷装のみ装備艦、および `n_mother_list == 1` の夜間空母攻撃は非表示） |
-| **夜戦 連撃 (`sp_list == 1`)** | **表示される** | `CutinDouble` 系が `CutinStatusBox` を描画 |
-| **夜戦 各種CI (`sp_list >= 2`) / 航空戦 / 雷撃戦 / 基地空襲 (`DestructionBattle`) / 未攻撃艦** | **非表示** | `CutinStatusBox` を呼び出す経路が存在しない |
+| **夜戦 通常攻撃 (`sp_list == 0`)** — 本隊・友軍の非空母夜襲 (`n_mother_list != 1`) かつ非潜水・非魚雷・非ロケラン・非対潜攻撃 | **表示される** | `PhaseHougekiNight._normal` → `CutinAttack`（空母は夜戦砲撃許可艦 `mst_id ∈ {432,353,433,529,536,646,735,889,966,1025,1030}` またはリコリス棲姫/深海海月姫のみ表示、それ以外の空母・潜水・魚雷通常・ロケラン・`n_mother_list == 1` は非表示） |
+| **夜戦 連撃 (`sp_list == 1`)** — 砲撃連撃のみ | **表示される** | `CutinDouble` 系が `CutinStatusBox` を描画（`slot1 ?? slot2` が魚雷 `equipTypeSp ∈ {5, 32}` のときは `_doubleR()` へ分岐し非表示） |
+| **夜戦 夜間瑞雲CI (`sp_list == 1000`)** | **表示される** | `PhaseAttackSpType4KaTsu` が `si[0]` 既知時に `CutinStatusBox` を描画 |
+| **夜戦 各種CI (`sp_list >= 2, != 1000`) / 航空戦 / 雷撃戦 / 基地空襲 (`DestructionBattle`) / 未攻撃艦** | **非表示** | `CutinStatusBox` を呼び出す経路が存在しない |
 
-#### 3. 露出する情報と FUSOU `v0.7.0` でのマスキング根拠
+#### 3. 露出する情報と FUSOU `v0.7.0` でのマスキング・匿名化根拠
 
-1. **レベル・パラメータ4値（`lv`, `karyoku`, `raisou`, `taiku`, `soukou`）**: `CutinStatusBox.prototype.initilize`（L252944）でのみ敵艦のレベルおよびステータス4値が数値描画され、`BannerInfoEnemy`（L261945–262086）には描画されない。そのため `schema_v0_7_0` では `CutinStatusBox` 露出条件を満たした敵艦に限り `EnemyShip` に `lv` とパラメータ4値を記録し、未露出艦および基地空襲（`DestructionBattle`）の敵艦はすべて `None` にマスクする。
-2. **装備スロット（`mst_slotitem_id` → `icon_type`）**: `CutinStatusBox._updateSlot`（L253008–253034）は装備済み全スロット分（5スロ艦は幅広背景に自動切替）の**装備種別アイコン**（`IconWeapon(slot.iconType)`、すなわち `mst_slotitem.type[3]`）のみを描画し、装備名や固有 `mst_slotitem_id` は描画しない。そのため `schema_v0_7_0` では `EnemySlotItem` から `mst_slotitem_id` を削除し、画面から視認可能な `icon_type` のみを `CutinStatusBox` 露出艦に限って保持する（`DestructionBattle` は常に `slot = None`、マスタ未キャッシュ時は安全側フェイルクローズで `None`）。
+1. **レベル・パラメータ4値（`lv`, `karyoku`, `raisou`, `taiku`, `soukou`）**: `CutinStatusBox.prototype.initilize`（L252944）でのみ敵艦・NPC 友軍艦のレベルおよびステータス4値が数値描画され、`BannerInfoEnemy`（L261945–262086）および `PhaseAllyAttack._opening`（L226236）のバナーには描画されない。そのため `schema_v0_7_0` では `CutinStatusBox` 露出条件を満たした艦に限り `EnemyShip` / `FriendShip` に `lv` とパラメータ4値を記録し、未露出艦および基地空襲（`DestructionBattle`）の敵艦はすべて `None` にマスクする。また `FriendShip.slotnum`（実体は画面非表示の `slot_ex`）は `schema_v0_7_0` でスキーマから除外する。
+2. **装備スロット（`mst_slotitem_id` → `icon_type`）**: `CutinStatusBox._updateSlot`（L253008–253034）は通常スロット全枠（5スロ艦は幅広背景に自動切替、`slot_ex` は含まない）の**装備種別アイコン**（`IconWeapon(slot.iconType)`、すなわち `mst_slotitem.type[3]`）のみを描画し、装備名や固有 `mst_slotitem_id` は描画しない。そのため `schema_v0_7_0` では `EnemySlotItem` および `FriendSlotItem` から `mst_slotitem_id` を削除し、画面から視認可能な `icon_type` のみを `CutinStatusBox` 露出艦に限って保持する（`DestructionBattle` は常に `slot = None`、マスタ未キャッシュ時は安全側フェイルクローズで `None`）。
 3. **敵側索敵結果（`e_reconnaissance`）および交戦形態（`engagement`）の表示条件**:
    - `PhaseSakuteki`（L225295–225566）は味方索敵（`api_search[0]`）の演出のみを描画し、敵側索敵コード（`api_search[1]`）は一切画面表示されないため、`schema_v0_7_0` では `Battle.e_reconnaissance` を除外する。
-   - `PhaseFormation`（L223710–223716）は空襲戦（`ld_airbattle`: `isAirRaid()`）および開幕夜戦（`sp_midnight`: `PhaseNight`）で交戦形態を表示しないため、`Battle.engagement` は昼通常・航空戦等でのみ記録し、`ld_airbattle` / `sp_midnight` では `None` にマスクする。
+   - `PhaseFormation`（L223710–223716）は空襲戦（`ld_airbattle`: `isAirRaid()`）および開幕夜戦（`sp_midnight`: `PhaseNight`）で交戦形態を表示しないため、`Battle.engagement` は昼通常・航空戦（`airbattle` を含む）等でのみ記録し、`ld_airbattle` / `sp_midnight` では `None` にマスクする。
+4. **戦闘糧食発動艦（`Battle.f_combat_ration`）の匿名化**: `api_combat_ration` はプレイヤーアカウント固有の艦娘個体 ID（`ship.mem_id`）配列であるため、公開データセットへそのまま出力すると PII / 端末識別子漏洩となる。FUSOU では出撃艦隊 `DeckPorts` から **0-based の艦隊内インデックス（`0..11`、`f_escape_idx` と同一規約）** へ変換し、解決できない ID は破棄することで生 `mem_id` の漏洩を防止する。
+5. **艦娘成長規定値（`ShipGrowthEntry` の `kaihi_max` / `taisen_max` / `sakuteki_max`）の設計判断**: 艦娘の Lv.99 上限値は個別艦を Lv.99 まで育成すれば画面上で確定する艦種・艦娘ごとの固定パラメータ規定値であり、レベル成長曲線および装備シナジー逆算の基準値検証に不可欠であるため、意図的に収集・保持対象としている。
+6. **MVP インデックス規約（`BattleResult.mvp_ship_indexes`）**: `v0.6.0` 以降で永続化される `mvp_ship_indexes` は KanColle API と同一の **1-based インデックス（`1..=6`、連合艦隊時は `[本隊MVP, 護衛隊MVP]`）** を保持する（既存 `v0.6.0` / `v0.6.1` データとの後方互換維持のため統一）。
 
 ---
 

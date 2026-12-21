@@ -44,11 +44,16 @@ fn resolve_airbase_uuid_from_base_no(
     table: &mut PortTable,
     dedup: &mut DedupCache,
     env_uuid: EnvInfoId,
+    maparea_id: i64,
     base_no: i64,
 ) -> Option<AirBaseId> {
     let air_bases = AirBases::load();
-    let air_base = air_bases.bases.get(&base_no.to_string())?;
-    dedup.new_ret_uuid("airbase", base_no, ts, |new_uuid| {
+    let composite_key = (maparea_id << 16) | base_no;
+    let air_base = air_bases
+        .bases
+        .get(&composite_key.to_string())
+        .or_else(|| air_bases.bases.get(&base_no.to_string()))?;
+    dedup.new_ret_uuid("airbase", composite_key, ts, |new_uuid| {
         AirBase::new_ret_option(ts, new_uuid, air_base, table, env_uuid, Some(base_no))
     })
 }
@@ -183,7 +188,14 @@ impl Cells {
             base_no_from_battle
                 .or(base_no_from_destruction)
                 .and_then(|base_no| {
-                    resolve_airbase_uuid_from_base_no(ts, table, dedup, env_uuid, base_no)
+                    resolve_airbase_uuid_from_base_no(
+                        ts,
+                        table,
+                        dedup,
+                        env_uuid,
+                        maparea_id,
+                        base_no,
+                    )
                 })
         };
 
@@ -191,6 +203,8 @@ impl Cells {
         #[cfg(schema_since = "0.5.1")]
         let mut battle_index_by_cell_no: HashMap<i64, usize> =
             HashMap::with_capacity(battles.len());
+        #[cfg(schema_since = "0.5.1")]
+        let mut next_destruction_index = battles.len();
 
         for (idx, (battle_key, battle)) in battles.into_iter().enumerate() {
             battle_index.push(battle_key as i32);
@@ -211,9 +225,14 @@ impl Cells {
                 let Some(destruction_battle) = cell.destruction_battle.take() else {
                     continue;
                 };
-                let Some(&destruction_battle_index) = battle_index_by_cell_no.get(cell_no) else {
-                    continue;
-                };
+                let destruction_battle_index =
+                    if let Some(&idx) = battle_index_by_cell_no.get(cell_no) {
+                        idx
+                    } else {
+                        let idx = next_destruction_index;
+                        next_destruction_index += 1;
+                        idx
+                    };
 
                 if DestructionBattle::new_ret_option(
                     ts,

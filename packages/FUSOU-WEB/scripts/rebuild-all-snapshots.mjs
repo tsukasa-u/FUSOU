@@ -553,15 +553,32 @@ function resolveBattleDetail(options) {
   const destructionBattle = resolveDestructionBattle(cell?.["destruction_battles"]);
   const friendlyList = resolve(scopedTables.friendlySupportHouraiLists, battle["friendly_force_attack"]);
   const friendlySupportRef = friendlyList?.["hourai_list"] ?? friendlyList?.["friendly_support_hourai"];
-  const friendlySupportRows = rowsByUuid(scopedTables.friendlySupportHourai, friendlySupportRef);
+  const friendlySupportRows = typeof friendlySupportRef === "string"
+    ? rowsByUuid(scopedTables.friendlySupportHourai, friendlySupportRef)
+    : [];
+  const friendlyFlarePos =
+    friendlyList?.["flare_pos"] ??
+    (friendlyList?.["f_flare_pos"] != null || friendlyList?.["e_flare_pos"] != null
+      ? [friendlyList?.["f_flare_pos"] ?? -1, friendlyList?.["e_flare_pos"] ?? -1]
+      : null);
   const friendlySupport = friendlySupportRows.length === 1 && friendlySupportRows[0]?.["hougeki"]
     ? friendlySupportRows[0]
     : friendlySupportRows.length > 0
       ? {
-          flare_pos: friendlyList?.["flare_pos"] ?? null,
+          flare_pos: friendlyFlarePos,
           hougeki: friendlySupportRows
         }
       : null;
+  const midnightTouchPlane =
+    battle["midnight_touchplane"] ??
+    (midnight.list?.["f_touch_plane"] != null || midnight.list?.["e_touch_plane"] != null
+      ? [midnight.list?.["f_touch_plane"] ?? -1, midnight.list?.["e_touch_plane"] ?? -1]
+      : null);
+  const midnightFlarePos =
+    battle["midnight_flare_pos"] ??
+    (midnight.list?.["f_flare_pos"] != null || midnight.list?.["e_flare_pos"] != null
+      ? [midnight.list?.["f_flare_pos"] ?? -1, midnight.list?.["e_flare_pos"] ?? -1]
+      : null);
   const mergedBattle = {
     ...battle,
     timestamp: normalizeTimestamp(battle["timestamp"]) ?? normalizeTimestamp(battle["midnight_timestamp"]),
@@ -580,6 +597,8 @@ function resolveBattleDetail(options) {
       fleet_info: battle["friendly_force_attack"] && typeof battle["friendly_force_attack"] === "object" ? battle["friendly_force_attack"]["fleet_info"] ?? null : null,
       support_hourai: friendlySupport
     } : battle["friendly_force_attack"] ?? null,
+    midnight_touchplane: midnightTouchPlane,
+    midnight_flare_pos: midnightFlarePos,
     midnight_hougeki: midnight.details.length > 0 ? midnight.details : battle["midnight_hougeki"],
     opening_taisen: openingTaisen.details.length > 0 ? openingTaisen.details : battle["opening_taisen"],
     hougeki: hougeki.details.length > 0 ? hougeki.details : battle["hougeki"],
@@ -603,6 +622,17 @@ function resolveBattleDetail(options) {
     const slotItemId = Number(row["mst_slotitem_id"] ?? 0);
     if (slotItemId > 0) relevantSlotItemIds.add(slotItemId);
   }
+  for (const row of [...hougeki.details, ...midnight.details, ...friendlySupportRows, ...openingTaisen.details]) {
+    addPositiveIds(row["si"], relevantSlotItemIds);
+  }
+  for (const airRow of [...openingAirattack.details, ...(destructionBattle ? [destructionBattle] : [])]) {
+    addPositiveIds(airRow["airfire_use_item"], relevantSlotItemIds);
+    const fTouch = Number(airRow["f_touch_plane"] ?? 0);
+    if (Number.isFinite(fTouch) && fTouch > 0) relevantSlotItemIds.add(fTouch);
+    const eTouch = Number(airRow["e_touch_plane"] ?? 0);
+    if (Number.isFinite(eTouch) && eTouch > 0) relevantSlotItemIds.add(eTouch);
+  }
+  addPositiveIds(midnightTouchPlane, relevantSlotItemIds);
   for (const attack of airBaseAttackRows(mergedBattle["air_base_air_attacks"])) {
     addPositiveIds(attack["squadron_plane"], relevantSlotItemIds);
   }

@@ -126,8 +126,9 @@ def define_core_relationships(graph: JoinGraph) -> None:
     if hasattr(Tables.EnemySlotitem, "MST_SLOTITEM_ID"):
         graph.add(Tables.EnemySlotitem.TABLE, Tables.EnemySlotitem.MST_SLOTITEM_ID, Tables.SlotItemMaster.TABLE, Tables.SlotItemMaster.ID)
     
-    # FriendSlotitem -> SlotItemMaster
-    graph.add(Tables.FriendSlotitem.TABLE, Tables.FriendSlotitem.MST_SLOTITEM_ID, Tables.SlotItemMaster.TABLE, Tables.SlotItemMaster.ID)
+    # FriendSlotitem -> SlotItemMaster (only present in legacy schemas <= v0.6.1; v0.7.0+ exposes screen-only icon_type)
+    if hasattr(Tables.FriendSlotitem, "MST_SLOTITEM_ID"):
+        graph.add(Tables.FriendSlotitem.TABLE, Tables.FriendSlotitem.MST_SLOTITEM_ID, Tables.SlotItemMaster.TABLE, Tables.SlotItemMaster.ID)
     
     # =============================================================================
     # Battle -> Attack/Action Details

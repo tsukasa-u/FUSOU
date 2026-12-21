@@ -14,31 +14,42 @@
 ```
 kc_api/
 ├── generated-schemas/
-│   ├── schema_v0_4.json        # v0.4 スキーマ定義
-│   └── schema_v0_5.json        # v0.5 スキーマ定義
+│   ├── schema_v0_4.json        # v0.4 スキーマ定義（凍結済）
+│   ├── schema_v0_5.json        # v0.5 スキーマ定義（凍結済）
+│   ├── schema_v0_5_1.json      # v0.5.1 スキーマ定義（凍結済）
+│   ├── schema_v0_6_0.json      # v0.6.0 スキーマ定義（凍結済）
+│   ├── schema_v0_6_1.json      # v0.6.1 スキーマ定義（凍結済）
+│   └── schema_v0_7_0.json      # v0.7.0 スキーマ定義（画面等価マスキング版・最新）
 ├── scripts/
 │   └── generate-schemas.sh     # スキーマ生成 + フィンガープリント計算
+scripts/
+└── sync-rust-artifacts.mjs     # 全スキーマ・TS型・グラフ・フィンガープリント一括同期 & --check 検証
 configs/
 └── fingerprints.json           # 全バージョンのフィンガープリント
 FUSOU-WORKFLOW/
 ├── scripts/
-│   └── compute-kc-api-fingerprints.mjs  # フィンガープリント計算スクリプト
+│   ├── compute-kc-api-fingerprints.mjs  # フィンガープリント計算スクリプト
+│   └── gen_python_constants.py          # fusou-datasets Python定数（Tables）生成
 └── test/
     └── test-kc-api-fingerprints.mjs     # 検証テスト
 ```
 
 ## 使い方
 
-### 1. スキーマの抽出
+### 1. スキーマ・生成物の一括同期（推奨）
 
-kc-api-database から schema_v0_4 および schema_v0_5 の全テーブルスキーマを抽出します。
+`kc-api-database` のスキーマ定義は `#[cfg(schema_since = "...")]` / `#[cfg(schema_until = "...")]`（`build.rs` で解決）によりバージョン管理されています。リリース済みスキーマ（`v0.4`〜`v0.6.1`）は後方互換のため凍結されており、変更は最新未リリースバージョン（現在 `schema_v0_7_0`）に対してのみ行います。
 
 ```bash
-# スキーマ生成 + フィンガープリント計算を一括実行
-pnpm --filter fusou-workflow run generate:schemas
-```
+# 全生成物（schema_v*.json, fingerprints.json, avro-schema-registry.json, db_v*.json, TS bindings）を一括同期
+node scripts/sync-rust-artifacts.mjs
 
-これにより `kc_api/generated-schemas/schema_v*.json` と `configs/fingerprints.json` が自動更新されます。
+# Python SDK (fusou-datasets) のテーブル定数を再生成
+python packages/FUSOU-WORKFLOW/scripts/gen_python_constants.py
+
+# 同期漏れがないか検証（CI でも実行）
+node scripts/sync-rust-artifacts.mjs --check
+```
 
 フィンガープリントだけ再計算する場合:
 
@@ -173,7 +184,7 @@ cargo run ... 2>/dev/null > output.json
 `kc-api-database` の feature flag が正しく切り替わっているか確認:
 
 ```bash
-cargo run --no-default-features --features schema_v0_5
+cargo run --no-default-features --features schema_v0_7_0,genesis
 ```
 
 ## 参考資料

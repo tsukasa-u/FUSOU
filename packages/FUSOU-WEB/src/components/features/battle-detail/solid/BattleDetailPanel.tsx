@@ -250,6 +250,7 @@ function resolveEscapedShipIndices(battle: Record<string, unknown> | null): Set<
     return escaped;
   }
   const nums = raw
+    .filter((v) => v !== null && v !== undefined && v !== "")
     .map((v) => Number(v))
     .filter((v) => Number.isFinite(v) && v >= 0);
   // KanColle api_escape_idx is 1-based when all values >= 1; FUSOU internal arrays may be 0-based.
@@ -324,9 +325,17 @@ function resolveFriendlyForceShips(
       : [];
   const nowHps = Array.isArray(fleetInfo["now_hps"]) ? fleetInfo["now_hps"] : [];
   const maxHps = Array.isArray(fleetInfo["max_hps"]) ? fleetInfo["max_hps"] : [];
-  const levels = Array.isArray(fleetInfo["lv"]) ? fleetInfo["lv"] : [];
+  const levels = Array.isArray(fleetInfo["ship_lv"])
+    ? fleetInfo["ship_lv"]
+    : Array.isArray(fleetInfo["lv"])
+      ? fleetInfo["lv"]
+      : [];
   const slots = Array.isArray(fleetInfo["slot"]) ? fleetInfo["slot"] : [];
-  const params = Array.isArray(fleetInfo["param"]) ? fleetInfo["param"] : [];
+  const params = Array.isArray(fleetInfo["params"])
+    ? fleetInfo["params"]
+    : Array.isArray(fleetInfo["param"])
+      ? fleetInfo["param"]
+      : [];
 
   const ships: ShipInfo[] = [];
   for (let i = 0; i < shipIds.length; i += 1) {
@@ -441,6 +450,7 @@ function uniqueBattleIndexesInOrder(values: Array<unknown>): number[] {
   const ordered: number[] = [];
   const seen = new Set<number>();
   for (const raw of values) {
+    if (raw === null || raw === undefined || raw === "") continue;
     const index = Number(raw);
     if (!Number.isFinite(index) || index < 0 || seen.has(index)) continue;
     seen.add(index);

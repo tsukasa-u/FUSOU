@@ -27,6 +27,65 @@ import {
 
 const phaseName = (key: string): string => PHASE_NAMES[key] ?? key;
 
+/**
+ * Maps `kc-api-interface` `BattleType::phase_key` upper bits (`code >> 3`) to canonical phase names.
+ * Matches `packages/kc_api/crates/kc-api-interface/src/battle.rs`:
+ *   1: AirBaseAssult, 2: CarrierBaseAssault, 3: AirBaseAirAttack, 4: OpeningAirAttack(subIdx),
+ *   5: SupportAttack, 6: OpeningTaisen, 7: OpeningRaigeki, 8: Hougeki(subIdx),
+ *   9: ClosingRaigeki, 10: FriendlyForceAttack, 11: MidnightHougeki, 12: NightSupportAttack.
+ */
+const AVRO_PHASE_KEY_NAMES: Record<number, string> = {
+  1: "AirBaseAssult",
+  2: "CarrierBaseAssault",
+  3: "AirBaseAirAttack",
+  4: "OpeningAirAttack",
+  5: "SupportAttack",
+  6: "OpeningTaisen",
+  7: "OpeningRaigeki",
+  8: "Hougeki",
+  9: "ClosingRaigeki",
+  10: "FriendlyForceAttack",
+  11: "MidnightHougeki",
+  12: "NightSupportAttack",
+};
+
+export interface NormalizedBattleOrderEntry {
+  key: string;
+  idx: number | null;
+}
+
+/**
+ * Normalizes both object-style IPC `battle_order` (`[{ Hougeki: 0 }, ...]`)
+ * and Avro integer-encoded `battle_order` (`[(phase << 3) | subIdx, ...]`).
+ */
+export function normalizeBattleOrderEntries(
+  rawOrder: unknown,
+): NormalizedBattleOrderEntry[] | null {
+  if (!Array.isArray(rawOrder) || rawOrder.length === 0) return null;
+  const entries: NormalizedBattleOrderEntry[] = [];
+  for (const item of rawOrder) {
+    if (item !== null && typeof item === "object" && !Array.isArray(item)) {
+      const obj = jsonRecordOf(item);
+      if (!obj) continue;
+      const key = Object.keys(obj)[0];
+      if (!key) continue;
+      entries.push({ key, idx: safeNumberOrNull(obj[key]) });
+      continue;
+    }
+    if (typeof item === "number" && Number.isInteger(item) && item >= 8) {
+      const phaseCode = item >> 3;
+      const key = AVRO_PHASE_KEY_NAMES[phaseCode];
+      if (!key) continue;
+      const subIdx = item & 0x7;
+      entries.push({
+        key,
+        idx: key === "Hougeki" || key === "OpeningAirAttack" ? subIdx : 0,
+      });
+    }
+  }
+  return entries.length > 0 ? entries : null;
+}
+
 function normalizeSlotItemIds(value: unknown): number[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -138,6 +197,7 @@ export function buildTimelineEvents(
   }
 
   function toValidIndex(value: unknown, limit: number): number | null {
+    if (value === null || value === undefined || value === "") return null;
     const idx = Number(value);
     if (!Number.isFinite(idx)) return null;
     const normalized = Math.trunc(idx);
@@ -699,21 +759,14 @@ export function buildTimelineEvents(
     );
   };
 
-  const hasObjectOrder =
-    Array.isArray(rawOrder) &&
-    rawOrder.length > 0 &&
-    rawOrder[0] !== null &&
-    typeof rawOrder[0] === "object";
+  const normalizedOrder = normalizeBattleOrderEntries(rawOrder);
+  const hasStructuredOrder = normalizedOrder !== null && normalizedOrder.length > 0;
 
-  if (hasObjectOrder) {
+  if (hasStructuredOrder) {
     const presentKeys = new Set<string>();
-    for (const phaseType of rawOrder) {
-      const phaseObj = jsonRecordOf(phaseType);
-      if (!phaseObj) continue;
-      const key = Object.keys(phaseObj)[0];
-      if (!key) continue;
+    const airBaseOrderCount = normalizedOrder.filter((entry) => entry.key === "AirBaseAirAttack").length;
+    for (const { key, idx } of normalizedOrder) {
       presentKeys.add(key);
-      const idx = safeNumberOrNull(phaseObj[key]);
       const phaseLabel = PHASE_NAMES[key] ?? key;
 
       if (
@@ -750,22 +803,30 @@ export function buildTimelineEvents(
         key === "AirBaseAssult" ||
         key === "CarrierBaseAssault"
       ) {
-        let rawAirBase: unknown;
+        const rawAirBaseList: unknown[] = [];
         if (key === "AirBaseAirAttack") {
-          rawAirBase = Array.isArray(battle["air_base_air_attacks"])
-            ? unknownArrayOf(battle["air_base_air_attacks"])[idx ?? 0]
+          const allAttacks = Array.isArray(battle["air_base_air_attacks"])
+            ? unknownArrayOf(battle["air_base_air_attacks"])
             : (() => {
                 const attacks = jsonRecordOf(
                   battle["air_base_air_attacks"],
                 )?.["attacks"];
-                return Array.isArray(attacks) ? attacks[idx ?? 0] : null;
+                return Array.isArray(attacks) ? attacks : [];
               })();
+          if (airBaseOrderCount === 1) {
+            rawAirBaseList.push(...allAttacks);
+          } else if (allAttacks[idx ?? 0] != null) {
+            rawAirBaseList.push(allAttacks[idx ?? 0]);
+          }
         } else if (key === "AirBaseAssult") {
-          rawAirBase = battle["air_base_assault"];
-        } else {
-          rawAirBase = battle["carrier_base_assault"];
+          if (battle["air_base_assault"] != null) {
+            rawAirBaseList.push(battle["air_base_assault"]);
+          }
+        } else if (battle["carrier_base_assault"] != null) {
+          rawAirBaseList.push(battle["carrier_base_assault"]);
         }
-        if (rawAirBase) {
+        for (const rawAirBase of rawAirBaseList) {
+          if (!rawAirBase) continue;
           const squads = (() => {
             const raw = jsonRecordOf(rawAirBase);
             return raw
@@ -826,17 +887,20 @@ export function buildTimelineEvents(
             for (let ri = 0; ri < rows.length; ri++) {
               const row = rows[ri];
               if (!row) continue;
+              const atkEnemy = safeNumber(row["at_eflag"]) !== 0;
               const at0 = safeNumber(row["at"] ?? atList[ri], -1);
               const mstId =
-                at0 >= 0 && at0 < ffShipIds.length
+                !atkEnemy && at0 >= 0 && at0 < ffShipIds.length
                   ? (ffShipIds[at0] ?? undefined)
                   : undefined;
               const defs = unknownArrayOf(row["df"]);
-              // Use the same HP array length that extractShellingEvents does (e_now_hps or e_nowhps)
-              const eHpsList = unknownArrayOf(
-                row["e_now_hps"] ?? row["e_nowhps"],
+              // Match defender HP array used by extractShellingEvents for the active attacker side.
+              const defHpsList = unknownArrayOf(
+                atkEnemy
+                  ? (row["f_now_hps"] ?? row["f_nowhps"])
+                  : (row["e_now_hps"] ?? row["e_nowhps"]),
               );
-              const defenderLimit = eHpsList.length;
+              const defenderLimit = defHpsList.length;
 
               // Iterate through defenders in same order as extractShellingEvents.
               for (let di = 0; di < defs.length; di++) {
@@ -1069,16 +1133,19 @@ export function buildTimelineEvents(
         for (let ri = 0; ri < rows.length; ri++) {
           const row = rows[ri];
           if (!row) continue;
+          const atkEnemy = safeNumber(row["at_eflag"]) !== 0;
           const at0 = safeNumber(row["at"] ?? atList[ri], -1);
           const mstId =
-            at0 >= 0 && at0 < ffShipIds.length
+            !atkEnemy && at0 >= 0 && at0 < ffShipIds.length
               ? (ffShipIds[at0] ?? undefined)
               : undefined;
           const defs = unknownArrayOf(row["df"]);
-          const eHpsList = unknownArrayOf(
-            row["e_now_hps"] ?? row["e_nowhps"],
+          const defHpsList = unknownArrayOf(
+            atkEnemy
+              ? (row["f_now_hps"] ?? row["f_nowhps"])
+              : (row["e_now_hps"] ?? row["e_nowhps"]),
           );
-          const defenderLimit = eHpsList.length;
+          const defenderLimit = defHpsList.length;
 
           for (let di = 0; di < defs.length; di++) {
             const defenderIdx = toValidIndex(defs[di], defenderLimit);

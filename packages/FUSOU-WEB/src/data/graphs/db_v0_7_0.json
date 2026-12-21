@@ -281,14 +281,6 @@
       "targetHandle": "friend_slotitem-uuid"
     },
     {
-      "id": "e-friend_slotitem-mst_slotitem_id-mst_slotitem",
-      "label": "mst_slotitem_id",
-      "source": "friend_slotitem",
-      "sourceHandle": "friend_slotitem-mst_slotitem_id",
-      "target": "mst_slotitem",
-      "targetHandle": "mst_slotitem-uuid"
-    },
-    {
       "id": "e-friendly_support_hourai_list-hourai_list-friendly_support_hourai",
       "label": "hourai_list",
       "source": "friendly_support_hourai_list",
@@ -2745,14 +2737,6 @@
             "isFk": false,
             "isKey": false,
             "isUuid": false,
-            "name": "slotnum",
-            "type": "int?"
-          },
-          {
-            "isEnvRef": false,
-            "isFk": false,
-            "isKey": false,
-            "isUuid": false,
             "name": "soukou",
             "type": "int?"
           },
@@ -2799,15 +2783,15 @@
             "isFk": false,
             "isKey": false,
             "isUuid": false,
-            "name": "index",
+            "name": "icon_type",
             "type": "int"
           },
           {
             "isEnvRef": false,
-            "isFk": true,
+            "isFk": false,
             "isKey": false,
             "isUuid": false,
-            "name": "mst_slotitem_id",
+            "name": "index",
             "type": "int"
           },
           {

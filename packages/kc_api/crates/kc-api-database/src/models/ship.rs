@@ -389,7 +389,8 @@ pub struct FriendShip {
     pub nowhp: Option<i32>,             // 現在HP
     pub maxhp: Option<i32>,             // 最大HP
     pub slot: Option<FriendSlotItemId>, // 装備
-    pub slotnum: Option<i32>,           // 装備スロット数
+    #[cfg(schema_until = "0.7.0")]
+    pub slotnum: Option<i32>,           // 補強増設（画面非表示のため v0.7.0 で削除）
     pub karyoku: Option<i32>,           // 火力
     pub raisou: Option<i32>,            // 雷装
     pub taiku: Option<i32>,             // 対空
@@ -407,7 +408,7 @@ impl FriendShip {
         index: usize,
     ) -> Option<()> {
         let new_slot = Uuid::new_v7(ts);
-        let (lv, nowhp, maxhp, slot_values, slotnum, param_values, mst_ship_id) = data;
+        let (lv, nowhp, maxhp, slot_values, _slotnum, param_values, mst_ship_id) = data;
 
         let mut has_slot = false;
         if let Some(slot) = slot_values {
@@ -436,7 +437,8 @@ impl FriendShip {
             nowhp,
             maxhp,
             slot: new_slot_wrap,
-            slotnum,
+            #[cfg(schema_until = "0.7.0")]
+            slotnum: _slotnum,
             karyoku: opt_stat_at(param_values.as_deref(), 0),
             raisou: opt_stat_at(param_values.as_deref(), 1),
             taiku: opt_stat_at(param_values.as_deref(), 2),

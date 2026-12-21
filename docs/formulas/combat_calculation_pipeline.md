@@ -51,7 +51,7 @@ tags: ["formulas", "pipeline", "dag", "dag-graph", "event-bonus", "fit-guns", "s
 | **ダメージ演出** | ダメージポップアップ数値 | $0 \sim 9999$ の整数値（$0$ は「MISS」と同一表示） | 被弾アニメーション時 | 最終表示ダメージ $D_{\text{disp}}$（詳細は [`others.md` §8-5](./others.md#8-5-ダメージ表示クリティカルmiss-判定仕様layerdamageshow--航空戦-stage3-1)） |
 | **命中演出** | 「MISS」テキスト表示 | テキストポップアップ（噴進弾幕対象艦は 0 ダメ時抑止） | 攻撃回避時 / 0ダメージ時 | 回避または 0 ダメージ（画面上は不可分、FUSOU `cl = 0`） |
 | **命中演出** | 「CRITICAL HIT」演出 | 金色テキスト＋効果音（$15 \le D \le 39$ のみ無歪、$40$ 以上強制ON、$14$ 以下強制OFF） | クリティカル命中時 | クランプ済み画面クリティカル判定（`LayerDamage.show` 準拠） |
-| **敵ステータス・装備アイコン** | 敵 `CutinStatusBox` 表示 | 4値（火力・雷装・対空・装甲）＋全スロットの装備アイコン種別（`iconType`、5スロ艦対応） | 敵の通常砲撃・昼夜連撃時のみ（空母・潜水・CI・基地空襲は非表示） | `CutinStatusBox` 露出艦限定の `api_eParam` および `mst_slotitem.type[3]`（詳細は [`others.md` §8-6](./others.md#8-6-敵艦パラメータ装備スロット露出仕様cutinstatusbox)） |
+| **敵・友軍ステータス・装備アイコン** | `CutinStatusBox` 表示 | レベル＋4値（火力・雷装・対空・装甲）＋全スロットの装備アイコン種別（`iconType`、5スロ艦対応、`slot_ex` 非表示） | 敵・NPC友軍の通常砲撃・非魚雷連撃・夜間瑞雲CI時のみ（空母・潜水・ロケラン・各種CI・基地空襲は非表示） | `CutinStatusBox` 露出艦限定の `lv`, `params` および `mst_slotitem.type[3]`（詳細は [`others.md` §8-6](./others.md#8-6-敵艦友軍艦隊パラメータ装備スロット露出仕様cutinstatusboxおよび画面等価匿名化ポリシー)） |
 | **制空状態** | 制空権確保・航空優勢・制空権喪失バナー | 3値＋空白（拮抗・劣勢は非表示、基地出撃は全非表示） | 本隊航空戦・基地防空戦の Stage 1 直後 | `TaskAirWarShowSeiku` 可視化コード `1/2/4`（`0/3` および基地出撃は `None`） |
 | **HPゲージ** | HP残量数値・HPバー | 現在HP / 最大HP（整数） | 攻撃ごとにリアルタイム減少 | $\text{HP}_{\text{now}} = \max(0, \text{HP}_{\text{prev}} - D_{\text{disp}})$ |
 | **損傷状態** | 小破・中破・大破・撃沈表示 | アイコン・被弾グラフィック | HP残量割合に応じて即座に遷移 | $\text{HP} / \text{MaxHP} \le 0.75, 0.50, 0.25, 0.0$ |
@@ -721,7 +721,7 @@ export interface ShipState {
   rawEvasion: number;
   rawArmor: number;
   rawLos: number;
-  cond: number;
+  cond: number;                  // シミュレータ内部状態（FUSOU v0.7.0 データセットでは画面観測値の cond_state 離散コードを使用）
   fuelPercent: number;
   ammoPercent: number;
   gears: GearItem[];

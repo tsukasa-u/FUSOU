@@ -11,8 +11,9 @@ Python SDK for reproducible KanColle data science, game mechanics verification, 
 - **Zero-Copy & High Performance**:
   - Multi-tier local caching using Apache Parquet and JSON.
   - PyArrow C Data Stream interface (`__arrow_c_stream__`) and Python Array API support.
-- **Master Data & Synergy Integration**:
-  - Schema-validated master datasets (`mst_ships`, `mst_slot_items`, etc.).
+- **Master Data, Synergy & Screen-Only v0.7.0 Support**:
+  - Schema-validated master datasets (`mst_ships`, `mst_slot_items`, etc.) and screen-only masking parity in `v0.7.0`.
+  - Automatic anti-air visual effect columns (`aa_visual_type`, `aa_visual_label`, `can_show_danmaku`, `can_show_sanshiki`) attached when loading `own_ship`.
   - Equipment synergy bonuses (`load_synergy()`) and parameter growth curves (`load_growth_snapshot()`).
 - **Fluent Query Builder**:
   - Django-style filtering (`DatasetQuery`), deterministic joins, and Jupyter HTML previews.
@@ -31,7 +32,7 @@ import fusou_datasets as fd
 # 1. Global configuration (session-wide defaults)
 fd.configure(
     period_tag="latest",       # e.g., '2026-09' or 'latest'
-    table_version="0.6.0",      # Schema table version
+    table_version="0.7.0",      # Schema table version
     cache_dir="./data/cache",   # Enables local Parquet/JSON caching
     api_key="your_api_key",     # Or via FUSOU_API_KEY environment variable
 )

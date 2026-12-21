@@ -215,6 +215,19 @@ fn schema_v0_7_0_enforces_screen_only_masking_and_observable_fields() {
     );
     assert!(enemy_slot_fields.contains("icon_type"));
 
+    let friend_slot_fields = field_names("friend_slotitem");
+    assert!(
+        !friend_slot_fields.contains("mst_slotitem_id"),
+        "v0.7.0 must not expose raw FriendSlotItem.mst_slotitem_id"
+    );
+    assert!(friend_slot_fields.contains("icon_type"));
+
+    let friend_ship_fields = field_names("friend_ship");
+    assert!(
+        !friend_ship_fields.contains("slotnum"),
+        "v0.7.0 must omit unshown FriendShip.slotnum (raw slot_ex)"
+    );
+
     for air_table in [
         "opening_airattack",
         "airbase_airattack",
@@ -1400,4 +1413,371 @@ fn cutin_status_box_exhaustive_matrix_and_balloon_and_own_ship_roundtrip() {
     assert_eq!(table.enemy_ship[6].karyoku, None);     // unknown friendly deck -> fail closed
 
     table.encode().expect("matrix PortTable Avro encode must succeed");
+}
+
+#[cfg(schema_since = "0.7.0")]
+#[test]
+fn schema_v0_7_0_masks_friend_deck_and_fixes_airbase_and_destruction_cells() {
+    use kc_api_database::dedup::DedupCache;
+    use kc_api_database::models::battle::Battle;
+    use kc_api_database::models::cell::Cells;
+    use kc_api_database::PortTable;
+    use kc_api_interface::air_base::{AirBase, AirBases, PlaneInfo};
+    use kc_api_interface::battle as ib;
+    use kc_api_interface::cells as ic;
+    use kc_api_interface::mst_ship::{MstShip, MstShips};
+    use kc_api_interface::mst_slot_item::{MstSlotItem, MstSlotItems};
+    use kc_api_interface::slot_item::{SlotItem, SlotItems};
+    use std::collections::HashMap;
+    use uuid::Uuid;
+
+    let make_mst_ship = |id: i32, stype: i32, soku: i32| MstShip {
+        id,
+        sortno: Some(id),
+        sort_id: id,
+        name: format!("ship_{id}"),
+        yomi: String::new(),
+        stype,
+        ctype: 1,
+        afterlv: None,
+        aftershipid: None,
+        taik: None,
+        souk: None,
+        houg: None,
+        raig: None,
+        tyku: None,
+        luck: None,
+        soku,
+        leng: Some(1),
+        slot_num: 4,
+        maxeq: None,
+        buildtime: None,
+        broken: None,
+        powup: None,
+        backs: None,
+        getmes: None,
+        afterfuel: None,
+        afterbull: None,
+        fuel_max: None,
+        bull_max: None,
+        voicef: None,
+        tais: None,
+    };
+    let make_mst_slot = |id: i32, equip_type_sp: i32, icon_type: i32| MstSlotItem {
+        id,
+        sortno: id,
+        name: format!("slot_{id}"),
+        r#type: vec![1, 1, equip_type_sp, icon_type, 0],
+        taik: 0,
+        souk: 0,
+        houg: 10,
+        raig: 0,
+        soku: 0,
+        baku: 0,
+        tyku: 0,
+        tais: 0,
+        atap: 0,
+        houm: 0,
+        raim: 0,
+        houk: 0,
+        raik: 0,
+        bakk: 0,
+        saku: 0,
+        sakb: 0,
+        luck: 0,
+        leng: 1,
+        rare: 1,
+        taibaku: 0,
+        geigeki: 0,
+        broken: vec![0, 0, 0, 0],
+        usebull: String::new(),
+        version: None,
+        cost: None,
+        distance: None,
+    };
+
+    let mut ships_map = MstShips::load();
+    ships_map.mst_ships.insert(9901, make_mst_ship(9901, 2, 10));  // Friend DD
+    ships_map.mst_ships.insert(9902, make_mst_ship(9902, 2, 10));  // Enemy DD
+    ships_map.mst_ships.insert(9903, make_mst_ship(9903, 10, 0));  // Enemy Installation (soku=0)
+    ships_map.restore();
+
+    let mut slots_map = MstSlotItems::load();
+    slots_map.mst_slot_items.insert(9951, make_mst_slot(9951, 1, 1));   // Main Gun (icon=1)
+    slots_map.mst_slot_items.insert(9952, make_mst_slot(9952, 5, 5));   // Torpedo (icon=5)
+    slots_map.mst_slot_items.insert(126, make_mst_slot(126, 37, 31));   // WG42 rocket
+    slots_map.restore();
+
+    // Friend 0: sp=1 gun double -> REVEALED (lv, params, icon_type=[1])
+    // Friend 1: sp=1 torpedo double (_doubleR skips cutin) -> MASKED
+    // Friend 2: sp=0 normal shelling vs installation carrying WG42 (PhaseAttackRocket) -> MASKED
+    // Friend 3: never attacks -> MASKED
+    let battle = ib::Battle {
+        battle_order: None,
+        timestamp: None,
+        midnight_timestamp: Some(1_700_000_500),
+        cell_id: 5,
+        deck_id: Some(1),
+        formation: Some(vec![1, 1, -1]),
+        enemy_ship_id: Some(vec![9902, 9903]),
+        e_lv: Some(vec![1, 1]),
+        e_params: Some(vec![vec![50, 40, 30, 60], vec![90, 0, 70, 120]]),
+        f_params: None,
+        e_slot: Some(vec![vec![9951, -1], vec![9951, -1]]),
+        e_hp_max: Some(vec![Some(80), Some(500)]),
+        e_combined_flag: Some(0),
+        f_total_damages: None,
+        e_total_damages: None,
+        friend_total_damages: None,
+        midnight_f_total_damages: None,
+        midnight_e_total_damages: None,
+        reconnaissance: None,
+        escape_idx: None,
+        smoke_type: None,
+        combat_ration: None,
+        balloon_flag: Some(0),
+        air_base_assault: None,
+        carrier_base_assault: None,
+        air_base_air_attacks: None,
+        opening_air_attack: None,
+        support_attack: None,
+        night_support_attack: None,
+        opening_taisen: None,
+        opening_raigeki: None,
+        hougeki: None,
+        closing_raigeki: None,
+        friendly_force_attack: Some(ib::FriendlyForceAttack {
+            fleet_info: ib::FriendlyForceInfo {
+                ship_id: vec![9901, 9901, 9901, 9901],
+                ship_lv: vec![99, 98, 97, 96],
+                now_hps: vec![30, 30, 30, 30],
+                max_hps: vec![30, 30, 30, 30],
+                slot: vec![
+                    vec![9951, -1],
+                    vec![9952, 9952],
+                    vec![9951, 126],
+                    vec![9951, -1],
+                ],
+                slot_ex: vec![9951, 9951, 9951, 9951],
+                params: vec![
+                    vec![60, 80, 50, 45],
+                    vec![61, 81, 51, 46],
+                    vec![62, 82, 52, 47],
+                    vec![63, 83, 53, 48],
+                ],
+            },
+            support_hourai: Some(ib::FriendlySupportHourai {
+                flare_pos: vec![-1, -1],
+                hougeki: ib::MidnightHougeki {
+                    at_list: Some(vec![0, 1, 2]),
+                    df_list: Some(vec![vec![0, 0], vec![0, 0], vec![1]]),
+                    cl_list: Some(vec![vec![1, 1], vec![1, 1], vec![1]]),
+                    damage: Some(vec![vec![20.0, 20.0], vec![20.0, 20.0], vec![20.0]]),
+                    at_eflag: Some(vec![0, 0, 0]),
+                    si_list: Some(vec![
+                        vec![Some(9951), Some(9951)],
+                        vec![Some(9952), Some(9952)],
+                        vec![Some(9951)],
+                    ]),
+                    sp_list: Some(vec![1, 1, 0]),
+                    n_mother_list: Some(vec![0, 0, 0]),
+                    protect_flag: Some(vec![vec![false, false], vec![false, false], vec![false]]),
+                    f_now_hps: vec![vec![30; 4]; 3],
+                    e_now_hps: vec![vec![80, 500]; 3],
+                },
+            }),
+        }),
+        midnight_flare_pos: None,
+        midnight_touchplane: None,
+        midnight_hougeki: None,
+        f_nowhps: None,
+        e_nowhps: None,
+        midnight_f_nowhps: Some(vec![Some(50)]),
+        midnight_e_nowhps: Some(vec![Some(80), Some(500)]),
+        battle_result: None,
+    };
+
+    let mut table = PortTable::default();
+    let mut dedup = DedupCache::new();
+    let ts = uuid::Timestamp::from_unix(uuid::NoContext, 1_700_000_500, 0);
+    let env_uuid = Uuid::new_v7(ts);
+
+    Battle::new_ret_option(ts, Uuid::new_v7(ts), battle, &mut table, &mut dedup, env_uuid, 0);
+
+    assert_eq!(table.friend_ship.len(), 4);
+    assert_eq!(table.friend_ship[0].lv, Some(99));
+    assert_eq!(table.friend_ship[0].karyoku, Some(60));
+    assert!(table.friend_ship[0].slot.is_some());
+    assert_eq!(table.friend_slotitem.len(), 1);
+    assert_eq!(table.friend_slotitem[0].icon_type, 1);
+
+    for idx in [1, 2, 3] {
+        assert_eq!(table.friend_ship[idx].lv, None, "friend[{idx}] lv must be masked");
+        assert_eq!(table.friend_ship[idx].karyoku, None, "friend[{idx}] karyoku must be masked");
+        assert_eq!(table.friend_ship[idx].slot, None, "friend[{idx}] slot must be masked");
+    }
+
+    // AirBase composite key ((maparea_id << 16) | rid) + partial squadron slots + non-battle cell DestructionBattle
+    let mut slot_items = SlotItems::load();
+    slot_items.slot_items.insert(
+        88801,
+        SlotItem {
+            id: 88801,
+            slotitem_id: 9951,
+            locked: 1,
+            level: 0,
+            alv: Some(7),
+        },
+    );
+    slot_items.restore();
+
+    let mut air_bases = AirBases::load();
+    let maparea_id = 6_i64;
+    let base_no = 1_i64;
+    let composite_key = ((maparea_id << 16) | base_no).to_string();
+    air_bases.bases.insert(
+        composite_key,
+        AirBase {
+            area_id: maparea_id,
+            rid: base_no,
+            name: "Base 1".to_string(),
+            distance: 5,
+            action_kind: 1,
+            plane_info: vec![
+                PlaneInfo {
+                    squadron_id: 1,
+                    state: 1,
+                    slotid: 88801,
+                    count: Some(18),
+                    max_count: Some(18),
+                    cond: Some(1),
+                },
+                PlaneInfo {
+                    squadron_id: 2,
+                    state: 0,
+                    slotid: 0, // empty slot must NOT drop plane_info for slot 1!
+                    count: None,
+                    max_count: None,
+                    cond: None,
+                },
+            ],
+        },
+    );
+    air_bases.restore();
+
+    let mut cells_map = HashMap::new();
+    let mut map_sq = HashMap::new();
+    map_sq.insert("1".to_string(), vec![9951]);
+    cells_map.insert(
+        2_i64,
+        ic::Cell {
+            timestamp: Some(1_700_000_500),
+            rashin_id: 0,
+            no: 2,
+            color_no: 2,
+            event_id: 2,
+            event_kind: 0,
+            next: 1,
+            e_deck_info: None,
+            limit_state: 0,
+            itemget: None,
+            m1: None,
+            happening: None,
+            destruction_battle: Some(ic::DestructionBattle {
+                formation: vec![1, 1, 1],
+                ship_ke: vec![9902],
+                ship_lv: vec![1],
+                e_nowhps: vec![80],
+                e_maxhps: vec![80],
+                e_slot: vec![vec![9951]],
+                f_nowhps: vec![200],
+                f_maxhps: vec![200],
+                air_base_attack: ic::AirBaseAttack {
+                    stage_flag: vec![1, 0, 1],
+                    plane_from: vec![None, None],
+                    map_squadron_plane: Some(map_sq),
+                    air_superiority: Some(1),
+                    f_damage: ib::AirDamage {
+                        plane_from: None,
+                        touch_plane: None,
+                        loss_plane1: 0,
+                        loss_plane2: 0,
+                        total_plane1: 18,
+                        total_plane2: 18,
+                        damages: Some(vec![0.0]),
+                        cl: Some(vec![0]),
+                        sp: None,
+                        rai_flag: Some(vec![Some(0)]),
+                        bak_flag: Some(vec![Some(0)]),
+                        protect_flag: Some(vec![false]),
+                        now_hps: vec![200],
+                    },
+                    e_damage: ib::AirDamage {
+                        plane_from: None,
+                        touch_plane: None,
+                        loss_plane1: 5,
+                        loss_plane2: 0,
+                        total_plane1: 10,
+                        total_plane2: 5,
+                        damages: Some(vec![0.0]),
+                        cl: Some(vec![0]),
+                        sp: None,
+                        rai_flag: Some(vec![Some(0)]),
+                        bak_flag: Some(vec![Some(0)]),
+                        protect_flag: Some(vec![false]),
+                        now_hps: vec![80],
+                    },
+                    f_sprite_fly_count: Some(1),
+                    e_sprite_fly_count: Some(1),
+                    f_sprite_crash_count: Some(0),
+                    e_sprite_crash_count: Some(0),
+                    f_sprite_damage_count: Some(0),
+                    e_sprite_damage_count: Some(0),
+                    f_sprite_non_normal_count: Some(0),
+                    e_sprite_non_normal_count: Some(0),
+                },
+                lost_kind: 4,
+                f_total_damages: None,
+                e_total_damages: None,
+            }),
+        },
+    );
+
+    let cells = ic::Cells {
+        maparea_id,
+        mapinfo_no: 5,
+        bosscell_no: 13,
+        bosscomp: 1,
+        cells: cells_map,
+        cell_index: vec![2],
+        event_map: None,
+        battles: HashMap::new(), // non-battle cell raid!
+        deck_id: Some(1),
+        cell_labels: Some(HashMap::new()),
+        cell_data: Vec::new(),
+    };
+
+    let mut cell_table = PortTable::default();
+    let mut cell_dedup = DedupCache::new();
+    Cells::new_ret_option(ts, Uuid::new_v7(ts), cells, &mut cell_table, &mut cell_dedup, env_uuid);
+
+    assert_eq!(cell_table.cells.len(), 1);
+    assert!(
+        cell_table.cells[0].airbase_id.is_some(),
+        "Cells.airbase_id must resolve composite ((maparea_id << 16) | base_no) key"
+    );
+    assert_eq!(cell_table.airbase.len(), 1);
+    assert!(
+        cell_table.airbase[0].plane_info.is_some(),
+        "AirBase with an empty squadron slot must preserve populated plane_info"
+    );
+    assert_eq!(cell_table.plane_info.len(), 1);
+    assert!(
+        cell_table.cells[0].destruction_battles.is_some(),
+        "DestructionBattle on a non-battle cell must NOT be dropped"
+    );
+    assert_eq!(cell_table.destruction_battle.len(), 1);
+    cell_table
+        .encode()
+        .expect("friend/airbase/destruction PortTable Avro encode must succeed");
 }

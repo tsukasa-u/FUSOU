@@ -69,10 +69,16 @@ export function buildBattleSummaries(args: {
     const uuid = String(record["uuid"] ?? "");
     if (uuid) openingAirattackListByUuid.set(uuid, record);
   }
-  const openingAirattackByUuid = new Map<string, BattleRecord>();
+  const openingAirattackByUuid = new Map<string, BattleRecord[]>();
   for (const record of args.openingAirattacks || []) {
     const uuid = String(record["uuid"] ?? "");
-    if (uuid) openingAirattackByUuid.set(uuid, record);
+    if (!uuid) continue;
+    const list = openingAirattackByUuid.get(uuid);
+    if (list) list.push(record);
+    else openingAirattackByUuid.set(uuid, [record]);
+  }
+  for (const list of openingAirattackByUuid.values()) {
+    list.sort((a, b) => Number(a["index"] ?? 0) - Number(b["index"] ?? 0));
   }
 
   const enemySummaryOf = args.includeEnemySummary
@@ -121,8 +127,8 @@ export function buildBattleSummaries(args: {
       if (args.includeOpeningAirAttack && typeof normalizedOpeningAirAttack === "string") {
         const listObj = openingAirattackListByUuid.get(normalizedOpeningAirAttack);
         const detailUuid = String(listObj?.["opening_air_attack"] ?? normalizedOpeningAirAttack);
-        const detailObj = openingAirattackByUuid.get(detailUuid);
-        if (detailObj) normalizedOpeningAirAttack = [detailObj];
+        const detailRows = openingAirattackByUuid.get(detailUuid);
+        if (detailRows && detailRows.length > 0) normalizedOpeningAirAttack = detailRows;
       }
 
       const battleMaparea = normalizeNullableNumber(battle["maparea_id"]);

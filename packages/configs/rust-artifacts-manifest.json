@@ -2,19 +2,19 @@
   "schemaVersion": 2,
   "groups": {
     "kcApiData": {
-      "inputHash": "175585f3ae1c7fd0a17634e15d2b427e93afcad269b57d2ee86506488f03c9dd",
+      "inputHash": "e87c5bb6cdb31692c0af47d779e8957aa764142d0acef1dc5fc084330e9b0c0f",
       "outputs": {
-        "packages/FUSOU-WEB/src/data/avro-schema-registry.json": "34d539d6746ccb051e23668f8be0fa1662955db1e657c1ec0afbd7af711812b9",
-        "packages/FUSOU-WEB/src/data/graphs/database_dot.json": "873a367b43fa145d86ae0f2cedadf97c6adad5637b8866f86f6c6dcc76d6e3af",
+        "packages/FUSOU-WEB/src/data/avro-schema-registry.json": "5d9e5605a00011183078b0820568135bc0e78bc9c52074a7b110517be7a18138",
+        "packages/FUSOU-WEB/src/data/graphs/database_dot.json": "1b856c3a7d50cf68f0a06229aa93703ac9b0d48fde298e58194a2183ea6af43a",
         "packages/FUSOU-WEB/src/data/graphs/db_v0_4.json": "4ff65f158c82bd91af550bf4b044fb2a4ce3e1eca57f331242891166f2de6e6d",
         "packages/FUSOU-WEB/src/data/graphs/db_v0_5.json": "a97824a87471eaa8051e6d750f2b9ddac44ff78694b02c01cda43e12d75769f2",
         "packages/FUSOU-WEB/src/data/graphs/db_v0_5_1.json": "682efbd39a192ee3cb6327bf998dbe05764cd3de3c2d425723be3a908cff26b9",
         "packages/FUSOU-WEB/src/data/graphs/db_v0_6_0.json": "4e4474599cb24b53d6fac15977d3da8047f444bc9806c1815fbf88c542b63f65",
         "packages/FUSOU-WEB/src/data/graphs/db_v0_6_1.json": "ff8dfe92be1d3aebe4a4744dcfb2277cbcb3a9efb3109f82cc0e6416d454e351",
-        "packages/FUSOU-WEB/src/data/graphs/db_v0_7_0.json": "4c8b9834a8fdc015ff5f8636c33ebf3b6171f7616158707fae485713695bc2f0",
-        "packages/FUSOU-WEB/src/data/graphs/db_versions.json": "ca640c5907b91483b7235137a68255931748f560304cdc849f4dd46688a7ef6a",
+        "packages/FUSOU-WEB/src/data/graphs/db_v0_7_0.json": "a6a7e8bfb31f5955ba56432209642a1208208e3ba8648cabbef432ae452b42b6",
+        "packages/FUSOU-WEB/src/data/graphs/db_versions.json": "d6881591f872922196a32e72054bda3193e2b892212cc65a54267f98d3d56feb",
         "packages/FUSOU-WEB/src/data/graphs/endpoints_by_group.json": "b7b3528680685f6af485443a9205b1ccf18d83316ab72ee57b7e959cbe629d42",
-        "packages/configs/fingerprints.json": "07980bd49309e8d62e478ccf5803fcf9265987a2edb49b74bbff141be54e5ca5",
+        "packages/configs/fingerprints.json": "0172329e6e8c3bd7129737a535df832c8fc8f8184c0dec143117a9fc5450c2a4",
         "packages/kc_api/generated-schemas/master_schema_v0_4.json": "2e8446d1c960cb0caaf9fcc78121ffa18b4b0d4eac154c2185508a2933adb76f",
         "packages/kc_api/generated-schemas/master_schema_v0_5.json": "d8df6846551cb1517b5c6fe296f35a6b3f80fc1e3931ee4a3f19195f2fcf41e4",
         "packages/kc_api/generated-schemas/master_schema_v0_5_1.json": "261e704e315d368aa80e8e41de78223fb8be97fcaec0bbdf12a4d1be3997d815",
@@ -26,7 +26,7 @@
         "packages/kc_api/generated-schemas/schema_v0_5_1.json": "e7f6ed72cf48bb74e4731b4a12886652d274cff684f4a9c0adf6bf7322b1842c",
         "packages/kc_api/generated-schemas/schema_v0_6_0.json": "9d54693168c24ad3149fa477674d7f7e9c3db15b341986057663cde8ee3818f4",
         "packages/kc_api/generated-schemas/schema_v0_6_1.json": "e5e1c62c55c7546ae09a2182b91d030d6849437fd94b1ec7e40947105a7ef2fb",
-        "packages/kc_api/generated-schemas/schema_v0_7_0.json": "2479f589da2145198b4f1e5a596ee87af8f0e0fc464289183fadaee71200942f"
+        "packages/kc_api/generated-schemas/schema_v0_7_0.json": "07dfa82f3b94d7e6f326667e5b20d0f771b3b7580024c249c6619db0acc4d5f7"
       }
     }
   }

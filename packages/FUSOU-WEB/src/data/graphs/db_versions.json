@@ -439,6 +439,24 @@
         ],
         "status": "changed"
       },
+      "friend_ship": {
+        "addedFields": [],
+        "changedFields": [],
+        "removedFields": [
+          "slotnum"
+        ],
+        "status": "changed"
+      },
+      "friend_slotitem": {
+        "addedFields": [
+          "icon_type"
+        ],
+        "changedFields": [],
+        "removedFields": [
+          "mst_slotitem_id"
+        ],
+        "status": "changed"
+      },
       "friendly_support_hourai": {
         "addedFields": [
           "is_night_carrier_attack",

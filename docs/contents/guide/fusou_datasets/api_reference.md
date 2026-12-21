@@ -21,7 +21,10 @@ fusou-datasets Python SDK の完全 API リファレンスです。
 | `save_api_key()` | APIキーをローカル設定ファイル（`~/.fusou-datasets/settings.json`）に永続保存 |
 | `list_tables()` | 利用可能なテーブル一覧を取得 |
 | `list_period_tags()` | 利用可能なピリオドタグ（期間）一覧を取得 |
-| `load()` | データセットを pandas DataFrame として読み込み（split対応） |
+| `load()` | データセットを pandas DataFrame として読み込み（split対応、`own_ship` は対空演出カラム自動付与） |
+| `derive_aa_visual_effects()` | `own_ship` / `own_slotitem` / マスタから対空演出種別（三式弾・噴進弾幕・高角砲等）を導出 |
+| `resolve_air_damage_aa_banner()` | 航空戦 Stage 3 ダメージから `showDanmaku` / `showSanshiki` バナーおよび `"MISS"` 抑止を判定 |
+| `classify_ship_aa_visual_type()` | 単艦の対空演出タイプ (`0..6`) を `main.js` 準拠で分類 |
 | `load_synergy()` | 装備シナジーボーナスデータを取得（ローカルキャッシュ対応） |
 | `SynergyData` | シナジーボーナス・クロスシナジーの構造化表現クラス |
 | `load_growth_snapshot()` | 艦娘パラメータ成長推移（素ステータス境界）を取得 |
@@ -56,7 +59,7 @@ fusou_datasets.configure(
 | `api_url` | `str`, optional | APIエンドポイントURL（デフォルト: `https://fusou.dev/api/data-loader`） |
 | `cache_dir` | `str`, optional | ローカルキャッシュディレクトリ（指定でParquet/JSONキャッシュが有効化） |
 | `period_tag` | `str`, optional | デフォルトピリオドタグ（例: `'latest'`, `'2026-09'`） |
-| `table_version` | `str`, optional | デフォルトスキーマテーブルバージョン（例: `'0.6.0'`） |
+| `table_version` | `str`, optional | デフォルトスキーマテーブルバージョン（例: `'0.7.0'`） |
 
 ### 使用例
 
@@ -65,7 +68,7 @@ import fusou_datasets as fd
 
 fd.configure(
     period_tag="2026-09",
-    table_version="0.6.0",
+    table_version="0.7.0",
     cache_dir="./data/cache",
     api_key="your_api_key"
 )
@@ -95,7 +98,8 @@ fusou_datasets.load(
     offline: bool = False,
     scope: str = "all",
     split: SplitLiteral = "train",
-    table_version: Optional[str] = None
+    table_version: Optional[str] = None,
+    include_aa_visuals: bool = True
 ) -> pd.DataFrame
 ```
 
@@ -108,7 +112,8 @@ fusou_datasets.load(
 | `table` | `str` / `TableMeta` | 必須 | テーブル名（`list_tables()` で確認可能） |
 | `period_tag` | `str`, optional | `configure` 値 / `'latest'` | 期間タグ（例: `'2026-09'`, `'latest'`, `'all'`） |
 | `split` | `str` | `'train'` | データ分割種別（`'train'`, `'validation'`, `'test'`, `'train+validation'`） |
-| `table_version` | `str`, optional | `configure` 値 | スキーマバージョン（例: `'0.6.0'`） |
+| `table_version` | `str`, optional | `configure` 値 | スキーマバージョン（例: `'0.7.0'`） |
+| `include_aa_visuals` | `bool` | `True` | `table="own_ship"` のとき対空演出カラム（`aa_visual_type`, `aa_visual_label`, `can_show_danmaku`, `can_show_sanshiki`）を自動付与 |
 | `offline` | `bool` | `False` | サーバー通信を行わずキャッシュからのみ読み込み |
 | `force_download` | `bool` | `False` | キャッシュが存在してもサーバーから再取得 |
 | `scope` | `str` | `'all'` | `'all'`（全体データ）または `'own'`（自身の投稿データのみ） |

@@ -5315,6 +5315,13 @@
             "isEnvRef": false,
             "isFk": false,
             "isKey": false,
+            "name": "icon_type",
+            "type": "i32"
+          },
+          {
+            "isEnvRef": false,
+            "isFk": false,
+            "isKey": false,
             "name": "index",
             "type": "i32"
           },

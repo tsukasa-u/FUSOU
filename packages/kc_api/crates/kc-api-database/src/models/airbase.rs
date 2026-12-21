@@ -58,7 +58,7 @@ impl AirBase {
         });
 
         let new_plane_info = Uuid::new_v7(ts);
-        let mut all_planes_ok = true;
+        let mut has_any_plane = false;
         for (plane_info_index, plane_info_entry) in plane_info.iter().enumerate() {
             if PlaneInfo::new_ret_option(
                 ts,
@@ -68,12 +68,12 @@ impl AirBase {
                 env_uuid,
                 plane_info_index,
             )
-            .is_none()
+            .is_some()
             {
-                all_planes_ok = false;
+                has_any_plane = true;
             }
         }
-        let new_plane_info_wrap = all_planes_ok.then_some(new_plane_info);
+        let new_plane_info_wrap = has_any_plane.then_some(new_plane_info);
 
         let new_air_base = Self {
             env_uuid,
@@ -128,6 +128,10 @@ impl PlaneInfo {
             ],
         });
 
+        if *slotid <= 0 {
+            tracing::debug!("PlaneInfo::new: empty squadron slot (slotid={})", slotid);
+            return None;
+        }
         let slot_items = SlotItems::load();
         let Some(slot_item) = slot_items.slot_items.get(slotid) else {
             tracing::warn!("PlaneInfo::new: slot_item not found for id {}", slotid);

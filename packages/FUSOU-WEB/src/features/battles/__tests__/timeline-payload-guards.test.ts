@@ -208,7 +208,8 @@ describe("timeline payload guards", () => {
 
   it("extracts events from Avro DB night_support_hourai and night_support_airattack rows", () => {
     const houraiEvents = buildTimelineEvents({
-      battle_order: [11],
+      // 12 << 3 = 96 is BattleType::NightSupportAttack(()).phase_key()
+      battle_order: [96],
       night_support_attack: {
         hourai: {
           f_damage: [0, 32, 0],
@@ -239,5 +240,48 @@ describe("timeline payload guards", () => {
       { type: "air", actorRole: "support", defenderSide: "enemy", defenderIdx: 0, damage: 0 },
       { type: "air", actorRole: "support", defenderSide: "enemy", defenderIdx: 1, damage: 48 },
     ]);
+  });
+
+  it("decodes Avro integer battle_order (phase_key) and guards FriendlyForce enemy counter-attacks", () => {
+    // Combined fleet order: Hougeki(0)=64, ClosingRaigeki=72, Hougeki(1)=65, FriendlyForceAttack=80
+    const events = buildTimelineEvents({
+      battle_order: [64, 72, 65, 80],
+      hougeki: [
+        { index_1: 0, at: 0, at_eflag: 0, df: [0], damage: [10], cl: [1], f_now_hps: [30], e_now_hps: [40] },
+        { index_1: 1, at: 0, at_eflag: 0, df: [0], damage: [15], cl: [1], f_now_hps: [30], e_now_hps: [15] },
+      ],
+      closing_raigeki: {
+        f_rai: [0],
+        f_dam: [0],
+        f_cl: [0],
+        e_rai: [-1],
+        e_dam: [10],
+        e_cl: [1],
+        f_now_hps: [30],
+        e_now_hps: [30],
+      },
+      friendly_force_attack: {
+        fleet_info: { ship_id: [101, 102], now_hps: [30, 30], max_hps: [30, 30] },
+        support_hourai: {
+          hougeki: [
+            // NPC friend attacks enemy 0 -> should get attackerMstShipId = 101
+            { at: 0, at_eflag: 0, df: [0], damage: [5], cl: [1], f_now_hps: [30, 30], e_now_hps: [10] },
+            // Enemy 0 counter-attacks NPC friend 1 -> MUST NOT get attackerMstShipId = 101
+            { at: 0, at_eflag: 1, df: [1], damage: [8], cl: [1], f_now_hps: [30, 22], e_now_hps: [10] },
+          ],
+        },
+      },
+    });
+
+    const actionEvents = events.filter((e) => e.type !== "separator");
+    expect(actionEvents.map((e) => `${e.type}:${e.damage}`)).toEqual([
+      "shelling:10",
+      "raigeki:10",
+      "shelling:15",
+      "shelling:5",
+      "shelling:8",
+    ]);
+    expect(actionEvents[3]?.attackerMstShipId).toBe(101);
+    expect(actionEvents[4]?.attackerMstShipId).toBeUndefined();
   });
 });

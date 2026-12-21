@@ -560,22 +560,43 @@ impl Hougeki {
 
         let data_len = at_list.len();
         table.hougeki.reserve(data_len);
-        for i in 0..data_len {
+        for (i, &at) in at_list.iter().enumerate() {
             let new_data = Self {
                 env_uuid,
                 uuid,
                 index_1: index as i32,
                 index_2: i as i32,
-                at: at_list[i] as i32,
-                at_type: at_type[i] as i32,
-                df: df_list[i].as_slice().into_i32(),
-                cl: cl_list[i].as_slice().into_i32(),
-                damage: damage[i].as_slice().into_i32(),
-                at_eflag: at_eflag[i] as i32,
-                si: si_list[i].as_slice().into_i32(),
-                protect_flag: std::mem::take(&mut protect_flag[i]),
-                f_now_hps: f_now_hps[i].as_slice().into_i32(),
-                e_now_hps: e_now_hps[i].as_slice().into_i32(),
+                at: at as i32,
+                at_type: at_type.get(i).copied().unwrap_or(0) as i32,
+                df: df_list
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                cl: cl_list
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                damage: damage
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                at_eflag: at_eflag.get(i).copied().unwrap_or(0) as i32,
+                si: si_list
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                protect_flag: protect_flag
+                    .get_mut(i)
+                    .map(std::mem::take)
+                    .unwrap_or_default(),
+                f_now_hps: f_now_hps
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                e_now_hps: e_now_hps
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
             };
 
             table.hougeki.push(new_data);
@@ -730,16 +751,32 @@ impl MidnightHougeki {
                 is_night_carrier_attack: n_mother_list
                     .as_deref()
                     .and_then(|v| v.get(i).map(|&x| x == 1)),
-                df: df_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                cl: cl_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                damage: damage.as_deref().map(|v| v[i].as_slice().into_i32()),
-                at_eflag: at_eflag.as_deref().map(|values| values[i] as i32),
-                si: si_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                df: df_list
+                    .as_deref()
+                    .and_then(|v| v.get(i))
+                    .map(|v| v.as_slice().into_i32()),
+                cl: cl_list
+                    .as_deref()
+                    .and_then(|v| v.get(i))
+                    .map(|v| v.as_slice().into_i32()),
+                damage: damage
+                    .as_deref()
+                    .and_then(|v| v.get(i))
+                    .map(|v| v.as_slice().into_i32()),
+                at_eflag: at_eflag
+                    .as_deref()
+                    .and_then(|values| values.get(i))
+                    .map(|&v| v as i32),
+                si: si_list
+                    .as_deref()
+                    .and_then(|v| v.get(i))
+                    .map(|v| v.as_slice().into_i32()),
                 protect_flag: protect_flag
                     .as_deref_mut()
-                    .map(|x| std::mem::take(&mut x[i])),
-                f_now_hps: Some(f_now_hps[i].as_slice().into_i32()),
-                e_now_hps: Some(e_now_hps[i].as_slice().into_i32()),
+                    .and_then(|x| x.get_mut(i))
+                    .map(std::mem::take),
+                f_now_hps: f_now_hps.get(i).map(|v| v.as_slice().into_i32()),
+                e_now_hps: e_now_hps.get(i).map(|v| v.as_slice().into_i32()),
             };
 
             table.midnight_hougeki.push(new_data);
@@ -843,21 +880,42 @@ impl OpeningTaisen {
 
         let data_len = at_list.len();
         table.opening_taisen.reserve(data_len);
-        for i in 0..data_len {
+        for (i, &at) in at_list.iter().enumerate() {
             let new_data = Self {
                 env_uuid,
                 uuid,
                 index: i as i32,
-                at: at_list[i] as i32,
-                at_type: at_type[i] as i32,
-                df: df_list[i].as_slice().into_i32(),
-                cl: cl_list[i].as_slice().into_i32(),
-                damage: damage[i].as_slice().into_i32(),
-                at_eflag: at_eflag[i] as i32,
-                si: si_list[i].as_slice().into_i32(),
-                protect_flag: std::mem::take(&mut protect_flag[i]),
-                f_now_hps: f_now_hps[i].as_slice().into_i32(),
-                e_now_hps: e_now_hps[i].as_slice().into_i32(),
+                at: at as i32,
+                at_type: at_type.get(i).copied().unwrap_or(0) as i32,
+                df: df_list
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                cl: cl_list
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                damage: damage
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                at_eflag: at_eflag.get(i).copied().unwrap_or(0) as i32,
+                si: si_list
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                protect_flag: protect_flag
+                    .get_mut(i)
+                    .map(std::mem::take)
+                    .unwrap_or_default(),
+                f_now_hps: f_now_hps
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
+                e_now_hps: e_now_hps
+                    .get(i)
+                    .map(|v| v.as_slice().into_i32())
+                    .unwrap_or_default(),
             };
 
             table.opening_taisen.push(new_data);
@@ -2855,16 +2913,32 @@ impl FriendlySupportHourai {
                 is_night_carrier_attack: n_mother_list
                     .as_deref()
                     .and_then(|v| v.get(i).map(|&x| x == 1)),
-                df: df_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                cl: cl_list.as_deref().map(|v| v[i].as_slice().into_i32()),
-                damage: damage.as_deref().map(|v| v[i].as_slice().into_i32()),
-                at_eflag: at_eflag.as_deref().map(|values| values[i] as i32),
-                si: si_list.as_deref().map(|v| v[i].as_slice().into_i32()),
+                df: df_list
+                    .as_deref()
+                    .and_then(|v| v.get(i))
+                    .map(|v| v.as_slice().into_i32()),
+                cl: cl_list
+                    .as_deref()
+                    .and_then(|v| v.get(i))
+                    .map(|v| v.as_slice().into_i32()),
+                damage: damage
+                    .as_deref()
+                    .and_then(|v| v.get(i))
+                    .map(|v| v.as_slice().into_i32()),
+                at_eflag: at_eflag
+                    .as_deref()
+                    .and_then(|values| values.get(i))
+                    .map(|&v| v as i32),
+                si: si_list
+                    .as_deref()
+                    .and_then(|v| v.get(i))
+                    .map(|v| v.as_slice().into_i32()),
                 protect_flag: protect_flag
                     .as_deref_mut()
-                    .map(|x| std::mem::take(&mut x[i])),
-                f_now_hps: Some(f_now_hps[i].as_slice().into_i32()),
-                e_now_hps: Some(e_now_hps[i].as_slice().into_i32()),
+                    .and_then(|x| x.get_mut(i))
+                    .map(std::mem::take),
+                f_now_hps: f_now_hps.get(i).map(|v| v.as_slice().into_i32()),
+                e_now_hps: e_now_hps.get(i).map(|v| v.as_slice().into_i32()),
             };
 
             table.friendly_support_hourai.push(new_data);
@@ -3043,10 +3117,14 @@ impl Battle {
         env_uuid: EnvInfoId,
         index: usize,
     ) {
-        // Borrow fields needed by EnemyDeck before moving remaining fields out of `data`.
+        // Borrow fields needed by EnemyDeck and FriendDeck before moving remaining fields out of `data`.
         let new_e_deck_id = {
             let uuid = Uuid::new_v7(ts);
             EnemyDeck::new_ret_option(ts, uuid, &data, table, env_uuid).map(|()| uuid)
+        };
+        let new_friend_deck_id = {
+            let uuid = Uuid::new_v7(ts);
+            FriendDeck::new_ret_option(ts, uuid, &data, table, env_uuid).map(|()| uuid)
         };
 
         #[cfg(schema_since = "0.7.0")]
@@ -3151,16 +3229,6 @@ impl Battle {
                 OwnDeck::new_ret_option(ts, uuid, deck_id, table, env_uuid, cache)
             })
         });
-
-        let new_friend_deck_id = {
-            let uuid = Uuid::new_v7(ts);
-            friendly_force_attack
-                .as_ref()
-                .and_then(|attack| {
-                    FriendDeck::new_ret_option(ts, uuid, &attack.fleet_info, table, env_uuid)
-                })
-                .map(|()| uuid)
-        };
 
         let new_support_deck_id = {
             let support_deck_source = support_attack.as_ref().and_then(|attack| {
@@ -3283,14 +3351,18 @@ impl Battle {
         let new_opening_taisen = {
             let uuid = Uuid::new_v7(ts);
             opening_taisen
-                .map(|taisen| OpeningTaisenList::new_ret_option(ts, uuid, taisen, table, env_uuid))
-                .map(|_| uuid)
+                .and_then(|taisen| {
+                    OpeningTaisenList::new_ret_option(ts, uuid, taisen, table, env_uuid)
+                })
+                .map(|()| uuid)
         };
         let new_opening_raigeki = {
             let uuid = Uuid::new_v7(ts);
             opening_raigeki
-                .map(|raigeki| OpeningRaigeki::new_ret_option(ts, uuid, raigeki, table, env_uuid))
-                .map(|_| uuid)
+                .and_then(|raigeki| {
+                    OpeningRaigeki::new_ret_option(ts, uuid, raigeki, table, env_uuid)
+                })
+                .map(|()| uuid)
         };
         let new_hougeki = {
             let uuid = Uuid::new_v7(ts);
@@ -3301,8 +3373,10 @@ impl Battle {
         let new_closing_raigeki = {
             let uuid = Uuid::new_v7(ts);
             closing_raigeki
-                .map(|raigeki| ClosingRaigeki::new_ret_option(ts, uuid, raigeki, table, env_uuid))
-                .map(|_| uuid)
+                .and_then(|raigeki| {
+                    ClosingRaigeki::new_ret_option(ts, uuid, raigeki, table, env_uuid)
+                })
+                .map(|()| uuid)
         };
         let new_friendly_force_attack = {
             let uuid = Uuid::new_v7(ts);

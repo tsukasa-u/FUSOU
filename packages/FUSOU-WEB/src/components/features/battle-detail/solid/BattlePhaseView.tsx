@@ -15,7 +15,10 @@ import {
   normalizeNullableNumber,
   transitionState,
 } from "@/features/battles/helpers";
-import { buildTimelineEvents } from "@/features/battles/timeline";
+import {
+  buildTimelineEvents,
+  normalizeBattleOrderEntries,
+} from "@/features/battles/timeline";
 import { jsonRecordOf } from "@/features/battles/payload-guards";
 import { bannerUrl } from "@/features/simulator/equip-calc";
 import {
@@ -135,10 +138,12 @@ function hasOpeningAirActivity(data: unknown): boolean {
     const ePlaneFrom = Array.isArray(wave["e_plane_from"]) ? wave["e_plane_from"] : [];
     const hasSortie =
       fPlaneFrom.some((v) => {
+        if (v === null || v === undefined || v === "") return false;
         const n = Number(v);
         return Number.isFinite(n) && n >= 0;
       }) ||
       ePlaneFrom.some((v) => {
+        if (v === null || v === undefined || v === "") return false;
         const n = Number(v);
         return Number.isFinite(n) && n >= 0;
       });
@@ -267,10 +272,12 @@ function hasRaigekiActivity(data: unknown): boolean {
     return candidate.some((row) => {
       if (Array.isArray(row)) {
         return row.some((v) => {
+          if (v === null || v === undefined || v === "") return false;
           const n = Number(v);
           return Number.isFinite(n) && n >= 0;
         });
       }
+      if (row === null || row === undefined || row === "") return false;
       const n = Number(row);
       return Number.isFinite(n) && n >= 0;
     });
@@ -334,16 +341,11 @@ function extractPhaseEntries(
     }
   };
 
-  if (
-    Array.isArray(battle["battle_order"]) &&
-    (battle["battle_order"] as unknown[]).length > 0 &&
-    typeof (battle["battle_order"] as unknown[])[0] === "object"
-  ) {
+  const normalizedOrder = normalizeBattleOrderEntries(battle["battle_order"]);
+  if (normalizedOrder !== null && normalizedOrder.length > 0) {
     const presentKeys = new Set<string>();
-    for (const phaseType of battle["battle_order"] as Record<string, unknown>[]) {
-      const key = Object.keys(phaseType)[0];
-      if (key === undefined) continue;
-      const idx = phaseType[key] as number | null;
+    for (const { key, idx } of normalizedOrder) {
+      const phaseType: Record<string, unknown> = { [key]: idx };
       const data = phaseDataForKey(battle, key, idx);
       if (isAirbaseInvolvedPhaseKey(key) && !hasAirbasePhaseData(key, data)) {
         continue;
