@@ -5,7 +5,7 @@ fusou-datasets
 Secure data loader for FUSOU research datasets with Device Trust authentication.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.4.0"
 
 # Terms Banner (display once on interactive import)
 import sys
@@ -20,7 +20,7 @@ Fusou Datasets SDK v{__version__} - Quick Guide
 ================================================================================
 
 1. Configuration:
-   fd.configure(api_key="...", cache_dir="./data/cache", period_tag="latest", table_version="0.6.0")
+   fd.configure(api_key="...", cache_dir="./data/cache", period_tag="latest", table_version="0.7.0")
    fd.get_config()
 
 2. Loading Datasets (3-tier split: train=70%, validation=20%, test=10%):

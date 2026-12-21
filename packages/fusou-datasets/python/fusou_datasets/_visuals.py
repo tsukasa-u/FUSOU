@@ -190,7 +190,10 @@ def resolve_air_damage_aa_banner(
             "suppress_miss_text": False,
         }
 
-    dmg_floor = 0 if stage3_damage is None else math.floor(float(stage3_damage))
+    if stage3_damage is None or pd.isna(stage3_damage):
+        dmg_floor = 0
+    else:
+        dmg_floor = math.floor(float(stage3_damage))
     is_danmaku_eligible = aa_visual_type in (4, 6)
     show_danmaku = is_danmaku_eligible and dmg_floor <= 0
     show_sanshiki = (not show_danmaku) and (aa_visual_type in (5, 6))
@@ -255,15 +258,25 @@ def derive_aa_visual_effects(
                 "tyku": row[2] if len(row) > 2 else 0,
             }
 
+    def _normalize_group_key(val: Any) -> Optional[str]:
+        if val is None or pd.isna(val):
+            return None
+        if isinstance(val, (bytes, bytearray)):
+            s = val.decode("utf-8", errors="ignore").strip()
+        else:
+            s = str(val).strip()
+        return s if s else None
+
     # Group own_slotitem by slot group UUID
     slots_by_group: Dict[str, List[int]] = {}
     if not own_slotitem_df.empty:
         for row in own_slotitem_df[["uuid", "mst_slotitem_id"]].itertuples(index=False):
-            if row.uuid is None:
+            key = _normalize_group_key(row.uuid)
+            if key is None:
                 continue
             mid = _safe_int(row.mst_slotitem_id)
             if mid is not None and mid > 0:
-                slots_by_group.setdefault(str(row.uuid), []).append(mid)
+                slots_by_group.setdefault(key, []).append(mid)
 
     has_slot_ex = "slot_ex" in own_ship_df.columns
     has_nowhp = "nowhp" in own_ship_df.columns
@@ -276,16 +289,16 @@ def derive_aa_visual_effects(
         nowhp = _safe_int(getattr(row, "nowhp", None)) if has_nowhp else None
 
         equipped_ids: List[int] = []
-        slot_uuid = getattr(row, "slot", None)
-        if slot_uuid is not None and not (isinstance(slot_uuid, float) and math.isnan(slot_uuid)):
-            equipped_ids.extend(slots_by_group.get(str(slot_uuid), ()))
+        slot_key = _normalize_group_key(getattr(row, "slot", None))
+        if slot_key is not None:
+            equipped_ids.extend(slots_by_group.get(slot_key, ()))
 
         if has_slot_ex:
             slot_ex_val = getattr(row, "slot_ex", None)
-            if slot_ex_val is not None and not (isinstance(slot_ex_val, float) and math.isnan(slot_ex_val)):
-                slot_ex_str = str(slot_ex_val)
-                if slot_ex_str in slots_by_group:
-                    equipped_ids.extend(slots_by_group[slot_ex_str])
+            slot_ex_key = _normalize_group_key(slot_ex_val)
+            if slot_ex_key is not None:
+                if slot_ex_key in slots_by_group:
+                    equipped_ids.extend(slots_by_group[slot_ex_key])
                 else:
                     ex_id = _safe_int(slot_ex_val)
                     if ex_id is not None and ex_id > 0:

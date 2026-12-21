@@ -412,4 +412,49 @@ describe("resolveBattleDetail", () => {
     expect(resultPre?.payload.derived?.friendly_fleet?.[0]?.["name"]).toBe("Ship1");
     expect(resultPost?.payload.derived?.friendly_fleet?.[0]?.["name"]).toBe("Ship1");
   });
+
+  it("preserves v0.7.0 screen-only enemy_slotitem icon_type rows without mst_slotitem_id", () => {
+    const result = resolveBattleDetail({
+      periodTag: "2026-12-20",
+      envUuid: "target-env",
+      battleIndex: 0,
+      tables: tables({
+        battle: [
+          {
+            env_uuid: "target-env",
+            index: 0,
+            cell_id: 101,
+            e_deck_id: "enemy-deck",
+          },
+        ],
+        enemyDeck: [
+          { env_uuid: "target-env", uuid: "enemy-deck", ship_ids: ["enemy-ships"] },
+        ],
+        enemyShip: [
+          {
+            env_uuid: "target-env",
+            uuid: "enemy-ships",
+            index: 0,
+            mst_ship_id: 1501,
+            karyoku: 5,
+            slot: "enemy-slots-v070",
+          },
+        ],
+        enemySlotItem: [
+          { env_uuid: "target-env", uuid: "enemy-slots-v070", index: 0, icon_type: 1 },
+          { env_uuid: "target-env", uuid: "enemy-slots-v070", index: 1, icon_type: 5 },
+        ],
+      }),
+      masterShips: [{ id: 1501, name: "駆逐イ級" }],
+      masterSlotItems: [],
+    });
+
+    expect(result?.payload.derived?.enemy_fleet?.[0]).toMatchObject({
+      name: "駆逐イ級",
+      equipments: [
+        { name: "装備種別:1", level: null, iconType: 1, slotItemId: null },
+        { name: "装備種別:5", level: null, iconType: 5, slotItemId: null },
+      ],
+    });
+  });
 });

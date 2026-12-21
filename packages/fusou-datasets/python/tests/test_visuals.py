@@ -327,3 +327,69 @@ def test_load_own_ship_falls_back_to_latest_master_cache_and_online_mode(tmp_pat
     df_online = fd.load("own_ship", offline=False, force_download=True, split="train", show_progress=False)
     assert list(df_online["aa_visual_type"]) == [4]
     assert bool(df_online["can_show_danmaku"].iloc[0]) is True
+
+
+def test_derive_aa_visual_effects_ignores_pd_na_and_nan_without_key_collision():
+    # Neither pd.NA nor float('nan') on slot/uuid may hash to "<NA>"/"nan" and match orphaned slots.
+    own_ship_df = pd.DataFrame(
+        {
+            "uuid": pd.Series(["fleet-1", "fleet-1"], dtype="string"),
+            "index": [0, 1],
+            "ship_id": [553, 553],
+            "slot": pd.Series([pd.NA, None], dtype="string"),
+            "slot_ex": pd.Series([pd.NA, ""], dtype="string"),
+            "nowhp": [80, 80],
+        }
+    )
+    own_slotitem_df = pd.DataFrame(
+        {
+            "uuid": pd.Series([pd.NA, ""], dtype="string"),
+            "mst_slotitem_id": [274, 35],
+        }
+    )
+    mst_ship_df = pd.DataFrame([{"id": 553, "stype": 10}])
+    mst_slotitem_df = pd.DataFrame(
+        [
+            {"id": 274, "type": [0, 0, 21, 15, 0], "tyku": 8},
+            {"id": 35, "type": [0, 0, 18, 18, 0], "tyku": 5},
+        ]
+    )
+
+    enriched = fd.derive_aa_visual_effects(
+        own_ship_df, own_slotitem_df, mst_ship_df, mst_slotitem_df
+    )
+    assert list(enriched["aa_visual_type"]) == [0, 0]
+
+    # NaN / pd.NA stage3_damage must not crash resolve_air_damage_aa_banner
+    assert fd.resolve_air_damage_aa_banner(4, float("nan"), has_enemy_planes=True)["show_danmaku"] is True
+    assert fd.resolve_air_damage_aa_banner(4, pd.NA, has_enemy_planes=True)["show_danmaku"] is True
+
+
+def test_load_own_ship_master_period_latest_fallback_and_verification_table_meta(tmp_path, monkeypatch):
+    from fusou_datasets._cache import _save_to_cache
+
+    monkeypatch.setitem(fd._config, "cache_dir", str(tmp_path))
+    monkeypatch.setitem(fd._config, "table_version", "0.7.0")
+    monkeypatch.setitem(fd._config, "period_tag", "2026-12")
+
+    own_ship_df = pd.DataFrame(
+        [{"uuid": "fleet-1", "index": 0, "ship_id": 553, "slot": "s0", "slot_ex": None, "nowhp": 80}]
+    )
+    own_slot_df = pd.DataFrame([{"uuid": "s0", "mst_slotitem_id": 274}])
+    _save_to_cache("own_ship", "2026-12", "0.7.0", own_ship_df, [{"id": "a"}], split="train")
+    _save_to_cache("own_slotitem", "2026-12", "0.7.0", own_slot_df, [{"id": "b"}], split="train")
+
+    # Master cached only under master/latest/latest (default period_tag="latest")
+    latest_master_dir = tmp_path / "master" / "latest" / "latest"
+    latest_master_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"id": 553, "stype": 10}]).to_parquet(
+        latest_master_dir / "mst_ships.parquet", index=False
+    )
+    pd.DataFrame([{"id": 274, "type": [0, 0, 21, 15, 0], "tyku": 8}]).to_parquet(
+        latest_master_dir / "mst_slot_items.parquet", index=False
+    )
+
+    vd = fd.VerificationDataset(offline=True)
+    df = vd.explore(fd.Tables.OwnShip).to_dataframe()
+    assert "own_ship:train" in vd._cached_dfs
+    assert list(df["aa_visual_type"]) == [4]

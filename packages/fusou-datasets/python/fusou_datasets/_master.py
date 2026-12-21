@@ -144,13 +144,16 @@ def load_master(
 
     cache_candidates: List[Path] = []
     if cache_dir:
-        cache_candidates.append(
-            Path(cache_dir) / "master" / (ver or "latest") / tag / f"{canonical}.parquet"
-        )
+        base_master = Path(cache_dir) / "master"
+        versions = [ver or "latest"]
         if ver and ver != "latest":
-            cache_candidates.append(
-                Path(cache_dir) / "master" / "latest" / tag / f"{canonical}.parquet"
-            )
+            versions.append("latest")
+        tags = [tag]
+        if tag != "latest":
+            tags.append("latest")
+        for t in tags:
+            for v in versions:
+                cache_candidates.append(base_master / v / t / f"{canonical}.parquet")
     cache_path = cache_candidates[0] if cache_candidates else None
 
     if not force_download:

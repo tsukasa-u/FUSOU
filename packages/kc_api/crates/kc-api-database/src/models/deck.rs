@@ -315,8 +315,11 @@ fn is_torpedo_slot_or_unknown(slot_mst_id: i64, mst_slots: &MstSlotItems) -> boo
         .is_none_or(|equip_type| matches!(equip_type, 5 | 32))
 }
 
+/// Returns per-slot submarine status (`Some(true)` = SS/SSV, `Some(false)` = surface ship,
+/// `None` = ship/master unavailable) for the friendly fleet. Deck 1 is padded to 6 slots
+/// before appending deck 2 in combined-fleet battles so escort indices align to `6..12`.
 #[cfg(schema_since = "0.7.0")]
-fn resolve_friendly_submarines(deck_id: Option<i64>, mst_ships: &MstShips) -> Vec<bool> {
+fn resolve_friendly_submarines(deck_id: Option<i64>, mst_ships: &MstShips) -> Vec<Option<bool>> {
     let Some(deck_id) = deck_id else {
         return Vec::new();
     };
@@ -337,25 +340,33 @@ fn resolve_friendly_submarines(deck_id: Option<i64>, mst_ships: &MstShips) -> Ve
         }
     };
 
+    let combined = decks.combined_flag.unwrap_or(0) > 0 && deck_id == 1;
     let mut deck_ids = vec![deck_id];
-    if decks.combined_flag.unwrap_or(0) > 0 && deck_id == 1 {
+    if combined {
         deck_ids.push(2);
     }
 
-    let mut is_sub = Vec::new();
-    for id in deck_ids {
+    let mut is_sub: Vec<Option<bool>> = Vec::new();
+    for (fleet_pos, id) in deck_ids.into_iter().enumerate() {
+        if fleet_pos == 1 && is_sub.len() < 6 {
+            is_sub.resize(6, None);
+        }
         let Some(deck) = decks.deck_ports.get(&id) else {
             continue;
         };
         if let Some(ship_ids) = &deck.ship {
             for ship_instance_id in ship_ids {
+                if *ship_instance_id <= 0 {
+                    is_sub.push(None);
+                    continue;
+                }
                 let sub = ships
                     .ships
                     .get(ship_instance_id)
                     .and_then(|s| s.ship_id)
                     .and_then(|mst_id| i32::try_from(mst_id).ok())
                     .and_then(|mst_id| mst_ships.mst_ships.get(&mst_id))
-                    .is_some_and(|mst| is_submarine_stype(mst.stype));
+                    .map(|mst| is_submarine_stype(mst.stype));
                 is_sub.push(sub);
             }
         }
@@ -386,12 +397,19 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
     let mst_slots = MstSlotItems::load();
     let friendly_is_sub = resolve_friendly_submarines(battle.deck_id, &mst_ships);
 
+    let has_known_slot = |slot_id: i64| -> bool {
+        slot_id > 0
+            && i32::try_from(slot_id)
+                .ok()
+                .is_some_and(|id| mst_slots.mst_slot_items.contains_key(&id))
+    };
+
     let is_normal_shelling_status_box = |at_idx: usize,
                                          df_idx: Option<i64>,
                                          si_first: Option<i64>,
                                          is_night: bool,
                                          yasen_kubo: bool,
-                                         defenders_is_sub: &[bool]|
+                                         defenders_is_sub: &[Option<bool>]|
      -> bool {
         let Some(slot_id) = si_first else {
             return false;
@@ -402,10 +420,13 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
         if is_night && yasen_kubo {
             return false;
         }
-        if let Some(df) = df_idx.and_then(|d| usize::try_from(d).ok()) {
-            if defenders_is_sub.get(df).copied().unwrap_or(false) {
-                return false;
-            }
+        // Fail closed when defender submarine status is unknown so enemy ASW
+        // (`PhaseAttackBakurai` / `PhaseAttackKansaiki`, showStatus = false) never leaks.
+        let Some(df) = df_idx.and_then(|d| usize::try_from(d).ok()) else {
+            return false;
+        };
+        if defenders_is_sub.get(df).copied().flatten().unwrap_or(true) {
+            return false;
         }
         // Fail closed if enemy master ship metadata is unavailable, preventing
         // unverified carriers/submarines from leaking e_params/e_slot.
@@ -449,7 +470,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
                 let si_row = round.si_list.get(i).map_or(&[][..], Vec::as_slice);
                 let df_first = round.df_list.get(i).and_then(|d| d.first().copied());
                 let shows_box = match at_type {
-                    2 => si_row.iter().flatten().any(|&s| s > 0),
+                    2 => si_row.iter().flatten().any(|&s| has_known_slot(s)),
                     0 => is_normal_shelling_status_box(
                         at_idx,
                         df_first,
@@ -469,7 +490,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
 
     // Night shelling phases (`MidnightHougeki` and `FriendlySupportHourai.hougeki`)
     let mut inspect_night = |night: &kc_api_interface::battle::MidnightHougeki,
-                             defenders_is_sub: &[bool]| {
+                             defenders_is_sub: &[Option<bool>]| {
         let Some(at_list) = night.at_list.as_deref() else {
             return;
         };
@@ -491,8 +512,8 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
             let si_row = si_list.get(i).map_or(&[][..], Vec::as_slice);
             let df_first = df_list.get(i).and_then(|d| d.first().copied());
             let shows_box = match sp {
-                1 => si_row.iter().flatten().any(|&s| s > 0),
-                1000 => si_row.first().copied().flatten().is_some_and(|s| s > 0),
+                1 => si_row.iter().flatten().any(|&s| has_known_slot(s)),
+                1000 => si_row.first().copied().flatten().is_some_and(has_known_slot),
                 0 => is_normal_shelling_status_box(
                     at_idx,
                     df_first,
@@ -514,7 +535,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
     }
     if let Some(friendly_attack) = battle.friendly_force_attack.as_ref() {
         if let Some(friendly_night) = friendly_attack.support_hourai.as_ref() {
-            let friend_fleet_is_sub: Vec<bool> = friendly_attack
+            let friend_fleet_is_sub: Vec<Option<bool>> = friendly_attack
                 .fleet_info
                 .ship_id
                 .iter()
@@ -522,7 +543,7 @@ pub(crate) fn collect_enemy_cutin_status_revealed(
                     i32::try_from(mst_id)
                         .ok()
                         .and_then(|id| mst_ships.mst_ships.get(&id))
-                        .is_some_and(|mst| is_submarine_stype(mst.stype))
+                        .map(|mst| is_submarine_stype(mst.stype))
                 })
                 .collect();
             inspect_night(&friendly_night.hougeki, &friend_fleet_is_sub);

@@ -890,6 +890,7 @@ $$
 - **航空戦 Stage 3**: 砲撃・雷撃の `api_cl_list` は `0=MISS, 1=通常命中, 2=クリティカル` を返すのに対し、航空戦 Stage 3 の `api_fcl_flag` / `api_ecl_flag` は **`0=通常命中, 1=クリティカル`** で送られる。`AirWarStage3Model.getHitType`（L211384–211390）はこれを `LayerDamage.show` へ渡す直前に **`raw_cl + 1`** へ変換する（`0 -> 1`, `1 -> 2`）。
 - **開幕・閉幕雷撃**: `api_fcl` / `api_ecl` は「攻撃艦側」配列であるのに対し、`api_fdam` / `api_edam` は「被弾艦側」配列である。`PhaseRaigeki` は攻撃側の `api_frai` / `api_erai` ターゲット解決を経て被弾艦側へ集約し、さらに `LayerDamage.show` で表示クランプを適用する。FUSOU では被弾側アライメント後の `f_cl` / `e_cl` を保存する。
 - **夜戦の 2hit 単一表示カットイン (`sp = 2, 3, 11..14`)**: `PhaseHougekiNight`（`_kuchiku_special_double` L227239 / `_special` L227274）は合算ダメージ `floor(d0) + floor(d1)` に対し、クリティカル判定もかばう判定と同様に **1打目の `getHitType(0)` のみ** を `LayerDamage.show` へ渡す（2打目の内部 `cl` は画面表示に反映されない）。そのため FUSOU でも `cl_list[0]` のみを参照した上で `LayerDamage.show` クランプを適用する。
+- **支援砲撃・支援雷撃 (`SupportHourai` / `NightSupportHourai`)**: `SupportData.prototype.getHitType`（L214784–214793）は `api_cl_list[idx] == 1` なら `2`、それ以外なら `1` を返すクライアント実装上の反転仕様を持つ。これにより `15 <= dmg <= 39` の無歪窓では、サーバー生値 `1`（通常命中）が画面上で `"CRITICAL"` (`2`)、生値 `2`（クリティカル）が通常表示 (`1`) として描画される。FUSOU でも画面等価性を厳守するため、この変換を適用した後に `LayerDamage.show` クランプを行う。
 
 #### 4. なぜ FUSOU でこの変換を行うのか（識別可能性の根拠）
 
@@ -1016,4 +1017,4 @@ $$
 #### 4. 反跳爆撃（`api_f/e_sp_list` → `f_sp` / `e_sp`, `BOUNCE_BOM`）および敵阻塞気球数（`Battle.e_balloon_count`）
 
 - **反跳爆撃 (`BOUNCE_BOM`)**: `AirWarStage3Model` の `api_fsp_list` / `api_esp_list`（L211393–211397）は**サーバーが戦闘ごとに返す反跳爆撃演出フラグ**であり、装備マスタだけからは事後再現できない画面可視情報である。そのため `schema_v0_7_0` では `OpeningAirAttack` / `AirBaseAirAttack` / `AirBaseAssult` / `CarrierBaseAssault` / `SupportAirattack` の各テーブルに `f_sp` / `e_sp` として直接永続化する。
-- **敵阻塞気球数 (`Battle.e_balloon_count`)**: `api_balloon_cell == 1` の気球マスでは、`main.js` の `ShipModel.hasBalloon()`（味方 `513`・敵 `ENEMY_BALLOON = [1640]`, L5157 / L30837–30842）および `LayerBalloon`（`LIMIT_NUM = 3`, L254285–254371）により、敵艦が `CutinStatusBox` を開かなくても生存中の気球装備敵艦の気球が画面上に最大 3 個描画される。`v0.7.0` で未露出敵艦の `e_slot` をマスクした際に気球個数情報（`E-01`/`E-02` 検証に必須）が失われないよう、`balloon_flag == 1` 時に限り `Battle.e_balloon_count`（`0..=3`、非気球マスは `None`）を永続化する。
+- **敵阻塞気球数 (`Battle.e_balloon_count`)**: `api_balloon_cell == 1` かつ昼戦フェーズ（`PhaseEnemyEnter._enterEnemies` L221719 の `balloon_cell == 1 && phase == "day"`）の気球マスでは、`main.js` の `ShipModel.hasBalloon()`（味方 `513`・敵 `ENEMY_BALLOON = [1640]`, L5157 / L30837–30842）および `LayerBalloon`（`LIMIT_NUM = 3`, L254285–254371）により、敵艦が `CutinStatusBox` を開かなくても生存中の気球装備敵艦の気球が画面上に最大 3 個描画される。`v0.7.0` で未露出敵艦の `e_slot` をマスクした際に気球個数情報（`E-01`/`E-02` 検証に必須）が失われないよう、昼戦かつ `balloon_flag == 1` 時に限り `Battle.e_balloon_count`（`0..=3`、非気球マスおよび開幕夜戦 `sp_midnight` は `None`）を永続化する。

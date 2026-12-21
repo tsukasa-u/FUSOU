@@ -779,7 +779,14 @@ export default function BattleDetailPanel(props: {
       return null;
     }
     const airSup = openingAir["air_superiority"];
-    return AIR_STATE[Number(airSup)] ?? null;
+    if (airSup === null || airSup === undefined || airSup === "") {
+      return null;
+    }
+    const airSupNum = Number(airSup);
+    if (!Number.isFinite(airSupNum)) {
+      return null;
+    }
+    return AIR_STATE[airSupNum] ?? null;
   });
 
   const rank = createMemo(() => {

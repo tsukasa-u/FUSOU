@@ -935,7 +935,11 @@ export async function resolveEnemyFleet(
     const slotGroupId = typeof ship["slot"] === "string" ? ship["slot"] : null;
     const slotRows = slotGroupId ? slotRowsByUuid.get(slotGroupId) || [] : [];
     const equips = slotRows
-      .filter((row) => Number(row["mst_slotitem_id"] ?? -1) > 0)
+      .filter(
+        (row) =>
+          Number(row["mst_slotitem_id"] ?? -1) > 0 ||
+          Number(row["icon_type"] ?? -1) > 0,
+      )
       .sort(
         (a, b) =>
           battleRowIndexForSort(a["index"]) -
@@ -943,19 +947,25 @@ export async function resolveEnemyFleet(
       )
       .map((row) => {
         const slotId = Number(row["mst_slotitem_id"] ?? 0) || null;
-        const mstSlot = slotId ? mstSlotItemById.get(slotId) : null;
-        const iconType =
-          mstSlot?.type &&
-          mstSlot.type.length >= 4
-            ? Number(
-                mstSlot.type[3] ?? 0,
-              ) || null
-            : null;
+        if (slotId) {
+          const mstSlot = mstSlotItemById.get(slotId);
+          const iconType =
+            mstSlot?.type && mstSlot.type.length >= 4
+              ? Number(mstSlot.type[3] ?? 0) || null
+              : null;
+          return {
+            name: mstSlot?.name ?? `装備ID:${slotId}`,
+            level: null,
+            iconType,
+            slotItemId: slotId,
+          };
+        }
+        const iconType = Number(row["icon_type"] ?? 0) || null;
         return {
-          name: mstSlot?.name ?? `装備ID:${slotId}`,
+          name: iconType ? `装備種別:${iconType}` : "装備",
           level: null,
           iconType,
-          slotItemId: slotId,
+          slotItemId: null,
         };
       });
 

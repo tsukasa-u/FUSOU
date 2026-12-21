@@ -8,6 +8,9 @@ describe("local AVRO schema registry", () => {
     expect(expectedSchemaNameForTable("mst_equip_exslot_ships")).toBe(
       "MstEquipExslotShip",
     );
+    expect(expectedSchemaNameForTable("night_support_airattack")).toBe(
+      "SupportAirattack",
+    );
   });
 
   it("does not infer a schema for an unknown table", () => {

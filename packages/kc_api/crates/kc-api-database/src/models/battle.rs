@@ -3044,30 +3044,29 @@ impl Battle {
         };
 
         #[cfg(schema_since = "0.7.0")]
-        let e_balloon_count: Option<i32> = if data.balloon_flag == Some(1) {
-            // Matches main.js ShipModel.hasBalloon (ENEMY_BALLOON = [1640], L5157/L30837)
-            // and LayerBalloon.LIMIT_NUM = 3 (L254285).
+        let e_balloon_count: Option<i32> = if data.balloon_flag == Some(1) && data.timestamp.is_some()
+        {
+            // Matches main.js PhaseEnemyEnter._enterEnemies (`balloon_cell == 1 && phase == "day"`,
+            // L221719), ShipModel.hasBalloon (`ENEMY_BALLOON = [1640]`, L5157/L30837), and
+            // LayerBalloon.LIMIT_NUM = 3 (L254285). Night-only battles (`timestamp == None`)
+            // never fly balloons on screen.
             const ENEMY_BALLOON_IDS: &[i64] = &[1640];
             const BALLOON_LIMIT: usize = 3;
-            let count = data
-                .e_slot
-                .as_deref()
-                .map_or(0, |slots| {
-                    slots
-                        .iter()
-                        .enumerate()
-                        .filter(|(idx, ship_slots)| {
-                            let alive = data
-                                .e_nowhps
-                                .as_deref()
-                                .and_then(|hps| hps.get(*idx).copied().flatten())
-                                .is_none_or(|hp| hp > 0);
-                            alive && ship_slots.iter().any(|id| ENEMY_BALLOON_IDS.contains(id))
-                        })
-                        .count()
-                })
-                .min(BALLOON_LIMIT);
-            Some(count as i32)
+            data.e_slot.as_deref().map(|slots| {
+                slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, ship_slots)| {
+                        let alive = data
+                            .e_nowhps
+                            .as_deref()
+                            .and_then(|hps| hps.get(*idx).copied().flatten())
+                            .is_none_or(|hp| hp > 0);
+                        alive && ship_slots.iter().any(|id| ENEMY_BALLOON_IDS.contains(id))
+                    })
+                    .count()
+                    .min(BALLOON_LIMIT) as i32
+            })
         } else {
             None
         };

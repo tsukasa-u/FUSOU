@@ -110,12 +110,12 @@ class VerificationDataset:
     def to_arrow(self):
         return self._get_query().to_arrow()
 
-    def explore(self, table: Optional[str] = None) -> DatasetQuery:
+    def explore(self, table: Optional[TableInput] = None) -> DatasetQuery:
         """
         Load exploratory data (split='train', 70% of dataset).
         Use this for finding patterns, fitting distributions, and forming hypotheses.
         """
-        t = table or self.table
+        t = resolve_table_name(table) if table is not None else self.table
         if not t:
             raise ValueError("Table name required for explore()")
         key = f"{t}:train"
@@ -132,13 +132,13 @@ class VerificationDataset:
             self._cached_dfs[key] = df
         return DatasetQuery(self._cached_dfs[key])
 
-    def verify(self, table: Optional[str] = None) -> DatasetQuery:
+    def verify(self, table: Optional[TableInput] = None) -> DatasetQuery:
         """
         Load verification data (split='validation', 20% of dataset).
         Use this strictly for hypothesis confirmation and test evaluation.
         Access to this split is logged for reproducibility audits.
         """
-        t = table or self.table
+        t = resolve_table_name(table) if table is not None else self.table
         if not t:
             raise ValueError("Table name required for verify()")
         key = f"{t}:validation"

@@ -434,7 +434,7 @@ function indexedFleet(rows, masterShips, masterSlotItems, side) {
     const shipId = Number(row["ship_id"] ?? row["mst_ship_id"] ?? 0) || null;
     const sourceSlots = (Array.isArray(row["slot_items"]) ? row["slot_items"] : []).filter((slot) => {
       if (!slot || typeof slot !== "object" || Array.isArray(slot)) return false;
-      return Number(slot["mst_slotitem_id"] ?? 0) > 0;
+      return Number(slot["mst_slotitem_id"] ?? 0) > 0 || Number(slot["icon_type"] ?? 0) > 0;
     });
     return {
       name: String(ships.get(shipId ?? 0)?.["name"] ?? (shipId ? `${side === "own" ? "\u8266" : "\u6575\u8266"}ID:${shipId}` : side === "own" ? "\u5473\u65B9\u8266" : "\u6575\u8266")),
@@ -449,11 +449,20 @@ function indexedFleet(rows, masterShips, masterSlotItems, side) {
       soukou: normalizeNullableNumber(row["soukou"]),
       equipments: sourceSlots.map((slot) => {
         const slotId = Number(slot["mst_slotitem_id"] ?? 0) || null;
+        if (slotId) {
+          return {
+            name: String(slotItems.get(slotId)?.["name"] ?? `\u88C5\u5099ID:${slotId}`),
+            level: normalizeNullableNumber(slot["level"]),
+            iconType: Array.isArray(slotItems.get(slotId)?.["type"]) && (slotItems.get(slotId)?.["type"]).length >= 4 ? Number((slotItems.get(slotId)?.["type"])[3] ?? 0) || null : null,
+            slotItemId: slotId
+          };
+        }
+        const iconType = Number(slot["icon_type"] ?? 0) || null;
         return {
-          name: String(slotItems.get(slotId ?? 0)?.["name"] ?? (slotId ? `\u88C5\u5099ID:${slotId}` : "")),
-          level: normalizeNullableNumber(slot["level"]),
-          iconType: Array.isArray(slotItems.get(slotId ?? 0)?.["type"]) && (slotItems.get(slotId ?? 0)?.["type"]).length >= 4 ? Number((slotItems.get(slotId ?? 0)?.["type"])[3] ?? 0) || null : null,
-          slotItemId: slotId
+          name: iconType ? `\u88C5\u5099\u7A2E\u5225:${iconType}` : "",
+          level: null,
+          iconType,
+          slotItemId: null
         };
       })
     };

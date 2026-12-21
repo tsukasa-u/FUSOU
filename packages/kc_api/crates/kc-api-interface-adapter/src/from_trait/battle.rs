@@ -24,19 +24,28 @@ where
     InterfaceWrapper::from(value).unwrap()
 }
 
-fn combine<T>(list: &[Option<Vec<T>>]) -> Option<Vec<T>>
+fn combine_stage3_vec<T>(
+    main: Option<Vec<T>>,
+    combined: Option<Vec<T>>,
+    pad_value: T,
+) -> Option<Vec<T>>
 where
     T: Clone,
 {
-    let total_len: usize = list.iter().flatten().map(Vec::len).sum();
-    if total_len == 0 {
-        return None;
+    match (main, combined) {
+        (None, None) => None,
+        (Some(main_vec), None) => Some(main_vec),
+        (main_opt, Some(combined_vec)) => {
+            // In main.js AirWarStage3Model (deobfuscated.js L211284-211314), combined escort
+            // indices always start at slot 6, padding the main fleet portion to 6 entries.
+            let mut out = main_opt.unwrap_or_default();
+            if out.len() < 6 {
+                out.resize(6, pad_value);
+            }
+            out.extend(combined_vec);
+            Some(out)
+        }
     }
-    let mut combined = Vec::with_capacity(total_len);
-    for slice in list.iter().flatten() {
-        combined.extend_from_slice(slice);
-    }
-    Some(combined)
 }
 
 fn has_fractional_part(value: f32) -> bool {
@@ -796,11 +805,7 @@ pub(super) fn apply_sprite_metrics(battle: &mut Battle) {
         }
     }
 
-    if let Some(support_airattack) = battle
-        .support_attack
-        .as_mut()
-        .and_then(|attack| attack.support_airatack.as_mut())
-    {
+    let apply_support_airattack_sprite_metrics = |support_airattack: &mut SupportAiratack| {
         support_airattack.f_sprite_fly_count =
             Some(count_support_friend_sprite_fly_from_ship_ids(&support_airattack.ship_id));
         support_airattack.e_sprite_fly_count = count_sprite_fly_from_capacity(
@@ -827,6 +832,22 @@ pub(super) fn apply_sprite_metrics(battle: &mut Battle) {
         support_airattack.e_sprite_damage_count = e_motion.map(|(_, damage, _)| damage);
         support_airattack.f_sprite_non_normal_count = f_motion.map(|(_, _, non_normal)| non_normal);
         support_airattack.e_sprite_non_normal_count = e_motion.map(|(_, _, non_normal)| non_normal);
+    };
+
+    if let Some(support_airattack) = battle
+        .support_attack
+        .as_mut()
+        .and_then(|attack| attack.support_airatack.as_mut())
+    {
+        apply_support_airattack_sprite_metrics(support_airattack);
+    }
+
+    if let Some(night_support_airattack) = battle
+        .night_support_attack
+        .as_mut()
+        .and_then(|attack| attack.airatack.as_mut())
+    {
+        apply_support_airattack_sprite_metrics(night_support_airattack);
     }
 }
 
@@ -1039,12 +1060,12 @@ pub fn calc_air_damage(
             loss_plane1: stage1.map_or(0, |s1| s1.api_f_lostcount),
             total_plane2: stage2.map_or(0, |s2| s2.api_f_count),
             loss_plane2: stage2.map_or(0, |s2| s2.api_f_lostcount),
-            damages: combine(&[f_damages, f_damages_combined]),
-            cl: combine(&[f_cl, f_cl_combined]),
-            sp: combine(&[f_sp, f_sp_combined]),
-            rai_flag: combine(&[f_rai_flag, f_rai_flag_combined]),
-            bak_flag: combine(&[f_bak_flag, f_bak_flag_combined]),
-            protect_flag: combine(&[f_protect, f_protect_combined]),
+            damages: combine_stage3_vec(f_damages, f_damages_combined, 0.0),
+            cl: combine_stage3_vec(f_cl, f_cl_combined, 0),
+            sp: combine_stage3_vec(f_sp, f_sp_combined, None),
+            rai_flag: combine_stage3_vec(f_rai_flag, f_rai_flag_combined, None),
+            bak_flag: combine_stage3_vec(f_bak_flag, f_bak_flag_combined, None),
+            protect_flag: combine_stage3_vec(f_protect, f_protect_combined, false),
             now_hps: f_now_hps,
         },
         AirDamage {
@@ -1058,12 +1079,12 @@ pub fn calc_air_damage(
             loss_plane1: stage1.map_or(0, |s1| s1.api_e_lostcount),
             total_plane2: stage2.and_then(|s2| s2.api_e_count).unwrap_or(0),
             loss_plane2: stage2.and_then(|s2| s2.api_e_lostcount).unwrap_or(0),
-            damages: combine(&[e_damages, e_damages_combined]),
-            cl: combine(&[e_cl, e_cl_combined]),
-            sp: combine(&[e_sp, e_sp_combined]),
-            rai_flag: combine(&[e_rai_flag, e_rai_flag_combined]),
-            bak_flag: combine(&[e_bak_flag, e_bak_flag_combined]),
-            protect_flag: combine(&[e_protect, e_protect_combined]),
+            damages: combine_stage3_vec(e_damages, e_damages_combined, 0.0),
+            cl: combine_stage3_vec(e_cl, e_cl_combined, 0),
+            sp: combine_stage3_vec(e_sp, e_sp_combined, None),
+            rai_flag: combine_stage3_vec(e_rai_flag, e_rai_flag_combined, None),
+            bak_flag: combine_stage3_vec(e_bak_flag, e_bak_flag_combined, None),
+            protect_flag: combine_stage3_vec(e_protect, e_protect_combined, false),
             now_hps: e_now_hps,
         },
     )
@@ -1123,21 +1144,30 @@ impl From<kcapi_common::common_air::ApiKouku> for InterfaceWrapper<OpeningAirAtt
 
 impl From<kcapi_common::common_battle::ApiOpeningTaisen> for InterfaceWrapper<OpeningTaisen> {
     fn from(opening_taisen: kcapi_common::common_battle::ApiOpeningTaisen) -> Self {
-        let damages: Vec<Vec<f32>> = opening_taisen
+        let damages_clean: Vec<Vec<f32>> = opening_taisen
             .api_damage
             .iter()
-            .map(|d| calc_floor(d))
+            .enumerate()
+            .map(|(idx, d)| remove_m1(d, &opening_taisen.api_df_list[idx]))
             .collect();
+        let damages: Vec<Vec<f32>> = damages_clean.iter().map(|d| calc_floor(d)).collect();
         let cl_list: Vec<Vec<i64>> = opening_taisen
             .api_cl_list
             .iter()
             .enumerate()
-            .map(|(idx, cl_list)| calc_critical(&damages[idx], cl_list))
+            .map(|(idx, cl)| {
+                let clean_cl = remove_m1(cl, &opening_taisen.api_df_list[idx]);
+                calc_critical(&damages[idx], &clean_cl)
+            })
             .collect();
-        let protect_flag: Vec<Vec<bool>> = opening_taisen
-            .api_damage
+        let protect_flag: Vec<Vec<bool>> = damages_clean
             .iter()
             .map(|d| calc_protect_flag(d))
+            .collect();
+        let df_list: Vec<Vec<i64>> = opening_taisen
+            .api_df_list
+            .iter()
+            .map(|df| remove_m1(df, df))
             .collect();
         let f_now_hps: Vec<Vec<i64>> = vec![vec![0; 12]; damages.len()];
         let e_now_hps: Vec<Vec<i64>> = vec![vec![0; 12]; damages.len()];
@@ -1145,7 +1175,7 @@ impl From<kcapi_common::common_battle::ApiOpeningTaisen> for InterfaceWrapper<Op
         Self(OpeningTaisen {
             at_list: opening_taisen.api_at_list,
             at_type: opening_taisen.api_at_type,
-            df_list: opening_taisen.api_df_list,
+            df_list,
             cl_list,
             damage: damages,
             at_eflag: opening_taisen.api_at_eflag,
@@ -1314,6 +1344,12 @@ impl From<kcapi_common::common_battle::ApiHougeki> for InterfaceWrapper<Hougeki>
             .map(|si| calc_si_list(si))
             .collect();
 
+        let df_clean: Vec<Vec<i64>> = hougeki
+            .api_df_list
+            .iter()
+            .map(|df_row| remove_m1(df_row, df_row))
+            .collect();
+
         let damages_clean: Vec<Vec<f32>> = hougeki
             .api_damage
             .iter()
@@ -1326,21 +1362,22 @@ impl From<kcapi_common::common_battle::ApiHougeki> for InterfaceWrapper<Hougeki>
             if !(3..100).contains(&at_type) {
                 return false;
             }
-            let df_row = &hougeki.api_df_list[idx];
+            let df_row = &df_clean[idx];
             let Some(&df_0) = df_row.first() else {
                 return false;
             };
             df_row.iter().all(|x| *x == df_0)
         };
 
-        // In main.js, collapsed single-target cut-ins floor each hit before summing
-        // and evaluate shield via `isShield(0)` (hit 0 only).
+        // In main.js PhaseHougeki._special / _kuboCI (deobfuscated.js L224212-224226,
+        // L224372-224379), day single-target cut-ins (at_type 3..100) display hit 0 only:
+        // `getDamage(0)`, `getHitType(0)`, and `isShield(0)`.
         let damages: Vec<Vec<f32>> = damages_clean
             .iter()
             .enumerate()
             .map(|(idx, damages)| {
                 if is_collapsed_cutin(idx) {
-                    vec![damages.iter().map(|d| d.floor()).sum()]
+                    vec![damages.first().copied().unwrap_or(0.0).floor()]
                 } else {
                     calc_floor(damages)
                 }
@@ -1355,7 +1392,7 @@ impl From<kcapi_common::common_battle::ApiHougeki> for InterfaceWrapper<Hougeki>
             .enumerate()
             .map(|(idx, cl_list)| {
                 if is_collapsed_cutin(idx) {
-                    vec![cl_list.iter().max().unwrap_or(&0).to_owned()]
+                    vec![cl_list.first().copied().unwrap_or(0)]
                 } else {
                     cl_list
                 }
@@ -1376,23 +1413,15 @@ impl From<kcapi_common::common_battle::ApiHougeki> for InterfaceWrapper<Hougeki>
             })
             .collect();
 
-        let df_list: Vec<Vec<i64>> = hougeki
-            .api_df_list
+        let df_list: Vec<Vec<i64>> = df_clean
             .iter()
             .enumerate()
-            .map(|(idx, df_list)| remove_m1(df_list, &hougeki.api_df_list[idx]))
-            .enumerate()
-            .map(|(idx, df_list)| match hougeki.api_at_type[idx] {
-                0..=2 => df_list,
-                n if n < 100 => {
-                    let df_0 = df_list[0];
-                    if df_list.iter().all(|x| *x == df_0) {
-                        vec![df_0]
-                    } else {
-                        df_list
-                    }
+            .map(|(idx, df_row)| {
+                if is_collapsed_cutin(idx) {
+                    df_row.first().copied().map_or_else(Vec::new, |df_0| vec![df_0])
+                } else {
+                    df_row.clone()
                 }
-                _ => df_list,
             })
             .collect();
 
@@ -1423,13 +1452,20 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
                 .collect()
         });
 
+        let df_clean: Option<Vec<Vec<i64>>> = hougeki.api_df_list.as_ref().map(|api_df_list| {
+            api_df_list
+                .iter()
+                .map(|df_row| remove_m1(df_row, df_row))
+                .collect()
+        });
+
         let is_collapsed_midnight_cutin =
-            |idx: usize, api_sp_list: &[i64], df_list: &[Vec<i64>]| -> bool {
+            |idx: usize, api_sp_list: &[i64], df_rows: &[Vec<i64>]| -> bool {
                 let sp = api_sp_list[idx];
                 if !(2..100).contains(&sp) {
                     return false;
                 }
-                let df_row = &df_list[idx];
+                let df_row = &df_rows[idx];
                 let Some(&df_0) = df_row.first() else {
                     return false;
                 };
@@ -1447,18 +1483,25 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
                 })
             });
 
-        // In main.js PhaseHougekiNight, 2-hit single-target cut-ins (sp 2, 3, 11..=14;
-        // deobfuscated.js `_kuchiku_special_double` L227239, `_special` L227274)
-        // display `getDamage(0) + getDamage(1)` (flooring each hit first) and evaluate
-        // BOTH hitType (`getHitType(0)`) and shield (`isShield(0)`) from hit 0 only.
+        // In main.js PhaseHougekiNight:
+        // - 2-hit single-target cut-ins (`sp in {2, 3, 11..=14}`; deobfuscated.js
+        //   `_kuchiku_special_double` L227239, `_special` L227274) display
+        //   `getDamage(0) + getDamage(1)` (flooring each hit first), `getHitType(0)`, `isShield(0)`.
+        // - 1-hit cut-ins (`sp in {4..=10}`; `_special`, `_kuboCI`, `_kuchiku_special`) display
+        //   hit 0 only: `getDamage(0)`, `getHitType(0)`, `isShield(0)`.
         let damages: Option<Vec<Vec<f32>>> = damages_clean.as_ref().and_then(|rows| {
-            hougeki.api_df_list.as_ref().and_then(|df_list| {
+            df_clean.as_ref().and_then(|df_rows| {
                 hougeki.api_sp_list.as_ref().map(|api_sp_list| {
                     rows.iter()
                         .enumerate()
                         .map(|(idx, damages)| {
-                            if is_collapsed_midnight_cutin(idx, api_sp_list, df_list) {
-                                vec![damages.iter().map(|d| d.floor()).sum()]
+                            if is_collapsed_midnight_cutin(idx, api_sp_list, df_rows) {
+                                let sp = api_sp_list[idx];
+                                if matches!(sp, 2 | 3 | 11..=14) {
+                                    vec![damages.iter().take(2).map(|d| d.floor()).sum()]
+                                } else {
+                                    vec![damages.first().copied().unwrap_or(0.0).floor()]
+                                }
                             } else {
                                 calc_floor(damages)
                             }
@@ -1470,38 +1513,40 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
 
         let cl_list: Option<Vec<Vec<i64>>> = hougeki.api_cl_list.and_then(|api_cl_list| {
             damages.clone().and_then(|damages| {
-                hougeki.api_df_list.clone().and_then(|df_list| {
-                    hougeki.api_sp_list.clone().map(|api_sp_list| {
-                        api_cl_list
-                            .iter()
-                            .enumerate()
-                            .map(|(idx, cl_list)| remove_m1(cl_list, &df_list[idx]))
-                            .enumerate()
-                            .map(|(idx, cl_list)| {
-                                if is_collapsed_midnight_cutin(idx, &api_sp_list, &df_list) {
-                                    // main.js passes `getHitType(0)` (hit 0 only) to LayerDamage.show;
-                                    // taking max across hits would leak a hidden hit-1 crit when the
-                                    // summed damage falls inside the 15..=39 unambiguous window.
-                                    vec![cl_list.first().copied().unwrap_or(0)]
-                                } else {
-                                    cl_list
-                                }
-                            })
-                            .enumerate()
-                            .map(|(idx, cl_list)| calc_critical(&damages[idx], &cl_list))
-                            .collect()
+                hougeki.api_df_list.as_ref().and_then(|raw_df_list| {
+                    df_clean.as_ref().and_then(|df_rows| {
+                        hougeki.api_sp_list.as_ref().map(|api_sp_list| {
+                            api_cl_list
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, cl_list)| remove_m1(cl_list, &raw_df_list[idx]))
+                                .enumerate()
+                                .map(|(idx, cl_list)| {
+                                    if is_collapsed_midnight_cutin(idx, api_sp_list, df_rows) {
+                                        // main.js passes `getHitType(0)` (hit 0 only) to LayerDamage.show;
+                                        // taking max across hits would leak a hidden hit-1 crit when the
+                                        // summed damage falls inside the 15..=39 unambiguous window.
+                                        vec![cl_list.first().copied().unwrap_or(0)]
+                                    } else {
+                                        cl_list
+                                    }
+                                })
+                                .enumerate()
+                                .map(|(idx, cl_list)| calc_critical(&damages[idx], &cl_list))
+                                .collect()
+                        })
                     })
                 })
             })
         });
 
         let protect_flag: Option<Vec<Vec<bool>>> = damages_clean.as_ref().and_then(|rows| {
-            hougeki.api_df_list.as_ref().and_then(|df_list| {
+            df_clean.as_ref().and_then(|df_rows| {
                 hougeki.api_sp_list.as_ref().map(|api_sp_list| {
                     rows.iter()
                         .enumerate()
                         .map(|(idx, damages)| {
-                            if is_collapsed_midnight_cutin(idx, api_sp_list, df_list) {
+                            if is_collapsed_midnight_cutin(idx, api_sp_list, df_rows) {
                                 vec![damages.first().copied().is_some_and(has_fractional_part)]
                             } else {
                                 calc_protect_flag(damages)
@@ -1512,24 +1557,20 @@ impl From<kcapi_common::common_midnight::ApiHougeki> for InterfaceWrapper<Midnig
             })
         });
 
-        let df_list: Option<Vec<Vec<i64>>> = hougeki.api_df_list.and_then(|api_df_list| {
-            hougeki.api_sp_list.clone().map(|api_sp_list| {
-                api_df_list
+        let df_list: Option<Vec<Vec<i64>>> = df_clean.as_ref().and_then(|df_rows| {
+            hougeki.api_sp_list.as_ref().map(|api_sp_list| {
+                df_rows
                     .iter()
                     .enumerate()
-                    .map(|(idx, df_list)| remove_m1(df_list, &api_df_list[idx]))
-                    .enumerate()
-                    .map(|(idx, df_list)| match api_sp_list[idx] {
-                        0 | 1 => df_list,
-                        n if n < 100 => {
-                            let df_0 = df_list[0];
-                            if df_list.iter().all(|x| *x == df_0) {
-                                vec![df_0]
-                            } else {
-                                df_list
-                            }
+                    .map(|(idx, df_row)| {
+                        if is_collapsed_midnight_cutin(idx, api_sp_list, df_rows) {
+                            df_row
+                                .first()
+                                .copied()
+                                .map_or_else(Vec::new, |df_0| vec![df_0])
+                        } else {
+                            df_row.clone()
                         }
-                        _ => df_list,
                     })
                     .collect()
             })
@@ -1577,7 +1618,16 @@ impl From<kcapi_common::common_battle::ApiSupportHourai> for InterfaceWrapper<Su
     fn from(support_hourai: kcapi_common::common_battle::ApiSupportHourai) -> Self {
         let raw_damage = support_hourai.api_damage.clone();
         let damages: Vec<f32> = calc_floor(&raw_damage);
-        let cl_list: Vec<i64> = calc_critical(&damages, &support_hourai.api_cl_list);
+        // In main.js SupportData.prototype.getHitType (deobfuscated.js L214784-214793),
+        // `api_cl_list[idx] == 1` maps to hitType 2 (critical) and all other values map to
+        // hitType 1 (normal) before LayerDamage.show applies <=0 / <15 / >=40 clamping.
+        // Mirror this exact client quirk so `cl_list` matches screen display in 15..=39.
+        let screen_hit_types: Vec<i64> = support_hourai
+            .api_cl_list
+            .iter()
+            .map(|&raw| if raw == 1 { 2 } else { 1 })
+            .collect();
+        let cl_list: Vec<i64> = calc_critical(&damages, &screen_hit_types);
         // In main.js PhaseSupportHou / PhaseSupportRai, all enemy ships are hit
         // simultaneously and `showShieldAtBanner` is deduplicated per fleet group flagship
         // (`0..6` enemy main flagship, `6..12` enemy escort flagship). Broadcast per 6-ship
@@ -3027,5 +3077,97 @@ mod protect_flag_tests {
         let converted_opening: OpeningRaigeki = InterfaceWrapper::from(opening).unwrap();
         assert_eq!(converted_opening.fcl_list, vec![0, 0, 0, 0, 0, 1, 0, 0]);
         assert_eq!(converted_opening.ecl_list, vec![0, 2, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn support_hourai_cl_matches_main_js_support_data_get_hit_type_quirk() {
+        // deobfuscated.js SupportData.getHitType L214784-214793:
+        // raw 1 -> hitType 2 (crit on screen in 15..=39); raw 2 -> hitType 1 (normal in 15..=39)
+        let api: kcapi_common::common_battle::ApiSupportHourai = serde_json::from_value(json!({
+            "api_deck_id": 3,
+            "api_ship_id": [1, 2, 3, 4, 5, 6],
+            "api_undressing_flag": [0, 0, 0, 0, 0, 0],
+            "api_cl_list": [0, 1, 1, 2, 2, 1],
+            "api_damage": [0.0, 10.0, 29.0, 25.0, 81.0, 50.0]
+        }))
+        .unwrap();
+
+        let converted: SupportHourai = InterfaceWrapper::from(api).unwrap();
+        // 0->0(MISS), 10(raw1->2, <15)->1, 29(raw1->2)->2, 25(raw2->1)->1, 81(>=40)->2, 50(>=40)->2
+        assert_eq!(converted.cl_list, vec![0, 1, 2, 1, 2, 2]);
+    }
+
+    #[test]
+    fn hougeki_and_midnight_handle_trailing_m1_empty_df_and_1hit_cutins() {
+        // Day Hougeki with [3, 3, -1] (trailing -1) and empty [-1] must not mismatch or panic
+        let day_api: kcapi_common::common_battle::ApiHougeki = serde_json::from_value(json!({
+            "api_at_eflag": [0, 0],
+            "api_at_list": [0, 1],
+            "api_at_type": [5, 5],
+            "api_df_list": [[3, 3, -1], [-1]],
+            "api_si_list": [[1, 2], [1]],
+            "api_cl_list": [[1, 2, -1], [-1]],
+            "api_damage": [[20.0, 10.0, -1.0], [-1.0]]
+        }))
+        .unwrap();
+        let day: Hougeki = InterfaceWrapper::from(day_api).unwrap();
+        assert_eq!(day.df_list, vec![vec![3], vec![]]);
+        assert_eq!(day.damage, vec![vec![20.0], vec![]]);
+        assert_eq!(day.cl_list, vec![vec![1], vec![]]);
+
+        // Night sp=4 (1-hit CI) takes hit 0 only even if trailing -1 or extra element exists
+        let night_api: kcapi_common::common_midnight::ApiHougeki = serde_json::from_value(json!({
+            "api_at_eflag": [0, 0],
+            "api_at_list": [0, 1],
+            "api_df_list": [[2, 2, -1], [4, -1]],
+            "api_si_list": [[1, 2], [1]],
+            "api_cl_list": [[1, 2, -1], [2, -1]],
+            "api_sp_list": [3, 4],
+            "api_damage": [[15.0, 15.0, -1.0], [28.0, -1.0]]
+        }))
+        .unwrap();
+        let night: MidnightHougeki = InterfaceWrapper::from(night_api).unwrap();
+        assert_eq!(night.df_list, Some(vec![vec![2], vec![4]]));
+        assert_eq!(night.damage, Some(vec![vec![30.0], vec![28.0]]));
+        assert_eq!(night.cl_list, Some(vec![vec![1], vec![2]]));
+    }
+
+    #[test]
+    fn air_stage3_combined_pads_main_fleet_to_six_slots() {
+        let stage3: kcapi_common::common_air::ApiStage3 = serde_json::from_value(json!({
+            "api_frai_flag": [0, 0],
+            "api_erai_flag": [0, 0],
+            "api_fbak_flag": [1, 0],
+            "api_ebak_flag": [0, 0],
+            "api_fcl_flag": [0, 0],
+            "api_ecl_flag": [0, 0],
+            "api_fdam": [10.0, 0.0],
+            "api_edam": [0.0, 0.0]
+        }))
+        .unwrap();
+        let stage3_combined: kcapi_common::common_air::ApiStage3 = serde_json::from_value(json!({
+            "api_frai_flag": [0, 0],
+            "api_erai_flag": [0, 0],
+            "api_fbak_flag": [0, 1],
+            "api_ebak_flag": [0, 0],
+            "api_fcl_flag": [0, 1],
+            "api_ecl_flag": [0, 0],
+            "api_fdam": [0.0, 25.0],
+            "api_edam": [0.0, 0.0],
+            "api_f_sp_list": [null, [1]]
+        }))
+        .unwrap();
+
+        let (f_dmg, _) = calc_air_damage(None, None, None, Some(&stage3), Some(&stage3_combined));
+        // Escort ship index 1 must land at slot 7 (6 + 1), NOT slot 2!
+        let f_sp = f_dmg.sp.expect("escort f_sp must be present");
+        assert_eq!(f_sp.len(), 8);
+        assert_eq!(f_sp[0], None);
+        assert_eq!(f_sp[5], None);
+        assert_eq!(f_sp[7], Some(vec![1]));
+        let f_dam = f_dmg.damages.expect("f_damages must be present");
+        assert_eq!(f_dam.len(), 8);
+        assert_eq!(f_dam[0].to_bits(), 10.0_f32.to_bits());
+        assert_eq!(f_dam[7].to_bits(), 25.0_f32.to_bits());
     }
 }

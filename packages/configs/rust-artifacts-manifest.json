@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "groups": {
     "kcApiData": {
-      "inputHash": "a0b8579f24b48bec5481723ef926894b087fa72bb391d8529dc26fbbc017ac96",
+      "inputHash": "48a04572e0ab954ea6eab674254ece5797d42b4d6383ae770f22996a47e98044",
       "outputs": {
         "packages/FUSOU-WEB/src/data/avro-schema-registry.json": "7fb45c9d59f3890893b8ccbf1835ac39aa4fc03e79f1d8b446ebb019a8af927f",
         "packages/FUSOU-WEB/src/data/graphs/database_dot.json": "873a367b43fa145d86ae0f2cedadf97c6adad5637b8866f86f6c6dcc76d6e3af",

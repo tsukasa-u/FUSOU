@@ -250,17 +250,17 @@ fn verify_port_table_v0_7_0_invariants(table: &PortTable, stats: &mut RealReplay
             );
             stats.battles_with_engagement += 1;
         }
-        if b.balloon_flag == Some(1) {
+        if b.balloon_flag == Some(1) && b.timestamp.is_some() {
             stats.battles_with_balloon_cell += 1;
             assert!(
                 matches!(b.e_balloon_count, Some(0..=3)),
-                "balloon_flag==1 must record e_balloon_count in 0..=3, got {:?}",
+                "day balloon_flag==1 must record e_balloon_count in 0..=3, got {:?}",
                 b.e_balloon_count
             );
         } else {
             assert!(
                 b.e_balloon_count.is_none(),
-                "non-balloon cell must mask e_balloon_count as None, got {:?}",
+                "non-balloon or night-only cell must mask e_balloon_count as None, got {:?}",
                 b.e_balloon_count
             );
         }

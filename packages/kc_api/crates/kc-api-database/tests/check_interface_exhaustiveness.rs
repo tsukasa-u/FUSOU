@@ -431,6 +431,57 @@ fn schema_v0_7_0_enforces_screen_only_masking_and_observable_fields() {
             },
         );
         mst_slots.restore();
+
+        // Seed a friendly surface deck (deck_id=91) so normal enemy shelling knows defender is NOT a submarine.
+        let mut ships = kc_api_interface::ship::Ships::load();
+        ships.ships.insert(
+            91001,
+            kc_api_interface::ship::Ship {
+                id: 91001,
+                ship_id: Some(1501), // DD (non-sub)
+                lv: Some(50),
+                exp: None,
+                nowhp: Some(50),
+                maxhp: Some(50),
+                soku: Some(10),
+                leng: Some(1),
+                slot: Some(vec![]),
+                onslot: Some(vec![]),
+                slot_ex: None,
+                fuel: Some(15),
+                bull: Some(20),
+                slotnum: Some(3),
+                cond: Some(49),
+                cond_state: Some(2),
+                karyoku: Some(vec![30, 30]),
+                raisou: Some(vec![30, 30]),
+                taiku: Some(vec![30, 30]),
+                soukou: Some(vec![20, 20]),
+                kaihi: Some(vec![50, 50]),
+                taisen: Some(vec![40, 40]),
+                sakuteki: Some(vec![20, 20]),
+                lucky: Some(vec![12, 50]),
+                sally_area: None,
+                sortie_tag_id: None,
+                sp_effect_items: None,
+                locked: Some(1),
+            },
+        );
+        ships.restore();
+
+        let mut decks = kc_api_interface::deck_port::DeckPorts::load();
+        decks.deck_ports.insert(
+            91,
+            kc_api_interface::deck_port::DeckPort {
+                id: 91,
+                name: "TestSurfaceDeck".to_string(),
+                mission: vec![0, 0, 0, 0],
+                ship: Some(vec![91001]),
+                chart_seiku_value: None,
+                chart_tp_value: None,
+            },
+        );
+        decks.restore();
     }
 
     // 2. Round-trip engagement, CutinStatusBox masking, seiku visibility masking,
@@ -470,7 +521,7 @@ fn schema_v0_7_0_enforces_screen_only_masking_and_observable_fields() {
         timestamp: Some(1_700_000_000),
         midnight_timestamp: Some(1_700_000_050),
         cell_id: 1,
-        deck_id: None,
+        deck_id: Some(91),
         formation: Some(vec![1, 2, 3]), // f=1, e=2, engagement=3 (T-Advantage)
         enemy_ship_id: Some(vec![1501, 1502, 1510]),
         e_lv: Some(vec![1, 2, 3]),
@@ -876,6 +927,57 @@ fn enemy_cutin_masking_fails_closed_on_unknown_master_and_friendly_sub_target() 
             },
         );
         mst_slots.restore();
+
+        // Seed a friendly surface deck (deck_id=91) so normal enemy shelling knows defender is NOT a submarine.
+        let mut ships = kc_api_interface::ship::Ships::load();
+        ships.ships.insert(
+            91001,
+            kc_api_interface::ship::Ship {
+                id: 91001,
+                ship_id: Some(1501), // DD (non-sub)
+                lv: Some(50),
+                exp: None,
+                nowhp: Some(50),
+                maxhp: Some(50),
+                soku: Some(10),
+                leng: Some(1),
+                slot: Some(vec![]),
+                onslot: Some(vec![]),
+                slot_ex: None,
+                fuel: Some(15),
+                bull: Some(20),
+                slotnum: Some(3),
+                cond: Some(49),
+                cond_state: Some(2),
+                karyoku: Some(vec![30, 30]),
+                raisou: Some(vec![30, 30]),
+                taiku: Some(vec![30, 30]),
+                soukou: Some(vec![20, 20]),
+                kaihi: Some(vec![50, 50]),
+                taisen: Some(vec![40, 40]),
+                sakuteki: Some(vec![20, 20]),
+                lucky: Some(vec![12, 50]),
+                sally_area: None,
+                sortie_tag_id: None,
+                sp_effect_items: None,
+                locked: Some(1),
+            },
+        );
+        ships.restore();
+
+        let mut decks = kc_api_interface::deck_port::DeckPorts::load();
+        decks.deck_ports.insert(
+            91,
+            kc_api_interface::deck_port::DeckPort {
+                id: 91,
+                name: "TestSurfaceDeck".to_string(),
+                mission: vec![0, 0, 0, 0],
+                ship: Some(vec![91001]),
+                chart_seiku_value: None,
+                chart_tp_value: None,
+            },
+        );
+        decks.restore();
     }
 
     let battle = ib::Battle {
@@ -1219,6 +1321,77 @@ fn cutin_status_box_exhaustive_matrix_and_balloon_and_own_ship_roundtrip() {
     // OwnShip runtime roundtrip preserves cond_state (raw cond omitted from struct/schema)
     assert_eq!(table.own_ship.len(), 1);
     assert_eq!(table.own_ship[0].cond_state, Some(4));
+
+    // Night-only battle (`timestamp: None`, `sp_midnight`) on a balloon cell MUST NOT leak e_balloon_count,
+    // and normal enemy shelling with unknown friendly deck (`deck_id: None`) MUST fail closed.
+    let sp_midnight_balloon = ib::Battle {
+        battle_order: None,
+        timestamp: None,
+        midnight_timestamp: Some(1_700_000_300),
+        cell_id: 4,
+        deck_id: None,
+        formation: Some(vec![1, 1, 1]),
+        enemy_ship_id: Some(vec![9801]),
+        e_lv: Some(vec![1]),
+        e_params: Some(vec![vec![50, 40, 30, 60]]),
+        f_params: None,
+        e_slot: Some(vec![vec![9851, 1640]]),
+        e_hp_max: Some(vec![Some(80)]),
+        e_combined_flag: Some(0),
+        f_total_damages: None,
+        e_total_damages: None,
+        friend_total_damages: None,
+        midnight_f_total_damages: None,
+        midnight_e_total_damages: None,
+        reconnaissance: None,
+        escape_idx: None,
+        smoke_type: None,
+        combat_ration: None,
+        balloon_flag: Some(1),
+        air_base_assault: None,
+        carrier_base_assault: None,
+        air_base_air_attacks: None,
+        opening_air_attack: None,
+        support_attack: None,
+        night_support_attack: None,
+        opening_taisen: None,
+        opening_raigeki: None,
+        hougeki: None,
+        closing_raigeki: None,
+        friendly_force_attack: None,
+        midnight_flare_pos: None,
+        midnight_touchplane: None,
+        midnight_hougeki: Some(ib::MidnightHougeki {
+            at_list: Some(vec![0]),
+            df_list: Some(vec![vec![0]]),
+            cl_list: Some(vec![vec![1]]),
+            damage: Some(vec![vec![20.0]]),
+            at_eflag: Some(vec![1]),
+            si_list: Some(vec![vec![Some(9851)]]),
+            sp_list: Some(vec![0]),
+            n_mother_list: Some(vec![0]),
+            protect_flag: Some(vec![vec![false]]),
+            f_now_hps: vec![vec![50]],
+            e_now_hps: vec![vec![80]],
+        }),
+        f_nowhps: None,
+        e_nowhps: None,
+        midnight_f_nowhps: Some(vec![Some(50)]),
+        midnight_e_nowhps: Some(vec![Some(80)]),
+        battle_result: None,
+    };
+    Battle::new_ret_option(
+        ts,
+        Uuid::new_v7(ts),
+        sp_midnight_balloon,
+        &mut table,
+        &mut dedup,
+        env_uuid,
+        1,
+    );
+    assert_eq!(table.battle[1].balloon_flag, Some(1));
+    assert_eq!(table.battle[1].e_balloon_count, None); // night-only: no balloons flown
+    assert_eq!(table.enemy_ship[6].karyoku, None);     // unknown friendly deck -> fail closed
 
     table.encode().expect("matrix PortTable Avro encode must succeed");
 }

@@ -27,6 +27,11 @@ impl From<kcapi_main::api_req_map::next::ApiAirBaseAttack> for InterfaceWrapper<
             None,
         );
 
+        let f_sprite_fly_count = air_base_attack
+            .api_map_squadron_plane
+            .as_ref()
+            .map(count_friend_sprite_fly_from_api_map_squadrons);
+
         Self(AirBaseAttack {
             air_superiority: air_base_attack
                 .api_stage1
@@ -46,7 +51,7 @@ impl From<kcapi_main::api_req_map::next::ApiAirBaseAttack> for InterfaceWrapper<
                     })
                     .collect::<HashMap<String, Vec<i64>>>()
             }),
-            f_sprite_fly_count: None,
+            f_sprite_fly_count,
             e_sprite_fly_count: None,
             f_sprite_crash_count: None,
             e_sprite_crash_count: None,
@@ -58,29 +63,25 @@ impl From<kcapi_main::api_req_map::next::ApiAirBaseAttack> for InterfaceWrapper<
     }
 }
 
-fn count_friend_sprite_fly_from_map_squadrons(
-    map_squadron_plane: Option<&HashMap<String, Vec<i64>>>,
-) -> Option<i64> {
-    let counts = map_squadron_plane?;
+fn count_friend_sprite_fly_from_api_map_squadrons(
+    map_squadron_plane: &HashMap<String, Vec<kcapi_main::api_req_map::next::ApiMapSquadronPlane>>,
+) -> i64 {
     let mut sprite_count = 0;
-    for count in counts.values().flat_map(|values| values.iter()) {
-        if *count > 0 {
+    for plane in map_squadron_plane.values().flat_map(|values| values.iter()) {
+        if plane.api_count > 0 {
             sprite_count += 1;
         }
-        if *count > 6 {
+        if plane.api_count > 6 {
             sprite_count += 1;
         }
     }
-    Some(sprite_count)
+    sprite_count
 }
 
 fn apply_destruction_sprite_metrics(air_base_attack: &mut AirBaseAttack, e_slots: &[Vec<i64>]) {
-    let friend_capacity =
-        count_friend_sprite_fly_from_map_squadrons(air_base_attack.map_squadron_plane.as_ref());
     let enemy_capacity =
         build_enemy_ship_sprite_capacity(Some(e_slots), SpritePlaneTypeSet::AirUnit);
 
-    air_base_attack.f_sprite_fly_count = friend_capacity;
     air_base_attack.e_sprite_fly_count = count_sprite_fly_from_capacity(
         enemy_capacity.as_deref(),
         air_base_attack.e_damage.plane_from.as_deref(),

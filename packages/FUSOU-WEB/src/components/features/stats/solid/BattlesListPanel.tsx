@@ -37,7 +37,11 @@ function airSuperiorityLabelOf(battle: BattleRecord): string {
     return "";
   }
 
-  const airSup = Number(openingAir["air_superiority"]);
+  const rawAirSup = openingAir["air_superiority"];
+  if (rawAirSup === null || rawAirSup === undefined || rawAirSup === "") {
+    return "";
+  }
+  const airSup = Number(rawAirSup);
   if (!Number.isFinite(airSup)) {
     return "";
   }

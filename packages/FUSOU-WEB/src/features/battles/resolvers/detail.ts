@@ -347,7 +347,10 @@ function indexedFleet(
     const sourceSlots = (Array.isArray(row["slot_items"]) ? row["slot_items"] : [])
       .filter((slot): slot is JsonRecord => {
         if (!slot || typeof slot !== "object" || Array.isArray(slot)) return false;
-        return Number((slot as JsonRecord)["mst_slotitem_id"] ?? 0) > 0;
+        return (
+          Number((slot as JsonRecord)["mst_slotitem_id"] ?? 0) > 0 ||
+          Number((slot as JsonRecord)["icon_type"] ?? 0) > 0
+        );
       });
     return {
       name: String(ships.get(shipId ?? 0)?.["name"] ?? (shipId ? `${side === "own" ? "艦" : "敵艦"}ID:${shipId}` : side === "own" ? "味方艦" : "敵艦")),
@@ -362,15 +365,24 @@ function indexedFleet(
       soukou: normalizeNullableNumber(row["soukou"]),
       equipments: sourceSlots.map((slot) => {
         const slotId = Number((slot as JsonRecord)["mst_slotitem_id"] ?? 0) || null;
+        if (slotId) {
+          return {
+            name: String(slotItems.get(slotId)?.["name"] ?? `装備ID:${slotId}`),
+            level: normalizeNullableNumber((slot as JsonRecord)["level"]),
+            iconType:
+              Array.isArray(slotItems.get(slotId)?.["type"]) &&
+              (slotItems.get(slotId)?.["type"] as unknown[]).length >= 4
+                ? Number((slotItems.get(slotId)?.["type"] as unknown[])[3] ?? 0) || null
+                : null,
+            slotItemId: slotId,
+          };
+        }
+        const iconType = Number((slot as JsonRecord)["icon_type"] ?? 0) || null;
         return {
-          name: String(slotItems.get(slotId ?? 0)?.["name"] ?? (slotId ? `装備ID:${slotId}` : "")),
-          level: normalizeNullableNumber((slot as JsonRecord)["level"]),
-          iconType:
-            Array.isArray(slotItems.get(slotId ?? 0)?.["type"]) &&
-            (slotItems.get(slotId ?? 0)?.["type"] as unknown[]).length >= 4
-              ? Number((slotItems.get(slotId ?? 0)?.["type"] as unknown[])[3] ?? 0) || null
-              : null,
-          slotItemId: slotId,
+          name: iconType ? `装備種別:${iconType}` : "",
+          level: null,
+          iconType,
+          slotItemId: null,
         };
       }),
     };
