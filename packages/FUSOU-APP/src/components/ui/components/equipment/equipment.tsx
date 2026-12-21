@@ -194,18 +194,26 @@ export const ComponentEquipment: Component<ComponentEquipmentProps> = (
         </div>
       }
     >
-      <div class="flex flex-nowrap w-full">
+      <div class="flex flex-nowrap items-center w-full">
         <div
-          class="indicator"
+          class="indicator shrink-0 leading-none"
           title={
             !props.empty_flag
               ? props.mst_slot_item?.name || undefined
               : undefined
           }
         >
-          <span class="indicator-item [--indicator-x:40%] [--indicator-y:-35%]">
-            {levelTemplate()}
-          </span>
+          <Show
+            when={
+              props.slot_item &&
+              (props.slot_item.level ?? 0) > 0 &&
+              !props.empty_flag
+            }
+          >
+            <span class="indicator-item flex items-center justify-center leading-none [--indicator-x:40%] [--indicator-y:-35%]">
+              {levelTemplate()}
+            </span>
+          </Show>
           <IconEquipment
             category_number={props.mst_slot_item?.type[1] ?? 0}
             icon_number={props.mst_slot_item?.type[3] ?? 0}
