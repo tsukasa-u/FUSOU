@@ -47,7 +47,6 @@ import BattleFleetFormation, {
 } from "./BattleFleetFormation";
 import BattlePhaseView from "./BattlePhaseView";
 import BattleTimelineView from "./BattleTimelineView";
-import BattleDisplaySettingsModal from "./BattleDisplaySettingsModal";
 import {
   type MasterDataLoadStatusItem,
 } from "@/components/common/solid/MasterDataLoadStatusAlert";
@@ -544,7 +543,6 @@ export default function BattleDetailPanel(props: {
     { name: "mst_slotitem", status: "pending" },
   ]);
   const [viewMode, setViewMode] = createSignal<"phase" | "timeline">("phase");
-  const [showPhaseSeparators, setShowPhaseSeparators] = createSignal(false);
   const [urlStateReady, setUrlStateReady] = createSignal(false);
   const [requestedPeriodTag, setRequestedPeriodTag] =
     createSignal<string>("latest");
@@ -591,7 +589,6 @@ export default function BattleDetailPanel(props: {
     commonMstShip: Map<number, MstShipRecord>;
     commonMstSlotItem: Map<number, MstSlotItemRecord>;
   } | null = null;
-  let displaySettingsModalRef!: HTMLDialogElement;
 
   function parseSemver(version: string): [number, number, number] | null {
     const trimmed = version.trim();
@@ -654,7 +651,6 @@ export default function BattleDetailPanel(props: {
       ...(tableVersion ? { tableVersion } : {}),
       ...(datasetId ? { datasetId } : {}),
       view: viewMode(),
-      separators: viewMode() === "timeline" && showPhaseSeparators(),
     });
   }
 
@@ -1308,12 +1304,8 @@ export default function BattleDetailPanel(props: {
     if (initialView) {
       setViewMode(initialView);
     }
-    setShowPhaseSeparators(params.get("separators") === "1");
     setUrlStateReady(true);
 
-    const onOpenSettings = () => {
-      displaySettingsModalRef?.showModal();
-    };
     const onShare = async () => {
       const ok = await issueShareUrl();
       window.dispatchEvent(
@@ -1323,13 +1315,8 @@ export default function BattleDetailPanel(props: {
       );
     };
 
-    window.addEventListener("battle-detail-open-display-settings", onOpenSettings);
     window.addEventListener("battle-detail-share", onShare as EventListener);
     onCleanup(() => {
-      window.removeEventListener(
-        "battle-detail-open-display-settings",
-        onOpenSettings,
-      );
       window.removeEventListener("battle-detail-share", onShare as EventListener);
     });
   });
@@ -1393,11 +1380,7 @@ export default function BattleDetailPanel(props: {
     if (!urlStateReady()) return;
     const url = new URL(window.location.href);
     url.searchParams.set("view", viewMode());
-    if (viewMode() === "timeline" && showPhaseSeparators()) {
-      url.searchParams.set("separators", "1");
-    } else {
-      url.searchParams.delete("separators");
-    }
+    url.searchParams.delete("separators");
     const concreteTag = resolvedPeriodTag();
     if (concreteTag && concreteTag !== "latest" && concreteTag !== "all") {
       if (url.searchParams.get("period_tag") === "latest" || !url.searchParams.has("period_tag")) {
@@ -1670,7 +1653,6 @@ export default function BattleDetailPanel(props: {
                       fleets={fleets()}
                       mstSlotItemById={mstSlotItemById()}
                       mstShipById={mstShipById()}
-                      showPhaseSeparators={showPhaseSeparators()}
                       showLegacyAirbasePhaseWarning={showLegacyAirbaseWarning()}
                     />
                   </div>
@@ -1680,15 +1662,6 @@ export default function BattleDetailPanel(props: {
           </>
         )}
       </Show>
-
-      {/* Display settings modal */}
-      <BattleDisplaySettingsModal
-        ref={(el) => {
-          displaySettingsModalRef = el;
-        }}
-        showPhaseSeparators={showPhaseSeparators}
-        setShowPhaseSeparators={setShowPhaseSeparators}
-      />
 
       {/* Loading state (only when no preloaded data yet) */}
       <Show when={loading() && !battle() && !isUnselected()}>

@@ -582,7 +582,6 @@ export default function BattleTimelineView(props: {
   fleets: BattleFleets | null;
   mstSlotItemById: Map<number, MstSlotItemRecord> | null;
   mstShipById?: Map<number, MstShipRecord> | null;
-  showPhaseSeparators?: boolean;
   showLegacyAirbasePhaseWarning?: boolean;
 }): JSX.Element {
   const [hoveredRow, setHoveredRow] = createSignal<number | null>(null);

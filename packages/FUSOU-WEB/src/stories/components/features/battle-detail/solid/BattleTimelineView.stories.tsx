@@ -14,27 +14,23 @@ export const Default = {
     "mstSlotItemById": createStorybookSlotItemMap(),
     "fleets": createStorybookBattleViewArgs().fleets,
     "mstShipById": createStorybookShipMap(),
-    "showPhaseSeparators": false
   },
 };
 
 export const AirOperations = {
   args: {
     ...createStorybookBattleViewArgs("air-operations"),
-    showPhaseSeparators: true,
   },
 };
 
 export const NightBattle = {
   args: {
     ...createStorybookBattleViewArgs("night-battle"),
-    showPhaseSeparators: true,
   },
 };
 
 export const AllPhases = {
   args: {
     ...createStorybookBattleViewArgs("all-phases"),
-    showPhaseSeparators: true,
   },
 };
