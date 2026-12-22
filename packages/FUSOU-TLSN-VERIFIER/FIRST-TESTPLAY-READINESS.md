@@ -10124,3 +10124,41 @@ CI #175はProxy/Rust job成功、Node jobは新規2モジュールをrelease sou
 inventoryを修正し、ソース・統合回帰38/38を確認した。歴史的a109の固定成果物検査は同一SHAの通常候補CIと
 独立した明示的dispatchに変更した。a109の過去のCIおよび固定WASMは保持する。現行のsource inventoryは新規
 モジュール2件を必須とし、既知の歴史的a109のみその時点のinventoryで確認する。
+
+## require_info 実環境の圧縮保存切替 — 2026-12-22 JST
+
+- 配備source `2910f3a813aa382739f4b14a52409d2189747230` の
+  [Hosted CI #177](https://github.com/tsukasa-u/FUSOU/actions/runs/50555583540) attempt 1は
+  completed / success、必須4ジョブ成功。Worker WASMは801,755 B、
+  `_zAC1tmDnWncD-BYQvpGCBRTgiNA-LhNdvQP42HzMbw`。
+  取得したWorker/Notary ZIPのGitHub metadata・実bytesを独立照合した。
+  標準PreflightのWASM生成工程の照合先を実workflowのNode jobへ修正し、別jobへのすり替えを拒否する回帰を追加。
+  release selector 301/301成功。これは配備済みWorkerのsourceを変更しない運用側の修正。
+- Worker version `8fd02f96-7ccc-4526-852b-f2d12254fd97`、
+  deployment `fb7c3fad-6600-48fd-9fbf-d939d58ceac5` を100%配備。
+  旧版との差はsource、論理deployment ID、圧縮保存形式bindingの3項目。実4モジュールとWASMを照合。
+  healthで `production_archive_format=brotli-result-reference`、
+  `verification_request_encodings=[identity,gzip]` を読戻した。
+- 既存実ゲーム証拠（run 2263e6b2-677d-484f-9d81-47400fac8989）では、CI #177 WASMが
+  独立CLIと同一のunsigned Resultを導出。ローカルR2で同一証拠の416,263 Bを25,703 Bに削減
+  （Brotli Presentation 24,272 B、Result参照1,431 B、93.8%減）。復元正本全bytes・署名・
+  receipt・Session結合を確認。ローカルcatalog adapterを用いた比較であり、新しい実ゲームrunの実R2保存量ではない。
+- 3署名委任を更新後、新構成用Manifest委任generation 12をBootstrap鍵で署名。
+  Runtime Config migration operation `52918414-a362-4938-af4b-6fbaf6d0512a` は
+  INSTALLED_AND_FRESHNESS_VERIFIED、epoch 59。statusもINSTALLED_READBACK_VERIFIED。
+  正規launch.jsonを新設定へ変更し、通常refresh --check はCHECKED_NO_PUBLICATION。
+  既存のAPP/Notary組み合わせを署名済みcompositionで維持。v2台帳は再初期化していない。
+- 新専用APP（91,883,584 B / SHA-256 `8d24e8eff5c795684c3fa69886091d2e666247d27176184b71094fcee69d00c5`）
+  はBootstrapと公開設定が従来と一致。CI Notary（23,272,104 B /
+  `5e80c9e6ce06000959ca57c89abde6242440214a30287681d27c5a9172574e61`）は既存v2公開export一致。
+  両現物を保護保管済み。Notary承認済み署名鍵はpinentry未解錠、notary/v0.1.2署名は未実施。
+  新APPのgzip POST送信・低メモリMPCの同時採用はこの署名と既存台帳のhandover検査後。
+- 新正規起動設定の専用4サービスTLS・隔離preflight成功、profile削除成功。
+  専用Supabase projectはACTIVE_HEALTHYだが、保存済みPATのManagement API HTTP 401で
+  Auth preflight失敗。Dashboardはサインイン画面。既存の保護ファイルへ有効な専用PATを更新後、
+  通常起動コマンドを実行し、機械可読のAPP readiness確認、READY→END、PAC復元、Auth削除を検査する。
+  今回の実APP、Overall: ready、新規実ゲーム通信、実R2保存量、実Archive OIDC認可は未観測。
+  ゲームSTARTは利用者が行う。Stage A/B/C、Production acceptanceは更新しない。
+- 計測・配備の実測は正規設定側の該当run diagnosticsへ保存。旧R2 objectは移行しない。
+  Archive HTTP参照取得には既存の正規OIDC policyとcapture固有grantを使う。
+  DOの全Result保持、入力staging、originがgzipを返すかは別課題。

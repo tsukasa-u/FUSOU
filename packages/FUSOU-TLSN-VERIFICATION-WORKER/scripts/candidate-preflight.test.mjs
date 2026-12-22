@@ -228,7 +228,7 @@ test("same-source candidate preflight verifies hosted job, artifact API digest, 
     name,
     status: "completed",
     conclusion: "success",
-    steps: name === "rust-tlsn-preflight" ? [
+    steps: name === "node-contract-tests" ? [
       { name: "Verify Worker WASM provenance", status: "completed", conclusion: "success" },
       { name: "Upload verified Worker WASM candidate", status: "completed", conclusion: "success" },
     ] : [],
@@ -278,6 +278,19 @@ test("same-source candidate preflight verifies hosted job, artifact API digest, 
   assert.equal(result.worker_predeploy.status, "WORKER_PREDEPLOY_READY");
   assert.equal(result.full_release.status, "BLOCKED");
   assert.equal(result.artifacts.app.status, "SEPARATE_CI_ARTIFACT_NOT_INDEPENDENTLY_CHECKED");
+
+  // The candidate workflow produces the WASM in the Node job. Steps with the
+  // same names in another job must not satisfy the producer gate.
+  const nodeJob = jobs.find((job) => job.name === "node-contract-tests");
+  const rustJob = jobs.find((job) => job.name === "rust-tlsn-preflight");
+  rustJob.steps = nodeJob.steps;
+  nodeJob.steps = [];
+  const wrongProducer = await inspectCandidatePreflight({
+    productRoot, productSha, token: "test-read-token", fetchImpl, dependencies,
+  });
+  assert.equal(wrongProducer.checks["hosted-ci"].status, "FAIL");
+  assert.match(wrongProducer.checks["hosted-ci"].diagnostic, /Verify Worker WASM provenance/u);
+  assert.equal(wrongProducer.worker_predeploy.status, "BLOCKED");
 });
 
 test("same-source candidate preflight rejects altered Worker artifact bytes", async () => {

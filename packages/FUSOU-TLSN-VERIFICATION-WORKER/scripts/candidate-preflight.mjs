@@ -374,9 +374,9 @@ async function hostedChecks({ productRoot, productSha, token, fetchImpl, depende
       throw new Error("Hosted CI job list is incomplete");
     }
     jobs = CANDIDATE_REQUIRED_JOBS.map((name) => successfulJob(jobsPayload.jobs, name));
-    const rustJob = jobs[CANDIDATE_REQUIRED_JOBS.indexOf("rust-tlsn-preflight")];
-    successfulStep(rustJob, "Verify Worker WASM provenance");
-    successfulStep(rustJob, "Upload verified Worker WASM candidate");
+    const workerWasmJob = jobs[CANDIDATE_REQUIRED_JOBS.indexOf("node-contract-tests")];
+    successfulStep(workerWasmJob, "Verify Worker WASM provenance");
+    successfulStep(workerWasmJob, "Upload verified Worker WASM candidate");
     hosted["hosted-ci"] = {
       status: "PASS",
       run_id: String(run.id),
