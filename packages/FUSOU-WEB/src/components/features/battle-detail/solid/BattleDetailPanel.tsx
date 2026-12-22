@@ -31,6 +31,7 @@ import {
   normalizeNullableNumber,
   normalizeEpochMs,
   extractTimestampFromUuidV7,
+  formatWeaponIconTypeName,
 } from "@/features/battles/helpers";
 import {
   getMstShipById,
@@ -197,6 +198,9 @@ function parseEquipmentInfos(
         }
       }
     }
+    if ((!name || name.startsWith("装備種別:")) && iconType !== null) {
+      name = formatWeaponIconTypeName(iconType);
+    }
     return [{
       name,
       level: toNullableNumber(row["level"]),
@@ -353,7 +357,7 @@ function resolveFriendlyForceShips(
           const iconType = Number((entry as Record<string, unknown>)["icon_type"] ?? 0);
           if (Number.isFinite(iconType) && iconType > 0) {
             return [{
-              name: `装備種別:${iconType}`,
+              name: formatWeaponIconTypeName(iconType),
               level: null,
               iconType,
               slotItemId: null,

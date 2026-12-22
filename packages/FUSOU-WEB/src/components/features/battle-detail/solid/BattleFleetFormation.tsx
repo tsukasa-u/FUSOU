@@ -121,7 +121,10 @@ function ShipStateBadges(props: { ship: ShipInfo }): JSX.Element | null {
   );
 }
 
-function CompactShipRow(props: { ship: ShipInfo }): JSX.Element {
+function CompactShipRow(props: {
+  ship: ShipInfo;
+  showUnknownPlaceholders?: boolean | undefined;
+}): JSX.Element {
   const hasStats = createMemo(
     () =>
       props.ship.karyoku !== null ||
@@ -131,6 +134,9 @@ function CompactShipRow(props: { ship: ShipInfo }): JSX.Element {
   );
   const hasHp = createMemo(
     () => props.ship.nowhp !== null || props.ship.maxhp !== null,
+  );
+  const hasEquipments = createMemo(
+    () => Array.isArray(props.ship.equipments) && props.ship.equipments.length > 0,
   );
 
   return (
@@ -163,18 +169,45 @@ function CompactShipRow(props: { ship: ShipInfo }): JSX.Element {
             >
               {props.ship.name}
             </span>
-            <Show when={props.ship.level !== null}>
+            <Show
+              when={props.ship.level !== null}
+              fallback={
+                <Show when={props.showUnknownPlaceholders}>
+                  <span
+                    class="font-mono tabular-nums text-[10px] shrink-0 text-base-content/35"
+                    title="カットイン未表示のためレベル不明"
+                  >
+                    Lv?
+                  </span>
+                </Show>
+              }
+            >
               <span class="font-mono tabular-nums text-[10px] shrink-0 text-base-content/55">
                 Lv{props.ship.level}
               </span>
             </Show>
           </div>
-          <Show when={hasStats()}>
+          <Show
+            when={hasStats()}
+            fallback={
+              <Show when={props.showUnknownPlaceholders}>
+                <div
+                  class="font-mono tabular-nums text-[10px] flex items-center gap-1.5 text-base-content/35"
+                  title="カットイン未表示のためステータス不明"
+                >
+                  <span>火?</span>
+                  <span>雷?</span>
+                  <span>対?</span>
+                  <span>装?</span>
+                </div>
+              </Show>
+            }
+          >
             <div class="font-mono tabular-nums text-[10px] flex items-center gap-1.5 text-base-content/55">
-              <span>火{props.ship.karyoku ?? "-"}</span>
-              <span>雷{props.ship.raisou ?? "-"}</span>
-              <span>対{props.ship.taiku ?? "-"}</span>
-              <span>装{props.ship.soukou ?? "-"}</span>
+              <span>火{props.ship.karyoku ?? "?"}</span>
+              <span>雷{props.ship.raisou ?? "?"}</span>
+              <span>対{props.ship.taiku ?? "?"}</span>
+              <span>装{props.ship.soukou ?? "?"}</span>
             </div>
           </Show>
         </div>
@@ -187,7 +220,24 @@ function CompactShipRow(props: { ship: ShipInfo }): JSX.Element {
         <ShipStateBadges ship={props.ship} />
       </div>
 
-      <Show when={Array.isArray(props.ship.equipments) && props.ship.equipments.length > 0}>
+      <Show
+        when={hasEquipments()}
+        fallback={
+          <Show when={props.showUnknownPlaceholders}>
+            <div
+              class="flex flex-wrap items-center gap-1 text-[11px]"
+              title="カットイン等による装備アイコン表示がないため装備は不明です"
+            >
+              <span class="inline-flex items-center gap-1 rounded border border-dashed border-base-300/90 bg-base-200/40 px-1.5 py-0.5 text-base-content/45">
+                <span class="inline-flex h-3.5 w-3.5 items-center justify-center rounded bg-base-300/70 text-[9px] text-base-content/45 shrink-0">
+                  ?
+                </span>
+                <span>装備不明（未観測）</span>
+              </span>
+            </div>
+          </Show>
+        }
+      >
         <div class="flex flex-wrap gap-1 text-[11px] text-base-content/75">
           <For each={props.ship.equipments}>
             {(eq) => (
@@ -195,6 +245,7 @@ function CompactShipRow(props: { ship: ShipInfo }): JSX.Element {
                 name={eq.name}
                 iconType={eq.iconType}
                 level={eq.level}
+                isTypeOnly={eq.slotItemId === null && eq.iconType !== null}
               />
             )}
           </For>
@@ -211,6 +262,7 @@ function FleetCard(props: {
   ships: ShipInfo[];
   loading?: boolean | undefined;
   emptyLabel: string;
+  showUnknownPlaceholders?: boolean | undefined;
 }): JSX.Element {
   return (
     <div class="fusou-card overflow-hidden min-w-0">
@@ -237,7 +289,12 @@ function FleetCard(props: {
       >
         <div class="px-3 py-0.5">
           <For each={props.ships}>
-            {(ship) => <CompactShipRow ship={ship} />}
+            {(ship) => (
+              <CompactShipRow
+                ship={ship}
+                showUnknownPlaceholders={props.showUnknownPlaceholders}
+              />
+            )}
           </For>
         </div>
       </Show>
@@ -403,6 +460,7 @@ export default function BattleFleetFormation(
               ships={props.enemyShips}
               loading={props.loading}
               emptyLabel={props.enemyEmptyLabel ?? "敵艦隊データなし"}
+              showUnknownPlaceholders
             />
             <Show when={hasSupport()}>
               <FleetCard
@@ -410,6 +468,7 @@ export default function BattleFleetFormation(
                 toneClass="text-warning"
                 ships={supportShips()}
                 emptyLabel="支援艦隊データなし"
+                showUnknownPlaceholders
               />
             </Show>
             <Show when={hasFriendlyForce()}>
@@ -418,6 +477,7 @@ export default function BattleFleetFormation(
                 toneClass="text-success"
                 ships={friendlyForceShips()}
                 emptyLabel="友軍艦隊データなし"
+                showUnknownPlaceholders
               />
             </Show>
             <Show when={hasAirBase() && !singleAirBaseSeparateStrip()}>
@@ -492,6 +552,7 @@ export default function BattleFleetFormation(
                   ships={props.enemyShips}
                   loading={props.loading}
                   emptyLabel={props.enemyEmptyLabel ?? "敵艦隊データなし"}
+                  showUnknownPlaceholders
                 />
               }
             >
@@ -502,6 +563,7 @@ export default function BattleFleetFormation(
                 ships={props.enemyShips.slice(0, 6)}
                 loading={props.loading}
                 emptyLabel="敵主力艦隊データなし"
+                showUnknownPlaceholders
               />
               <FleetCard
                 title="敵 随伴艦隊"
@@ -510,6 +572,7 @@ export default function BattleFleetFormation(
                 ships={props.enemyShips.slice(6)}
                 loading={props.loading}
                 emptyLabel="敵随伴艦隊データなし"
+                showUnknownPlaceholders
               />
             </Show>
           </div>
@@ -523,6 +586,7 @@ export default function BattleFleetFormation(
                   toneClass="text-warning"
                   ships={supportShips()}
                   emptyLabel="支援艦隊データなし"
+                  showUnknownPlaceholders
                 />
               </Show>
               <Show when={hasFriendlyForce()}>
@@ -531,6 +595,7 @@ export default function BattleFleetFormation(
                   toneClass="text-success"
                   ships={friendlyForceShips()}
                   emptyLabel="友軍艦隊データなし"
+                  showUnknownPlaceholders
                 />
               </Show>
               <Show when={!hasAuxShips() && hasAirBase()}>

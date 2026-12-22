@@ -187,9 +187,21 @@ export function EquipmentBadge(props: {
   name?: string;
   iconType?: number | null;
   level?: number | null;
+  isTypeOnly?: boolean;
 }): JSX.Element {
   return (
-    <span class="inline-flex items-center gap-1 rounded bg-base-100 px-1.5 py-0.5 ring-1 ring-base-300">
+    <span
+      class={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${
+        props.isTypeOnly
+          ? "border border-dashed border-base-300 bg-base-100/80 text-base-content/75"
+          : "bg-base-100 ring-1 ring-base-300"
+      }`}
+      title={
+        props.isTypeOnly
+          ? `${props.name ?? "装備不明"}（カットイン時の装備アイコンから推定した武器種）`
+          : undefined
+      }
+    >
       <WeaponIcon iconType={props.iconType ?? null} />
       <span>
         {props.name ?? "装備不明"}
@@ -586,7 +598,7 @@ export function ShipRows(props: {
     >
       <For each={props.ships}>
         {(ship) => {
-          const statText = `火${ship.karyoku ?? "-"} 雷${ship.raisou ?? "-"} 対${ship.taiku ?? "-"} 装${ship.soukou ?? "-"}`;
+          const statText = `火${ship.karyoku ?? "?"} 雷${ship.raisou ?? "?"} 対${ship.taiku ?? "?"} 装${ship.soukou ?? "?"}`;
           return (
             <div class="rounded-box bg-base-200 p-2">
               <div class="flex items-center gap-2 mb-1">
@@ -598,7 +610,7 @@ export function ShipRows(props: {
                 <div class="min-w-0">
                   <div class="text-sm font-semibold truncate">{ship.name}</div>
                   <div class="text-[11px] text-base-content/60">
-                    {ship.level ? `Lv${ship.level} / ` : ""}
+                    {ship.level ? `Lv${ship.level} / ` : "Lv? / "}
                     {statText}
                   </div>
                 </div>
@@ -614,7 +626,14 @@ export function ShipRows(props: {
                   when={
                     Array.isArray(ship.equipments) && ship.equipments.length > 0
                   }
-                  fallback={<span>装備なし</span>}
+                  fallback={
+                    <span class="inline-flex items-center gap-1 rounded border border-dashed border-base-300/90 bg-base-100/50 px-1.5 py-0.5 text-base-content/45">
+                      <span class="inline-flex h-3.5 w-3.5 items-center justify-center rounded bg-base-300/70 text-[9px] text-base-content/45 shrink-0">
+                        ?
+                      </span>
+                      <span>装備不明（未観測）</span>
+                    </span>
+                  }
                 >
                   <For each={ship.equipments}>
                     {(eq) => (
@@ -622,6 +641,7 @@ export function ShipRows(props: {
                         name={eq.name}
                         iconType={eq.iconType}
                         level={eq.level}
+                        isTypeOnly={eq.slotItemId === null && eq.iconType !== null}
                       />
                     )}
                   </For>

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   compareTableVersions,
   countValidHps,
+  formatWeaponIconTypeName,
   hpScoreForDeck,
   normalizeHpValue,
 } from "../helpers";
@@ -72,6 +73,24 @@ describe("battles helpers (0.6.0 schema compatibility)", () => {
       expect(compareTableVersions("0.5.9", "0.6.0")).toBeLessThan(0);
       expect(compareTableVersions("0.6.0", "0.6.0")).toBe(0);
       expect(compareTableVersions("0.6.1", "0.6.0")).toBeGreaterThan(0);
+    });
+  });
+
+  describe("formatWeaponIconTypeName", () => {
+    it("maps known weapon icon_type IDs to Japanese weapon type names", () => {
+      expect(formatWeaponIconTypeName(1)).toBe("小口径主砲");
+      expect(formatWeaponIconTypeName(5)).toBe("魚雷");
+      expect(formatWeaponIconTypeName(8)).toBe("艦上攻撃機");
+      expect(formatWeaponIconTypeName(11)).toBe("電探");
+      expect(formatWeaponIconTypeName(13)).toBe("徹甲弾");
+      expect(formatWeaponIconTypeName(16)).toBe("高角砲");
+      expect(formatWeaponIconTypeName(55)).toBe("阻塞気球");
+    });
+
+    it("falls back cleanly for unknown or missing icon_type values", () => {
+      expect(formatWeaponIconTypeName(999)).toBe("武器種#999");
+      expect(formatWeaponIconTypeName(null)).toBe("装備不明");
+      expect(formatWeaponIconTypeName(0)).toBe("装備不明");
     });
   });
 });

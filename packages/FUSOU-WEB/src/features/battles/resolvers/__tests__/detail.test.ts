@@ -452,8 +452,8 @@ describe("resolveBattleDetail", () => {
     expect(result?.payload.derived?.enemy_fleet?.[0]).toMatchObject({
       name: "駆逐イ級",
       equipments: [
-        { name: "装備種別:1", level: null, iconType: 1, slotItemId: null },
-        { name: "装備種別:5", level: null, iconType: 5, slotItemId: null },
+        { name: "小口径主砲", level: null, iconType: 1, slotItemId: null },
+        { name: "魚雷", level: null, iconType: 5, slotItemId: null },
       ],
     });
   });

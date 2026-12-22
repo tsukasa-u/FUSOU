@@ -26,7 +26,10 @@ import type {
   MstShipRecord,
   MstSlotItemRecord,
 } from "./types";
-import { battleRowIndexForSort } from "@/features/battles/helpers";
+import {
+  battleRowIndexForSort,
+  formatWeaponIconTypeName,
+} from "@/features/battles/helpers";
 import { bannerUrl } from "@/features/simulator/equip-calc";
 
 type EnemyEquipment = {
@@ -219,7 +222,7 @@ export function buildEnemyFleetResolver(
             const iconType = slot.icon_type ?? null;
             return {
               mstSlotitemId: null,
-              name: iconType !== null ? `装備種別:${iconType}` : "装備不明",
+              name: formatWeaponIconTypeName(iconType),
               iconType,
             };
           });

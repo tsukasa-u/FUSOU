@@ -1,5 +1,10 @@
 import { bannerUrl } from "@/features/simulator/equip-calc";
-import { countValidHps, normalizeHpValue, normalizeNullableNumber } from "@/features/battles/helpers";
+import {
+  countValidHps,
+  formatWeaponIconTypeName,
+  normalizeHpValue,
+  normalizeNullableNumber,
+} from "@/features/battles/helpers";
 import type { BattleDetailPayload, JsonRecord } from "../repository/types";
 import { battleRowIndexForSort, normalizeTimestamp } from "./indexes";
 
@@ -396,7 +401,7 @@ function indexedFleet(
         }
         const iconType = Number((slot as JsonRecord)["icon_type"] ?? 0) || null;
         return {
-          name: iconType ? `装備種別:${iconType}` : "",
+          name: iconType ? formatWeaponIconTypeName(iconType) : "",
           level: null,
           iconType,
           slotItemId: null,

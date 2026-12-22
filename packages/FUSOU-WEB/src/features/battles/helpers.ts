@@ -166,3 +166,77 @@ export function extractTimestampFromUuidV7(uuidStr: string): number | null {
   }
   return ts;
 }
+
+/**
+ * KanColle `mst_slotitem.type[3]` (weapon icon ID / `icon_type`) -> Japanese weapon type label.
+ * Shared between player/friendly equipment and enemy `CutinStatusBox` icon-only slots.
+ */
+export const WEAPON_ICON_TYPE_NAMES: Record<number, string> = {
+  1: "小口径主砲",
+  2: "中口径主砲",
+  3: "大口径主砲",
+  4: "副砲",
+  5: "魚雷",
+  6: "艦上戦闘機",
+  7: "艦上爆撃機",
+  8: "艦上攻撃機",
+  9: "艦上偵察機",
+  10: "水上機",
+  11: "電探",
+  12: "対空強化弾",
+  13: "徹甲弾",
+  14: "応急修理要員",
+  15: "対空機銃",
+  16: "高角砲",
+  17: "爆雷",
+  18: "ソナー",
+  19: "機関部強化",
+  20: "上陸用舟艇",
+  21: "オートジャイロ",
+  22: "対潜哨戒機",
+  23: "追加装甲",
+  24: "探照灯",
+  25: "簡易輸送部材",
+  26: "艦艇修理施設",
+  27: "照明弾",
+  28: "司令部施設",
+  29: "航空要員",
+  30: "高射装置",
+  31: "対地装備",
+  32: "水上艦要員",
+  33: "大型飛行艇",
+  34: "戦闘糧食",
+  35: "補給物資",
+  36: "特型内火艇",
+  37: "陸上攻撃機",
+  38: "局地戦闘機",
+  39: "噴式戦闘爆撃機",
+  40: "噴式戦闘爆撃機",
+  41: "輸送機材",
+  42: "潜水艦装備",
+  43: "水上戦闘機",
+  44: "陸軍戦闘機",
+  45: "夜間戦闘機",
+  46: "夜間攻撃機",
+  47: "陸上対潜哨戒機",
+  48: "陸上攻撃機",
+  49: "大型陸上機",
+  50: "夜間水上偵察機",
+  51: "夜間水上爆撃機",
+  52: "陸戦部隊",
+  54: "発煙装置",
+  55: "阻塞気球",
+  56: "噴式局地戦闘機",
+  57: "局地戦闘機",
+  58: "夜間艦上爆撃機",
+  59: "噴式戦闘爆撃機",
+  60: "噴式戦闘機",
+};
+
+export function formatWeaponIconTypeName(
+  iconType: number | null | undefined,
+): string {
+  const id = Number(iconType ?? Number.NaN);
+  if (!Number.isFinite(id) || id <= 0) return "装備不明";
+  return WEAPON_ICON_TYPE_NAMES[Math.trunc(id)] ?? `武器種#${Math.trunc(id)}`;
+}

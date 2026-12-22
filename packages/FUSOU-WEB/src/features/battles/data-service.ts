@@ -6,6 +6,7 @@ import type {
 } from "./types";
 import {
   battleRowIndexForSort,
+  formatWeaponIconTypeName,
   normalizeNullableNumber,
   toGroupIds,
   hpScoreForDeck,
@@ -962,7 +963,7 @@ export async function resolveEnemyFleet(
         }
         const iconType = Number(row["icon_type"] ?? 0) || null;
         return {
-          name: iconType ? `装備種別:${iconType}` : "装備",
+          name: formatWeaponIconTypeName(iconType),
           level: null,
           iconType,
           slotItemId: null,
