@@ -191,10 +191,10 @@ export function EquipmentBadge(props: {
 }): JSX.Element {
   return (
     <span
-      class={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 ${
+      class={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 leading-4 border ${
         props.isTypeOnly
-          ? "border border-dashed border-base-300 bg-base-100/80 text-base-content/75"
-          : "bg-base-100 ring-1 ring-base-300"
+          ? "border-dashed border-base-300 bg-base-100/80 text-base-content/75"
+          : "border-solid border-base-300 bg-base-100"
       }`}
       title={
         props.isTypeOnly
@@ -207,6 +207,24 @@ export function EquipmentBadge(props: {
         {props.name ?? "装備不明"}
         {props.level != null && props.level > 0 ? ` +${props.level}` : ""}
       </span>
+    </span>
+  );
+}
+
+export function UnknownEquipmentBadge(props: {
+  label?: string;
+  title?: string;
+}): JSX.Element {
+  return (
+    <span
+      class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 leading-4 border border-dashed border-base-300/90 bg-base-200/40 text-base-content/45"
+      title={
+        props.title ??
+        "カットイン等による装備アイコン表示がないため装備は不明です"
+      }
+    >
+      <WeaponIcon iconType={null} />
+      <span>{props.label ?? "装備不明（未観測）"}</span>
     </span>
   );
 }
@@ -626,14 +644,7 @@ export function ShipRows(props: {
                   when={
                     Array.isArray(ship.equipments) && ship.equipments.length > 0
                   }
-                  fallback={
-                    <span class="inline-flex items-center gap-1 rounded border border-dashed border-base-300/90 bg-base-100/50 px-1.5 py-0.5 text-base-content/45">
-                      <span class="inline-flex h-3.5 w-3.5 items-center justify-center rounded bg-base-300/70 text-[9px] text-base-content/45 shrink-0">
-                        ?
-                      </span>
-                      <span>装備不明（未観測）</span>
-                    </span>
-                  }
+                  fallback={<UnknownEquipmentBadge />}
                 >
                   <For each={ship.equipments}>
                     {(eq) => (

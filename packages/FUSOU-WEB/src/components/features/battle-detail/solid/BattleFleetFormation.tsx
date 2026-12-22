@@ -11,7 +11,12 @@ import type {
   MstSlotItemRecord,
   ShipInfo,
 } from "@/features/battles/types";
-import { EquipmentBadge, ShipBanner, slotItemMeta } from "./ui";
+import {
+  EquipmentBadge,
+  ShipBanner,
+  UnknownEquipmentBadge,
+  slotItemMeta,
+} from "./ui";
 
 export interface AirBaseFormation {
   baseNo: number | null;
@@ -224,16 +229,8 @@ function CompactShipRow(props: {
         when={hasEquipments()}
         fallback={
           <Show when={props.showUnknownPlaceholders}>
-            <div
-              class="flex flex-wrap items-center gap-1 text-[11px]"
-              title="カットイン等による装備アイコン表示がないため装備は不明です"
-            >
-              <span class="inline-flex items-center gap-1 rounded border border-dashed border-base-300/90 bg-base-200/40 px-1.5 py-0.5 text-base-content/45">
-                <span class="inline-flex h-3.5 w-3.5 items-center justify-center rounded bg-base-300/70 text-[9px] text-base-content/45 shrink-0">
-                  ?
-                </span>
-                <span>装備不明（未観測）</span>
-              </span>
+            <div class="flex flex-wrap items-center gap-1 text-[11px]">
+              <UnknownEquipmentBadge />
             </div>
           </Show>
         }
