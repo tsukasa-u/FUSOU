@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { assertRuntimeConfigReleaseScope } from "./first-testplay-refresh.mjs";
-import { assertReleaseEvidenceIdentity, assertTestplayReleaseComposition, selectTestplayRelease, signTestplayReleaseComposition, verifyConfiguredTestplayRelease, verifyTestplayReleaseComposition, withTestplayReleaseLock } from "./testplay-release-composition.mjs";
+import { assertReleaseEvidenceIdentity, assertTestplayReleaseComposition, selectTestplayRelease, signTestplayReleaseComposition, verifyConfiguredTestplayRelease, verifyTestplayReleaseComposition, withIdleTestplayRelease, withTestplayReleaseLock } from "./testplay-release-composition.mjs";
 
 test("cross-revision release approval binds the Worker and both executables", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "fusou-release-composition-"));
@@ -112,6 +112,7 @@ test("configured v1 release binds exact Worker record and selects both native bi
   await mkdir(join(root, ".runtime"), { mode: 0o700 });
   await privateJson(join(root, ".runtime", "active-run.json"), {});
   await assert.rejects(selectTestplayRelease(args, { pin, refresh }), /A testplay run exists/u);
+  await assert.rejects(withIdleTestplayRelease(launchPath, () => assert.fail("active run must block migration")), /A testplay run exists/u);
   await rm(join(root, ".runtime", "active-run.json"));
   await assert.rejects(selectTestplayRelease({ ...args, appBinary: notaryBinary }, { pin, refresh }), /selected app executable/u);
   assert.deepEqual(await readFile(launchPath), original);

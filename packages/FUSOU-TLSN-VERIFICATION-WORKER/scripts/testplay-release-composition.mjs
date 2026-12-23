@@ -185,6 +185,21 @@ export async function withTestplayReleaseLock(launchPath, operation) {
   }
 }
 
+async function assertTestplayReleaseIdle(launchPath) {
+  const active = await lstat(resolve(dirname(launchPath), ".runtime", "active-run.json")).catch((error) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (active) throw new Error("A testplay run exists; finish and clean it before selecting or migrating a release");
+}
+
+export async function withIdleTestplayRelease(launchPath, operation) {
+  return withTestplayReleaseLock(launchPath, async () => {
+    await assertTestplayReleaseIdle(launchPath);
+    return operation();
+  });
+}
+
 export function assertTestplayReleaseComposition(releaseContext, proof, pin = authority) {
   if (!["operator-wrangler-v1", "operator-wrangler-v2"].includes(releaseContext?.deployment_method)) return;
   const checked = verified.get(proof);
@@ -209,16 +224,7 @@ export async function selectTestplayRelease({
   runtimeConfigPath = resolve(runtimeConfigPath);
   appBinary = resolve(appBinary);
   notaryBinary = resolve(notaryBinary);
-  const runPath = resolve(dirname(launchPath), ".runtime", "active-run.json");
-  const assertIdle = async () => {
-    const active = await lstat(runPath).catch((error) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
-    if (active) throw new Error("A testplay run exists; finish and clean it before selecting a release");
-  };
-  return withTestplayReleaseLock(launchPath, async () => {
-    await assertIdle();
+  return withIdleTestplayRelease(launchPath, async () => {
     const oldRaw = await readPrivateFile(launchPath);
     const old = JSON.parse(oldRaw);
     const configRaw = await readPrivateFile(runtimeConfigPath);
@@ -266,7 +272,7 @@ export async function selectTestplayRelease({
         throw new Error("Release selection Worker and signing preflight did not pass");
       }
       await verifyConfiguredTestplayRelease({ launchPath: temporary, runtimeConfigPath }, pin);
-      await assertIdle();
+      await assertTestplayReleaseIdle(launchPath);
       if (!(await readPrivateFile(launchPath)).equals(oldRaw) ||
           !(await readPrivateFile(runtimeConfigPath)).equals(configRaw)) {
         throw new Error("Launch selection or Runtime Config changed during verification");

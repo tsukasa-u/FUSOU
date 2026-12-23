@@ -38,7 +38,7 @@ import {
   migrationPreflightInputs,
 } from "./first-testplay-migration-context.mjs";
 import { checkNotaryOperationalPreflight } from "./notary-operational-preflight.mjs";
-import { assertTestplayReleaseComposition, verifyConfiguredTestplayRelease, verifyTestplayReleaseComposition } from "./testplay-release-composition.mjs";
+import { assertTestplayReleaseComposition, verifyConfiguredTestplayRelease, verifyTestplayReleaseComposition, withIdleTestplayRelease } from "./testplay-release-composition.mjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const verificationOrigin = "https://tlsn-verify.fusou.dev/";
@@ -1554,31 +1554,41 @@ export async function refreshRuntimeConfig(configPath, mode, options = {}) {
     (context ? createNotaryPreflightVerifier(context) : undefined);
   let verifyWorkerReference = options.verifyWorkerReference;
   const launchPath = context?.launchPath ?? options.launchPath;
-  // Check before any signing, publishing or retry of a saved operation, and
-  // also when an operator requests a check of the actual selected release.
-  if (["--prepare", "--apply", "--resume"].includes(mode) || (mode === "--check" && launchPath)) {
-    await verifyConfiguredTestplayRelease({ launchPath, runtimeConfigPath: resolve(configPath) });
-  }
-  if ((context || mode === "--resume") && !verifyWorkerReference) {
-    const config = await json(configPath);
-    const fromConfig = (field) => resolve(dirname(configPath), config[field]);
-    const cloudflare = await json(fromConfig("cloudflareConfig"));
-    verifyWorkerReference = await createWorkerReferenceVerifier(configPath, cloudflare, {
-      accountId: cloudflare.account_id,
-      capabilityPath: fromConfig("releaseCapability"),
-    }, launchPath);
-  }
-  return refreshRuntimeConfigCore(configPath, mode, {
-    ...options,
-    verifyCandidate,
-    verifyWorkerReference,
-    launchPath,
-  }, productionDependencies);
+  const execute = async () => {
+    // Check before any signing, publishing or retry of a saved operation, and
+    // also when an operator requests a check of the actual selected release.
+    if (["--prepare", "--apply", "--resume"].includes(mode) || (mode === "--check" && launchPath)) {
+      await verifyConfiguredTestplayRelease({ launchPath, runtimeConfigPath: resolve(configPath) });
+    }
+    if ((context || mode === "--resume") && !verifyWorkerReference) {
+      const config = await json(configPath);
+      const fromConfig = (field) => resolve(dirname(configPath), config[field]);
+      const cloudflare = await json(fromConfig("cloudflareConfig"));
+      verifyWorkerReference = await createWorkerReferenceVerifier(configPath, cloudflare, {
+        accountId: cloudflare.account_id,
+        capabilityPath: fromConfig("releaseCapability"),
+      }, launchPath);
+    }
+    return refreshRuntimeConfigCore(configPath, mode, {
+      ...options,
+      verifyCandidate,
+      verifyWorkerReference,
+      launchPath,
+    }, productionDependencies);
+  };
+  // The normal launcher owns an active run and supplies its verified Notary
+  // callback. An operator-driven mutation (including migration/resume) must
+  // instead reserve the idle selection against profile creation.
+  return context && requiresSelection ? withIdleTestplayRelease(launchPath, execute) : execute();
 }
 
 export async function createFirstTestplayMigrationApproval(configPath, options) {
-  await verifyConfiguredTestplayRelease({ launchPath: options?.context?.launchPath, runtimeConfigPath: resolve(configPath) });
-  return createMigrationApprovalCore(configPath, options);
+  const launchPath = options?.context?.launchPath;
+  if (!launchPath) throw new Error("A signed testplay release requires --launch-config");
+  return withIdleTestplayRelease(launchPath, async () => {
+    await verifyConfiguredTestplayRelease({ launchPath, runtimeConfigPath: resolve(configPath) });
+    return createMigrationApprovalCore(configPath, options);
+  });
 }
 
 export async function createMigrationApprovalForTest(configPath, options) {

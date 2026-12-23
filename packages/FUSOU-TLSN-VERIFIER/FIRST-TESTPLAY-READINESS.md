@@ -10181,3 +10181,12 @@ inventoryを修正し、ソース・統合回帰38/38を確認した。歴史的
   保護されたcandidate directoryに保存した。新APP・Notaryの実digestは照合済みだが、
   notary/v0.1.2は未署名、承認済みGPG鍵の解錠待ち。署名完了後に新しいCompositionを作成し一括選択する。
   現在の署名済み組み合わせは新Worker＋旧APP/Notary。APP起動とゲーム通信は未実施。
+
+- Workerとnative成果物の同時移行用に `tlsn:runtime-config:select --prepare` を追加。
+  候補launchは署名検証後のみ生成、正規launchは変更しない。通常起動では候補ファイルを受け付けない。
+  実際の現行組み合わせで候補生成を確認。移行承認・直接公開・再開もprofile生成と排他。
+  現行設定の実Runtime Config --prepareはSIGNED_NO_PUBLICATION、Notaryオフライン検査成功。
+  新nativeを旧Compositionで一括選択する実負例も拒否し、launch.json全bytes一致を確認した。
+- 専用SupabaseのAuth事前検査・署名委任・隔離preflightとprofile削除成功。
+  新Notaryの署名は実際のpinentryを起動したがBad passphraseで失敗し、タグなし。
+  保護された候補ディレクトリにCI ZIPとnative-selection-candidate.jsonを保持。新nativeの採用は保留。

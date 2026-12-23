@@ -95,7 +95,7 @@ corepack pnpm tlsn:runtime-config:select \
   "$launch_config" "$candidate_config" "$approved_app_binary" "$approved_notary_binary"
 ```
 
-切替は既存台帳と状態ディレクトリを維持し、終了していない試験runがあれば拒否します。新しい選択内容を同じディレクトリの一時ファイルで検査し、設置済みRuntime ConfigとWorkerの事前検査が通った後に `launch.json` を原子的に置換します。旧設定は同じディレクトリの所有者専用バックアップに残します。プロファイル生成と切替の排他はLinux flockで行います。
+切替は既存台帳と状態ディレクトリを維持し、終了していない試験runがあれば拒否します。新しい選択内容を同じディレクトリの一時ファイルで検査し、設置済みRuntime ConfigとWorkerの事前検査が通った後に `launch.json` を原子的に置換します。旧設定は同じディレクトリの所有者専用バックアップに残します。プロファイル生成と切替の排他はLinux flockで行います。運用者が直接行う署名承認・移行・再開も同じ排他を取得し、実行中の試験runがあれば拒否します。
 
 ## 3. 専用環境で次epochを準備して適用する
 
