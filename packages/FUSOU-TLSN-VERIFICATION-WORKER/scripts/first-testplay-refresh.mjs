@@ -38,7 +38,7 @@ import {
   migrationPreflightInputs,
 } from "./first-testplay-migration-context.mjs";
 import { checkNotaryOperationalPreflight } from "./notary-operational-preflight.mjs";
-import { assertTestplayReleaseComposition, verifyTestplayReleaseComposition } from "./testplay-release-composition.mjs";
+import { assertTestplayReleaseComposition, verifyConfiguredTestplayRelease, verifyTestplayReleaseComposition } from "./testplay-release-composition.mjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const verificationOrigin = "https://tlsn-verify.fusou.dev/";
@@ -551,6 +551,20 @@ async function loadProductionWorkerReferenceInputs({ cfg, fromConfig, cloudflare
   };
 }
 
+// Read-only, exact active deployment check before creating trial Auth. This
+// intentionally does not depend on the current Coordinator operation state.
+export async function checkConfiguredTestplayDeployment(configPath, launchPath) {
+  const proof = await verifyConfiguredTestplayRelease({ launchPath, runtimeConfigPath: configPath });
+  const cfg = await json(configPath);
+  const fromConfig = (field) => resolve(dirname(configPath), cfg[field]);
+  const cloudflare = await json(fromConfig("cloudflareConfig"));
+  const referenceInputs = await loadProductionWorkerReferenceInputs({
+    cfg, fromConfig, cloudflare, transport: { accountId: cloudflare.account_id }, launchPath,
+  });
+  const { approvedRelease } = await observeApprovedAppWorker(referenceInputs);
+  assertTestplayReleaseComposition(approvedRelease.context, proof);
+}
+
 async function buildProductionCandidate({
   cfg, fromConfig, cloudflare, transport, trustedSigner, current, predecessor,
   nextEpoch, now, mode, launchPath,
@@ -564,7 +578,7 @@ async function buildProductionCandidate({
   });
   const { approvedRelease: approved, reference, crossRevisionProof } = await observeApprovedAppWorker(referenceInputs);
   const proof = mode !== "--check" && mode !== "--preview" &&
-    approved.context.deployment_method === "operator-wrangler-v2"
+    ["operator-wrangler-v1", "operator-wrangler-v2"].includes(approved.context.deployment_method)
     ? await referenceInputs.verifyReleaseComposition?.()
     : undefined;
   assertRuntimeConfigReleaseScope(mode, approved.context, proof);
@@ -1281,8 +1295,8 @@ async function refreshRuntimeConfigCore(configPath, mode, {
     nowMs: now,
     maxClockSkewSeconds: 30,
   });
-  if (mode !== "--check" && candidate.releaseContext?.deployment_method === "operator-wrangler-v2" && !verifyCandidate) {
-    throw new Error("Cross-revision Manifest signing requires Notary operational preflight");
+  if (mode !== "--check" && ["operator-wrangler-v1", "operator-wrangler-v2"].includes(candidate.releaseContext?.deployment_method) && !verifyCandidate) {
+    throw new Error("Operator Manifest signing requires Notary operational preflight");
   }
   if (nextApprovedConfigurationSha256 !== cfg.approvedConfigurationSha256) {
     throw new Error("Candidate differs from the configured approved configuration");
@@ -1519,8 +1533,12 @@ async function createWorkerReferenceVerifier(configPath, cloudflare, transport, 
 }
 
 export async function refreshRuntimeConfig(configPath, mode, options = {}) {
+  const requiresSelection = ["--prepare", "--apply", "--resume"].includes(mode);
+  if (requiresSelection && !options.launchPath && !options.migrationContext?.launchPath) {
+    throw new Error("A signed testplay release requires --launch-config");
+  }
   const context = options.migrationContext ??
-    (options.migrationApprovalPath
+    (options.migrationApprovalPath || (requiresSelection && !options.verifyCandidate)
       ? await loadFirstTestplayMigrationContext({
         launchPath: options.launchPath,
         candidateRuntimeConfigPath: configPath,
@@ -1536,6 +1554,11 @@ export async function refreshRuntimeConfig(configPath, mode, options = {}) {
     (context ? createNotaryPreflightVerifier(context) : undefined);
   let verifyWorkerReference = options.verifyWorkerReference;
   const launchPath = context?.launchPath ?? options.launchPath;
+  // Check before any signing, publishing or retry of a saved operation, and
+  // also when an operator requests a check of the actual selected release.
+  if (["--prepare", "--apply", "--resume"].includes(mode) || (mode === "--check" && launchPath)) {
+    await verifyConfiguredTestplayRelease({ launchPath, runtimeConfigPath: resolve(configPath) });
+  }
   if ((context || mode === "--resume") && !verifyWorkerReference) {
     const config = await json(configPath);
     const fromConfig = (field) => resolve(dirname(configPath), config[field]);
@@ -1554,6 +1577,7 @@ export async function refreshRuntimeConfig(configPath, mode, options = {}) {
 }
 
 export async function createFirstTestplayMigrationApproval(configPath, options) {
+  await verifyConfiguredTestplayRelease({ launchPath: options?.context?.launchPath, runtimeConfigPath: resolve(configPath) });
   return createMigrationApprovalCore(configPath, options);
 }
 

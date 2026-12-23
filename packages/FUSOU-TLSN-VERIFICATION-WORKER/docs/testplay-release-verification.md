@@ -21,7 +21,7 @@ corepack pnpm --dir packages/FUSOU-TLSN-RUNTIME-CONFIG-FRESHNESS-COORDINATOR tes
 - APPとNotaryは各source SHA、実行ファイルのSHA-256、試験・配布の証跡を個別に照合します。既存成果物を再利用する場合は同じbytesを指定し、その組み合わせでAPP BootstrapとNotaryの登録・公開設定が適合することを検査します。実機側の保管先はGit除外の正規 `launch.json` で参照します。
 - 専用環境に設定を反映する前に、ドメイン、account、Queue、DO、R2、公開Verification Manifest、現在のWorker versionと戻し先を照合します。配備後のWorker参照はCloudflareの管理APIで稼働版を確認して取得します。 `--preview` もこの稼働版の読戻しを行うため、配備前のdry-runと役割が異なります。
 
-Worker専用の `operator-wrangler-v2` 記録を使用する場合は、別経路で確認したAPP・Notaryの証跡と配備記録を承認鍵で束ねます。次の形のレビュー済みJSONを所有者専用ファイルに作ります。各 `evidence_sha256` は、承認者が照合した正本の証跡ファイルのSHA-256です。合成テストでは一時鍵を生成し、実機で承認された証跡を代用しません。
+通常の `operator-wrangler-v1` とWorker専用の `operator-wrangler-v2` のどちらでも、照合済みAPP・Notaryの証跡と配備記録を承認鍵で束ねます。次の形のレビュー済みJSONを所有者専用ファイルに作ります。各 `evidence_sha256` は、承認者が照合した正本の証跡ファイルのSHA-256です。合成テストでは一時鍵を生成し、実機で承認された証跡を代用しません。
 
 ```json
 {
@@ -80,6 +80,21 @@ MPCを採用したリリースで実サイズ、両processの200 MB制限、10�
 独立検証する。Archive HTTPには既存のOIDC policyとcaptureごとのgrant登録が必要である。独立検証では取得時の
 信頼資料を保持し、将来の鍵やscope変更時も保存済みrecordを復元できることを確認する。
 
+### 署名済みの組み合わせを一括選択する
+
+通常起動は試験Authを作る前に、署名済みComposition、選択中のAPP・Notaryの実ファイル、固定したWorker operator recordと現行配備を照合します。署名が欠落したり、構成・ハッシュ・稼働版が一致しなければ停止します。更新の承認・署名・公開・再開も同じ組み合わせを検証します。読取り専用のstatus/previewは診断に使用できます。
+
+候補Notaryの署名済みタグとCI成果物、APPの公開設定と実成果物を確認し、上の署名手順で候補ConfigにCompositionを登録します。署名要求のsourceとdigestが証跡内の記録と一致し、Notaryタグの検証記録があることを署名コマンドが検査します。秘密鍵のpinentryによる解錠は署名者が行います。
+
+新しいRuntime Configの設置確認後、次のコマンドを使用して採用する3項目を一度に切り替えます。既存設定の個別のパスやハッシュを手入力して変更する必要はありません。
+
+```sh
+corepack pnpm tlsn:runtime-config:select \
+  "$launch_config" "$candidate_config" "$approved_app_binary" "$approved_notary_binary"
+```
+
+切替は既存台帳と状態ディレクトリを維持し、終了していない試験runがあれば拒否します。新しい選択内容を同じディレクトリの一時ファイルで検査し、設置済みRuntime ConfigとWorkerの事前検査が通った後に `launch.json` を原子的に置換します。旧設定は同じディレクトリの所有者専用バックアップに残します。プロファイル生成と切替の排他はLinux flockで行います。
+
 ## 3. 専用環境で次epochを準備して適用する
 
 [クラウド設定手順](first-testplay-cloud-setup.md)に沿って専用環境と正規設定を用意します。候補Runtime Configは、現行版と同じ承認済みBootstrap起点とCoordinator状態ディレクトリを参照します。まず `--preview` を使って署名や公開を伴わずに次epochの構成digestを取得し、候補設定の `approvedConfigurationSha256` に記録します。
@@ -102,7 +117,7 @@ corepack pnpm tlsn:runtime-config:migration --status \
   --launch-config "$launch_config" --runtime-config "$candidate_config"
 ```
 
-設置とFreshnessを確認し、正規の `launch.json` が採用した候補設定を参照するよう切り替えます。結果が不明なときは同じ設定で `--status`、必要に応じて同じoperationの `--resume` を実行します。Worker側の版を戻す場合も、設置済みManifestの状態を読み戻し、戻し先の稼働版を指す新しい署名済み移行と次epochで整合させます。
+設置とFreshnessを確認し、上の `tlsn:runtime-config:select` で正規の `launch.json` を切り替えます。結果が不明なときは同じ設定で `--status`、必要に応じて同じoperationの `--resume` を実行します。Worker側の版を戻す場合も、設置済みManifestの状態を読み戻し、戻し先の稼働版を指す新しい署名済み移行と次epochで整合させます。
 
 ## 4. 実機でテストプレイを確認する
 

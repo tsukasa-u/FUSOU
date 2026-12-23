@@ -26,6 +26,7 @@
     "tlsn:release:test": "node scripts/test-tlsn-release.mjs",
     "tlsn:runtime-config:renew-delegations": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-delegation-renewal.mjs --ensure",
     "tlsn:runtime-config:composition": "node packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/testplay-release-composition.mjs",
+    "tlsn:runtime-config:select": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-release-select.mjs",
     "tlsn:testplay:candidate-preflight": "node --experimental-strip-types packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/candidate-preflight.mjs",
     "tlsn:testplay:desktop": "bash packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-desktop.sh",
     "tlsn:testplay:test-readiness": "/usr/bin/dbus-run-session -- xvfb-run -a env GTK_MODULES=gail:atk-bridge /usr/bin/python3 packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-readiness.test.py",

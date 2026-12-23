@@ -10162,3 +10162,22 @@ inventoryを修正し、ソース・統合回帰38/38を確認した。歴史的
 - 計測・配備の実測は正規設定側の該当run diagnosticsへ保存。旧R2 objectは移行しない。
   Archive HTTP参照取得には既存の正規OIDC policyとcapture固有grantを使う。
   DOの全Result保持、入力staging、originがgzipを返すかは別課題。
+
+## 通常起動・リリース切替の署名照合 — 2026-12-23 JST
+
+- `operator-wrangler-v1` とv2の両方で、通常起動は試験Auth作成前に署名済みComposition、
+  APP・Notaryの実SHA-256、Worker operator recordのsource・WASM・digest、実Worker稼働版を照合する。
+  Runtime Configの準備・公開・再開と移行承認の本番入口も同じ検査を実施する。
+  署名要求は証跡のdigestと証跡内部のsource・artifact digest、Notaryの署名済みタグ確認を照合してから署名する。
+- `pnpm tlsn:runtime-config:select LAUNCH_CONFIG RUNTIME_CONFIG APP_BINARY NOTARY_BINARY` を追加。
+  設置済みの構成digest、通常更新事前検査、実行ファイルと署名済み組み合わせを検証してから、
+  3つの選択を単一の原子的launch.json置換で反映する。Linux flock・active-runでprofile生成/起動中の選択を拒否する。
+  旧設定は所有者専用バックアップに残す。
+- ローカルrelease selector 304/304。実配備Workerと現行組み合わせを新しい事前検査で照合し、
+  Runtime Config --check成功。通常のpnpm選択コマンドでepoch 59と既存APP/Notaryを実読戻しした。
+  初回のCLI循環importによる未完了を修正し、再実行成功。中断した一時ファイルは現行設定との全bytes一致後に除去した。
+- 新Notary CI #177 ZIP 6,800,091 B、SHA-256
+  `d9aeeeaef49c5cf296b292372b9614dbceee2c5822afe962279ee0e32976b666` を再取得・照合し、
+  保護されたcandidate directoryに保存した。新APP・Notaryの実digestは照合済みだが、
+  notary/v0.1.2は未署名、承認済みGPG鍵の解錠待ち。署名完了後に新しいCompositionを作成し一括選択する。
+  現在の署名済み組み合わせは新Worker＋旧APP/Notary。APP起動とゲーム通信は未実施。

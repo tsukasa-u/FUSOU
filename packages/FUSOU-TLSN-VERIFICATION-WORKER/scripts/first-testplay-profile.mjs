@@ -10,6 +10,7 @@ import { parse, stringify } from "smol-toml";
 import { parseOriginInventory, parseTargetApproval } from "../src/origin-trust-contract.mjs";
 import { verifyPersistedTestplayEvidence } from "./first-testplay-evidence.mjs";
 import { canonicalJson } from "./production-trust-contract.mjs";
+import { withTestplayReleaseLock } from "./testplay-release-composition.mjs";
 
 const SCRIPT_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const REPOSITORY_ROOT = resolve(SCRIPT_DIRECTORY, "../../..");
@@ -498,6 +499,10 @@ async function readRunRecord(launchPath, { optional = false } = {}) {
 }
 
 export async function createTestplayRunProfile(launchConfigPath) {
+  return withTestplayReleaseLock(resolve(launchConfigPath), () => createTestplayRunProfileLocked(launchConfigPath));
+}
+
+async function createTestplayRunProfileLocked(launchConfigPath) {
   const { launchPath, config, launchConfigSha256 } = await readLaunchConfig(launchConfigPath);
   const state = statePaths(launchPath);
   const current = await readRunRecord(launchPath, { optional: true });

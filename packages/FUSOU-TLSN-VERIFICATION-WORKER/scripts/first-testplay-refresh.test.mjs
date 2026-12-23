@@ -46,16 +46,16 @@ const b64 = (bytes) => Buffer.from(bytes).toString("base64url");
 const privateWrite = (path, value) =>
   writeFile(path, value, { mode: 0o600, flag: "wx" });
 
-test("Worker-only cross-revision evidence is read-only for Runtime Config", () => {
-  const workerOnly = { deployment_method: "operator-wrangler-v2" };
-  assert.doesNotThrow(() => assertRuntimeConfigReleaseScope("--check", workerOnly));
-  assert.throws(() => assertRuntimeConfigReleaseScope("--prepare", workerOnly),
-    /Worker-only cross-revision evidence requires a matching signed/u);
-  assert.throws(() => assertRuntimeConfigReleaseScope("--apply", workerOnly),
-    /Worker-only cross-revision evidence requires a matching signed/u);
-  assert.doesNotThrow(() => assertRuntimeConfigReleaseScope("--prepare", {
-    deployment_method: "operator-wrangler-v1",
-  }));
+test("both operator release methods require a signed composition before mutation", () => {
+  for (const deployment_method of ["operator-wrangler-v1", "operator-wrangler-v2"]) {
+    const context = { deployment_method };
+    for (const mode of ["--check", "--preview"]) {
+      assert.doesNotThrow(() => assertRuntimeConfigReleaseScope(mode, context));
+    }
+    for (const mode of ["--approve", "--prepare", "--apply", "--resume"]) {
+      assert.throws(() => assertRuntimeConfigReleaseScope(mode, context), /matching signed/u);
+    }
+  }
 });
 
 async function migrationFixture({ now = () => Date.now(), changedCandidate, candidateOptions = {} } = {}) {

@@ -792,6 +792,22 @@ test("one-command testplay checks signing authority before Auth and releases the
   assert.ok(cleaned);
 });
 
+test("one-command testplay rejects a missing release composition before trial Auth", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-missing-composition-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const launchPath = join(root, "launch.json");
+  await writeFile(launchPath, JSON.stringify({ schemaVersion: 1, runtimeConfig: "runtime.json" }), { mode: 0o600 });
+  await writeFile(join(root, "runtime.json"), "{}", { mode: 0o600 });
+  let cleaned = false;
+  await assert.rejects(launchTestplayOneCommand(launchPath, {
+    async prepareIsolation() { return {}; },
+    assertHostPrerequisites() {},
+    async cleanupIsolation() { cleaned = true; },
+    async runAuthAction() { assert.fail("Unsigned release must not use trial Auth"); },
+  }), /requires a signed release composition/u);
+  assert.ok(cleaned);
+});
+
 test("one-command testplay removes an unused profile when management preflight fails", async () => {
   const actions = [];
   await assert.rejects(

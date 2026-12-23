@@ -22,7 +22,7 @@ import {
 import {
   createTestplayDiagnostics, projectBrowserHttpsDenied, projectGameTunnelDiagnostic, summarizeTestplayOriginJournal,
 } from "./first-testplay-diagnostics.mjs";
-import { refreshRuntimeConfig } from "./first-testplay-refresh.mjs";
+import { checkConfiguredTestplayDeployment, refreshRuntimeConfig } from "./first-testplay-refresh.mjs";
 import { ensureFirstTestplaySigningDelegations } from "./first-testplay-delegation-renewal.mjs";
 import { checkNotaryOperationalPreflight } from "./notary-operational-preflight.mjs";
 import {
@@ -1476,6 +1476,8 @@ export async function launchTestplayOneCommand(configPath, testDependencies = {}
       const config = await readJson(path, "testplay launch configuration", { privateFile: true });
       const operatorConfig = resolve(dirname(path), pathInput(config.runtimeConfig, "Runtime Config refresh"));
       try {
+        await checkConfiguredTestplayDeployment(operatorConfig, path);
+        console.log(JSON.stringify({ event: "testplay_release_composition_verified" }));
         const result = await ensureFirstTestplaySigningDelegations(operatorConfig);
         console.log(JSON.stringify({ event: "testplay_signing_delegations_verified", ...result }));
       } catch (error) {

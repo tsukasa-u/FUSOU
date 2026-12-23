@@ -134,11 +134,11 @@ Gatewayは公開前に、非公開Service BindingでManifest・snapshot・5資�
 
 #### プレイ直前にpnpmで更新する
 
-ルートで `pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --apply` を実行します。`OPERATOR_CONFIG` は、ローカルのテストプレイ運用設定 `config.json` へのパスです。設定には専用Workerの配備記録と承認digest、独立したBootstrapピン、既存の署名委任、公開資料、運用者が保管する鍵と管理capabilityのファイルパス、更新状態を保存するディレクトリを指定します。現在の設定を初めて準備するときは、公開HTTPSと署名を確認した登録済みReleaseのepoch、Manifest digest、operation IDを `state/current.json` に記録します。コマンドは接続先のゲーム設定を読みません。
+ルートで `pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --launch-config "$LAUNCH_CONFIG" --apply` を実行します。`LAUNCH_CONFIG` は正規の `launch.json` への絶対パスです。署名済みRelease Compositionを起動対象の実ファイルと照合します。`OPERATOR_CONFIG` は、ローカルのテストプレイ運用設定 `config.json` へのパスです。設定には専用Workerの配備記録と承認digest、独立したBootstrapピン、既存の署名委任、公開資料、運用者が保管する鍵と管理capabilityのファイルパス、更新状態を保存するディレクトリを指定します。現在の設定を初めて準備するときは、公開HTTPSと署名を確認した登録済みReleaseのepoch、Manifest digest、operation IDを `state/current.json` に記録します。コマンドは接続先のゲーム設定を読みません。
 
 ```sh
-pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --check
-pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --apply
+pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --launch-config "$LAUNCH_CONFIG" --check
+pnpm tlsn:runtime-config:refresh "$OPERATOR_CONFIG" --launch-config "$LAUNCH_CONFIG" --apply
 ```
 
 `--check` は公開Manifestの既存digestと専用Workerの現行配備、有効な署名委任を照合します。モード省略時も同じです。`--prepare` は公開せずにローカル署名まで確認します。`--apply` は状態を記録してから後続Manifestを一度登録し、同じIDの照会、公開Manifestの照合、署名付きFreshness確認まで行います。`workerReferenceUntil` はUTCで出ます。委任の期限が切れた場合は承認済みの委任を更新する必要があります。Bootstrapルートの秘密鍵を日常の更新コマンドには渡しません。
