@@ -86,6 +86,8 @@ MPCを採用したリリースで実サイズ、両processの200 MB制限、10�
 
 候補Notaryの署名済みタグとCI成果物、APPの公開設定と実成果物を確認し、上の署名手順で候補ConfigにCompositionを登録します。署名要求のsourceとdigestが証跡内の記録と一致し、Notaryタグの検証記録があることを署名コマンドが検査します。秘密鍵のpinentryによる解錠は署名者が行います。
 
+Workerとnative成果物を同時に更新する場合、設置前に同じコマンドへ `--prepare` を付けます。署名・現物照合済みの候補launchファイルを生成し、正規launch.jsonは変更しません。生成結果の `candidateLaunchPath` を次節の移行コマンドの `--launch-config` に、候補Runtime Configを `--runtime-config` に指定します。この候補ファイルは通常の試験起動には使用できません。
+
 新しいRuntime Configの設置確認後、次のコマンドを使用して採用する3項目を一度に切り替えます。既存設定の個別のパスやハッシュを手入力して変更する必要はありません。
 
 ```sh
@@ -117,7 +119,7 @@ corepack pnpm tlsn:runtime-config:migration --status \
   --launch-config "$launch_config" --runtime-config "$candidate_config"
 ```
 
-設置とFreshnessを確認し、上の `tlsn:runtime-config:select` で正規の `launch.json` を切り替えます。結果が不明なときは同じ設定で `--status`、必要に応じて同じoperationの `--resume` を実行します。Worker側の版を戻す場合も、設置済みManifestの状態を読み戻し、戻し先の稼働版を指す新しい署名済み移行と次epochで整合させます。
+設置とFreshnessを確認し、上の `tlsn:runtime-config:select` で正規の `launch.json` を切り替えます。移行時に作った候補launchではなく、正規launch.jsonを選択コマンドの第1引数に指定します。結果が不明なときは同じ設定で `--status`、必要に応じて同じoperationの `--resume` を実行します。Worker側の版を戻す場合も、設置済みManifestの状態を読み戻し、戻し先の稼働版を指す新しい署名済み移行と次epochで整合させます。
 
 ## 4. 実機でテストプレイを確認する
 

@@ -202,9 +202,9 @@ export function assertTestplayReleaseComposition(releaseContext, proof, pin = au
 // candidate in the same directory, validate its signed identity and the
 // installed Runtime Config, then replace the pointer in one atomic rename.
 export async function selectTestplayRelease({
-  launchPath, runtimeConfigPath, appBinary, notaryBinary,
+  launchPath, runtimeConfigPath, appBinary, notaryBinary, prepareOnly = false,
 }, { pin = authority, refresh } = {}) {
-  if (typeof refresh !== "function") throw new Error("Release selection requires the installed Runtime Config verifier");
+  if (!prepareOnly && typeof refresh !== "function") throw new Error("Release selection requires the installed Runtime Config verifier");
   launchPath = resolve(launchPath);
   runtimeConfigPath = resolve(runtimeConfigPath);
   appBinary = resolve(appBinary);
@@ -221,7 +221,8 @@ export async function selectTestplayRelease({
     await assertIdle();
     const oldRaw = await readPrivateFile(launchPath);
     const old = JSON.parse(oldRaw);
-    const config = JSON.parse(await readPrivateFile(runtimeConfigPath));
+    const configRaw = await readPrivateFile(runtimeConfigPath);
+    const config = JSON.parse(configRaw);
     const oldConfigPath = resolve(dirname(launchPath), old.runtimeConfig);
     const oldConfig = JSON.parse(await readPrivateFile(oldConfigPath));
     if (resolve(dirname(oldConfigPath), oldConfig.stateDirectory) !==
@@ -229,7 +230,7 @@ export async function selectTestplayRelease({
       throw new Error("Release selection must retain the existing Runtime Config state directory");
     }
     const next = {
-      ...old, runtimeConfig: runtimeConfigPath,
+      ...old, runtimeConfig: prepareOnly ? oldConfigPath : runtimeConfigPath,
       app: { ...old.app, binary: appBinary, binarySha256: await fileSha256(appBinary) },
       notary: { ...old.notary, binary: notaryBinary, binarySha256: await fileSha256(notaryBinary) },
     };
@@ -238,6 +239,21 @@ export async function selectTestplayRelease({
     await writeFile(temporary, raw, { mode: 0o600, flag: "wx", flush: true });
     try {
       await verifyConfiguredTestplayRelease({ launchPath: temporary, runtimeConfigPath }, pin);
+      if (prepareOnly) {
+        // A migration may need the proposed native pair before its new Worker
+        // configuration is installed. Keep the prior Runtime Config pointer
+        // in this non-launchable candidate; the migration takes the explicit
+        // successor Runtime Config and checks its composition again.
+        const candidateDigest = createHash("sha256").update(raw).update(configRaw).digest("hex");
+        const candidateLaunchPath = resolve(dirname(launchPath), "launch.candidate-" + candidateDigest + ".json");
+        try {
+          await writeFile(candidateLaunchPath, raw, { mode: 0o600, flag: "wx", flush: true });
+        } catch (error) {
+          if (error.code !== "EEXIST" || !(await readPrivateFile(candidateLaunchPath)).equals(raw)) throw error;
+        }
+        return { state: "TESTPLAY_RELEASE_SELECTION_PREPARED", candidateLaunchPath, runtimeConfigPath,
+          appSha256: next.app.binarySha256, notarySha256: next.notary.binarySha256 };
+      }
       const observe = refresh;
       const installed = await observe(runtimeConfigPath, "--status");
       if (installed.state !== "INSTALLED_READBACK_VERIFIED" ||
@@ -251,8 +267,9 @@ export async function selectTestplayRelease({
       }
       await verifyConfiguredTestplayRelease({ launchPath: temporary, runtimeConfigPath }, pin);
       await assertIdle();
-      if (!(await readPrivateFile(launchPath)).equals(oldRaw)) {
-        throw new Error("Launch selection changed during verification");
+      if (!(await readPrivateFile(launchPath)).equals(oldRaw) ||
+          !(await readPrivateFile(runtimeConfigPath)).equals(configRaw)) {
+        throw new Error("Launch selection or Runtime Config changed during verification");
       }
       if (!raw.equals(oldRaw)) {
         const oldDigest = createHash("sha256").update(oldRaw).digest("hex");

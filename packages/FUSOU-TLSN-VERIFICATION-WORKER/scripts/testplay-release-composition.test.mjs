@@ -117,6 +117,16 @@ test("configured v1 release binds exact Worker record and selects both native bi
   assert.deepEqual(await readFile(launchPath), original);
   await assert.rejects(selectTestplayRelease(args, { pin, refresh: async () => ({ state: "PENDING" }) }), /matching installed/u);
   assert.deepEqual(await readFile(launchPath), original);
+  const preparation = await selectTestplayRelease({ ...args, prepareOnly: true }, { pin });
+  assert.equal(preparation.state, "TESTPLAY_RELEASE_SELECTION_PREPARED");
+  assert.deepEqual(await readFile(launchPath), original);
+  const proposed = JSON.parse(await readFile(preparation.candidateLaunchPath));
+  assert.equal(proposed.app.binary, appBinary);
+  assert.equal(proposed.notary.binary, notaryBinary);
+  assert.equal(proposed.runtimeConfig, JSON.parse(original).runtimeConfig);
+  assert.equal((await selectTestplayRelease({ ...args, prepareOnly: true }, { pin })).candidateLaunchPath,
+    preparation.candidateLaunchPath);
+
   assert.equal((await selectTestplayRelease(args, { pin, refresh })).state, "TESTPLAY_RELEASE_SELECTED");
   const selected = JSON.parse(await readFile(launchPath));
   assert.equal(selected.app.binary, appBinary);
