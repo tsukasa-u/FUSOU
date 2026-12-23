@@ -542,7 +542,7 @@ test("prepare resumes one dedicated non-anonymous owner/device and cleanup delet
     failFirstDeviceReadback: true,
   });
 
-  test("independent identity reads use the original user's authenticated bearer", async (t) => {
+  await t.test("independent identity reads use the original user's authenticated bearer", async (t) => {
     const { manager, state } = await createLifecycleFixture(t, {
       independentEvidenceCollector: async ({
         accessToken,
