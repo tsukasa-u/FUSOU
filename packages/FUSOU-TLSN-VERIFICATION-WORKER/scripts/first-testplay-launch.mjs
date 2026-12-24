@@ -1,6 +1,6 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual, X509Certificate } from "node:crypto";
-import { createReadStream, lstatSync } from "node:fs";
+import { closeSync, createReadStream, lstatSync, openSync, readSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection, createServer } from "node:net";
@@ -1050,7 +1050,35 @@ async function runningExecutableSha256(pid) {
   }
 }
 
-export async function waitForRunningExecutable(running, expectedSha256, label, pidFile) {
+function monitorProcessPeakRss(role, pid) {
+  let fd;
+  try {
+    fd = openSync(`/proc/${pid}/status`, "r");
+  } catch {
+    return () => console.log(JSON.stringify({ event: "testplay_process_peak_rss", role, peakRssBytes: null }));
+  }
+  const buffer = Buffer.alloc(16_384);
+  let peakRssBytes = null;
+  function sample() {
+    try {
+      const bytes = readSync(fd, buffer, 0, buffer.length, 0);
+      const peak = /^VmHWM:\s+(\d+) kB$/mu.exec(buffer.toString("utf8", 0, bytes));
+      if (peak) peakRssBytes = Math.max(peakRssBytes ?? 0, Number(peak[1]) * 1024);
+    } catch {
+      // The proc file can become unreadable as the measured process exits.
+    }
+  }
+  sample();
+  const timer = setInterval(sample, 250).unref();
+  return () => {
+    clearInterval(timer);
+    sample();
+    closeSync(fd);
+    console.log(JSON.stringify({ event: "testplay_process_peak_rss", role, peakRssBytes }));
+  };
+}
+
+export async function waitForRunningExecutable(running, expectedSha256, label, pidFile, onVerifiedPid) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     if (running.child.exitCode !== null || running.child.signalCode !== null) {
       throw new Error(`${label} stopped before executable verification`);
@@ -1065,7 +1093,10 @@ export async function waitForRunningExecutable(running, expectedSha256, label, p
       }
     }
     const actual = await runningExecutableSha256(pid);
-    if (actual === expectedSha256) return actual;
+    if (actual === expectedSha256) {
+      onVerifiedPid?.(pid);
+      return actual;
+    }
     await delay(50);
   }
   throw new Error(`${label} running executable did not match the approved SHA-256`);
@@ -1426,8 +1457,21 @@ export function runTestplayAuthDeviceAction(configPath, action, {
       "Preserved Complete candidate identity changed before independent observation",
       "Complete candidate owner/device IDs do not match the authenticated APP identity",
       "Authenticated-user readback does not match the candidate Session and Result",
+      "Candidate possession proof signature is not canonical Ed25519 data",
+      "Device authority did not return a bytea public key",
+      "Device authority public key is not exactly 32 Ed25519 bytes",
+      "Device authority readback does not match the active candidate owner/device",
+      "Device authority public key differs from the APP's registered device key",
+      "Testplay device readback failed before an HTTP response",
+      "Testplay device readback returned invalid JSON",
+      "Replay observation was already attempted; refusing a duplicate request",
+      "Replay observation failed; the one-shot attempt is retained and will not be retried",
       "Device authority public key does not verify the candidate's possession proof",
       "Device authority readback did not return exactly one owner/device row",
+      "Independent evidence capture has missing or unexpected files",
+      "Replay observation response body is not canonical base64url",
+      "Replay observation response body bytes or digest do not match",
+      "Independent evidence is bound to a different candidate context",
       "Replay observation does not match the Complete candidate's proof and Session",
       "Replay observation is not the matching stored-proof HTTP 409",
       "HTTP 409 is not the expected stored-proof replay rejection",
@@ -1437,11 +1481,25 @@ export function runTestplayAuthDeviceAction(configPath, action, {
       "Registered APP device public key is invalid",
       "Dedicated APP Auth session has no valid access token",
     ]);
-    const safeDiagnostic = safeDiagnostics.has(diagnostic) ? diagnostic : null;
+    const httpFailure = /^(?:Testplay device readback|Auth session readback|Replay observation) failed \(HTTP [1-5][0-9]{2}\)$/u;
+    const safeDiagnostic = safeDiagnostics.has(diagnostic) || httpFailure.test(diagnostic) ? diagnostic : null;
+    const stages = stderrLines.flatMap((line) => {
+      const match = /^testplay-evidence-stage: (candidate_read|(?:authenticated_user|device_identity)_(?:read|validate|save)|replay_observation|manifest_save|material_readback)$/u.exec(line);
+      return match ? [match[1]] : [];
+    });
     const error = new Error(
       `Testplay Auth/device ${action} failed (${outcome})` + (safeDiagnostic ? `: ${safeDiagnostic}` : ""),
     );
     error.safeDiagnostic = safeDiagnostic;
+    if (action === "--collect-independent-evidence") {
+      error.evidenceFailure = {
+        stage: stages.at(-1) ?? "collection_setup",
+        stages,
+        diagnostic: safeDiagnostic ?? "unclassified_collection_error",
+        exitCode: result.status ?? null,
+        timedOut: result.error?.code === "ETIMEDOUT",
+      };
+    }
     throw error;
   }
   let summary;
@@ -1631,8 +1689,10 @@ async function runPreparedTestplay(configPath, dependencies, diagnostics, summar
     }
 
     if (preservation && preservation.candidateCount > 0) {
+      let stage = "collection";
       try {
         const collection = await dependencies.collectIndependentEvidence();
+        stage = "material_readback";
         const readback = await dependencies.verifyIndependentEvidence({
           launchConfigPath: configPath,
           runId: runProfile.runId,
@@ -1642,14 +1702,17 @@ async function runPreparedTestplay(configPath, dependencies, diagnostics, summar
           summary.independentEvidence = "not_applicable_no_complete_candidate";
         } else {
           summary.independentEvidence = "confirmed";
+          summary.independentEvidenceMaterials = readback.materials ?? null;
           diagnostics?.record("independent_evidence_readback_confirmed", {
             materialCount: readback.materialCount,
           });
         }
       } catch (error) {
         summary.independentEvidence = "failed";
-        diagnostics?.record("independent_evidence_failed",
-          error.safeDiagnostic ? { diagnostic: error.safeDiagnostic } : {});
+        summary.independentEvidenceFailure = error.evidenceFailure ?? {
+          stage, diagnostic: "unclassified_evidence_error",
+        };
+        diagnostics?.record("independent_evidence_failed", summary.independentEvidenceFailure);
         cleanupFailures.push(error);
       }
     } else if (preservation) {
@@ -1984,6 +2047,8 @@ async function launchIsolatedRuntime(handoffPath) {
 
   let relay;
   let notary;
+  let reportProverMemory;
+  let reportNotaryMemory;
   let app;
   let gameRelay;
   let appProxyBridge;
@@ -2211,7 +2276,11 @@ async function launchIsolatedRuntime(handoffPath) {
 
   const applicationShutdown = createAppShutdownController({
     closeGameRoute,
-    stopApp: () => stopProcess(app, "SIGINT", appPidFile, "APP in private D-Bus"),
+    stopApp: () => {
+      reportProverMemory?.();
+      reportProverMemory = undefined;
+      return stopProcess(app, "SIGINT", appPidFile, "APP in private D-Bus");
+    },
     assertPacRestored: () => assertPacStateAbsent(input.pacStateFile),
     setPhase: (nextPhase) => { phase = nextPhase; },
     onComplete: () => { operatorEnded = true; },
@@ -2244,6 +2313,7 @@ async function launchIsolatedRuntime(handoffPath) {
     await waitForNotary(notary, input.port);
     const notaryExecutableSha256 = await waitForRunningExecutable(
       notary, input.notaryBinarySha256, "Notary", undefined,
+      (pid) => { reportNotaryMemory = monitorProcessPeakRss("notary", pid); },
     );
     if (interrupted) throw new Error("Testplay launch interrupted before APP start");
     assertRuntimeConfigCurrent(publication);
@@ -2264,6 +2334,7 @@ async function launchIsolatedRuntime(handoffPath) {
       "fusou-testplay", appPidFile, appBusFile, input.appBinary], env);
     const appExecutableSha256 = await waitForRunningExecutable(
       app, input.appBinarySha256, "APP", appPidFile,
+      (pid) => { reportProverMemory = monitorProcessPeakRss("prover", pid); },
     );
     await persistExecutionArtifacts(
       input.profile, publication, launcher, appExecutableSha256, notaryExecutableSha256,
@@ -2325,7 +2396,10 @@ async function launchIsolatedRuntime(handoffPath) {
       ["cleanup_browser_process", () => stopProcess(browser, "SIGTERM", undefined, "isolated browser")],
       ["cleanup_application_end", () => stopApplication()],
       ["cleanup_pac_state_readback", () => assertPacStateAbsent(input.pacStateFile)],
-      ["cleanup_notary_process", () => stopProcess(notary, "SIGTERM", undefined, "Notary")],
+      ["cleanup_notary_process", () => {
+        reportNotaryMemory?.();
+        return stopProcess(notary, "SIGTERM", undefined, "Notary");
+      }],
       ["cleanup_relay_process", () => stopProcess(relay, "SIGTERM", undefined, "loopback relay")],
       ...(!applicationShutdown.failure ? [
         ["cleanup_control_socket", () => control?.close()],

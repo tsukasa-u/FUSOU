@@ -305,9 +305,12 @@ function deviceIdentityFromRow(row, candidate, expectedDevicePublicKey = null) {
       !equalBytes(publicKey, Buffer.from(expectedDevicePublicKey, "base64url"))) {
     throw new Error("Device authority public key differs from the APP's registered device key");
   }
+  // The APP emits padded Base64. Older candidates use unpadded Base64URL.
+  // Round-trip strictly because Buffer.from also accepts mixed alphabets and whitespace.
   const signature = Buffer.from(candidate.proof.sig, "base64url");
   if (signature.length !== 64 ||
-      signature.toString("base64url") !== candidate.proof.sig) {
+      (signature.toString("base64") !== candidate.proof.sig &&
+       signature.toString("base64url") !== candidate.proof.sig)) {
     throw new Error("Candidate possession proof signature is not canonical Ed25519 data");
   }
   const publicKeyObject = createPublicKey({
@@ -438,6 +441,7 @@ async function saveOrReadMaterial(
   name,
   candidate,
   observe,
+  onStage,
   expectedDevicePublicKey,
   openForWrite,
 ) {
@@ -463,6 +467,7 @@ async function saveOrReadMaterial(
     return parseJsonBytes(existing, `independent ${name} material`);
   }
   const observed = await observe();
+  onStage(name + "_validate");
   let material;
   if (name === "authenticated_user") {
     validateAuthenticatedUser(observed, candidate);
@@ -477,6 +482,7 @@ async function saveOrReadMaterial(
     }
     material = deviceIdentityFromRow(observed[0], candidate, expectedDevicePublicKey);
   }
+  onStage(name + "_save");
   const bytes = parseJsonBytes(material, `independent ${name} material`);
   await writeWithoutOverwrite(
     join(directory, MATERIAL_FILES[name]),
@@ -542,7 +548,13 @@ async function saveOrReadReplay(
       accessToken,
       fetcher,
     );
-  } catch {
+  } catch (error) {
+    const status = /^replay observation requires HTTP 409; received ([1-5][0-9]{2})$/u.exec(error?.message)?.[1];
+    if (error?.message === "HTTP 409 is not the expected stored-proof replay rejection" ||
+        error?.message === "HTTP 409 stored proof does not match this candidate's user/device/session/proof") {
+      throw error;
+    }
+    if (status) throw new Error(`Replay observation failed (HTTP ${status})`);
     throw new Error("Replay observation failed; the one-shot attempt is retained and will not be retried");
   }
   validateReplayObservation(observation, candidate);
@@ -623,6 +635,7 @@ async function collectOneCandidate({
   replayCollector,
   fetcher,
   openForWrite,
+  onStage,
 }) {
   const directory = await independentCandidateDirectory(paths, directoryId, true);
   await assertCaptureEntries(directory);
@@ -634,14 +647,17 @@ async function collectOneCandidate({
     return verifyIndependentCapture(directory, runId, candidate);
   }
 
+  onStage("authenticated_user_read");
   const authBytes = await saveOrReadMaterial(
     directory,
     "authenticated_user",
     candidate,
     () => readAuthenticatedUser(accessToken, candidate.result.canonical_user_id),
+    onStage,
     null,
     openForWrite,
   );
+  onStage("device_identity_read");
   const deviceBytes = await saveOrReadMaterial(
     directory,
     "device_identity",
@@ -650,9 +666,11 @@ async function collectOneCandidate({
       canonicalUserId: candidate.result.canonical_user_id,
       deviceId: candidate.proof.device_id,
     }),
+    onStage,
     expectedDevicePublicKey,
     openForWrite,
   );
+  onStage("replay_observation");
   const replayBytes = await saveOrReadReplay(
     directory,
     runId,
@@ -668,6 +686,7 @@ async function collectOneCandidate({
     device_identity: deviceBytes,
     replay: replayBytes,
   };
+  onStage("manifest_save");
   const manifestBytes = bindingManifestBytes(runId, candidate, materialBytes);
   await writeWithoutOverwrite(
     join(directory, BINDING_FILE),
@@ -689,7 +708,9 @@ export async function collectTestplayIndependentEvidence({
   replayCollector = collectReplayObservation,
   fetcher = fetch,
   openForWrite = open,
+  onStage = () => {},
 } = {}) {
+  onStage("candidate_read");
   const paths = resolveEvidencePaths(launchConfigPath, runId);
   const candidates = await loadCompleteCandidates(paths, runId, expectedDeviceId);
   if (candidates.length === 0) {
@@ -723,8 +744,10 @@ export async function collectTestplayIndependentEvidence({
       replayCollector,
       fetcher,
       openForWrite,
+      onStage,
     });
   }
+  onStage("material_readback");
   const readback = await verifyTestplayIndependentEvidence({
     launchConfigPath: paths.launchPath,
     runId,
@@ -804,5 +827,10 @@ export async function verifyTestplayIndependentEvidence({
     runId,
     candidateCount: preservation.candidateCount,
     materialCount: complete.length * Object.keys(MATERIAL_FILES).length,
+    materials: {
+      authenticatedUserCount: complete.length,
+      registeredDeviceCount: complete.length,
+      replayHttp409Count: complete.length,
+    },
   };
 }

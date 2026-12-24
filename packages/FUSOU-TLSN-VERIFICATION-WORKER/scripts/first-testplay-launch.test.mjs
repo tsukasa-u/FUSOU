@@ -257,13 +257,14 @@ test("management preflight reports its safe blocker without forwarding untrusted
 
 test("independent evidence failures report a bounded diagnostic and omit untrusted stderr", () => {
   const label = "Preserved Complete candidate identity changed before independent observation";
-  for (const detail of [label, "synthetic-secret-diagnostic"]) {
+  for (const detail of [label, "Testplay device readback failed (HTTP 403)", "Replay observation failed (HTTP 503)",
+    "synthetic-secret-diagnostic", "Testplay device readback failed (HTTP 403) synthetic-secret-diagnostic"]) {
     assert.throws(() => runTestplayAuthDeviceAction("/canonical/.tlsn-testplay/launch.json",
       "--collect-independent-evidence", {
         environment: {},
         spawnSyncImpl: () => ({ status: 1, stderr: "tlsn-testplay-auth-device: " + detail }),
       }), (error) => {
-        assert.equal(error.safeDiagnostic, detail === label ? label : null);
+        assert.equal(error.safeDiagnostic, detail.includes("synthetic-secret") ? null : detail);
         assert.doesNotMatch(error.message, /synthetic-secret-diagnostic/u);
         if (detail === label) assert.ok(error.message.includes(label));
         return true;
@@ -522,6 +523,16 @@ test("one-command diagnostics survive profile deletion even when the capture has
       child.stderr.end(`untrusted token: ${secret}\n`);
       child.stdout.write(runtimePrefix +
         "proxy_https::experimental_tlsn: TLSN capture finished after origin response, connection_id: 1, capture_execution_state: worker_verification_failed" + ctx + "\n");
+      child.stdout.write(runtimePrefix +
+        'proxy_https::real_tlsn: TLSN Worker POST completed, request_body_bytes: 12345, request_encoding: "gzip", response_status: 202' + ctx + "\n");
+      child.stdout.write(runtimePrefix +
+        'proxy_https::real_tlsn: TLSN Worker POST completed, request_body_bytes: 67890, request_encoding: "identity", response_status: 200\n');
+      child.stdout.write(JSON.stringify({
+        event: "testplay_process_peak_rss", role: "prover", peakRssBytes: 450560, secret,
+      }) + "\n");
+      child.stdout.write(JSON.stringify({
+        event: "testplay_process_peak_rss", role: "notary", peakRssBytes: 237568, secret,
+      }) + "\n");
       child.stdout.end('{"event":"testplay_browser_observer","state":"pipe_closed"}');
       await drained;
       return 0;
@@ -544,6 +555,11 @@ test("one-command diagnostics survive profile deletion even when the capture has
   assert.deepEqual(events.filter(({ event }) => event === "require_info_post_observed").length, 2);
   assert.equal(events.find(({ event }) => event === "require_info_response_observed")?.status, 200);
   const summary = JSON.parse(summaryRaw);
+  assert.deepEqual(summary.processPeakRssBytes, { prover: 450560, notary: 237568 });
+  assert.deepEqual(summary.workerVerificationPosts.map(({ at, ...post }) => post), [
+    { bodyBytes: 12345, encoding: "gzip", status: 202 },
+    { bodyBytes: 67890, encoding: "identity", status: 200 },
+  ]);
   assert.equal(summary.streamState, "drained");
   assert.equal(summary.logState, "complete");
   assert.equal(summary.lastCaptureState, "worker_verification_failed");
@@ -1766,4 +1782,49 @@ test("launchTestplay carries one session token through broker, handoff, READY, S
   await assert.rejects(lstat(join(sessionDirectory, "game-tunnel.sock")));
   await assert.rejects(lstat(join(sessionDirectory, "controller.sock")));
   await assert.rejects(lstat(pacStateFile));
+});
+
+test("END preserves independent failure stage and reason in both diagnostic files without stderr secrets", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "fusou-diagnostics-evidence-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, ".tlsn-testplay");
+  await mkdir(directory, { mode: 0o700 });
+  const runId = "00000000-0000-4000-8000-000000000613";
+  const detail = "Candidate possession proof signature is not canonical Ed25519 data";
+  const stages = ["candidate_read", "authenticated_user_save", "device_identity_read", "device_identity_validate"];
+  await assert.rejects(launchTestplayOneCommand(join(directory, "launch.json"), {
+    async prepareIsolation() { return { runId }; },
+    assertHostPrerequisites() {},
+    async checkSigningDelegations() {},
+    async runAuthAction(config, action) {
+      if (action === "--collect-independent-evidence") {
+        return runTestplayAuthDeviceAction(config, action, {
+          environment: {},
+          spawnSyncImpl: () => ({
+            status: 1,
+            stderr: [...stages.map(stage => "testplay-evidence-stage: " + stage),
+              "testplay-evidence-stage: secret-value", "untrusted secret-value",
+              "tlsn-testplay-auth-device: " + detail].join("\n"),
+          }),
+        });
+      }
+    },
+    async launch() { return 0; },
+    async readRunProfile() { return { stage: "ended", runId, profileDirectory: root }; },
+    async persistEvidence() { return { candidateCount: 1 }; },
+    async cleanupIsolation() { assert.fail("profile must be retained"); },
+  }), /canonical Ed25519/u);
+  const logs = join(directory, "diagnostics", runId);
+  const summary = JSON.parse(await readFile(join(logs, "summary.json"), "utf8"));
+  const events = await readFile(join(logs, "capture-events.jsonl"), "utf8");
+  const failure = events.trim().split("\n").map(line => JSON.parse(line))
+    .find(row => row.event === "independent_evidence_failed");
+  for (const entry of [failure, summary.independentEvidenceFailure]) {
+    assert.equal(entry.diagnostic, detail);
+    assert.equal(entry.stage, "device_identity_validate");
+    assert.deepEqual(entry.stages, stages);
+    assert.equal(entry.exitCode, 1);
+  }
+  assert.equal(summary.authCleanup, "confirmed");
+  assert.doesNotMatch(events + JSON.stringify(summary), /secret-value/u);
 });

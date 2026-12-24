@@ -690,6 +690,12 @@ async fn poll_worker_result(
                 .await
                 .map_err(|_| VerificationError::WorkerUnavailable)?;
             let status = response.status();
+            tracing::info!(
+                request_body_bytes,
+                request_encoding = if compressed { "gzip" } else { "identity" },
+                response_status = status.as_u16(),
+                "TLSN Worker POST completed"
+            );
             let worker_response = worker_response(response).await?;
             if status == reqwest::StatusCode::ACCEPTED {
                 if queued_job_id(&worker_response.payload)? != job_id {
@@ -849,6 +855,7 @@ impl TlsnVerificationBackend for RemoteWorkerVerificationBackend {
             if compressed {
                 worker_request = worker_request.header(reqwest::header::CONTENT_ENCODING, "gzip");
             }
+            let request_body_bytes = request_bytes.len();
             let response = worker_request
                 .body(request_bytes)
                 .send()

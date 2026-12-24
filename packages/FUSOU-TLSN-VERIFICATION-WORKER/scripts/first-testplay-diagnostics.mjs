@@ -153,6 +153,12 @@ function projectAppLine(line) {
   if (line.startsWith('{"event":"testplay_')) {
     try {
       const structured = JSON.parse(line);
+      if (structured.event === "testplay_process_peak_rss" &&
+          ["prover", "notary"].includes(structured.role) &&
+          (structured.peakRssBytes === null ||
+            (Number.isSafeInteger(structured.peakRssBytes) && structured.peakRssBytes > 0))) {
+        return { event: structured.event, role: structured.role, peakRssBytes: structured.peakRssBytes };
+      }
       return projectBrowserDiagnostic(structured) ?? projectGameTunnelDiagnostic(structured) ??
         projectBrowserHttpsDenied(structured);
     } catch {
@@ -174,6 +180,11 @@ function projectAppLine(line) {
   const response = /^status: ([1-5][0-9]{2}) [^,]+, uri: \/kcsapi\/api_get_member\/require_info, content_type:/u
     .exec(message);
   if (response) return { event: "require_info_response_observed", at, status: Number(response[1]) };
+
+  const post = /^TLSN Worker POST completed, request_body_bytes: ([1-9][0-9]{0,8}), request_encoding: "(identity|gzip)", response_status: ([1-5][0-9]{2})$/u.exec(message);
+  if (target === "proxy_https::real_tlsn" && post) {
+    return { event: "worker_verification_post", at, bodyBytes: Number(post[1]), encoding: post[2], status: Number(post[3]) };
+  }
 
   const entry = CAPTURE_EVENTS.find(([, prefix]) =>
     message === prefix || message.startsWith(prefix + ",") || message.startsWith(prefix + ";") ||
@@ -261,6 +272,8 @@ export async function createTestplayDiagnostics(configPath, runId) {
   const transportStages = new Map();
   const browserRequests = new Map();
   const tunnelEnds = [];
+  const workerVerificationPosts = [];
+  const processPeakRssBytes = { prover: null, notary: null };
   const browserObserverStates = new Set();
   let omittedTunnelEvents = 0;
   let omittedBrowserHttpsDenials = 0;
@@ -305,6 +318,10 @@ export async function createTestplayDiagnostics(configPath, runId) {
           ...(phase === "started" ? { startedAt: at } : {}),
           ...(phase === "response_headers" ? { responseAt: at } : {}),
         });
+      } else if (event === "worker_verification_post") {
+        workerVerificationPosts.push(fields);
+      } else if (event === "testplay_process_peak_rss") {
+        processPeakRssBytes[fields.role] = fields.peakRssBytes;
       } else if (event === "testplay_browser_observer") {
         browserObserverStates.add(fields.state);
       } else if (event === "testplay_game_tunnel" && fields.phase === "first_end") {
@@ -373,6 +390,7 @@ export async function createTestplayDiagnostics(configPath, runId) {
         transportExchanges: [...transportStages].map(([exchangeSequence, stages]) => ({
           exchangeSequence, stages,
         })),
+        processPeakRssBytes, workerVerificationPosts,
         browserObserverStates: [...browserObserverStates],
         browserRequests: [...browserRequests.values()],
         tunnelEnds,

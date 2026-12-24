@@ -435,7 +435,7 @@ export function createTestplayAuthDeviceManager({
     return user;
   }
 
-  async function collectIndependentEvidence() {
+  async function collectIndependentEvidence(onStage) {
     const session = await privateJson(profile.sessionPath, "dedicated APP Auth session");
     const device = await privateJson(profile.devicePath, "registered APP device key");
     const publicKeyBytes = Buffer.from(device.public_key ?? "", "base64");
@@ -449,6 +449,7 @@ export function createTestplayAuthDeviceManager({
       throw new Error("Dedicated APP Auth session has no valid access token");
     }
     return independentEvidenceCollector({
+      onStage,
       launchConfigPath: profile.launchPath,
       runId: profile.runId,
       accessToken: session.access_token,
@@ -1119,7 +1120,7 @@ async function main(args) {
             ? manager.ensure()
             : selectedAction === "--cleanup"
               ? manager.cleanup()
-              : manager.collectIndependentEvidence();
+              : manager.collectIndependentEvidence((stage) => console.error("testplay-evidence-stage: " + stage));
     },
   });
   if (action === "--preflight") {

@@ -10226,3 +10226,21 @@ inventoryを修正し、ソース・統合回帰38/38を確認した。歴史的
 - 起動前準備を確認済み。実APP起動、ゲーム向け通信、今回のrequire_info保存・読戻し、
   実ゲームでの時間・容量・メモリ、PAC復元は次の実試験で確認する。
   Stage A/B/C、Production acceptance判定は維持する。
+
+## 2026-12-24 JST — 実ゲーム require_info と終了時の端末署名照合
+
+run c62cfa11-c61a-4953-9441-ebe3ac1b0f3e、epoch 60。APP ready、origin 1件・200、
+Notary attestation、Worker verified、Result受領を確認。要求観測から受領まで22.854秒、
+うちtranscript proof 11.057秒。応答171,706 Bはchunked、Content-Encodingなし。
+R2の確定2件はBrotli Presentation 24,636 BとResult参照1,425 B。展開・復元した
+183,298 Bと232,661 Bはローカル正本と全バイト一致。別プロセスのa109 WASMで
+Presentationを再検証し、Resultとconsume receiptの署名を照合した。
+APP→Workerの実POST長、両processのpeak、DO・一時objectを含む全体量は未計測。
+
+END後はPAC復元と試験Auth削除を確認。認証済みユーザー照会と端末照会はともにHTTP 200、
+端末は1行。実APPの署名は標準Base64、旧収集側と従来fixtureはBase64URLのみで、
+署名の形式エラーが診断許可リストから漏れていた。修正前の回帰で同じ例外を確認。
+両形式を厳密に再符号化照合し、64 B・Ed25519署名検証を維持。保存済み端末公開鍵を使った
+コピーで修正後にreplay観測直前まで通過。本人認証下の端末証跡と409観測は復元不能。
+完全な独立検証は次回の実試験で確認する。元候補と保存台帳の照合後に終了済みprofileを削除し、
+削除後の保存先を再照合。ローカルrelease回帰310/310、skip 0。

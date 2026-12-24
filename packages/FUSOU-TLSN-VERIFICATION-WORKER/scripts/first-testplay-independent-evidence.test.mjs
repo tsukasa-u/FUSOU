@@ -69,7 +69,7 @@ function replayMaterial(candidate, overrides = {}) {
   };
 }
 
-async function createCandidate(fixture, keyPair, index, { incomplete = false, directoryFormat = "base64url" } = {}) {
+async function createCandidate(fixture, keyPair, index, { incomplete = false, directoryFormat = "base64url", signatureEncoding = "base64url", corrupt = false, suffix = "" } = {}) {
   const presentation = Buffer.from(`synthetic presentation ${index}`);
   const presentationId = hash(presentation, "base64url");
   const sessionId = `30000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -89,7 +89,9 @@ async function createCandidate(fixture, keyPair, index, { incomplete = false, di
     challenge: session.device_challenge,
   };
   const signingBytes = tlsnDeviceProofSigningBytes(proofInput, challenge);
-  const signature = sign(null, signingBytes, keyPair.privateKey).toString("base64url");
+  const bytes = sign(null, signingBytes, keyPair.privateKey);
+  if (corrupt) bytes[0] ^= 1;
+  const signature = bytes.toString(signatureEncoding) + suffix;
   const proofDigest = hash(signingBytes);
   const proof = {
     ...proofInput,
@@ -226,6 +228,7 @@ async function createFixture(t, candidates = []) {
 function fakeAuthorities(fixture, {
   replayResult,
   onReplay,
+  onStage,
   openForWrite,
 } = {}) {
   const replayCalls = [];
@@ -239,6 +242,7 @@ function fakeAuthorities(fixture, {
       return collectTestplayIndependentEvidence({
         launchConfigPath: fixture.launchConfigPath,
         runId,
+        onStage,
         accessToken: "fixture-owner-access-token",
         expectedDeviceId: deviceId,
         expectedDevicePublicKey: fixture.candidates[0]?.publicKey.toString("base64url"),
@@ -316,6 +320,9 @@ test("saves all three independent materials and reads them after Auth cleanup an
   });
   assert.equal(readback.state, "TESTPLAY_INDEPENDENT_EVIDENCE_READBACK_VERIFIED");
   assert.equal(readback.materialCount, 3);
+  assert.deepEqual(readback.materials, {
+    authenticatedUserCount: 1, registeredDeviceCount: 1, replayHttp409Count: 1,
+  });
   assert.equal(authorities.replayCalls.length, 1);
 });
 
@@ -342,7 +349,7 @@ test("candidate-free and incomplete runs do not create sidecars or issue observa
 });
 
 test("real APP hexadecimal candidate directories retain canonical receipt IDs in independent materials", async (t) => {
-  const fixture = await createFixture(t, [{ directoryFormat: "hex" }]);
+  const fixture = await createFixture(t, [{ directoryFormat: "hex", signatureEncoding: "base64" }]);
   const [candidate] = fixture.candidates;
   await persistTestplayEvidence({
     launchConfigPath: fixture.launchConfigPath, profileDirectory: fixture.profileDirectory, runId,
@@ -468,4 +475,26 @@ test("a storage failure preserves the source candidate and leaves no success man
     lstat(join(independentRoot, candidate.presentationId, "independent-evidence-manifest.json")),
     { code: "ENOENT" },
   );
+});
+
+test("a corrupted standard Base64 APP signature fails at device validation before replay", async (t) => {
+  const fixture = await createFixture(t, [{ signatureEncoding: "base64", corrupt: true }]);
+  await persistTestplayEvidence({
+    launchConfigPath: fixture.launchConfigPath, profileDirectory: fixture.profileDirectory, runId,
+  });
+  const stages = [];
+  const authorities = fakeAuthorities(fixture, { onStage: stage => stages.push(stage) });
+  await assert.rejects(authorities.collect(), /does not verify the candidate's possession proof/u);
+  assert.equal(stages.at(-1), "device_identity_validate");
+  assert.equal(authorities.replayCalls.length, 0);
+});
+
+test("a noncanonical APP signature cannot be normalized into a valid proof", async (t) => {
+  const fixture = await createFixture(t, [{ signatureEncoding: "base64", suffix: "=" }]);
+  await persistTestplayEvidence({
+    launchConfigPath: fixture.launchConfigPath, profileDirectory: fixture.profileDirectory, runId,
+  });
+  const authorities = fakeAuthorities(fixture);
+  await assert.rejects(authorities.collect(), /not canonical Ed25519/u);
+  assert.equal(authorities.replayCalls.length, 0);
 });

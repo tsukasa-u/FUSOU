@@ -639,3 +639,26 @@ receiptのIDは署名された表現を保持します。独立資料の収集�
 保存後は[Production Evidence運用手順](production-evidence-operator-runbook.md)
 を参照し、候補の完全性・独立検証を別段階で行います。保存成功はVerified Evidence、Stage A/B/C、
 Production acceptanceを意味しません。
+
+### END 後の独立資料収集エラーの確認
+
+端末に表示された Testplay summary のパスを使う。同じrunを再利用すると
+diagnostics/<runId>/retry-*/summary.json に記録される場合がある。
+commandOutcome、independentEvidence、independentEvidenceFailure、authCleanup、
+pacRecovery、profileCleanupを確認する。lastFailureReasonは通信キャプチャ用で、
+終了処理の失敗時にもnullになり得る。独立資料の失敗時は同じディレクトリの
+capture-events.jsonl の independent_evidence_failed にも段階と固定診断を保存する。
+device_identity_read は照会、device_identity_validate は登録鍵・所有者・署名の検査、
+device_identity_save は端末資料保存。未知のエラーでは段階と固定の未分類ラベルを残す。
+認証値・生レスポンス・未検査の子プロセス出力は保存しない。
+
+### 実プレイの性能記録
+
+summary.json の processPeakRssBytes.prover は Prover が動作する APP プロセス、
+notary は Notary プロセスの Linux VmHWM をバイトで示す。実行ファイルの照合後から
+停止前まで読み取る。子プロセスと cgroup 全体の使用量は対象外。null は未取得を示す。
+workerVerificationPosts は Worker の応答を受信できた検証 POST ごとに、圧縮後の
+リクエスト本文バイト数、gzip または identity、応答 HTTP ステータスを記録する。
+HTTP ヘッダーや TLS の通信量は含まない。POST 計測には計測対応 APP の成果物を採用する。
+END 後、independentEvidenceMaterials の registeredDeviceCount と replayHttp409Count
+で、読戻しまで検証した端末資料とリプレイ拒否の件数を確認する。
