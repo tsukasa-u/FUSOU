@@ -24,6 +24,7 @@ const tests = [
   "candidate-preflight.test.mjs",
   "cross-revision-release.test.mjs",
   "testplay-release-composition.test.mjs",
+  "notary-release-signer.test.mjs",
 ].map((name) => `${worker}/${name}`);
 tests.push("packages/FUSOU-WEB/scripts/tlsn-testplay-auth-device.test.mjs",
   "scripts/release-worker-source.test.mjs", "scripts/release-worker-integration.test.mjs");

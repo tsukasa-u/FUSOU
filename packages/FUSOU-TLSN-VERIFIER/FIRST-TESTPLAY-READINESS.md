@@ -10190,3 +10190,39 @@ inventoryを修正し、ソース・統合回帰38/38を確認した。歴史的
 - 専用SupabaseのAuth事前検査・署名委任・隔離preflightとprofile削除成功。
   新Notaryの署名は実際のpinentryを起動したがBad passphraseで失敗し、タグなし。
   保護された候補ディレクトリにCI ZIPとnative-selection-candidate.jsonを保持。新nativeの採用は保留。
+
+## 新APP・Notary一括採用と署名鍵管理 — 2026-12-24 JST
+
+- 旧署名鍵は解錠不可のため、新しい専用Ed25519タグ署名鍵を発行した。
+  fingerprint `EB375C51812FFC13D2B38382D224A588D261A918`。
+  旧タグ・旧鍵証跡を保持。パスフレーズはdotenvxで暗号化済み、
+  復号鍵ファイルと分けて所有者専用の保護ディレクトリで管理する。
+  既存Manifest承認鍵が署名した `.tlsn-testplay/notary-release-signer.json` に
+  新公開鍵・前回の署名済みCompositionと採用証跡を結び付けた。
+- CI #177 (run 50555583540, attempt 1) の全4 jobは成功。
+  source `2910f3a813aa382739f4b14a52409d2189747230` の
+  Notary ZIP（6,800,091 B、SHA-256
+  `d9aeeeaef49c5cf296b292372b9614dbceee2c5822afe962279ee0e32976b666`）
+  とGitHub artifact metadata、展開済み3ファイルを照合し、
+  `notary/v0.1.2` を署名。署名・source・タグobjectを独立検証した。
+- 採用済みNative: APP 91,883,584 B / SHA-256
+  `8d24e8eff5c795684c3fa69886091d2e666247d27176184b71094fcee69d00c5`、
+  Notary 23,272,104 B / SHA-256
+  `5e80c9e6ce06000959ca57c89abde6242440214a30287681d27c5a9172574e61`。
+  新Notary public exportと既存v2 scopeの一致を確認し、既存台帳を使う。
+  Workerも上記sourceの採用済み稼働版。署名済みCompositionを生成し、
+  正規launch.jsonのRuntime Config・APP・Notaryを専用CLIで一括選択済み。
+  設置済みepoch 59の構成digestを維持する通常更新で、移行・台帳初期化は不要。
+- 2026-12-24の再検査: Manifest/Release/Freshness委任をgeneration 13/11/11へ更新。
+  署名済みCompositionと新native実現物・現行Worker配備一致、
+  Runtime Config --prepare は `SIGNED_NO_PUBLICATION`（Notary offline preflight成功）。
+  実PAT Auth事前検査は `TESTPLAY_MANAGEMENT_PREFLIGHT_PASSED`、
+  ホスト隔離検査と専用4サービスの隔離TLS検査に成功し、検査用run
+  `32699349-ce6d-4a76-90e6-65b3a998be08` は `TESTPLAY_PROFILE_REMOVED`。
+- 専用タグ署名CLIをpnpm経路へ追加。署名済み鍵ポリシー、CIの実bytes、
+  現行releaseと既存scope、タグとadoption recordの整合をチェックする。
+  リリース関連ローカル回帰307/307、skip 0。
+  通常起動はCI #182成功済みのランチャーを使用する。
+- 起動前準備を確認済み。実APP起動、ゲーム向け通信、今回のrequire_info保存・読戻し、
+  実ゲームでの時間・容量・メモリ、PAC復元は次の実試験で確認する。
+  Stage A/B/C、Production acceptance判定は維持する。

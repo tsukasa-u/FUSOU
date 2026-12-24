@@ -53,6 +53,62 @@ Ed25519 grants. A new tag neither rotates a key nor grants permission to
 reuse it across Notary/environment scopes. No rotation or ledger migration
 tool is provided in this candidate.
 
+
+### Dedicated testplay release signer managed by dotenvx
+
+The canonical operator configuration is `.tlsn-testplay/launch.json` in the
+main checkout. Keep the current signed signer policy alongside it as
+`notary-release-signer.json`. Its Manifest approval authority signature binds
+the new public fingerprint, key custody paths, public key digest and the
+previous adopted release. Never select a signer via ambient Git configuration.
+
+Keep the signing keyring in an owner-only directory outside the checkout.
+Use a dedicated passphrase protected by dotenvx: an owner-only encrypted
+`.env` with `FUSOU_NOTARY_TAG_PASSPHRASE=encrypted:…` and a separate
+owner-only `.env.keys` custody file. Back up the private key and its
+decryption material securely. Neither file belongs in Git, terminal logs or
+the APP's environment. The tag signer captures the decrypted passphrase
+in memory and sends it through GPG's dedicated passphrase file descriptor.
+
+For a new signer, generate and protect a new dedicated GPG signing key,
+verify its fingerprint and test a signature. The rotation request contains
+the public fingerprint and custody paths, current composition/adoption
+SHA-256 and previous signer fingerprint. Review the request with the
+existing release authority and sign it in its approved offline environment:
+
+```sh
+corepack pnpm tlsn:notary:release --approve-signer \
+  "$rotation_request" "$offline_approval_key" "$new_signed_policy" "$launch_config"
+```
+
+This checks the adopted composition and its Notary evidence before signing.
+Preserve the previous signer policy and tags before installing the approved
+new policy. A new release does not require another key rotation.
+
+Obtain the unmodified Notary ZIP from the successful exact-source candidate
+CI run, extract its inventory into a private candidate directory, and
+use the approved existing scope configuration and public export. Invoke:
+
+```sh
+corepack pnpm tlsn:notary:release --sign-release \
+  "$signer_policy" "$candidate_dir/build-record.json" \
+  "$candidate_dir/ci-artifact.zip" "$new_tag" "$launch_config"
+```
+
+The command verifies the signed signer policy and its relationship to the
+current adoption, independently reads GitHub CI run/attempt, required jobs,
+producer step and artifact metadata, compares the ZIP and all three
+extracted files, verifies the new binary's public export and existing ledger,
+then signs the new annotated tag. It re-verifies the exact tag object,
+source SHA and approved fingerprint and writes an append-only
+`adoption-record.json`. A retry verifies that same record and tag. A tag
+already present at a different object is an error; never force-update it.
+Use the adoption record in the signed Composition and select both native
+executables through the release selection command documented in
+[testplay release verification](./testplay-release-verification.md).
+The ordinary launcher then checks composition, executables and live Worker
+before creating trial Auth. It needs no GPG passphrase.
+
 ## 2. Configure and compare before binding
 
 The [operator configuration](../../FUSOU-PROXY/proxy-https/src/operational_notary.rs)

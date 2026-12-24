@@ -84,7 +84,7 @@ MPCを採用したリリースで実サイズ、両processの200 MB制限、10�
 
 通常起動は試験Authを作る前に、署名済みComposition、選択中のAPP・Notaryの実ファイル、固定したWorker operator recordと現行配備を照合します。署名が欠落したり、構成・ハッシュ・稼働版が一致しなければ停止します。更新の承認・署名・公開・再開も同じ組み合わせを検証します。読取り専用のstatus/previewは診断に使用できます。
 
-候補Notaryの署名済みタグとCI成果物、APPの公開設定と実成果物を確認し、上の署名手順で候補ConfigにCompositionを登録します。署名要求のsourceとdigestが証跡内の記録と一致し、Notaryタグの検証記録があることを署名コマンドが検査します。秘密鍵のpinentryによる解錠は署名者が行います。
+候補Notaryの署名済みタグとCI成果物、APPの公開設定と実成果物を確認し、上の署名手順で候補ConfigにCompositionを登録します。署名要求のsourceとdigestが証跡内の記録と一致し、Notaryタグの検証記録があることを署名コマンドが検査します。Notaryタグ署名は [専用署名鍵とdotenvxの手順](./notary-release-runbook.md#dedicated-testplay-release-signer-managed-by-dotenvx) に従い、署名済みの鍵ポリシーとCIの実Artifactを照合する専用CLIで行います。通常起動にタグ署名鍵の解錠は不要です。
 
 Workerとnative成果物を同時に更新する場合、設置前に同じコマンドへ `--prepare` を付けます。署名・現物照合済みの候補launchファイルを生成し、正規launch.jsonは変更しません。生成結果の `candidateLaunchPath` を次節の移行コマンドの `--launch-config` に、候補Runtime Configを `--runtime-config` に指定します。この候補ファイルは通常の試験起動には使用できません。
 
