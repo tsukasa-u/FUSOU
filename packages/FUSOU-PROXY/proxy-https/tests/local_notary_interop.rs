@@ -285,6 +285,10 @@ impl NotaryProcess {
             } else {
                 Stdio::inherit()
             });
+        if std::env::var_os("FUSOU_TESTPLAY_STAGE_RSS").is_some_and(|value| value == "1") {
+            // The allocator comparison changes the Prover only.
+            command.env("MALLOC_TRIM_THRESHOLD_", "4194304").env_remove("MALLOC_ARENA_MAX");
+        }
         Self::guard_notary_child(&mut command);
         let mut child = command
             .spawn()

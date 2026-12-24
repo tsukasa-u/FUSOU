@@ -2049,6 +2049,27 @@ async function launchIsolatedRuntime(handoffPath) {
   let notary;
   let reportProverMemory;
   let verifiedAppPid;
+
+  async function recordAppRss(stage) {
+    const status = await readFile(`/proc/${verifiedAppPid}/status`, "utf8").catch(() => "");
+    const readBytes = (key) => {
+      const match = status.split("\n").find((line) => line.startsWith(key + ":"))
+        ?.slice(key.length + 1).match(/^\s*(\d+) kB$/u);
+      return match ? Number(match[1]) * 1024 : null;
+    };
+    const totalBytes = readBytes("VmRSS");
+    const sample = totalBytes === null ? null : {
+      totalBytes,
+      anonBytes: readBytes("RssAnon"),
+      fileBytes: readBytes("RssFile"),
+      shmemBytes: readBytes("RssShmem"),
+    };
+    console.log(JSON.stringify({
+      event: "testplay_stage_rss", stage, outcome: "completed",
+      rssStartBytes: totalBytes, rssEndBytes: totalBytes, rssPeakBytes: totalBytes,
+      rssBreakdown: { start: sample, peak: sample, end: sample }, sampleIntervalMs: null,
+    }));
+  }
   let reportNotaryMemory;
   let app;
   let gameRelay;
@@ -2328,7 +2349,8 @@ async function launchIsolatedRuntime(handoffPath) {
     appPidFile = join(appRunDirectory, "pid");
     const appBusFile = join(appRunDirectory, "bus");
     env.GTK_MODULES = "gail:atk-bridge";
-    env.MALLOC_TRIM_THRESHOLD_ = "4194304";
+    env.MALLOC_TRIM_THRESHOLD_ = "0";
+    env.MALLOC_ARENA_MAX = "2";
     env.FUSOU_TESTPLAY_STAGE_RSS = "1";
     if (interrupted) return 130;
     app = startProcess("dbus-run-session", ["--", "bash", "-c",
@@ -2363,23 +2385,20 @@ async function launchIsolatedRuntime(handoffPath) {
           return { state: "READY_NOT_CONFIRMED", code: "pac_state_not_confirmed", readiness };
         }
         phase = "READY";
-        const status = await readFile(`/proc/${verifiedAppPid}/status`, "utf8").catch(() => "");
-        const rss = /^VmRSS:\s+(\d+) kB$/mu.exec(status);
-        const bytes = rss ? Number(rss[1]) * 1024 : null;
-        console.log(JSON.stringify({
-          event: "testplay_stage_rss", stage: "app_ready", outcome: "completed",
-          rssStartBytes: bytes, rssEndBytes: bytes, rssPeakBytes: bytes, sampleIntervalMs: null,
-        }));
+        await recordAppRss("app_ready");
         return { state: "READY_CONFIRMED", readiness };
       }
       if (request.action === "START") {
+        await recordAppRss("app_before_start");
         const binary = await findInstalledChromiumBinary().catch((error) => {
           console.error(error.message);
           throw error;
         });
         await enableGameRoute();
+        await recordAppRss("app_game_route_ready");
         try {
           await launchBrowser(binary);
+          await recordAppRss("app_browser_ready");
           return { state: "BROWSER_ISOLATED" };
         } catch (error) {
           console.error(error.message);

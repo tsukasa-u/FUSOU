@@ -6,6 +6,8 @@ import { projectStageRss } from "./first-testplay-diagnostics.mjs";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const manifest = "packages/FUSOU-PROXY/proxy-https/Cargo.toml";
 const release = process.argv.includes("--release");
+const compareAllocator = process.argv.includes("--compare-allocator");
+const candidateAllocator = { MALLOC_TRIM_THRESHOLD_: "0", MALLOC_ARENA_MAX: "2" };
 const base = ["+1.98.1", "test", "--locked", "--offline",
   "--manifest-path", manifest,
   "--features", "local-test-notary-fault-injection", ...(release ? ["--release"] : [])];
@@ -27,11 +29,21 @@ const scenarios = [
   },
 ];
 
-for (const scenario of scenarios) {
+const trials = compareAllocator
+  ? ["baseline", "candidate", "candidate", "baseline", "baseline", "candidate"]
+    .map((allocator, index) => ({ ...scenarios[0], allocator, trial: index + 1 }))
+  : scenarios.map((scenario) => ({ ...scenario, allocator: "candidate" }));
+
+for (const scenario of trials) {
+  const env = { ...process.env, FUSOU_TESTPLAY_STAGE_RSS: "1", FUSOU_MPC_HASH_COMMIT_BATCH_SIZE: "1",
+    MALLOC_TRIM_THRESHOLD_: "4194304" };
+  delete env.MALLOC_ARENA_MAX;
+  if (scenario.allocator === "candidate") Object.assign(env, candidateAllocator);
+  const started = performance.now();
   const child = spawn("cargo", [...base, ...scenario.args, "--", "--exact", "--nocapture", "--test-threads=1"], {
     cwd: root,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, FUSOU_TESTPLAY_STAGE_RSS: "1", MALLOC_TRIM_THRESHOLD_: "4194304" },
+    env,
   });
   const samples = [];
   const status = new Promise((resolve, reject) => {
@@ -52,6 +64,7 @@ for (const scenario of scenarios) {
   const missingStages = scenario.stages.filter((stage) => !samples.some((sample) =>
     sample.stage === stage && sample.outcome === "completed" && sample.rssPeakBytes > 0));
   console.log(JSON.stringify({ scenario: scenario.name, buildProfile: release ? "release" : "debug",
+    allocator: scenario.allocator, trial: scenario.trial, wallMs: Math.round(performance.now() - started),
     exitCode: code, missingStages, samples }));
   if (code !== 0 || missingStages.length) {
     process.exitCode = 1;

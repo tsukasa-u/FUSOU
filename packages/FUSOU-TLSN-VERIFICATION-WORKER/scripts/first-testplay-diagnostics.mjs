@@ -149,7 +149,8 @@ export function projectBrowserHttpsDenied(value) {
   return { event: value.event, host: value.host, reason: value.reason };
 }
 
-const RSS_STAGES = new Set(["app_ready", "before_exchange", "mpc_configuration", "transcript_proof",
+const RSS_STAGES = new Set(["app_ready", "app_before_start", "app_game_route_ready", "app_browser_ready",
+  "before_exchange", "mpc_configuration", "transcript_proof",
   "worker_post", "candidate_save"]);
 
 export function projectStageRss(value) {
@@ -160,7 +161,23 @@ export function projectStageRss(value) {
   if (![rssStartBytes, rssEndBytes, rssPeakBytes].every((bytes) =>
     bytes === null || (Number.isSafeInteger(bytes) && bytes > 0)) ||
     (rssPeakBytes ?? 0) < Math.max(rssStartBytes ?? 0, rssEndBytes ?? 0)) return null;
-  return { event, stage, outcome, rssStartBytes, rssEndBytes, rssPeakBytes, sampleIntervalMs };
+  const projected = { event, stage, outcome, rssStartBytes, rssEndBytes, rssPeakBytes, sampleIntervalMs };
+  if (value.rssBreakdown === undefined) return projected;
+  if (!value.rssBreakdown || typeof value.rssBreakdown !== "object") return null;
+  const rssBreakdown = {};
+  for (const [point, total] of [["start", rssStartBytes], ["peak", rssPeakBytes], ["end", rssEndBytes]]) {
+    const sample = value.rssBreakdown[point];
+    if (total === null && sample === null) {
+      rssBreakdown[point] = null;
+      continue;
+    }
+    if (total === null || sample?.totalBytes !== total) return null;
+    const { anonBytes, fileBytes, shmemBytes } = sample;
+    if (![anonBytes, fileBytes, shmemBytes].every((bytes) =>
+      bytes === null || (Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= total))) return null;
+    rssBreakdown[point] = { totalBytes: total, anonBytes, fileBytes, shmemBytes };
+  }
+  return { ...projected, rssBreakdown };
 }
 
 function projectAppLine(line) {

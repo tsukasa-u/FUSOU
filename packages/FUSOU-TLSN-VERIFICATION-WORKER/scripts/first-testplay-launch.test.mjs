@@ -533,11 +533,16 @@ test("one-command diagnostics survive profile deletion even when the capture has
       child.stdout.write(JSON.stringify({
         event: "testplay_process_peak_rss", role: "notary", peakRssBytes: 237568, secret,
       }) + "\n");
-      for (const stage of ["app_ready", "before_exchange", "mpc_configuration",
+      for (const stage of ["app_ready", "app_before_start", "app_game_route_ready", "app_browser_ready", "before_exchange", "mpc_configuration",
         "transcript_proof", "worker_post", "candidate_save"]) {
         child.stdout.write(JSON.stringify({
           event: "testplay_stage_rss", stage, outcome: "completed",
           rssStartBytes: 4096, rssEndBytes: 8192, rssPeakBytes: 12288,
+          rssBreakdown: {
+            start: { totalBytes: 4096, anonBytes: 0, fileBytes: 4096, shmemBytes: 0 },
+            peak: { totalBytes: 12288, anonBytes: 8192, fileBytes: 4096, shmemBytes: 0, secret },
+            end: { totalBytes: 8192, anonBytes: 4096, fileBytes: 4096, shmemBytes: 0 },
+          },
           sampleIntervalMs: stage === "app_ready" ? null : 25, secret,
         }) + "\n");
       }
@@ -570,10 +575,13 @@ test("one-command diagnostics survive profile deletion even when the capture has
     { bodyBytes: 67890, encoding: "identity", status: 200 },
   ]);
   assert.deepEqual(summary.stageRss.map(({ stage }) => stage), [
-    "app_ready", "before_exchange", "mpc_configuration", "transcript_proof",
+    "app_ready", "app_before_start", "app_game_route_ready", "app_browser_ready",
+    "before_exchange", "mpc_configuration", "transcript_proof",
     "worker_post", "candidate_save",
   ]);
-  assert.ok(summary.stageRss.every(({ rssPeakBytes }) => rssPeakBytes === 12288));
+  assert.ok(summary.stageRss.every(({ rssPeakBytes, rssBreakdown }) =>
+    rssPeakBytes === 12288 && rssBreakdown.peak.anonBytes === 8192 &&
+    rssBreakdown.peak.fileBytes === 4096));
   assert.equal(summary.streamState, "drained");
   assert.equal(summary.logState, "complete");
   assert.equal(summary.lastCaptureState, "worker_verification_failed");

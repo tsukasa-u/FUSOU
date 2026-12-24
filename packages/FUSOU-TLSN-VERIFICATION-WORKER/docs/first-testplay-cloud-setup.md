@@ -679,3 +679,20 @@ END後のランチャーによる候補コピーはAPPの計測範囲外。RSS�
 ```sh
 node packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-synthetic-rss.mjs --release > /tmp/fusou-synthetic-rss.jsonl
 ```
+
+### APP待機時とMPCのRSS内訳
+
+stageRss の app_before_start、app_game_route_ready、app_browser_ready で
+READYと最初の交換の間を追う。rssBreakdown は開始・観測ピーク・終了の各時点における
+VmRSS、RssAnon、RssFile、RssShmemの値。匿名RSSはヒープやスタックを含むため、
+APPとMPCの個別割り当て量の合計としては扱わない。ブラウザーは別プロセスなので
+そのRSSはAPP PIDの記録に含まれない。基準となるbefore_exchangeと、
+mpc_configurationの終了およびtranscript_proofの開始を並べて読む。
+
+専用APPのLinux glibc設定は trim threshold 0、arena上限2。確保済みのプロトコル状態や
+コミット範囲を変更せず、解放済みメモリの保持を抑える。比較用の合成試験は次のように
+同じソースと入力で実施し、Notary側のアロケータ設定は両方式で固定する。
+
+```sh
+taskset -c 0 node packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-synthetic-rss.mjs --release --compare-allocator > /tmp/fusou-allocator-comparison.jsonl
+```
