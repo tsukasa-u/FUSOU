@@ -2048,6 +2048,7 @@ async function launchIsolatedRuntime(handoffPath) {
   let relay;
   let notary;
   let reportProverMemory;
+  let verifiedAppPid;
   let reportNotaryMemory;
   let app;
   let gameRelay;
@@ -2328,13 +2329,17 @@ async function launchIsolatedRuntime(handoffPath) {
     const appBusFile = join(appRunDirectory, "bus");
     env.GTK_MODULES = "gail:atk-bridge";
     env.MALLOC_TRIM_THRESHOLD_ = "4194304";
+    env.FUSOU_TESTPLAY_STAGE_RSS = "1";
     if (interrupted) return 130;
     app = startProcess("dbus-run-session", ["--", "bash", "-c",
       'set -eu; umask 077; dbus-update-activation-environment HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME DCONF_PROFILE; printf "%s\\n" "$DBUS_SESSION_BUS_ADDRESS" > "$2"; printf "%s\\n" "$$" > "$1"; shift 2; exec "$@"',
       "fusou-testplay", appPidFile, appBusFile, input.appBinary], env);
     const appExecutableSha256 = await waitForRunningExecutable(
       app, input.appBinarySha256, "APP", appPidFile,
-      (pid) => { reportProverMemory = monitorProcessPeakRss("prover", pid); },
+      (pid) => {
+        verifiedAppPid = pid;
+        reportProverMemory = monitorProcessPeakRss("prover", pid);
+      },
     );
     await persistExecutionArtifacts(
       input.profile, publication, launcher, appExecutableSha256, notaryExecutableSha256,
@@ -2358,6 +2363,13 @@ async function launchIsolatedRuntime(handoffPath) {
           return { state: "READY_NOT_CONFIRMED", code: "pac_state_not_confirmed", readiness };
         }
         phase = "READY";
+        const status = await readFile(`/proc/${verifiedAppPid}/status`, "utf8").catch(() => "");
+        const rss = /^VmRSS:\s+(\d+) kB$/mu.exec(status);
+        const bytes = rss ? Number(rss[1]) * 1024 : null;
+        console.log(JSON.stringify({
+          event: "testplay_stage_rss", stage: "app_ready", outcome: "completed",
+          rssStartBytes: bytes, rssEndBytes: bytes, rssPeakBytes: bytes, sampleIntervalMs: null,
+        }));
         return { state: "READY_CONFIRMED", readiness };
       }
       if (request.action === "START") {

@@ -149,6 +149,20 @@ export function projectBrowserHttpsDenied(value) {
   return { event: value.event, host: value.host, reason: value.reason };
 }
 
+const RSS_STAGES = new Set(["app_ready", "before_exchange", "mpc_configuration", "transcript_proof",
+  "worker_post", "candidate_save"]);
+
+export function projectStageRss(value) {
+  if (value?.event !== "testplay_stage_rss" || !RSS_STAGES.has(value.stage) ||
+      !["completed", "failed", "interrupted"].includes(value.outcome) ||
+      ![null, 25].includes(value.sampleIntervalMs)) return null;
+  const { event, stage, outcome, rssStartBytes, rssEndBytes, rssPeakBytes, sampleIntervalMs } = value;
+  if (![rssStartBytes, rssEndBytes, rssPeakBytes].every((bytes) =>
+    bytes === null || (Number.isSafeInteger(bytes) && bytes > 0)) ||
+    (rssPeakBytes ?? 0) < Math.max(rssStartBytes ?? 0, rssEndBytes ?? 0)) return null;
+  return { event, stage, outcome, rssStartBytes, rssEndBytes, rssPeakBytes, sampleIntervalMs };
+}
+
 function projectAppLine(line) {
   if (line.startsWith('{"event":"testplay_')) {
     try {
@@ -159,7 +173,7 @@ function projectAppLine(line) {
             (Number.isSafeInteger(structured.peakRssBytes) && structured.peakRssBytes > 0))) {
         return { event: structured.event, role: structured.role, peakRssBytes: structured.peakRssBytes };
       }
-      return projectBrowserDiagnostic(structured) ?? projectGameTunnelDiagnostic(structured) ??
+      return projectStageRss(structured) ?? projectBrowserDiagnostic(structured) ?? projectGameTunnelDiagnostic(structured) ??
         projectBrowserHttpsDenied(structured);
     } catch {
       return null;
@@ -273,6 +287,7 @@ export async function createTestplayDiagnostics(configPath, runId) {
   const browserRequests = new Map();
   const tunnelEnds = [];
   const workerVerificationPosts = [];
+  const stageRss = [];
   const processPeakRssBytes = { prover: null, notary: null };
   const browserObserverStates = new Set();
   let omittedTunnelEvents = 0;
@@ -318,6 +333,8 @@ export async function createTestplayDiagnostics(configPath, runId) {
           ...(phase === "started" ? { startedAt: at } : {}),
           ...(phase === "response_headers" ? { responseAt: at } : {}),
         });
+      } else if (event === "testplay_stage_rss") {
+        stageRss.push({ ...fields, at });
       } else if (event === "worker_verification_post") {
         workerVerificationPosts.push(fields);
       } else if (event === "testplay_process_peak_rss") {
@@ -390,7 +407,7 @@ export async function createTestplayDiagnostics(configPath, runId) {
         transportExchanges: [...transportStages].map(([exchangeSequence, stages]) => ({
           exchangeSequence, stages,
         })),
-        processPeakRssBytes, workerVerificationPosts,
+        processPeakRssBytes, workerVerificationPosts, stageRss,
         browserObserverStates: [...browserObserverStates],
         browserRequests: [...browserRequests.values()],
         tunnelEnds,

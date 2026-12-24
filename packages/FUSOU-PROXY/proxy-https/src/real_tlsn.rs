@@ -1,3 +1,4 @@
+use crate::capture_rss::RssStage;
 use crate::exchange_lifecycle::{ExchangeLifecycle, ExchangeStop, NotaryAttestationLimit};
 use crate::{
     experimental_tlsn::{
@@ -839,29 +840,14 @@ impl TlsnVerificationBackend for RemoteWorkerVerificationBackend {
                     "sig": device_signature,
                 },
             });
-            let (request_bytes, compressed) =
-                encode_worker_verification_request(&request_payload, request_gzip)?;
-            let mut worker_request = client
+            let worker_request = client
                 .post(endpoint)
                 .bearer_auth(access_token.clone())
                 .header("X-FUSOU-TLSN-Response-Mode", response_mode.header_value())
                 .header(reqwest::header::CONTENT_TYPE, "application/json");
-            if compressed {
-                worker_request = worker_request.header(reqwest::header::CONTENT_ENCODING, "gzip");
-            }
-            let request_body_bytes = request_bytes.len();
-            let response = worker_request
-                .body(request_bytes)
-                .send()
-                .await
-                .map_err(|_| VerificationError::WorkerUnavailable)?;
+            let response = send_worker_verification_post(worker_request, &request_payload, request_gzip)
+                .await?;
             let status = response.status();
-            tracing::info!(
-                request_body_bytes,
-                request_encoding = if compressed { "gzip" } else { "identity" },
-                response_status = status.as_u16(),
-                "TLSN Worker POST completed"
-            );
             let worker_response = worker_response(response).await?;
             let worker_response = if status == reqwest::StatusCode::ACCEPTED {
                 let job_id = queued_job_id(&worker_response.payload)?;
@@ -914,6 +900,29 @@ impl TlsnVerificationBackend for RemoteWorkerVerificationBackend {
             )
         })
     }
+}
+
+async fn send_worker_verification_post(
+    mut request: reqwest::RequestBuilder,
+    payload: &serde_json::Value,
+    gzip_enabled: bool,
+) -> Result<reqwest::Response, VerificationError> {
+    let mut rss = RssStage::start("worker_post");
+    let (bytes, compressed) = encode_worker_verification_request(payload, gzip_enabled)?;
+    if compressed {
+        request = request.header(reqwest::header::CONTENT_ENCODING, "gzip");
+    }
+    let request_body_bytes = bytes.len();
+    let response = request.body(bytes).send().await;
+    rss.finish(if response.is_ok() { "completed" } else { "failed" });
+    let response = response.map_err(|_| VerificationError::WorkerUnavailable)?;
+    tracing::info!(
+        request_body_bytes,
+        request_encoding = if compressed { "gzip" } else { "identity" },
+        response_status = response.status().as_u16(),
+        "TLSN Worker POST completed"
+    );
+    Ok(response)
 }
 
 fn encode_worker_verification_request(
@@ -1170,6 +1179,7 @@ async fn write_production_capture_bundle(
     connection_id: u64,
     runtime_materials: Option<&BTreeMap<String, Vec<u8>>>,
 ) -> Result<(), std::io::Error> {
+    let mut rss = RssStage::start("candidate_save");
     ensure_private_candidate_root(artifact_root).await?;
     let directory = artifact_root.join(presentation.identifier());
     validate_private_candidate_directory(&directory).await?;
@@ -1401,7 +1411,7 @@ async fn write_production_capture_bundle(
     Ok::<Option<Vec<u8>>, std::io::Error>(health_bytes)
     }
     .await;
-    match write_result {
+    let result = match write_result {
         Ok(_) => Ok(()),
         Err(error) => match tokio::fs::remove_dir_all(&directory).await {
             Ok(()) => Err(error),
@@ -1409,7 +1419,9 @@ async fn write_production_capture_bundle(
                 "{error}; candidate cleanup unconfirmed: {cleanup}"
             ))),
         },
-    }
+    };
+    rss.finish(if result.is_ok() { "completed" } else { "failed" });
+    result
 }
 
 fn required_candidate_identity_string<'a>(
@@ -2147,6 +2159,11 @@ async fn trace_capture_stage<T, E>(
     stage: &'static str,
     operation: impl Future<Output = Result<T, E>>,
 ) -> Result<T, E> {
+    let phase = match stage {
+        "mpc_configuration" | "transcript_proof" => Some(stage),
+        _ => None,
+    };
+    let mut rss = phase.map(RssStage::start);
     let mut trace = CaptureStageTrace {
         exchange_sequence,
         stage,
@@ -2155,6 +2172,9 @@ async fn trace_capture_stage<T, E>(
     };
     trace.emit("started");
     let result = operation.await;
+    if let Some(rss) = rss.as_mut() {
+        rss.finish(if result.is_ok() { "completed" } else { "failed" });
+    }
     trace.emit(if result.is_ok() {
         "completed"
     } else {
@@ -2179,6 +2199,7 @@ async fn run_real_exchange(
     lifecycle: ExchangeLifecycle,
 ) -> Result<TlsnOriginCapture, TlsnTransportError> {
     let exchange_started = Instant::now();
+    RssStage::start("before_exchange").finish("completed");
     let exchange_sequence = NEXT_CAPTURE_EXCHANGE.fetch_add(1, Ordering::Relaxed);
     let session_context_grant = request
         .session_context_grant()
@@ -2839,8 +2860,8 @@ mod tests {
     };
     use warp::Filter;
 
-    #[test]
-    fn verification_request_gzip_preserves_json_bytes_when_advertised() {
+    #[tokio::test]
+    async fn verification_request_gzip_preserves_json_bytes_when_advertised() {
         use std::io::Read;
         let payload = serde_json::json!({"presentation_base64": "abcd".repeat(4096)});
         let (identity, compressed) =
@@ -2853,6 +2874,27 @@ mod tests {
             .read_to_end(&mut decoded)
             .unwrap();
         assert_eq!(decoded, identity);
+        let post = warp::post()
+            .and(warp::header::optional::<String>("content-encoding"))
+            .and(warp::body::bytes())
+            .map(move |encoding: Option<String>, body: Bytes| {
+                let matches = match encoding.as_deref() {
+                    Some("gzip") => body.as_ref() == gzip.as_slice(),
+                    None => body.as_ref() == identity.as_slice(),
+                    _ => false,
+                };
+                if matches { warp::http::StatusCode::ACCEPTED } else { warp::http::StatusCode::BAD_REQUEST }
+            });
+        let (address, server) = warp::serve(post).bind_ephemeral(([127, 0, 0, 1], 0));
+        let server = tokio::spawn(server);
+        let client = super::remote_worker_http_client(Duration::from_secs(5)).unwrap();
+        for gzip_enabled in [false, true] {
+            let response = super::send_worker_verification_post(
+                client.post(format!("http://{address}/verify/tlsn")), &payload, gzip_enabled,
+            ).await.unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::ACCEPTED);
+        }
+        server.abort();
     }
 
     #[tokio::test]

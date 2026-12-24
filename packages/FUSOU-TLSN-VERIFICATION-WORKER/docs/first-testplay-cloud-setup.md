@@ -662,3 +662,20 @@ workerVerificationPosts は Worker の応答を受信できた検証 POST ごと
 HTTP ヘッダーや TLS の通信量は含まない。POST 計測には計測対応 APP の成果物を採用する。
 END 後、independentEvidenceMaterials の registeredDeviceCount と replayHttp409Count
 で、読戻しまで検証した端末資料とリプレイ拒否の件数を確認する。
+
+summary.json の stageRss には APPプロセスの Linux VmRSS をバイトで記録する。
+app_ready は READY 確認時の待機時スナップショット、before_exchange は交換直前。
+mpc_configuration、transcript_proof、worker_post、candidate_save の各行には
+開始・終了のRSSと25 ms間隔のサンプルを含む観測ピークがある。worker_post はJSONの
+直列化・圧縮からPOST応答ヘッダーまで、candidate_save はAPP内の候補ファイル保存。
+END後のランチャーによる候補コピーはAPPの計測範囲外。RSSはプロセス全体の値で、
+25 msより短い変動が記録されないことがある。計測対応APPを採用してから起動する。
+
+合成比較はリポジトリのルートで下記を実行する。Cargoの固定依存関係を準備してから実行する。
+大きな合成応答のLoopback Notary試験、Worker POSTのloopback試験、候補ファイル保存の
+試験は別プロセスで実行し、JSONLのscenarioで区別する。応答の署名検証と正本の照合も
+既存のテストで行う。APPのGUI待機時に相当する計測値は実プレイのapp_readyで確認する。
+
+```sh
+node packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-synthetic-rss.mjs --release > /tmp/fusou-synthetic-rss.jsonl
+```

@@ -533,6 +533,15 @@ test("one-command diagnostics survive profile deletion even when the capture has
       child.stdout.write(JSON.stringify({
         event: "testplay_process_peak_rss", role: "notary", peakRssBytes: 237568, secret,
       }) + "\n");
+      for (const stage of ["app_ready", "before_exchange", "mpc_configuration",
+        "transcript_proof", "worker_post", "candidate_save"]) {
+        child.stdout.write(JSON.stringify({
+          event: "testplay_stage_rss", stage, outcome: "completed",
+          rssStartBytes: 4096, rssEndBytes: 8192, rssPeakBytes: 12288,
+          sampleIntervalMs: stage === "app_ready" ? null : 25, secret,
+        }) + "\n");
+      }
+      child.stdout.write('{"event":"testplay_stage_rss","stage":"invalid"}\n');
       child.stdout.end('{"event":"testplay_browser_observer","state":"pipe_closed"}');
       await drained;
       return 0;
@@ -560,6 +569,11 @@ test("one-command diagnostics survive profile deletion even when the capture has
     { bodyBytes: 12345, encoding: "gzip", status: 202 },
     { bodyBytes: 67890, encoding: "identity", status: 200 },
   ]);
+  assert.deepEqual(summary.stageRss.map(({ stage }) => stage), [
+    "app_ready", "before_exchange", "mpc_configuration", "transcript_proof",
+    "worker_post", "candidate_save",
+  ]);
+  assert.ok(summary.stageRss.every(({ rssPeakBytes }) => rssPeakBytes === 12288));
   assert.equal(summary.streamState, "drained");
   assert.equal(summary.logState, "complete");
   assert.equal(summary.lastCaptureState, "worker_verification_failed");

@@ -1164,8 +1164,9 @@ async fn upstream_connection_close_releases_large_response_and_preserves_complet
         r#"svdata={{"api_result":1,"api_data":{{"api_basic":{{"api_member_id":16189463}},"padding":"{}"}}}}"#,
         "a".repeat(170 * 1024),
     );
+    let measure_full_size = std::env::var_os("FUSOU_TESTPLAY_STAGE_RSS").is_some_and(|value| value == "1");
     for (nonce, body, prove) in [
-        (0x73, large_body.as_bytes(), false),
+        (0x73, large_body.as_bytes(), measure_full_size),
         (0x74, ORIGIN_RESPONSE_BODY, true),
     ] {
         let mut origin = LoopbackOrigin::start_with_response(

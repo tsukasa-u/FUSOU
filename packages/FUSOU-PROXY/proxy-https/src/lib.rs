@@ -22,6 +22,8 @@ pub mod production_tlsn;
 pub mod proxy_server_https;
 #[cfg(feature = "alpha15-tlsn")]
 pub mod real_tlsn;
+#[cfg(feature = "alpha15-tlsn")]
+mod capture_rss;
 mod request_ingress;
 #[cfg(any(feature = "synthetic-tlsn", feature = "operational-notary"))]
 pub mod synthetic_notary;
