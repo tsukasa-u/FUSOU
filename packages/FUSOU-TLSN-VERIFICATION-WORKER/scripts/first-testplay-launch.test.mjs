@@ -1213,6 +1213,16 @@ test("APP SIGINT restores PAC while its private D-Bus is live and waits for bus 
   const address = await readFile(busAddressFile, "utf8");
   const busSocket = /(?:^|,)unix:path=([^,]+)/u.exec(address)?.[1];
   assert.ok(busSocket, "private D-Bus should expose a filesystem socket in the disposable TMPDIR");
+  // dbus-run-session can exit before the independently scheduled daemon unlinks its socket.
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    const pending = await lstat(busSocket).catch((error) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!pending) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   await assert.rejects(lstat(busSocket), { code: "ENOENT" });
 });
 
