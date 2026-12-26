@@ -90,10 +90,20 @@ impl Prover<state::Initialized> {
     /// # Arguments
     ///
     /// * `config` - The TLS commitment configuration.
-    #[instrument(parent = &self.span, level = "debug", skip_all, err)]
     pub async fn commit<P: ProtocolConfig>(
+        self,
+        config: P,
+    ) -> Result<Prover<state::CommitAccepted<P::Commit>>> {
+        self.commit_with_mpc_allocation_observer(config, || {}).await
+    }
+
+    /// Starts commitment setup and observes local MPC allocation before
+    /// preprocessing. This observer is not invoked in Proxy mode.
+    #[instrument(parent = &self.span, level = "debug", skip_all, err)]
+    pub async fn commit_with_mpc_allocation_observer<P: ProtocolConfig>(
         mut self,
         config: P,
+        allocated: impl FnOnce() + Send,
     ) -> Result<Prover<state::CommitAccepted<P::Commit>>> {
         let mut ctx = self
             .ctx
@@ -130,7 +140,7 @@ impl Prover<state::Initialized> {
 
         let commit_config: TlsCommitConfig = config.into();
         let mut deps = ProverDeps::new(commit_config, ctx);
-        deps.setup().await?;
+        deps.setup(allocated).await?;
 
         debug!("setup complete");
 

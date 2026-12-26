@@ -1242,6 +1242,15 @@ fn write_raw_capture(
     {
         return Ok(None);
     }
+    if !session.messages.iter().any(|message| {
+        message.direction == ExactWireDirection::Request
+            && message
+                .metadata
+                .target()
+                .is_some_and(|target| target.contains("/api_get_member/require_info"))
+    }) {
+        return Ok(None);
+    }
     session.provenance.mark_finished();
     let recorder = session.recorder.clone();
     if let Some(message_index) = session.active_response.take() {
@@ -1256,12 +1265,11 @@ fn write_raw_capture(
     if session.active_response.is_some() {
         return Ok(None);
     }
-    let snapshot = recorder.snapshot().map_err(|error| error.to_string())?;
-    let (request_bytes, response_bytes) = if session
-        .messages
-        .iter()
-        .any(|message| message.metadata.status() == Some(101))
-    {
+    let (mut request_bytes, mut response_bytes) = recorder
+        .take_snapshot()
+        .map_err(|error| error.to_string())?
+        .into_streams();
+    if completed_upgrade {
         let request_end = session
             .messages
             .iter()
@@ -1278,19 +1286,12 @@ fn write_raw_capture(
             .max()
             .ok_or_else(|| "WebSocket capture has no completed response boundary".to_string())?
             as usize;
-        (
-            snapshot
-                .request_bytes()
-                .get(..request_end)
-                .ok_or_else(|| "WebSocket request boundary exceeds captured bytes".to_string())?,
-            snapshot
-                .response_bytes()
-                .get(..response_end)
-                .ok_or_else(|| "WebSocket response boundary exceeds captured bytes".to_string())?,
-        )
-    } else {
-        (snapshot.request_bytes(), snapshot.response_bytes())
-    };
+        if request_end > request_bytes.len() || response_end > response_bytes.len() {
+            return Err("WebSocket boundaries exceed captured bytes".to_string());
+        }
+        request_bytes.truncate(request_end);
+        response_bytes.truncate(response_end);
+    }
     if request_bytes.is_empty() || response_bytes.is_empty() || session.messages.is_empty() {
         return Ok(None);
     }
@@ -1300,8 +1301,8 @@ fn write_raw_capture(
         .iter()
         .map(|message| {
             let stream = match message.direction {
-                ExactWireDirection::Request => request_bytes,
-                ExactWireDirection::Response => response_bytes,
+                ExactWireDirection::Request => &request_bytes,
+                ExactWireDirection::Response => &response_bytes,
             };
             let stream_end = message
                 .stream_end
@@ -1320,18 +1321,9 @@ fn write_raw_capture(
             .map_err(|error| error.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if !session.messages.iter().any(|message| {
-        message.direction == ExactWireDirection::Request
-            && message
-                .metadata
-                .target()
-                .is_some_and(|target| target.contains("/api_get_member/require_info"))
-    }) {
-        return Ok(None);
-    }
     ExactWireCapture::from_transcript_with_provenance(
-        request_bytes.to_vec(),
-        response_bytes.to_vec(),
+        request_bytes,
+        response_bytes,
         messages,
         session.provenance.clone(),
     )

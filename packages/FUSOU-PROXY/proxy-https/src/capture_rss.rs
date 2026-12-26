@@ -16,6 +16,7 @@ struct RssSample {
     anon_bytes: Option<u64>,
     file_bytes: Option<u64>,
     shmem_bytes: Option<u64>,
+    capture_recorder_capacity_bytes: usize,
 }
 
 fn current_rss() -> Option<RssSample> {
@@ -34,6 +35,7 @@ fn current_rss() -> Option<RssSample> {
         anon_bytes: bytes("RssAnon:"),
         file_bytes: bytes("RssFile:"),
         shmem_bytes: bytes("RssShmem:"),
+        capture_recorder_capacity_bytes: crate::capture_io::recorder_capacity_bytes(),
     })
 }
 
@@ -53,7 +55,15 @@ struct ActiveStage {
 }
 
 impl RssStage {
+    pub(crate) fn checkpoint(stage: &'static str) {
+        Self::sample(stage, false).finish("completed");
+    }
+
     pub(crate) fn start(stage: &'static str) -> Self {
+        Self::sample(stage, true)
+    }
+
+    fn sample(stage: &'static str, continuous: bool) -> Self {
         if !cfg!(target_os = "linux")
             || std::env::var_os("FUSOU_TESTPLAY_STAGE_RSS").as_deref()
                 != Some(std::ffi::OsStr::new("1"))
@@ -62,9 +72,7 @@ impl RssStage {
         }
 
         let start = current_rss();
-        let sampler = if stage == "before_exchange" {
-            None
-        } else {
+        let sampler = if continuous {
             let stop = Arc::new(AtomicBool::new(false));
             let signal = Arc::clone(&stop);
             thread::Builder::new()
@@ -79,6 +87,8 @@ impl RssStage {
                 })
                 .ok()
                 .map(|worker| (stop, worker))
+        } else {
+            None
         };
         Self(Some(ActiveStage {
             stage,
@@ -97,13 +107,13 @@ impl RssStage {
             return;
         };
         let end = current_rss();
+        let sample_interval_ms = sampler.as_ref().map(|_| INTERVAL.as_millis());
         let sampled = sampler.and_then(|(stop, worker)| {
             stop.store(true, Ordering::Release);
             worker.thread().unpark();
             worker.join().ok().flatten()
         });
         let peak = peak_sample([start, sampled, end]);
-        let sample_interval_ms = (stage != "before_exchange").then_some(INTERVAL.as_millis());
         let value = serde_json::json!({
             "event": "testplay_stage_rss",
             "stage": stage,

@@ -2184,6 +2184,14 @@ async fn trace_capture_stage<T, E>(
     result
 }
 
+fn require_info_commit_chunk_bytes() -> usize {
+    if std::env::var_os("FUSOU_TESTPLAY_LOW_MEMORY").is_some_and(|value| value == "1") {
+        2048
+    } else {
+        4096
+    }
+}
+
 async fn run_real_exchange(
     config: OriginTransportConfig,
     request: SerializedOriginRequest,
@@ -2199,7 +2207,7 @@ async fn run_real_exchange(
     lifecycle: ExchangeLifecycle,
 ) -> Result<TlsnOriginCapture, TlsnTransportError> {
     let exchange_started = Instant::now();
-    RssStage::start("before_exchange").finish("completed");
+    RssStage::checkpoint("before_exchange");
     let exchange_sequence = NEXT_CAPTURE_EXCHANGE.fetch_add(1, Ordering::Relaxed);
     let session_context_grant = request
         .session_context_grant()
@@ -2278,7 +2286,9 @@ async fn run_real_exchange(
     let prover = trace_capture_stage(
         exchange_sequence,
         "mpc_configuration",
-        prover.commit(mpc_config),
+        prover.commit_with_mpc_allocation_observer(mpc_config, || {
+            RssStage::checkpoint("mpc_allocated");
+        }),
     )
     .await
         .map_err(|error| {
@@ -2324,6 +2334,7 @@ async fn run_real_exchange(
             server_identity: config.target().server_identity().to_owned(),
         })?;
     let origin_handshake_elapsed = origin_handshake_started.elapsed();
+    RssStage::checkpoint("prover_stream_allocated");
     tracing::info!(
         target: "fusou_tlsn_capture",
         exchange_sequence,
@@ -2444,17 +2455,17 @@ async fn run_real_exchange(
                     .bytes()
                     .starts_with(b"POST /kcsapi/api_get_member/require_info HTTP/1.1\r\n")
                 {
-                    const CHUNK_BYTES: usize = 4096;
+                    let chunk_bytes = require_info_commit_chunk_bytes();
                     let sent_len = prover.transcript().sent().len();
                     let received_len = prover.transcript().received().len();
-                    for start in (0..sent_len).step_by(CHUNK_BYTES) {
-                        let end = start.saturating_add(CHUNK_BYTES).min(sent_len);
+                    for start in (0..sent_len).step_by(chunk_bytes) {
+                        let end = start.saturating_add(chunk_bytes).min(sent_len);
                         commit_builder
                             .commit_sent(start..end)
                             .map_err(|_| ProofContinuationError::TranscriptCommit)?;
                     }
-                    for start in (0..received_len).step_by(CHUNK_BYTES) {
-                        let end = start.saturating_add(CHUNK_BYTES).min(received_len);
+                    for start in (0..received_len).step_by(chunk_bytes) {
+                        let end = start.saturating_add(chunk_bytes).min(received_len);
                         commit_builder
                             .commit_recv(start..end)
                             .map_err(|_| ProofContinuationError::TranscriptCommit)?;

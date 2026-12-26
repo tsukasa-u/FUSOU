@@ -1238,6 +1238,12 @@ async fn upstream_connection_close_releases_large_response_and_preserves_complet
                 &credentials,
                 DisclosureMode::Complete,
             );
+            if nonce == 0x73 {
+                eprintln!(
+                    "RSS_FULL_SIZE_PRESENTATION_BYTES={}",
+                    presentation.bytes().len()
+                );
+            }
             let authenticated =
                 verify_alpha15_presentation_with_trusted_notary_key_and_trust_anchor(
                     presentation.bytes(),

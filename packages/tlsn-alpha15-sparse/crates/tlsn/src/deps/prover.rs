@@ -102,7 +102,7 @@ impl ProverMpcDeps {
         }
     }
 
-    pub(crate) async fn setup(&mut self) -> Result<(), Error> {
+    pub(crate) async fn setup(&mut self, allocated: impl FnOnce() + Send) -> Result<(), Error> {
         let mut keys = self.mpc_tls.alloc().map_err(|e| {
             Error::internal()
                 .with_msg("commitment protocol failed to allocate mpc-tls resources")
@@ -113,6 +113,7 @@ impl ProverMpcDeps {
         self.keys = Some(keys);
 
         drop(vm_lock);
+        allocated();
 
         debug!("setting up mpc-tls");
         self.mpc_tls.preprocess().await.map_err(|e| {

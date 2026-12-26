@@ -2352,6 +2352,7 @@ async function launchIsolatedRuntime(handoffPath) {
     env.MALLOC_TRIM_THRESHOLD_ = "0";
     env.MALLOC_ARENA_MAX = "2";
     env.FUSOU_TESTPLAY_STAGE_RSS = "1";
+    env.FUSOU_TESTPLAY_LOW_MEMORY = "1";
     if (interrupted) return 130;
     app = startProcess("dbus-run-session", ["--", "bash", "-c",
       'set -eu; umask 077; dbus-update-activation-environment HOME XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME DCONF_PROFILE; printf "%s\\n" "$DBUS_SESSION_BUS_ADDRESS" > "$2"; printf "%s\\n" "$$" > "$1"; shift 2; exec "$@"',

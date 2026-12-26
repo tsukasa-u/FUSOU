@@ -150,7 +150,7 @@ export function projectBrowserHttpsDenied(value) {
 }
 
 const RSS_STAGES = new Set(["app_ready", "app_before_start", "app_game_route_ready", "app_browser_ready",
-  "before_exchange", "mpc_configuration", "transcript_proof",
+  "before_exchange", "mpc_allocated", "mpc_configuration", "prover_stream_allocated", "transcript_proof",
   "worker_post", "candidate_save"]);
 
 export function projectStageRss(value) {
@@ -176,6 +176,11 @@ export function projectStageRss(value) {
     if (![anonBytes, fileBytes, shmemBytes].every((bytes) =>
       bytes === null || (Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= total))) return null;
     rssBreakdown[point] = { totalBytes: total, anonBytes, fileBytes, shmemBytes };
+    const { captureRecorderCapacityBytes } = sample;
+    if (captureRecorderCapacityBytes !== undefined) {
+      if (!Number.isSafeInteger(captureRecorderCapacityBytes) || captureRecorderCapacityBytes < 0) return null;
+      rssBreakdown[point].captureRecorderCapacityBytes = captureRecorderCapacityBytes;
+    }
   }
   return { ...projected, rssBreakdown };
 }

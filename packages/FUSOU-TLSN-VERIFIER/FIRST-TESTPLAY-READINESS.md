@@ -1,5 +1,100 @@
 # First real APP TLSN testplay: current readiness boundary
 
+## 2026-12-26 JST APP residency and MPC allocation
+
+The real 26 December run ended normally and read back one candidate, the
+authenticated user and registered device, and the persisted HTTP 409 replay
+observation. Re-running the independent readback against that run returned
+`TESTPLAY_INDEPENDENT_EVIDENCE_READBACK_VERIFIED`.
+
+| Existing real-run snapshot | Total RSS | Anonymous | File-backed | Shared |
+| --- | ---: | ---: | ---: | ---: |
+| Browser ready | 193,511,424 B | 37,244,928 B | 149,340,160 B | 6,926,336 B |
+| Before exchange | 237,899,776 B | 76,390,400 B | 154,583,040 B | 6,926,336 B |
+| MPC setup start | 238,960,640 B | 76,664,832 B | 155,369,472 B | 6,926,336 B |
+| MPC setup end | 314,494,976 B | 145,842,176 B | 161,726,464 B | 6,926,336 B |
+
+The pre-exchange anonymous increase from browser ready was 39,145,472 B.
+No MPC setup had run in that interval. Raw exact-wire recorders retain
+request/response buffers through connection close; this is a concrete source
+of potentially large APP allocations. The log has no buffer counters or
+heap attribution for that interval, so it cannot assign the 39,145,472 B to
+the recorder, the ordinary proxy, a particular APP task, or free allocator
+pages. The improvement releases unrelated captures at finalization before
+cloning any wire data. For relevant captures, it seals and transfers the two
+existing buffers to the writer instead of cloning them for a snapshot and
+again for the transcript. The manifest, offsets, hashes and exact-wire files
+keep the same representation. A one-MiB synthetic recorder case checks buffer
+identity, bytes and late-write handling.
+
+MPC setup added 69,177,344 B of anonymous RSS. Its resources include
+the DEAP VM, key-exchange/PRF/AES/record allocations, and subsequent
+OT and VM preprocessing. These are observations about the code path,
+rather than object-by-object heap attribution for the real run. In particular,
+the two TLS duplex channels are created in `Prover::connect`, after
+that 69,177,344 B was observed. The new `mpc_allocated` and
+`prover_stream_allocated` snapshots bracket these steps. APP-side RSS
+samples now include the sum of live recorder vector capacities. Capacity
+can exceed resident bytes and excludes moved or copied writer buffers.
+The diagnostic contains counts and byte sizes, without packet contents or
+user/device identifiers.
+
+Process separation would put Notary admission, origin I/O and the
+proof continuation in a dedicated Prover in the same isolated network
+namespace. The APP still owns PAC and browser response delivery. The
+worker would need a release-bound executable, private bounded IPC for the
+request/grant, browser response and signed Presentation, and cancellation
+that preserves the pre-send/ambiguous-send distinction. The APP would still
+check the Presentation/Result and finish the current END evidence checks.
+Per-process RSS and aggregate cgroup peak or PSS must be measured
+separately. The real APP already used 193.5 MB at READY and 237.9 MB before
+exchange, so merely moving the Prover cannot establish an APP or combined
+200 MB limit. The synthetic loopback Prover serves as the APP-free
+measurement. This change keeps the live process topology in place.
+
+### Same-input proof comparison
+
+Release-profile local loopback test, one logical CPU, separate Notary, same
+174,230-byte HTTP response and batch size 1. Run order was 4/2/2/4/4/2 KiB.
+The test checks the exact Origin request once, then independently verifies
+the signed Complete Presentation, its response digest and all revealed
+response bytes. All six runs passed.
+
+| Median across three trials | 4 KiB | 2 KiB |
+| --- | ---: | ---: |
+| MPC setup end RSS | 61,521,920 B | 61,263,872 B |
+| Proof peak RSS | 167,960,576 B | 130,789,376 B |
+| Test execution wall time | 25.22 s | 30.92 s |
+
+In the 4 KiB trials, the median anonymous growth from setup start to
+the allocation checkpoint was 8,011,776 B. The next step to completed
+setup added 36,941,824 B. These process-level deltas show where to
+investigate in the isolated Prover. They cannot be applied directly to
+the real APP's 69,177,344 B or assigned to individual allocations within
+the concurrent preprocessing operations.
+
+The dedicated desktop launcher now selects 2 KiB while retaining the
+existing 4 KiB profile outside that launcher. Only the commitment
+partition changes. All original wire bytes remain committed and revealed
+for verification. The test benefit is 37,171,200 B of peak RSS (22.13%)
+with a 5.70 s time increase for this fixture. Smaller chunks add more
+commitments. This is a memory/latency trade-off and still requires real
+APP measurement. The local synthetic Prover RSS is under 200,000,000 B,
+with no claim of a cgroup limit or an APP peak at that threshold.
+
+Reproduce from the candidate root with the locked dependencies installed:
+
+```sh
+taskset -c 0 node --experimental-strip-types \
+  packages/FUSOU-TLSN-VERIFICATION-WORKER/scripts/first-testplay-synthetic-rss.mjs \
+  --release --compare-commit-chunk
+```
+
+The runner emits per-trial JSON and records test time separately from
+compilation. Earlier allocator screening with the previous artifact tried
+one arena and fixed mmap thresholds of 16, 32 and 64 KiB. None provided
+a material reduction over the existing two-arena profile.
+
 ## 2026-12-16 JST リリース切替と検証の再現経路
 
 - 初回・旧承認で使うsource pinと、新しい次epoch承認を分離しました。次epoch承認は現行Manifestと構成、新しいWorkerと構成を署名で結びます。Worker単独の候補証跡を使用する場合は、配備記録とAPP／Notaryの現物・証跡を束ねた別の署名済み構成を検証します。適用前は稼働WorkerとNotary事前検査を再確認します。

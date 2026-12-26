@@ -3,7 +3,7 @@ use std::{
     fmt, io,
     pin::Pin,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     task::{Context, Poll},
@@ -79,9 +79,19 @@ impl CaptureSnapshot {
         self.request.len()
     }
 
+    pub(crate) fn into_streams(self) -> (Vec<u8>, Vec<u8>) {
+        (self.request, self.response)
+    }
+
     pub fn response_len(&self) -> usize {
         self.response.len()
     }
+}
+
+static RECORDER_CAPACITY: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn recorder_capacity_bytes() -> usize {
+    RECORDER_CAPACITY.load(Ordering::Relaxed)
 }
 
 #[derive(Debug, Default)]
@@ -89,6 +99,30 @@ struct RecorderState {
     request: Vec<u8>,
     response: Vec<u8>,
     sealed: bool,
+}
+
+impl RecorderState {
+    fn take_streams(&mut self) -> CaptureSnapshot {
+        self.sealed = true;
+        let snapshot = CaptureSnapshot {
+            request: std::mem::take(&mut self.request),
+            response: std::mem::take(&mut self.response),
+        };
+        RECORDER_CAPACITY.fetch_sub(
+            snapshot.request.capacity() + snapshot.response.capacity(),
+            Ordering::Relaxed,
+        );
+        snapshot
+    }
+}
+
+impl Drop for RecorderState {
+    fn drop(&mut self) {
+        RECORDER_CAPACITY.fetch_sub(
+            self.request.capacity() + self.response.capacity(),
+            Ordering::Relaxed,
+        );
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +157,17 @@ impl CaptureRecorder {
             request: state.request.clone(),
             response: state.response.clone(),
         })
+    }
+
+    pub(crate) fn take_snapshot(&self) -> Result<CaptureSnapshot, CaptureIoError> {
+        self.ensure_available()?;
+        let _io_guard = self.lock_io()?;
+        let mut state = self.state.lock().map_err(|_| {
+            self.mark_unavailable();
+            CaptureIoError::RecorderPoisoned
+        })?;
+        self.ensure_available()?;
+        Ok(state.take_streams())
     }
 
     pub fn exact_wire_capture(&self) -> Result<ExactWireCapture, CaptureIoError> {
@@ -163,9 +208,7 @@ impl CaptureRecorder {
             self.mark_unavailable();
             CaptureIoError::RecorderPoisoned
         })?;
-        state.sealed = true;
-        state.request = Vec::new();
-        state.response = Vec::new();
+        drop(state.take_streams());
         Ok(())
     }
 
@@ -224,7 +267,11 @@ impl CaptureRecorder {
                 });
             }
         }
+        let previous_capacity = captured.capacity();
         captured.extend_from_slice(bytes);
+        if captured.capacity() != previous_capacity {
+            RECORDER_CAPACITY.fetch_add(captured.capacity() - previous_capacity, Ordering::Relaxed);
+        }
         Ok(())
     }
 
@@ -1227,6 +1274,26 @@ mod tests {
         );
         assert!(!verification.complete_artifact_sha256.is_empty());
         fs::remove_dir_all(root).expect("remove temporary artifact");
+    }
+
+    #[test]
+    fn finalizing_moves_wire_buffers_and_seals_the_recorder() {
+        let recorder = CaptureRecorder::new();
+        let body = vec![0xa5; 1024 * 1024];
+        recorder.record(CaptureDirection::Request, b"request").unwrap();
+        recorder.record(CaptureDirection::Response, &body).unwrap();
+        let (request_ptr, response_ptr) = {
+            let state = recorder.state.lock().unwrap();
+            (state.request.as_ptr(), state.response.as_ptr())
+        };
+
+        let (request, response) = recorder.take_snapshot().unwrap().into_streams();
+        assert_eq!(request.as_ptr(), request_ptr);
+        assert_eq!(response.as_ptr(), response_ptr);
+        assert_eq!(request, b"request");
+        assert_eq!(response, body);
+        recorder.record(CaptureDirection::Response, b"late").unwrap();
+        assert_eq!(recorder.snapshot().unwrap().response_len(), 0);
     }
 
     #[tokio::test]
