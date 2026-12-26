@@ -190,6 +190,16 @@ impl MpcTlsLeader {
     /// Preprocesses the connection.
     #[instrument(level = "debug", skip_all, err)]
     pub async fn preprocess(&mut self) -> Result<(), MpcTlsError> {
+        self.preprocess_with_observer(|_| {}).await
+    }
+
+    /// Preprocesses the connection and reports local completion milestones.
+    /// Subtasks run concurrently, so observations describe the whole process
+    /// at a milestone, without isolating the subtask's resource use.
+    pub async fn preprocess_with_observer(
+        &mut self,
+        observe: fn(&'static str),
+    ) -> Result<(), MpcTlsError> {
         let State::Setup {
             mut ctx,
             vm,
@@ -216,8 +226,9 @@ impl MpcTlsLeader {
                     Box::pin(async move {
                         ke.setup(ctx)
                             .await
-                            .map(|_| ke)
-                            .map_err(MpcTlsError::preprocess)
+                            .map_err(MpcTlsError::preprocess)?;
+                        observe("mpc_key_exchange_prepared");
+                        Ok::<_, MpcTlsError>(ke)
                     })
                 },
                 move |ctx| {
@@ -225,8 +236,9 @@ impl MpcTlsLeader {
                         record_layer
                             .preprocess(ctx)
                             .await
-                            .map(|_| record_layer)
-                            .map_err(MpcTlsError::preprocess)
+                            .map_err(MpcTlsError::preprocess)?;
+                        observe("mpc_ghash_prepared");
+                        Ok::<_, MpcTlsError>(record_layer)
                     })
                 },
                 move |ctx| {
@@ -235,7 +247,9 @@ impl MpcTlsLeader {
                             .preprocess(ctx)
                             .await
                             .map_err(MpcTlsError::preprocess)?;
+                        observe("mpc_vm_prepared");
                         vm_lock.flush(ctx).await.map_err(MpcTlsError::preprocess)?;
+                        observe("mpc_vm_flushed");
 
                         Ok::<_, MpcTlsError>(())
                     })

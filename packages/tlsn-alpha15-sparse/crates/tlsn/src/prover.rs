@@ -94,16 +94,16 @@ impl Prover<state::Initialized> {
         self,
         config: P,
     ) -> Result<Prover<state::CommitAccepted<P::Commit>>> {
-        self.commit_with_mpc_allocation_observer(config, || {}).await
+        self.commit_with_mpc_setup_observer(config, |_| {}).await
     }
 
-    /// Starts commitment setup and observes local MPC allocation before
-    /// preprocessing. This observer is not invoked in Proxy mode.
+    /// Starts commitment setup and observes local MPC setup milestones.
+    /// Proxy mode does not invoke this observer.
     #[instrument(parent = &self.span, level = "debug", skip_all, err)]
-    pub async fn commit_with_mpc_allocation_observer<P: ProtocolConfig>(
+    pub async fn commit_with_mpc_setup_observer<P: ProtocolConfig>(
         mut self,
         config: P,
-        allocated: impl FnOnce() + Send,
+        observe: fn(&'static str),
     ) -> Result<Prover<state::CommitAccepted<P::Commit>>> {
         let mut ctx = self
             .ctx
@@ -140,7 +140,7 @@ impl Prover<state::Initialized> {
 
         let commit_config: TlsCommitConfig = config.into();
         let mut deps = ProverDeps::new(commit_config, ctx);
-        deps.setup(allocated).await?;
+        deps.setup(observe).await?;
 
         debug!("setup complete");
 

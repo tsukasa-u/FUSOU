@@ -1276,6 +1276,45 @@ mod tests {
         fs::remove_dir_all(root).expect("remove temporary artifact");
     }
 
+    #[tokio::test]
+    async fn isolated_raw_recorder_memory_fixture_preserves_forwarded_bytes() {
+        // Compare the plain path with the recorder on the identical wire fixture.
+        // Keep all connections open, as they are before a testplay exchange.
+        let record = std::env::var_os("FUSOU_TEST_RAW_MEMORY_FIXTURE")
+            .is_some_and(|value| value == "record");
+        let mut connections = Vec::new();
+        let block = [0xa5; 65536];
+        for _ in 0..20 {
+            let (mut peer, stream) = tokio::io::duplex(block.len());
+            let mut stream: Box<dyn AsyncWrite + Unpin> = if record {
+                Box::new(CaptureIo::new(stream, CaptureRecorder::new()))
+            } else {
+                Box::new(stream)
+            };
+            let (written, ()) = tokio::join!(
+                async {
+                    for _ in 0..32 {
+                        stream.write_all(&block).await.unwrap();
+                    }
+                    stream.flush().await
+                },
+                async {
+                    let mut received = [0; 65536];
+                    for _ in 0..32 {
+                        peer.read_exact(&mut received).await.unwrap();
+                        assert_eq!(received, block);
+                    }
+                }
+            );
+            written.unwrap();
+            connections.push((peer, stream));
+        }
+        // Other tests may have live recorders when this is run as a suite.
+        // Use --exact and the printed value for a process-isolated comparison.
+        eprintln!("RAW_FIXTURE_CAPACITY_BYTES={}", recorder_capacity_bytes());
+        assert_eq!(connections.len(), 20);
+    }
+
     #[test]
     fn finalizing_moves_wire_buffers_and_seals_the_recorder() {
         let recorder = CaptureRecorder::new();

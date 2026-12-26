@@ -2185,10 +2185,26 @@ async fn trace_capture_stage<T, E>(
 }
 
 fn require_info_commit_chunk_bytes() -> usize {
-    if std::env::var_os("FUSOU_TESTPLAY_LOW_MEMORY").is_some_and(|value| value == "1") {
-        2048
-    } else {
-        4096
+    match std::env::var("FUSOU_TESTPLAY_LOW_MEMORY").as_deref() {
+        Ok("1") => 2048,
+        #[cfg(feature = "local-test-notary-fault-injection")]
+        Ok("balanced") => 3072,
+        #[cfg(feature = "local-test-notary-fault-injection")]
+        Ok("aligned") => 2032,
+        #[cfg(feature = "local-test-notary-fault-injection")]
+        Ok("aligned-wide") => 3056,
+        _ => 4096,
+    }
+}
+
+// This experiment checks how much of the post-preprocessing RSS is made up
+// of free glibc pages. The allocator setting is never negotiated with a peer.
+fn measure_mpc_trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu", feature = "local-test-notary-fault-injection"))]
+    if std::env::var_os("FUSOU_TESTPLAY_MPC_TRIM_PROBE").is_some_and(|value| value == "1") {
+        // SAFETY: malloc_trim is thread-safe and takes no pointers.
+        unsafe { libc::malloc_trim(0) };
+        RssStage::checkpoint("mpc_after_trim");
     }
 }
 
@@ -2286,9 +2302,7 @@ async fn run_real_exchange(
     let prover = trace_capture_stage(
         exchange_sequence,
         "mpc_configuration",
-        prover.commit_with_mpc_allocation_observer(mpc_config, || {
-            RssStage::checkpoint("mpc_allocated");
-        }),
+        prover.commit_with_mpc_setup_observer(mpc_config, RssStage::checkpoint),
     )
     .await
         .map_err(|error| {
@@ -2305,6 +2319,8 @@ async fn run_real_exchange(
                 TlsnTransportError::OriginConnectionFailed
             }
         })?;
+
+    measure_mpc_trim();
 
     let server_name = DnsName::try_from(config.target().server_identity())
         .map_err(|_| TlsnTransportError::OriginConnectionFailed)?;

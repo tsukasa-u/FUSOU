@@ -150,7 +150,8 @@ export function projectBrowserHttpsDenied(value) {
 }
 
 const RSS_STAGES = new Set(["app_ready", "app_before_start", "app_game_route_ready", "app_browser_ready",
-  "before_exchange", "mpc_allocated", "mpc_configuration", "prover_stream_allocated", "transcript_proof",
+  "before_exchange", "mpc_allocated", "mpc_key_exchange_prepared", "mpc_ghash_prepared",
+  "mpc_vm_prepared", "mpc_vm_flushed", "mpc_configuration", "mpc_after_trim", "prover_stream_allocated", "transcript_proof",
   "worker_post", "candidate_save"]);
 
 export function projectStageRss(value) {

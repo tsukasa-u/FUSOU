@@ -220,7 +220,9 @@ function buildIsolatedAppConfig(templateText, profilePath, inventoryRaw, approva
   const artifactDirectory = join(profilePath, "tlsn-artifacts");
   const certificateDirectory = join(appData, "certificates");
 
-  config.proxy.capture_enabled = true;
+  // Signed TLSN candidates use their own writer. The raw recorder buffers every
+  // client-facing connection until close and has no role in END verification.
+  config.proxy.capture_enabled = false;
   config.proxy.capture_output_path = captureDirectory;
   config.proxy.save_file_location = captureDirectory;
   config.proxy.allow_save_api_requests = false;
@@ -259,7 +261,7 @@ function buildIsolatedAppConfig(templateText, profilePath, inventoryRaw, approva
   if (parsed.app.connect_kc_server.kc_server_name !== target ||
       parsed.app.browser.url !== "about:blank" ||
       parsed.app.autostart.enable !== false ||
-      parsed.proxy.capture_enabled !== true ||
+      parsed.proxy.capture_enabled !== false ||
       parsed.proxy.tlsn.enabled !== true ||
       parsed.proxy.tlsn.candidate_capture_enabled !== true ||
       parsed.app.auth.deny_auth !== false ||

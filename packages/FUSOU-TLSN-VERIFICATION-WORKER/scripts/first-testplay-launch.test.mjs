@@ -533,7 +533,8 @@ test("one-command diagnostics survive profile deletion even when the capture has
       child.stdout.write(JSON.stringify({
         event: "testplay_process_peak_rss", role: "notary", peakRssBytes: 237568, secret,
       }) + "\n");
-      for (const stage of ["app_ready", "app_before_start", "app_game_route_ready", "app_browser_ready", "before_exchange", "mpc_allocated", "mpc_configuration",
+      for (const stage of ["app_ready", "app_before_start", "app_game_route_ready", "app_browser_ready", "before_exchange", "mpc_allocated", "mpc_key_exchange_prepared", "mpc_ghash_prepared",
+    "mpc_vm_prepared", "mpc_vm_flushed", "mpc_configuration",
         "prover_stream_allocated", "transcript_proof", "worker_post", "candidate_save"]) {
         child.stdout.write(JSON.stringify({
           event: "testplay_stage_rss", stage, outcome: "completed",
@@ -576,7 +577,8 @@ test("one-command diagnostics survive profile deletion even when the capture has
   ]);
   assert.deepEqual(summary.stageRss.map(({ stage }) => stage), [
     "app_ready", "app_before_start", "app_game_route_ready", "app_browser_ready",
-    "before_exchange", "mpc_allocated", "mpc_configuration", "prover_stream_allocated", "transcript_proof",
+    "before_exchange", "mpc_allocated", "mpc_key_exchange_prepared", "mpc_ghash_prepared",
+    "mpc_vm_prepared", "mpc_vm_flushed", "mpc_configuration", "prover_stream_allocated", "transcript_proof",
     "worker_post", "candidate_save",
   ]);
   assert.ok(summary.stageRss.every(({ rssPeakBytes, rssBreakdown }) =>
@@ -897,7 +899,7 @@ test("the testplay gate uses the shared APP autostart setting", () => {
     },
     proxy: {
       tlsn: { enabled: true, candidate_capture_enabled: true },
-      capture_enabled: true,
+      capture_enabled: false,
       allow_save_api_requests: false,
       allow_save_api_responses: false,
       allow_save_resources: false,
@@ -906,6 +908,14 @@ test("the testplay gate uses the shared APP autostart setting", () => {
     },
   };
   assert.equal(isTestplayAppConfigSafe(config), true);
+  assert.equal(isTestplayAppConfigSafe({
+    ...config,
+    proxy: { ...config.proxy, capture_enabled: true },
+  }), false);
+  assert.equal(isTestplayAppConfigSafe({
+    ...config,
+    proxy: { ...config.proxy, tlsn: { ...config.proxy.tlsn, candidate_capture_enabled: false } },
+  }), false);
   assert.equal(
     isTestplayAppConfigSafe({ ...config, app: { ...config.app, autostart: { enable: true } } }),
     false,

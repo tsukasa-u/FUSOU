@@ -28,9 +28,9 @@ impl ProverDeps {
         }
     }
 
-    pub(crate) async fn setup(&mut self, allocated: impl FnOnce() + Send) -> Result<(), Error> {
+    pub(crate) async fn setup(&mut self, observe: fn(&'static str)) -> Result<(), Error> {
         match self {
-            Self::Mpc(deps) => deps.setup(allocated).await,
+            Self::Mpc(deps) => deps.setup(observe).await,
             Self::Proxy(deps) => deps.setup().await,
         }
     }

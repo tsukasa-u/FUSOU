@@ -6,11 +6,20 @@ import { projectStageRss } from "./first-testplay-diagnostics.mjs";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const manifest = "packages/FUSOU-PROXY/proxy-https/Cargo.toml";
 const release = process.argv.includes("--release");
-const compareAllocator = process.argv.includes("--compare-allocator");
-const compareCommitChunk = process.argv.includes("--compare-commit-chunk");
-if (compareAllocator && compareCommitChunk) {
-  throw new Error("Choose one synthetic RSS comparison");
-}
+const comparisons = new Map([
+  ["--compare-allocator", { allocator: true }],
+  ["--compare-commit-chunk", { chunks: [4096, 2048] }],
+  ["--compare-balanced-chunk", { chunks: [2048, 3072] }],
+  ["--compare-aligned-chunk", { chunks: [2048, 2032] }],
+  ["--compare-aligned-wide-chunk", { chunks: [2048, 3056] }],
+  ["--compare-mpc-trim", { chunks: [2048, 2048], trimMpc: true }],
+]);
+const selected = process.argv.slice(2).filter((arg) => comparisons.has(arg));
+if (selected.length > 1) throw new Error("Choose one synthetic RSS comparison");
+const comparison = comparisons.get(selected[0]);
+const chunkProfiles = new Map([
+  [2048, "1"], [3072, "balanced"], [2032, "aligned"], [3056, "aligned-wide"],
+]);
 const candidateAllocator = { MALLOC_TRIM_THRESHOLD_: "0", MALLOC_ARENA_MAX: "2" };
 const base = ["+1.98.1", "test", "--locked", "--offline",
   "--manifest-path", manifest,
@@ -19,7 +28,8 @@ const scenarios = [
   {
     name: "loopback_notary",
     args: ["--test", "local_notary_interop", "upstream_connection_close_releases_large_response_and_preserves_complete_proof"],
-    stages: ["before_exchange", "mpc_allocated", "mpc_configuration", "prover_stream_allocated", "transcript_proof"],
+    stages: ["before_exchange", "mpc_allocated", "mpc_key_exchange_prepared", "mpc_ghash_prepared",
+      "mpc_vm_prepared", "mpc_vm_flushed", "mpc_configuration", "prover_stream_allocated", "transcript_proof"],
   },
   {
     name: "worker_post_loopback",
@@ -33,23 +43,29 @@ const scenarios = [
   },
 ];
 
-const trials = compareAllocator
-  ? ["baseline", "candidate", "candidate", "baseline", "baseline", "candidate"]
-    .map((allocator, index) => ({ ...scenarios[0], allocator, trial: index + 1 }))
-  : compareCommitChunk
-    ? [4096, 2048, 2048, 4096, 4096, 2048].map((commitChunkBytes, index) => ({
-      ...scenarios[0], allocator: "candidate", trial: index + 1, commitChunkBytes,
-    }))
-    : scenarios.map((scenario) => ({ ...scenario, allocator: "candidate" }));
+const trials = comparison
+  ? [0, 1, 1, 0, 0, 1].map((choice, index) => {
+    const trimMpc = comparison.trimMpc ? choice === 1 : undefined;
+    return {
+      ...scenarios[0],
+      trial: index + 1,
+      allocator: comparison.allocator && choice === 0 ? "baseline" : "candidate",
+      commitChunkBytes: comparison.chunks?.[choice] ?? 4096,
+      trimMpc,
+      stages: trimMpc ? [...scenarios[0].stages, "mpc_after_trim"] : scenarios[0].stages,
+    };
+  })
+  : scenarios.map((scenario) => ({ ...scenario, allocator: "candidate", commitChunkBytes: 2048 }));
 
 for (const scenario of trials) {
   const env = { ...process.env, FUSOU_TESTPLAY_STAGE_RSS: "1", FUSOU_MPC_HASH_COMMIT_BATCH_SIZE: "1",
     MALLOC_TRIM_THRESHOLD_: "4194304" };
   delete env.MALLOC_ARENA_MAX;
   delete env.FUSOU_TESTPLAY_LOW_MEMORY;
-  if (scenario.commitChunkBytes === 2048 || !compareAllocator && !compareCommitChunk) {
-    env.FUSOU_TESTPLAY_LOW_MEMORY = "1";
-  }
+  delete env.FUSOU_TESTPLAY_MPC_TRIM_PROBE;
+  if (scenario.trimMpc) env.FUSOU_TESTPLAY_MPC_TRIM_PROBE = "1";
+  const chunkProfile = chunkProfiles.get(scenario.commitChunkBytes);
+  if (chunkProfile) env.FUSOU_TESTPLAY_LOW_MEMORY = chunkProfile;
   if (scenario.allocator === "candidate") Object.assign(env, candidateAllocator);
   const started = performance.now();
   const child = spawn("cargo", [...base, ...scenario.args, "--", "--exact", "--nocapture", "--test-threads=1"], {
@@ -82,7 +98,7 @@ for (const scenario of trials) {
   const missingStages = scenario.stages.filter((stage) => !samples.some((sample) =>
     sample.stage === stage && sample.outcome === "completed" && sample.rssPeakBytes > 0));
   console.log(JSON.stringify({ scenario: scenario.name, buildProfile: release ? "release" : "debug",
-    allocator: scenario.allocator, trial: scenario.trial, commitChunkBytes: scenario.commitChunkBytes, wallMs: Math.round(performance.now() - started),
+    allocator: scenario.allocator, trial: scenario.trial, commitChunkBytes: scenario.commitChunkBytes, trimMpc: scenario.trimMpc, wallMs: Math.round(performance.now() - started),
     exitCode: code, testSeconds, fullSizePresentationBytes, missingStages, samples }));
   if (code !== 0 || missingStages.length) {
     process.exitCode = 1;

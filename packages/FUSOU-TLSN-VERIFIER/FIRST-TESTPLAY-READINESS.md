@@ -1,5 +1,62 @@
 # First real APP TLSN testplay: current readiness boundary
 
+## 2026-12-26 JST Dedicated raw recorder and MPC follow-up
+
+Real run `1651ced7-04ab-44c8-be1d-1de18a16e616` reached epoch 64 and
+returned one verified `require_info` candidate. Before exchange the
+capture recorder held 41,672,576 B of Vec capacity. The old recorder's
+connection hook retains both directions until the connection ends.
+No directional breakdown was recorded for that run. Recorder capacity
+and resident memory are distinct measurements.
+
+The raw capture root and the TLSN candidate root have separate writer
+paths. Disable the raw client-facing recorder in generated dedicated
+testplay profiles. Keep signed TLSN candidate capture required. The
+profile validator now rejects a configuration with raw recording on.
+The signed transcript, Result and END independent readback use the
+TLSN proof and its canonical artifacts. Other profiles continue to use
+their configured recorder setting.
+
+For a memory/byte-equality comparison, the release Proxy test
+`capture_io::tests::isolated_raw_recorder_memory_fixture_preserves_forwarded_bytes`
+forwards 40 MiB across twenty open in-memory duplex connections with raw
+recording enabled or disabled. Run each side in a fresh process with
+`--exact --nocapture --test-threads=1`, with and without
+`FUSOU_TEST_RAW_MEMORY_FIXTURE=record`. Three paired runs had median
+maximum RSS of 53,708 KiB with recording and 12,572 KiB without. Vector
+capacity was 41,943,040 B with recording and 0 B without. Forwarded bytes
+matched in all trials. This comparison isolates the recorder and is not
+a measurement of the entire APP.
+
+After initial MPC allocation the real run gained 59,412,480 B of
+anonymous RSS through preprocessing. Recorder capacity was unchanged
+across this interval. The leader joins key exchange setup, two GHASH
+preparations within the record layer, and DEAP VM preprocessing/flush.
+These jobs overlap. The new completion checkpoints measure whole-process
+RSS and do not divide concurrent memory by owner. Deferred receive
+processing allocates for the online receive limit during setup, so
+lowering the total permitted response would not directly reduce that
+allocation.
+
+The synthetic allocator probe called glibc trim immediately after MPC
+setup in three paired trials. It reduced post-setup RSS by 1,110,016 to
+1,429,504 B and did not reduce the median proof peak. Keep it test-only.
+The 3,072 B commitment comparison reduced median test time from 31.14 s
+to 28.03 s, but increased median Prover proof peak from 130,404,352 B to
+162,086,912 B. Do not adopt that trade-off in the dedicated profile.
+
+With the new checkpoints in the 2,048 B synthetic baseline, median
+anonymous RSS was 9,375,744 B after allocation, 15,753,216 B at the VM
+preprocessing completion and 46,256,128 B at VM flush completion.
+This localizes the large observed increase to the interval containing
+VM flush. Its two VM branches flush OT and commitment state, including
+the garbler store and ZK MAC state. Other setup work can overlap in
+this interval. The 2,032 B candidate used 127,582,208 B peak versus
+130,220,032 B, with median time 31.36 s versus 31.23 s. Keep the 2,048 B
+production testplay partition while retaining the test-only comparisons.
+The clean build, isolated Auth rules, signed release selection, and
+END validation continue to use the normal launch path.
+
 ## 2026-12-26 JST APP residency and MPC allocation
 
 The real 26 December run ended normally and read back one candidate, the

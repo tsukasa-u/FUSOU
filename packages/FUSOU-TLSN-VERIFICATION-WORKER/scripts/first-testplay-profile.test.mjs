@@ -79,7 +79,7 @@ test("recreates two short-lived profiles after the old profile path is gone", as
   const firstConfig = parse(await readFile(join(first.appData, "user", "configs.toml"), "utf8"));
   assert.equal(isTestplayAppConfigSafe(firstConfig), true);
   assert.equal(firstConfig.app.browser.url, "about:blank");
-  assert.equal(firstConfig.proxy.capture_enabled, true);
+  assert.equal(firstConfig.proxy.capture_enabled, false);
   assert.equal(firstConfig.proxy.tlsn.candidate_capture_enabled, true);
   assert.equal(firstConfig.app.database.allow_data_to_cloud, false);
   assert.ok((await lstat(join(first.profileDirectory, "home/Documents"))).isDirectory());
@@ -211,7 +211,7 @@ test("the APP may reformat its TOML without changing the sealed settings", async
     await setTestplayRunStage(launchPath, run.runId, "network_verified");
     await writeFile(appConfigPath, "# rewritten by the APP\n" + original);
     assert.equal((await readTestplayRunProfile(launchPath)).runId, run.runId);
-    await writeFile(appConfigPath, original.replace("capture_enabled = true", "capture_enabled = false"));
+    await writeFile(appConfigPath, original.replace("capture_enabled = false", "capture_enabled = true"));
     await assert.rejects(readTestplayRunProfile(launchPath), /isolation input changed/u);
   } finally {
     await writeFile(appConfigPath, original);

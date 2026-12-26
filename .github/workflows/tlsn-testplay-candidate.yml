@@ -604,6 +604,8 @@ jobs:
             proxy_server_https::tests::actual_handler_runs_concrete_alpha15_transport_and_returns_origin_response
           run_exact_test \
             proxy_server_https::tests::raw_capture_hook_persists_client_facing_wire_and_hashes
+          FUSOU_TEST_RAW_MEMORY_FIXTURE=record run_exact_test \
+            capture_io::tests::isolated_raw_recorder_memory_fixture_preserves_forwarded_bytes
           run_exact_test \
             synthetic_notary::tests::durable_notary_claims_once_and_returns_the_exact_saved_result
           run_exact_test \

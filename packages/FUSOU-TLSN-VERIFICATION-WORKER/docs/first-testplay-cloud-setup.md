@@ -582,6 +582,13 @@ APPのビルド入力には承認済みの公開値3つを設定します。`SIG
 
 ### `END` 後の候補保存とprofile cleanup
 
+使い捨てプロファイルでは `proxy.capture_enabled = false` にして、通常プロキシの
+クライアント側raw録画を生成しません。TLSN候補を保存する
+`proxy.tlsn.candidate_capture_enabled = true` は必須です。保存されるPresentationは
+TLSNが認証したorigin通信に由来し、raw録画の有無はResult・端末資料・HTTP 409の
+独立検証条件に影響しません。通常プロファイルのraw録画設定は従来どおりです。
+
+
 通常の `pnpm tlsn:testplay` は、APP runtime/controllerの終了後にPAC stateの不在を確認し、
 専用Auth/device/mappingを削除・読戻しします。その後、profileを消す前に
 `tlsn-artifacts/<presentation.identifier()>` のAPP writer形式の候補だけを保存し、

@@ -422,7 +422,7 @@ export function isTestplayAppConfigSafe(loaded) {
   return typeof target === "string" && target.length > 0 &&
     loaded.proxy?.tlsn?.enabled === true &&
     loaded.proxy.tlsn.candidate_capture_enabled === true &&
-    loaded.proxy.capture_enabled === true &&
+    loaded.proxy.capture_enabled === false &&
     loaded.proxy.allow_save_api_requests === false &&
     loaded.proxy.allow_save_api_responses === false &&
     loaded.proxy.allow_save_resources === false &&
